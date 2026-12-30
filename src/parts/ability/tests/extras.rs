@@ -656,12 +656,12 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         "_actions.SerializedState[1].$type: require AdvancedApplyDamage without projectile preprocessing",
         "_actions.SerializedState[3].$type: expected required member",
     ][..];
-    let area = &["_actions.SerializedState[0]._targetOptions.targetCategory"][..];
+    let movement = &["FarthestPointMovement: not registered"][..];
     for ((kind, key, class), reasons) in [
         ((Skill, "skchr_bgsnow_2", ACTIONS), bow),
         ((Skill, "sktok_bgsnow_2", ACTIONS), bow),
-        ((Skill, "sktok_fcanon", ACTIONS), area),
-        ((Skill, "sktok_fxdtwr_1", ACTIONS), area),
+        ((Skill, "sktok_fcanon", ACTIONS), movement),
+        ((Skill, "sktok_fxdtwr_1", ACTIONS), movement),
         ((Token, "trap_026_inverter", ACTIONS), &["_damageType"][..]),
     ] {
         let why = SHIPPED.ability(kind, key, class).err();

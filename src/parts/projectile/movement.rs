@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 pub(super) mod grid;
 pub(in crate::parts) mod orbit;
+pub(super) mod sector;
 mod start;
 pub(super) use orbit::Orbit;
 pub(super) use start::{Amiya, Bombd};

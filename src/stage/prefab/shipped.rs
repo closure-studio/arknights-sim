@@ -347,6 +347,16 @@ impl Shipped {
         class: &str,
         board: &Blackboard,
     ) -> std::result::Result<ShippedAbility, LoadError> {
+        self.ability_with_clips(kind, key, class, board, None)
+    }
+    fn ability_with_clips(
+        &self,
+        kind: AssetKind,
+        key: &str,
+        class: &str,
+        board: &Blackboard,
+        clips: Option<&crate::entity::Clips>,
+    ) -> std::result::Result<ShippedAbility, LoadError> {
         let kind = if self.prefabs.contains(AssetKind::Module, key) {
             AssetKind::Module
         } else {
@@ -367,7 +377,7 @@ impl Shipped {
                     board,
                     user,
                     templates: Some(templates),
-                    clips: None,
+                    clips,
                     hooks: &[],
                     skill: None,
                 };
@@ -635,6 +645,35 @@ fn tile_spawn_checks_the_ground_and_gives_the_spawned_token_its_side_and_buff() 
 }
 
 #[test]
+fn r4_b4_display_and_attack_share_the_shipped_tree_selector() {
+    for key in ["token/trap_218_fttree", "token/trap_219_fttreant"] {
+        Shipped::sample(key, &[], |_, _, h| {
+            let mode = h
+                .components
+                .values()
+                .find(|c| short(c.name) == "UnitMode")
+                .unwrap();
+            let trigger = mode
+                .data
+                .get("_attackTrigger")
+                .unwrap()
+                .trigger(h)
+                .unwrap()
+                .unwrap();
+            let display = mode.data.get("_rangeToShow").unwrap().pointer().unwrap().1;
+            let mut searches = Searches::default();
+            Faults::read(|f| {
+                let t = search::any_trigger(f, h, trigger.path_id)?.set_up(&mut searches);
+                let s = search::selector(f, h, Some(display), false)?.set_up(&mut searches);
+                assert_eq!(searches.triggers[t.0].selector, Some(s));
+                Ok(())
+            })
+            .unwrap();
+        });
+    }
+}
+
+#[test]
 fn the_scene_controller_has_no_hit_point_unless_the_transform_is_stable() {
     let key = "trap_042_tidectrl";
     let clips = Shipped::clips(key);
@@ -650,6 +689,36 @@ fn the_scene_controller_has_no_hit_point_unless_the_transform_is_stable() {
     );
     let changed = decode_unit(&mut own.prefabs, key);
     assert!(changed.animations.has_hit());
+}
+
+#[test]
+fn b3_rift_missing_mesh_key_has_zero_time_but_a_missing_export_is_unknown() {
+    use crate::entity::{Mesh, MeshClip};
+    let shipped = Shipped::open();
+    let load = |clips: &crate::entity::Clips| {
+        shipped.ability_with_clips(
+            AssetKind::Skill,
+            "sktok_rift",
+            "EmptyAnimatedAbility",
+            &Blackboard::default(),
+            Some(clips),
+        )
+    };
+    let mut clips = Shipped::clips("trap_329_rift");
+    assert!(clips.mesh().unwrap().clips.is_empty());
+    load(&clips).unwrap();
+    let mut mesh = Mesh::default();
+    mesh.clips.insert(
+        "Skill".into(),
+        MeshClip {
+            name: "Skill".into(),
+            timing: None,
+            moves: vec![],
+        },
+    );
+    Arc::make_mut(&mut clips).5 = Some(Arc::new(mesh));
+    let error = load(&clips).err().unwrap().to_string();
+    assert!(error.contains("_animKey: require a clip"), "{error}");
 }
 
 #[test]
@@ -921,6 +990,7 @@ const BUILT: &[(&str, &str)] = &[
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("SectorFarthestPointMovement", "Movement/Sector"),
     ("ConditionalGridStopMovement", "Movement/Conditional"),
     ("ProjectileBBIncreaseByGridBehaviour", "Increase"),
     ("AdvancedMovementWithRandomBodyOffset", "Movement/Advanced"),
@@ -1175,6 +1245,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_csbln",
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",
+        "projectile_enemy_murad",
         "projectile_enemy_shchmr_fire",
         "projectile_enemy_shchmr_fire_damage",
         "projectile_frstar_s1",

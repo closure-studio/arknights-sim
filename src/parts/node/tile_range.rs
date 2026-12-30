@@ -99,6 +99,111 @@ impl ActionNode for Rewrite {
 }
 
 #[derive(Debug)]
+struct TileEffect {
+    source: ActionTargetType,
+    range: String,
+    attack: bool,
+    build: Option<i32>,
+    key: String,
+    index: Arc<crate::parts::effect::Index>,
+}
+
+pub(in crate::parts) fn effect(
+    n: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    n.ignore(Unused::Native, &["_verifyBeforeCreate"]);
+    if n.bool("_holdIt")? {
+        return Err(n.reject(
+            "_holdIt",
+            Data("require an effect not retained by the tile"),
+        ));
+    }
+    let build = if n.bool("_specifyBuildType")? {
+        Some(n.mask("_buildableType", crate::parts::target::options::BUILDABLE)?)
+    } else {
+        n.ignore(Unused::Native, &["_buildableType"]);
+        None
+    };
+    let key = optional_key(n, "_effectKey")?.unwrap_or_default();
+    let index = if key.is_empty() {
+        super::damage::effect_index(
+            n,
+            site,
+            site.board.text("effect").unwrap_or(""),
+            "blackboard[effect]",
+        )?
+    } else {
+        super::damage::effect_index(n, site, &key, "_effectKey")?
+    };
+    Ok(Box::new(TileEffect {
+        source: target(n, "_sourceType")?,
+        range: optional_key(n, "_rangeId")?.unwrap_or_default(),
+        attack: n.bool("_useAttackRange")?,
+        build,
+        key,
+        index,
+    }))
+}
+
+impl ActionNode for TileEffect {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+
+    // 32BCFE0: the board/range gate precedes even the attack-selector branch.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.source) else {
+            return false;
+        };
+        if board.is_none() && self.range.is_empty() {
+            return false;
+        }
+        let bb = board.map(|h| b.board(Some(h)));
+        let tiles = if self.attack {
+            // 32BD354 / 2BC4058: attack (including overrides), not the display selector.
+            let Some(attack) = b.raw_channel(id, crate::engine::ability::Channel::Attack) else {
+                return true;
+            };
+            let Some(range) = b
+                .ability_selector(&attack)
+                .and_then(|sel| b.selector(&sel).range.as_ref())
+            else {
+                return false;
+            };
+            b.find_tiles_in_range(range, b.ability_position(id))
+        } else {
+            let key = bb.and_then(|bb| bb.text("range_id")).unwrap_or(&self.range);
+            super::envs::box_of(b, (b.grid(id), b.unit(id).direction), key)
+        };
+        let key = if self.key.is_empty() {
+            bb.and_then(|bb| bb.text("effect")).unwrap_or("").to_owned()
+        } else {
+            self.key.clone()
+        };
+        for g in tiles {
+            if self.build.is_some_and(|kind| b.tile(g).buildable != kind) {
+                continue;
+            }
+            // 32BD624: CreateEffectAtMapPos has neither a source nor an owner.
+            if !key.is_empty() && !self.index.knows(&key) {
+                b.refuse_effect(key);
+                break;
+            }
+            self.index.create(b, &key, None, None, false);
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
 enum Change {
     Index(usize),
     Flip,

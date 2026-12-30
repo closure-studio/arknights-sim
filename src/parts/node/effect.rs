@@ -108,6 +108,7 @@ impl ActionNode for Animator {
 #[derive(Debug)]
 enum Where {
     Preview(String, i32),
+    Surrounding(Target),
     Projectile {
         direction: Option<i32>,
         from_board: bool,
@@ -156,9 +157,10 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     } else {
         ("_effectKey", o.string("_effectKey")?)
     };
-    let dynamic = preview || matches!(at, Where::Unit { .. } | Where::Line { .. });
-    // 31D9C40 / 336410C: previews consult the board even with a nonempty default.
-    let requested = if preview || dynamic && key.is_empty() {
+    let board_first = preview || matches!(at, Where::Surrounding(_));
+    let dynamic = board_first || matches!(at, Where::Unit { .. } | Where::Line { .. });
+    // 31D9C40 / 336410C / 3214CA0: consult the board even with a nonempty default.
+    let requested = if board_first || dynamic && key.is_empty() {
         site.board.text("effect").unwrap_or(key)
     } else {
         key
@@ -290,6 +292,13 @@ pub(in crate::parts) fn line(
         Unused::Battle,
         &["_useSourceFaceVactor", "_useAttackPlaybackSpeed"],
     );
+    read(o, site, at)
+}
+pub(in crate::parts) fn surrounding(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let at = Where::Surrounding(target(o, "_targetType")?);
     read(o, site, at)
 }
 pub(in crate::parts) fn tile(
@@ -486,6 +495,38 @@ impl ActionNode for Create {
                 };
                 if *hold {
                     b.hold_tile_effect(g, key, effect);
+                }
+                true
+            }
+            // 3214B54: row-major, axial neighbours only. Creation failure does not stop the node.
+            Where::Surrounding(who) => {
+                let Some(at) = b.action_target(s, *who).and_then(|id| b.root_tile(id)) else {
+                    return false;
+                };
+                let key = b
+                    .board(board)
+                    .text("effect")
+                    .unwrap_or(&self.key)
+                    .to_owned();
+                if key.is_empty() {
+                    return false;
+                }
+                if !self.index.knows(&key) {
+                    b.refuse_effect(key);
+                    return false;
+                }
+                for (row, col) in [(-1, 0), (0, -1), (0, 1), (1, 0)] {
+                    let g = Grid {
+                        row: at.row + row,
+                        col: at.col + col,
+                    };
+                    if !b.on_map(g)
+                        || b.tile(g).highland && b.tile(g).buildable == 0
+                        || b.bottom(g).is_some_and(|id| b.profession(id) == 256)
+                    {
+                        continue;
+                    }
+                    self.index.create(b, &key, None, None, false);
                 }
                 true
             }

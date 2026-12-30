@@ -16,8 +16,14 @@ enum Kin {
 }
 #[derive(Debug)]
 enum Filter {
+    All {
+        except_owner: bool,
+        operators: bool,
+        buff: bool,
+    },
     Profession(Option<i32>, i32),
     Tag(String),
+    Deck(String),
 }
 #[derive(Debug)]
 struct Add {
@@ -38,7 +44,15 @@ fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<Filter>) -> Node
     } else {
         (target(v, "_target")?, !v.bool("_donotInheritBlackboard")?)
     };
-    let key = if v.bool("_useCardBuffKey")? {
+    // 31D0368 / 31CD6C4: the card-source overload reads the raw key, not the toggle.
+    let by_card = matches!(filter, Some(Filter::All { buff: false, .. }));
+    let key = if by_card {
+        v.ignore(
+            Unused::Native,
+            &["_useCardBuffKey", "_filterIsInHand", "_enableMaxStackCount"],
+        );
+        optional_key(v, "_cardBuffKey")?
+    } else if v.bool("_useCardBuffKey")? {
         Some(v.string("_cardBuffKey")?.into())
     } else {
         v.ignore(Unused::Native, &["_cardBuffKey"]);
@@ -58,17 +72,31 @@ fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<Filter>) -> Node
         ],
         Data("require a card buff LifeType"),
     )?;
+    if by_card && matches!(life, 1 | 3) {
+        return Err(v.reject(
+            "_lifeType",
+            Data("require a lifetime without a source buff"),
+        ));
+    }
     Ok(Box::new(Add {
         target: to,
         linked,
         filter,
         inherit,
         ratio: v.bool("_isRatio")?,
-        hand: v.bool("_filterIsInHand")?,
+        hand: !by_card && v.bool("_filterIsInHand")?,
         key,
-        limit: v.bool("_enableMaxStackCount")?,
+        limit: !by_card && v.bool("_enableMaxStackCount")?,
         life,
     }))
+}
+pub(in crate::parts) fn all(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let filter = Filter::All {
+        except_owner: v.bool("_exceptOwner")?,
+        operators: v.bool("_exceptTokenAndTrap")?,
+        buff: v.bool("_buffAsSource")?,
+    };
+    read(v, None, Some(filter))
 }
 pub(in crate::parts) fn create(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     read(v, None, None)
@@ -85,6 +113,11 @@ pub(in crate::parts) fn filtered(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 pub(in crate::parts) fn tag(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let tag = v.string("_tag")?.into();
     read(v, None, Some(Filter::Tag(tag)))
+}
+/// CreateCardBuffFilterByDeckBuff 31CC0E0.
+pub(in crate::parts) fn deck(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = v.string("_buffKey")?.into();
+    read(v, None, Some(Filter::Deck(key)))
 }
 /// 31CA368 uses a single profession mask and never asks for rarity.
 pub(in crate::parts) fn profession(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -116,26 +149,55 @@ impl ActionNode for Add {
             return false;
         };
         if let Some(filter) = &self.filter {
-            let side = if b.is_character(source.target) {
-                b.unit(source.target).player_side
+            if matches!(filter, Filter::Deck(key) if key.is_empty() || !b.is_character(source.target))
+            {
+                return false;
+            }
+            // 31D0038–013C: only the buff-source path accepts a character without a card.
+            let mut from = None;
+            let sides: Vec<_> = if let Filter::All { buff, .. } = filter {
+                if !b.is_character(source.target) {
+                    return false;
+                }
+                if !buff {
+                    let Some(card) = b.card_of(source.target) else {
+                        return false;
+                    };
+                    from = Some(card);
+                }
+                b.active_sides().collect()
+            } else if b.is_character(source.target) {
+                vec![b.unit(source.target).player_side]
             } else {
-                PlayerSide::Default
+                vec![PlayerSide::Default]
             };
-            let cards: Vec<_> = b
-                .hand(side)
+            let cards: Vec<_> = sides
+                .into_iter()
+                .flat_map(|side| b.hand(side))
                 .filter(|&c| {
                     let data = b.card_data(c);
                     match filter {
+                        // 31D02C4/2F0, 2BF7C64: compare UIDs across decks, then the whole mask.
+                        Filter::All {
+                            except_owner,
+                            operators,
+                            ..
+                        } => {
+                            (!except_owner
+                                || data.member.card != b.character(source.target).card_uid)
+                                && (!operators || data.profession & !0x27f == 0)
+                        }
                         Filter::Profession(mask, group) => {
                             mask.is_none_or(|m| m & (1 << data.rarity) != 0)
                                 && data.profession & !group == 0
                         }
                         Filter::Tag(tag) => data.tags.contains(tag),
+                        Filter::Deck(key) => super::deck::has(b, c, key),
                     }
                 })
                 .collect();
             for c in cards {
-                self.add(b, c, given, source);
+                self.add(b, c, given, source, from);
             }
             return true;
         }
@@ -149,7 +211,7 @@ impl ActionNode for Add {
         }) else {
             return false;
         };
-        self.add(b, c, given, source)
+        self.add(b, c, given, source, None)
     }
 }
 impl Add {
@@ -159,37 +221,49 @@ impl Add {
         c: crate::engine::CardRef,
         given: Option<&BoardRef>,
         source: crate::engine::BuffId,
+        from: Option<crate::engine::CardRef>,
     ) -> bool {
-        let card = b.card(c);
+        // 31D031C vs 31D0390, 279A778–7F4: a card has no link to the originating buff.
         if self.hand && !b.in_hand(c) {
             return true;
         }
-        let buffs = &b.unit(source.target).buffs;
-        let Some(data) = buffs.data(source.uid) else {
-            return false;
-        };
-        let stack_key = buffs.group(source.uid).unwrap_or(&data.key);
-        if self.limit {
-            let Some(board) = buffs.board(source.uid) else {
-                return true;
+        let (fallback, stack_key, owner, uid): (&str, &str, _, _) = if let Some(from) = from {
+            let card = &b.card_data(from).member;
+            (
+                &card.character,
+                &card.character,
+                ObjectPtr::NULL,
+                Some(card.card),
+            )
+        } else {
+            let buffs = &b.unit(source.target).buffs;
+            let Some(data) = buffs.data(source.uid) else {
+                return false;
             };
-            let max = b.board(Some(board)).int("max_stack_cnt").unwrap_or(1);
-            if stack_key.is_empty()
-                || card
-                    .buffs
-                    .iter()
-                    .filter(|item| item.stack_key == stack_key)
-                    .count() as i32
-                    >= max
-            {
-                return true;
+            let stack_key = buffs.group(source.uid).unwrap_or(&data.key);
+            if self.limit {
+                let Some(board) = buffs.board(source.uid) else {
+                    return true;
+                };
+                let max = b.board(Some(board)).int("max_stack_cnt").unwrap_or(1);
+                if stack_key.is_empty()
+                    || b.card(c)
+                        .buffs
+                        .iter()
+                        .filter(|item| item.stack_key == stack_key)
+                        .count() as i32
+                        >= max
+                {
+                    return true;
+                }
             }
-        }
+            (&data.key, stack_key, ObjectPtr::new(b, source.target), None)
+        };
         let key = self
             .key
             .as_deref()
             .filter(|k| !k.is_empty())
-            .unwrap_or(&data.key)
+            .unwrap_or(fallback)
             .to_owned();
         let board = if self.inherit {
             b.board(given).clone()
@@ -206,7 +280,6 @@ impl Add {
             // 279AA00: no time is set here, and one below zero does not run out (279B2AC).
             _ => Lifetime::Limited(Fp::from(-1)),
         };
-        let owner = ObjectPtr::new(b, source.target);
         b.add_card_buff(
             c,
             CardBuff {
@@ -215,10 +288,10 @@ impl Add {
                 life,
                 board,
                 owner,
-                uid: None,
+                uid,
                 stack_key: stack_key.to_owned(),
                 advance: 0,
-                source: Some(source),
+                source: uid.is_none().then_some(source),
                 ratio: self.ratio,
             },
         );

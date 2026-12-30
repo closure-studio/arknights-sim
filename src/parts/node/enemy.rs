@@ -9,6 +9,7 @@ use crate::read::{Fields, Object, Result, Rule::Data, Unused, every};
 use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
 mod blink;
+pub(super) use blink::location;
 pub(in crate::parts) use blink::read as blink;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ enum Action {
     Move(String, String, f32, String),
     Endpoint(Option<(String, String)>),
     Swap(String, bool),
+    SkipWait(bool),
     Remove,
     Interrupt,
     Profile(u8, bool),
@@ -67,6 +69,12 @@ pub(in crate::parts) fn endpoint(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     Ok(Box::new(Command(
         target(v, "_target")?,
         Action::Endpoint(keys),
+    )))
+}
+pub(in crate::parts) fn skip_wait(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::SkipWait(v.bool("_useSkipInsteadOfSetToZero")?),
     )))
 }
 pub(in crate::parts) fn swap(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -286,6 +294,11 @@ impl ActionNode for Command {
                     }
                     i += 1;
                 }
+            }
+            // 334C024 / 2B7D810: the main cursor, even when movement follows a trace.
+            Action::SkipWait(skip) => {
+                let at = b.main_cursor(id);
+                return b.has_cursor(at) && crate::parts::checkpoint::skip_wait(b, at, *skip);
             }
             Action::Blink(blink) => return blink.execute(b, id, board),
             Action::Height {

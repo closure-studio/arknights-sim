@@ -14,6 +14,12 @@ enum HpRecord {
     Max,
 }
 #[derive(Debug)]
+enum AttributeSource {
+    Live,
+    Raw,
+    Host { current_hp: bool },
+}
+#[derive(Debug)]
 enum Op {
     Heal,
     Scale(Option<String>),
@@ -21,7 +27,7 @@ enum Op {
     Hp(Target, String),
     RecordHp(Target, Option<String>, HpRecord, bool),
     Blocked(Target, String),
-    Attribute(Target, String, Attribute, bool, Option<String>),
+    Attribute(Target, String, Attribute, AttributeSource, Option<String>),
     Add {
         key: String,
         indirect: Option<String>,
@@ -93,7 +99,22 @@ pub(in crate::parts) fn attribute(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         target(o, "_targetType")?,
         o.word("_blackboardKey")?.unwrap_or_default(),
         super::buff::attribute(o)?,
-        o.bool("_useRawValue")?,
+        if o.bool("_useRawValue")? {
+            AttributeSource::Raw
+        } else {
+            AttributeSource::Live
+        },
+        o.word("_scaleVar")?,
+    )))
+}
+pub(in crate::parts) fn host_attribute(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::Attribute(
+        target(o, "_targetType")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+        super::buff::attribute(o)?,
+        AttributeSource::Host {
+            current_hp: o.bool("_setCurrentHp")?,
+        },
         o.word("_scaleVar")?,
     )))
 }
@@ -103,7 +124,7 @@ pub(in crate::parts) fn raw(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         target(o, "_targetType")?,
         o.string("_blackBoardKey")?.into(),
         super::buff::attribute(o)?,
-        true,
+        AttributeSource::Raw,
         None,
     )))
 }
@@ -297,16 +318,24 @@ impl ActionNode for Op {
                 b.write(src, key, Value::Number(b.unit(id).block.list.len() as f32));
                 true
             }
-            // 31A0B7C / 31A1EB4
-            Self::Attribute(who, key, attr, raw, scale) => {
+            // 31A0B7C / 31A1EB4 / 31A1278: FetchHost is virtual; current HP overrides GetValue.
+            Self::Attribute(who, key, attr, source, scale) => {
                 let Some(id) = b.action_target(s, *who).filter(|_| !key.is_empty()) else {
                     return false;
                 };
-                let u = b.unit(id);
-                let value = if *raw {
-                    u.attributes.raw.get(*attr)
-                } else {
-                    u.get(*attr)
+                let value = match source {
+                    AttributeSource::Raw => b.unit(id).attributes.raw.get(*attr),
+                    AttributeSource::Live => b.unit(id).get(*attr),
+                    AttributeSource::Host { current_hp } => {
+                        if src.is_none() || b.any_unit(id).is_none() {
+                            return false;
+                        }
+                        let Some(host) = b.host_of(id) else {
+                            return false;
+                        };
+                        let u = b.unit(host);
+                        if *current_hp { u.hp } else { u.get(*attr) }
+                    }
                 };
                 let factor = scale.as_ref().map_or(Fp::from(1), |k| b.fp(src, k, 1.));
                 b.write(src, key, Value::Number((value * factor).as_float()));

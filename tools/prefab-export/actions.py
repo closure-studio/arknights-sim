@@ -78,6 +78,11 @@ def inspect(bundle, path, key):
             if tree['_preDelay'] != 0 or not isinstance(tree['_effects'], list) or not tree['_effects']:
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
+        elif root and name == 'Torappu.Battle.Effects.Act38sideSwitchableEffect':
+            # 338678C/679C select by type and level, not RNG. Gather every candidate (3386584).
+            if not tree['_effectSettings']:
+                raise ValueError(f'{key}: require named firework children')
+            children.extend(s['effectKey'] for s in tree['_effectSettings'])
         elif root and name == 'Torappu.Battle.Effects.RandomEmitter':
             # _DoEmit 339EF7C: a coroutine of Unity, too, and places from UnityEngine.Random (9A1EA6C).
             if not tree['_effect']:

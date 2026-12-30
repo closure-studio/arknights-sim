@@ -19,15 +19,17 @@ INTEGERS = {'SInt16', 'UInt16', 'UInt8', 'int', 'unsigned int', 'SInt64'}
 HEX8 = re.compile(r'[0-9a-f]{8}')
 # Components that only change what is drawn: 26587EC, 265CBD8, 265A318, 265D9E8, 338F154, 338D90C, 3399A70, 339A5C4
 # FlyToPredefinedLocation 338E3F8: a tween, whose end only the interface listens to (event 21 of 26E80B8).
+# PauseEffectIfNotMove 339C5BC → 3385350 → 337EE1C: reads enemy movement, pauses only the picture
+# (ParticleEffect 33B6C64); no battle writes or random draws.
 COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
-            'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PlayAnimationBehaviour',
-            'FlyToPredefinedLocation'}
+            'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PauseEffectIfNotMove',
+            'PlayAnimationBehaviour', 'FlyToPredefinedLocation'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
 # ProjectileEffect 33B7CEC: a rotation; a random angle or a delay is refused when it is exported.
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
 ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
 # What gives an effect its children.
-EMITTERS = {'OnPlayEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic'}
+EMITTERS = {'OnPlayEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect'}
 
 
 def fnv1a64(data):
@@ -206,7 +208,7 @@ class Check:
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
             # Only a LineEffectEmitterDynamic can be without a child.
-            named = sum(s in ('OnPlayEmitter', 'RandomEmitter') for s in scripts)
+            named = sum(s in EMITTERS and s != 'LineEffectEmitterDynamic' for s in scripts)
             steps = row.get('steps', [])
             expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
                    [s for s in scripts if s == 'EffectRandomRotate']

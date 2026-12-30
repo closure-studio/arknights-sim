@@ -1229,6 +1229,13 @@
       ],
       "children": []
     },
+    "enemy_cnvber_hit_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_2.1042c4.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "enemy_cnvbln_hit_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_2.1042c4.ab",
       "scripts": [
@@ -1448,6 +1455,14 @@
       "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_dusocr_2_attack_01_trail_Die": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
       ],
       "children": []
     },
@@ -4078,6 +4093,21 @@
       ],
       "children": []
     },
+    "tile_cnvfuse_lead_line": {
+      "bundle": "battle/prefabs/effects/tile.5eca8b.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tile_cnvfuse_slake": {
+      "bundle": "battle/prefabs/effects/tile.5eca8b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
     "tile_steam": {
       "bundle": "battle/prefabs/effects/tile.5eca8b.ab",
       "scripts": [
@@ -4347,6 +4377,22 @@
       ],
       "children": []
     },
+    "trap_329_rift_start_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_329_rift_start_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "trap_ads_buff_die": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
@@ -4405,6 +4451,163 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "trap_cnvfwks1_attack_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks1_attack_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks1_attack_03": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks1_bule": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks2_attack_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks2_attack_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks2_attack_03": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks2_red": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks3_attack_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks3_attack_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks3_attack_03": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks3_yellow": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks4_attack_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks4_attack_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks4_attack_03": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks4_green": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_cnvfwks_attack_00": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "Act38sideSwitchableEffect"
+      ],
+      "children": [
+        "trap_cnvfwks2_attack_01",
+        "trap_cnvfwks2_attack_02",
+        "trap_cnvfwks2_attack_03",
+        "trap_cnvfwks1_attack_01",
+        "trap_cnvfwks1_attack_02",
+        "trap_cnvfwks1_attack_03",
+        "trap_cnvfwks3_attack_01",
+        "trap_cnvfwks3_attack_02",
+        "trap_cnvfwks3_attack_03",
+        "trap_cnvfwks4_attack_01",
+        "trap_cnvfwks4_attack_02",
+        "trap_cnvfwks4_attack_03"
+      ]
+    },
+    "trap_cnvfwks_tile_00": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "Act38sideSwitchableEffect"
+      ],
+      "children": [
+        "trap_cnvfwks2_red",
+        "trap_cnvfwks2_red",
+        "trap_cnvfwks2_red",
+        "trap_cnvfwks1_bule",
+        "trap_cnvfwks1_bule",
+        "trap_cnvfwks1_bule",
+        "trap_cnvfwks3_yellow",
+        "trap_cnvfwks3_yellow",
+        "trap_cnvfwks3_yellow",
+        "trap_cnvfwks4_green",
+        "trap_cnvfwks4_green",
+        "trap_cnvfwks4_green"
+      ]
     },
     "trap_dhtl_built": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
@@ -4548,6 +4751,13 @@
       "children": []
     },
     "trap_skzth_range_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_stmpq_01": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
         "ParticleEffect"

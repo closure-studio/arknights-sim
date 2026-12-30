@@ -873,7 +873,7 @@ impl BattleController {
                         .as_ref()
                         .is_some_and(|t| t.rewrite_all)
                 {
-                    self.write_token_tile(id, at, false);
+                    self.refresh_options_only(at, self.tile(at).conditions, Some(id));
                 }
                 self.register_on(at, id);
             }
@@ -910,12 +910,8 @@ impl BattleController {
     fn locate_character(&mut self, id: Id, manual: bool, free: bool) -> bool {
         let at = self.character(id).tile;
         self.tile_parts(at, |p, b| p.before_locate(b, at, id, manual));
-        if !self.write_token_tile(id, at, false) {
-            self.emit(
-                crate::engine::BattleEvent::BlockAnyRoutes,
-                id,
-                crate::engine::Arg::Nothing,
-            );
+        // 29985E8: only initial placement skips hidden tiles.
+        if self.tile(at).conditions != 16 && !self.apply_token_tile(id, at) {
             return false;
         }
         self.locate_on_tile(id, manual, free)

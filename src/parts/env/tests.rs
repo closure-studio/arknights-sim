@@ -80,11 +80,21 @@ pub(super) fn node(
     class: &str,
     fields: &[(&str, Value)],
 ) -> std::result::Result<ActionList, LoadError> {
+    event_node(template, None, class, fields)
+}
+fn event_node(
+    template: &str,
+    event: Option<&str>,
+    class: &str,
+    fields: &[(&str, Value)],
+) -> std::result::Result<ActionList, LoadError> {
     static TABLE: LazyLock<Value> = LazyLock::new(|| {
         let file = std::fs::read("data/battle/buff_template_data.json").unwrap();
         serde_json::from_slice(&file).unwrap()
     });
-    let mut own = pick(&TABLE[template], class).unwrap().clone();
+    let source = &TABLE[template];
+    let from = event.map_or(source, |key| &source["eventToActions"][key]);
+    let mut own = pick(from, class).unwrap().clone();
     for (field, value) in fields {
         assert!(own.get(field).is_some(), "{field}");
         own[field] = value.clone();
@@ -124,6 +134,144 @@ pub(super) fn run(b: &mut B, id: Id, list: &ActionList, board: &[(&str, V)]) -> 
     let done = b.run_actions(list, Some(&own), BUFF, &mut s);
     (done, b.board(Some(&own)).clone())
 }
+
+#[test]
+fn only_the_shipped_scene_cover_is_visual_not_its_manager() {
+    let (_, scripts) = Log::load(|log| {
+        LEVEL_INPUTS.scripts(
+            log,
+            crate::stage::AssetKind::EnvSystem,
+            "env_v066_mainline16_ctrl",
+        )
+    })
+    .unwrap();
+    let visual: Vec<_> = scripts
+        .iter()
+        .map(|s| s.name.as_str())
+        .filter(|name| VISUAL_ENV.contains(name))
+        .collect();
+    assert_eq!(visual, ["EnvSceneEffectCoverTiles"]);
+    assert!(scripts.iter().any(|s| s.name == "Mainline16Manager"));
+}
+
+#[test]
+fn shadow_nodes_share_counts_and_escape_only_while_the_timer_lasts() {
+    let (mut b, id, _) = edited_neighbours(|_| {});
+    let at = b.root_tile(id).unwrap();
+    let change = "Main16ChangeTileShadowViaRange";
+    let stone = "fowstn_t[shadow_tile]";
+    let add = event_node(stone, Some("ON_BUFF_START"), change, &[]).unwrap();
+    let remove = event_node(stone, Some("ON_BUFF_FINISH"), change, &[]).unwrap();
+    let escape = node("mcreep_t[attack_escape_shadow]", change, &[]).unwrap();
+    let check = node(
+        "mainline16_enemy_target_free[trigger]",
+        "Main16CheckTargetInShadowStateTile",
+        &[],
+    )
+    .unwrap();
+    let range = [("range_id", V::String("0-1".into()))];
+    assert!(!run(&mut b, id, &add, &range).0);
+    assert!(!run(&mut b, id, &check, &[]).0);
+    assert!(b.env(shadow::KEY).is_none());
+    let env = Log::load(|log| {
+        Env::read(
+            (&DATA, &LEVEL_INPUTS, &mut Effects::default()),
+            log,
+            shadow::KEY,
+            Blackboard::default(),
+        )
+    })
+    .unwrap();
+    b.create_env(Arc::new(env), None);
+    assert!(run(&mut b, id, &add, &range).0);
+    assert!(run(&mut b, id, &check, &[]).0);
+    assert_eq!(b.tile(at).conditions, 256);
+    assert!(run(&mut b, id, &escape, &[("times", V::Number(0.06))]).0);
+    assert_eq!(b.tile(at).conditions, 1);
+    assert!(run(&mut b, id, &add, &range).0); // off the diagonal: does not clear this timer
+    frames(&mut b, 1);
+    assert!(!run(&mut b, id, &check, &[]).0);
+    frames(&mut b, 1);
+    assert!(run(&mut b, id, &check, &[]).0);
+    for want in [true, false] {
+        assert!(run(&mut b, id, &remove, &range).0);
+        assert_eq!(run(&mut b, id, &check, &[]).0, want);
+    }
+}
+
+#[test]
+fn shadow_occupation_and_board_center_distinguish_deployed_tiles() {
+    let (mut b, id, _) = neighbours(managers(shadow::KEY, &[]).unwrap(), |_| {});
+    let me = b.shadow_manager().unwrap();
+    let add = event_node(
+        "folchr_m0_t[shadow_tile]",
+        Some("ON_BUFF_START"),
+        "Main16ChangeTileShadowViaRange",
+        &[],
+    )
+    .unwrap();
+    for pos in ["bad", "(3,3)"] {
+        let board = [
+            ("range_id", V::String("0-1".into())),
+            ("currentPos", V::String(pos.into())),
+        ];
+        assert!(run(&mut b, id, &add, &board).0);
+    }
+    let at = b.root_tile(id).unwrap();
+    assert!(!b.in_shadow(me, at));
+    assert!(b.in_shadow(me, Grid { row: 3, col: 3 }));
+    b.finish_me(id, crate::engine::Reason::Withdraw);
+    assert!(b.in_shadow(me, at));
+    assert_eq!(b.tile(at).conditions, 256);
+}
+
+#[test]
+fn shadow_area_includes_both_ends_or_changes_nothing() {
+    let (mut b, id, _) = neighbours(managers(shadow::KEY, &[]).unwrap(), |_| {});
+    let me = b.shadow_manager().unwrap();
+    let width = b.map().width;
+    for (col, inside) in [(width, false), (width - 1, true)] {
+        let fields = [
+            ("_beginPosition", serde_json::json!({"row": 1, "col": 1})),
+            ("_endPosition", serde_json::json!({"row": 2, "col": col})),
+        ];
+        let add = node(
+            "folchr_m1[revive]",
+            "Main16ChangeTileShadowViaRange",
+            &fields,
+        )
+        .unwrap();
+        assert!(run(&mut b, id, &add, &[]).0);
+        assert_eq!(b.in_shadow(me, Grid { row: 1, col: 1 }), inside);
+        assert_eq!(
+            b.in_shadow(
+                me,
+                Grid {
+                    row: 2,
+                    col: width as i32 - 1
+                }
+            ),
+            inside
+        );
+    }
+}
+
+#[test]
+fn shadow_record_time_alone_enables_the_level_deadline() {
+    for enabled in [false, true] {
+        let env = managers(
+            shadow::KEY,
+            &[("is_record_time", V::Number(if enabled { 1. } else { 0. }))],
+        )
+        .unwrap();
+        let (mut b, _, _) = edited_neighbours(|run| run.stage.rules.max_play_time = 1.);
+        assert!(b.user_fixed_play_time().0 > Fp::from(1));
+        b.create_env(Arc::new(env.0), None);
+        frames(&mut b, 1);
+        assert_eq!(b.is_playing(), !enabled);
+    }
+}
+
 /// 31C4F40: nobody is the source, and only a derived one ends with the buff whose script gave it.
 #[test]
 fn r4_b6_sleep_checks_the_live_effect_only_on_boss_boards() {

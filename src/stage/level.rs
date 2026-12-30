@@ -893,6 +893,14 @@ impl Stage {
         let effects = effects?;
         let enemies = enemies?;
         for env in effects.env.iter().chain(effects.on_demand.values()) {
+            // 2935954: Mainline16Manager indexes the escape timer with [row][row].
+            if env.key == crate::parts::env::shadow::KEY && map.height > map.width {
+                return Err(log.refuse(
+                    file,
+                    "mapData.map",
+                    Levels("require a shadow timer column for every row"),
+                ));
+            }
             for key in env.managers.iter().filter_map(|m| m.unsupported_enemy()) {
                 if enemies.position(key).is_some() {
                     return Err(log.refuse(
@@ -954,7 +962,14 @@ fn options(f: Field<'_>, rules: &mut Rules) -> Result<Options> {
     let steering = o.bool("steeringEnabled");
     let ignore_start = o.optional("reachableCheckIgnoreStartTile");
     let ignore_start = ignore_start.map_or(Ok(false), |f| f.bool());
-    o.ignore(Unused::Native, &["maxPlayTime"]);
+    if let Some(time) = o.optional("maxPlayTime") {
+        let value = time.float()?;
+        time.require(
+            value <= 0. || crate::parts::buff::in_range(value),
+            Data("require a play time representable in FP"),
+        )?;
+        rules.max_play_time = value;
+    }
     rules.config = o
         .optional("configBlackBoard")
         .map(effects::board)
