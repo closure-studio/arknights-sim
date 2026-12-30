@@ -8,16 +8,19 @@ use crate::entity::{AbilityRef, Assignment, Effects, States};
 
 pub(in crate::parts) mod remote;
 
-/// MultiFunnelTrait: how hard the funnels of its owner hit.
+/// CammouTrait and MultiFunnelTrait share the scale formula.
 #[derive(Debug)]
 pub(crate) struct FunnelTrait {
     pub first: f32,
     pub delta: f32,
     pub most: f32,
     pub stacks: i32,
-    /// `_normalAttackMultiFunnelsButSingleAbility`: only the first funnel counts the volleys.
-    pub volley: bool,
-    pub by_name: bool,
+    pub drones: Drones,
+}
+#[derive(Debug)]
+pub(crate) enum Drones {
+    Single,
+    Multi { volley: bool, by_name: bool },
 }
 #[derive(Clone, Copy, Default)]
 struct Combo {
@@ -41,15 +44,21 @@ impl AbilityClass for FunnelTrait {
     }
     fn init_state(&self, own: &mut States) {
         own.add(Streak::default());
-        own.add(remote::Flights::default());
+        if matches!(self.drones, Drones::Multi { .. }) {
+            own.add(remote::Flights::default());
+        }
     }
-    /// 30F7308: SetData alone does not clear the remote names.
+    /// 30E6C08 clears the single streak; 30F7308 cancels restoration of remote drones.
     fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
         Passive.reset(b, a);
+        let Drones::Multi { by_name, .. } = self.drones else {
+            b.ability_mut(a).own.get_mut::<Streak>().normal = Combo::default();
+            return;
+        };
         b.stop_all_battle_coroutines(b.ability(a).host);
         let flights = b.ability_mut(a).own.get_mut::<remote::Flights>();
         *flights = remote::Flights::default();
-        flights.by_name = self.by_name;
+        flights.by_name = by_name;
     }
     /// 30F5DD8. Neither this nor Reset 30F7308 forgets who the first funnel is.
     fn set_data(
@@ -67,12 +76,17 @@ impl AbilityClass for FunnelTrait {
             delta: number("delta_atk_scale", self.delta),
             most: number("max_atk_scale", self.most),
             stacks: board.int("max_stack_cnt").unwrap_or(self.stacks),
-            volley: self.volley,
+            volley: matches!(self.drones, Drones::Multi { volley: true, .. }),
             ..Streak::default()
         };
         let own = b.ability_mut(a).own.get_mut::<Streak>();
+        let last = own.normal.last;
         let leader = own.leader.take();
         *own = Streak { leader, ..read };
+        if matches!(self.drones, Drones::Single) {
+            // 30E6890: SetData resets the count, not the last target.
+            own.normal.last = last;
+        }
     }
 }
 impl Combo {
@@ -92,7 +106,84 @@ impl Combo {
         } else if count {
             self.count += 1;
         }
-        (own.first + own.delta * self.count as f32).min(own.most)
+        own.at(self.count)
+    }
+}
+impl Streak {
+    fn at(&self, count: i32) -> f32 {
+        (self.first + self.delta * count as f32).min(self.most)
+    }
+}
+
+pub(in crate::parts) fn cammou(b: &BattleController, source: InstanceId) -> Option<AbilityRef> {
+    b.own_trait_ability(source).filter(|a| {
+        let own = &b.ability(a).own;
+        own.find::<Streak>().is_some() && own.find::<remote::Flights>().is_none()
+    })
+}
+
+/// 30E6A70: the same counter follows the target between the normal and remote attacks.
+pub(in crate::parts) fn single_scale(
+    b: &mut BattleController,
+    talent: &AbilityRef,
+    target: Option<InstanceId>,
+) -> f32 {
+    let last = b
+        .ability(talent)
+        .own
+        .get::<Streak>()
+        .normal
+        .last
+        .and_then(|p| p.lock(b));
+    let ptr = target.map(|t| ObjectPtr::new(b, t));
+    let own = b.ability_mut(talent).own.get_mut::<Streak>();
+    if last != target {
+        own.normal = Combo {
+            last: ptr,
+            count: 0,
+        };
+    } else if (own.normal.count as f32) < own.stacks as f32 {
+        own.normal.count += 1;
+    }
+    own.at(own.normal.count)
+}
+
+#[derive(Debug)]
+pub(crate) struct Single(pub Ranged<Plain>);
+#[derive(Clone, Default)]
+struct TraitRef(Option<AbilityRef>);
+impl AbilityClass for Single {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.0.init_state(own);
+        own.add(TraitRef::default());
+    }
+    // 3026C6C
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        id: InstanceId,
+        data: &Assignment,
+    ) {
+        self.0.set_data(b, a, id, data);
+        b.ability_mut(a).own.get_mut::<TraitRef>().0 = cammou(b, id);
+    }
+    // 3026EE8: unlike MultiFunnelNormalAttack, this also outputs an attack.
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        effects: &Effects,
+    ) {
+        if let Some(talent) = b.ability(a).own.get::<TraitRef>().0.clone() {
+            let scale = single_scale(b, &talent, target);
+            b.scale_attack(a, Fp::from_float(scale), true);
+        }
+        self.0.cast_on_target(b, a, target, effects);
     }
 }
 /// SetNormalAtkScale 30F6504. None without a MultiFunnelTrait.

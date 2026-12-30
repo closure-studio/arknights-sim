@@ -604,10 +604,17 @@ pub(in crate::parts) fn bounced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
     r.movement(kind)
 }
 
+pub(in crate::parts) fn single_funnel(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::funnel::FunnelHit {
+        options: r.options()?,
+        single: Some(r.truth("_waitFirstPeriod")?),
+    }))
+}
 pub(in crate::parts) fn funnel(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.flags(Projectiles, &[("_waitFirstPeriod", 0)]);
     Ok(Arc::new(super::funnel::FunnelHit {
         options: r.options()?,
+        single: None,
     }))
 }
 pub(in crate::parts) fn hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {

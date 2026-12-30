@@ -356,11 +356,24 @@ pub(super) fn attach(d: &mut dyn Fields) -> Result<Class> {
     }))
 }
 impl Attach {
+    fn roots(b: &Battle, id: Id) -> Vec<AbilityRef> {
+        std::iter::once(b.main_skill(id))
+            .chain(
+                b.skill(id)
+                    .other_roots
+                    .iter()
+                    .map(|k| b.unit(id).parts[k.0].clone()),
+            )
+            .collect()
+    }
     fn end(&self, b: &mut Battle, id: Id) {
         if !self.affecting(b, id) {
             return;
         }
-        b.detach_ability(&b.main_skill(id));
+        // 2A51174: detach in the same order, before recovery resumes.
+        for a in Self::roots(b, id) {
+            b.detach_ability(&a);
+        }
         b.skill_mut(id).state.remaining = Fp::from(0);
         b.update_recovery(id);
         b.skill_end(id);
@@ -369,16 +382,8 @@ impl Attach {
 impl SkillClass for Attach {
     // 2A52E3C collects only root components; 2A50FC4 passes the main ability to each.
     fn init(&self, b: &mut Battle, id: Id) {
-        let main = b.main_skill(id);
-        let targeting = b.targeting(&main);
-        let mut abilities = vec![main];
-        abilities.extend(
-            b.skill(id)
-                .other_roots
-                .iter()
-                .map(|k| b.unit(id).parts[k.0].clone()),
-        );
-        for a in abilities {
+        let targeting = b.targeting(&b.main_skill(id));
+        for a in Self::roots(b, id) {
             if let Some(s) = b.ability_selector(&a) {
                 b.reset_selector(&s, &targeting, None);
             }
@@ -394,7 +399,10 @@ impl SkillClass for Attach {
         if !b.pay(id) {
             return false;
         }
-        b.attach_main_skill(id);
+        // 2A52058: all roots are attached before OnSkillStart.
+        for a in Self::roots(b, id) {
+            b.attach_ability(&a, id, b.unit(id).dummy);
+        }
         let time = b.skill(id).board.number("duration").unwrap_or(-1.);
         b.skill_mut(id).state.remaining = Fp::from_float(time);
         b.skill_start(id);

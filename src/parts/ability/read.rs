@@ -861,7 +861,19 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     r.passive(buffs);
     Ok(Arc::new(passive::Passive))
 }
+pub(in crate::parts) fn cammou(r: &mut Row<'_>) -> Result<Class> {
+    let stacks = r.whole("_maxStack")?;
+    trait_scales(r, stacks, funnel::Drones::Single)
+}
 pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
+    let stacks = r.whole("_maxStackCnt")?;
+    let multi = funnel::Drones::Multi {
+        by_name: r.truth("_useFunnelSearchNameAsDataKey")?,
+        volley: r.truth("_normalAttackMultiFunnelsButSingleAbility")?,
+    };
+    trait_scales(r, stacks, multi)
+}
+fn trait_scales(r: &mut Row<'_>, stacks: i32, drones: funnel::Drones) -> Result<Class> {
     passive(r)?;
     for key in ["init_atk_scale", "delta_atk_scale", "max_atk_scale"] {
         r.check_fp_override(key)?;
@@ -870,9 +882,8 @@ pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
         first: r.fp_number("_initAtkScale")?,
         delta: r.fp_number("_deltaAtkScale")?,
         most: r.fp_number("_maxAtkScale")?,
-        stacks: r.whole("_maxStackCnt")?,
-        by_name: r.truth("_useFunnelSearchNameAsDataKey")?,
-        volley: r.truth("_normalAttackMultiFunnelsButSingleAbility")?,
+        stacks,
+        drones,
     }))
 }
 pub(in crate::parts) fn fallen(r: &mut Row<'_>) -> Result<Class> {
@@ -1964,6 +1975,16 @@ pub(in crate::parts) fn ranged_controlled(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(ranged::Controlled(shooter(
         r,
         Ok(ranged::Waiting),
+    )?)))
+}
+pub(in crate::parts) fn single_funnel(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(funnel::Single(shooter(r, Ok(ranged::Plain))?)))
+}
+pub(in crate::parts) fn single_remote(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_funnelAction")?;
+    Ok(Arc::new(funnel::remote::Single(shooter(
+        r,
+        Ok(ranged::Plain),
     )?)))
 }
 pub(in crate::parts) fn funnel(r: &mut Row<'_>) -> Result<Class> {
