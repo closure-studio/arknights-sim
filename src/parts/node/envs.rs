@@ -341,6 +341,61 @@ pub(in crate::parts) fn turn_paint(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     o.ignore(Unused::Battle, &["_effectKey"]);
     Ok(Box::new(Paint::Turn))
 }
+#[derive(Debug)]
+struct SummonToTiles {
+    source: Target,
+    range: String,
+    count: i32,
+    count_key: Option<String>,
+}
+
+pub(in crate::parts) fn mainline17(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let load = o.bool("_loadTileCntFromBlackboard")?;
+    Ok(Box::new(SummonToTiles {
+        source: target(o, "_sourceType")?,
+        range: super::optional_key(o, "_rangeId")?.unwrap_or_default(),
+        count: o.int("_tileCnt")?,
+        count_key: super::optional_key(o, "_tileCntKey")?.filter(|_| load),
+    }))
+}
+
+impl ActionNode for SummonToTiles {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 336B090
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some((me, manager)) = crate::parts::env::mainline17::manager(b) else {
+            return false;
+        };
+        let Some(id) = b.action_target(s, self.source) else {
+            return false;
+        };
+        let bb = board.map(|h| b.board(Some(h)));
+        let range = bb.and_then(|bb| bb.text("range_id")).unwrap_or(&self.range);
+        if range.is_empty() {
+            return false;
+        }
+        let tiles = box_of(b, (b.grid(id), b.unit(id).direction), range);
+        if tiles.is_empty() {
+            return false;
+        }
+        let count = self
+            .count_key
+            .as_deref()
+            .and_then(|k| bb?.int(k))
+            .unwrap_or(self.count);
+        count > 0 && manager.spawn_tiles(b, me, id, board, tiles, count as usize)
+    }
+}
+
 /// FindTilesInBox 2AACC48
 pub(super) fn box_of(b: &B, (at, direction): (Grid, u8), range: &str) -> Vec<Grid> {
     if !b.game().unwrap().run.ranges.contains_key(range) {

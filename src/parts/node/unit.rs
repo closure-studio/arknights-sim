@@ -816,6 +816,68 @@ impl ActionNode for Expand {
     }
 }
 #[derive(Debug)]
+struct AbilityRange {
+    target: ActionTargetType,
+    source: ActionTargetType,
+    name: String,
+    range: String,
+    allow_missing: bool,
+}
+pub(in crate::parts) fn ability_range(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(AbilityRange {
+        target: target(v, "_target")?,
+        source: target(v, "_source")?,
+        name: v.word("_abilityName")?.unwrap_or_default(),
+        range: v.word("_rangeId")?.unwrap_or_default(),
+        allow_missing: v.bool("_allowNoRangeSelector")?,
+    }))
+}
+impl ActionNode for AbilityRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// 33001B8: the source is checked even though it supplies no range.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let character = |t| b.action_target(s, t).filter(|&id| b.is_character(id));
+        let (Some(to), Some(_)) = (character(self.target), character(self.source)) else {
+            return false;
+        };
+        let board = b.board(board);
+        let key = board.text("range_id").unwrap_or(&self.range);
+        let name = board.text("ability_name").unwrap_or(&self.name);
+        if name.is_empty() || key.is_empty() {
+            return false;
+        }
+        let Some(a) = b.named_ability(to, name) else {
+            return false;
+        };
+        let range = b
+            .ability_selector(&a)
+            .and_then(|s| b.selector(&s).range.clone());
+        if range.is_none() && !self.allow_missing {
+            return false;
+        }
+        // 33005D8 keeps the other ability options; 3300698 passes fresh range options.
+        let id = Some(key.into());
+        b.ability_mut(&a).range.id = id.clone();
+        if let Some(r) = range {
+            b.update_range_options(&r, &crate::engine::RangeOptions { id, radius: 0. });
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
 struct ModifyRange {
     target: ActionTargetType,
     source: ActionTargetType,

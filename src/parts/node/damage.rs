@@ -72,6 +72,8 @@ struct Damage {
 #[derive(Debug)]
 enum Base {
     Board {
+        target: Target,
+        apply_scale: bool,
         key: String,
         custom: Option<String>,
         environment: bool,
@@ -513,11 +515,38 @@ pub(in crate::parts) fn no_source_damage(n: &mut Object<'_>) -> Node {
             )?,
         times: multiplier(n, "_multiplierByKey")?,
         base: Base::Board {
+            target: Target::Target,
+            apply_scale: true,
             key: n.string("_damageKey")?.into(),
             custom: optional_key(n, "_modifierKey")?,
             environment: n.bool("_isEnvDamage")?,
             ignore: ignore_cancel(n)?,
             original,
+        },
+    }))
+}
+
+/// NoSourceDamageNew.Execute 3224C84, empty PreprocessForProjectile 3224FE4.
+pub(in crate::parts) fn no_source_new(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let (kind, attack) = damage_fields(n)?;
+    n.ignore(Unused::Native, &["_ignoreForSp"]);
+    Ok(Box::new(Damage {
+        kind,
+        attack,
+        way: 0,
+        ignore_sp: false,
+        flags: flag(n, "_damageWithoutModify", 1 << 4)?
+            | flag(n, "_isUndeadable", Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME)?
+            | flag(n, "_instantKillLikeDamage", 1 << 13)?,
+        times: multiplier(n, "_multiplierByKey")?,
+        base: Base::Board {
+            target: target(n, "_targetType")?,
+            apply_scale: n.bool("_applyAtkScale")?,
+            key: n.string("_damageKey")?.into(),
+            custom: None,
+            environment: n.bool("_isEnvDamage")?,
+            ignore: ignore_cancel(n)?,
+            original: None,
         },
     }))
 }
@@ -631,9 +660,21 @@ impl ActionNode for Damage {
             })
         };
         let (source, target, atk, scale) = match &self.base {
-            Base::Board { key, .. } => {
-                let Some(id) = s.target else { return false };
-                (None, id, value(key), b.fp(board, "atk_scale", 1.))
+            Base::Board {
+                target,
+                key,
+                apply_scale,
+                ..
+            } => {
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                let scale = if *apply_scale {
+                    b.fp(board, "atk_scale", 1.)
+                } else {
+                    Fp::from(1)
+                };
+                (None, id, value(key), scale)
             }
             &Base::Es {
                 source,
@@ -744,6 +785,10 @@ impl ActionNode for Damage {
             hit.original_source = original
                 .and_then(|t| b.action_target(s, t))
                 .map(|id| ObjectPtr::new(b, id));
+            // 3224FBC: the calculation target need not be the recipient.
+            return s
+                .target
+                .is_some_and(|to| b.apply_modifier(to, &mut hit, false));
         }
         b.apply_modifier(target, &mut hit, false)
     }
@@ -1301,6 +1346,7 @@ enum Power {
         no_source: bool,
     },
     Advanced {
+        force: bool,
         cache: Option<String>,
         shot: Option<crate::entity::HitRef>,
         default: f32,
@@ -1360,7 +1406,8 @@ pub(in crate::parts) fn fixed(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 /// AdvancedApplyDamage.Execute 322372C. PreprocessForProjectile 3224070 can also supply a lost source.
 pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let force = n.bool("_forceUseProjectileCachedAtk")?;
-    if force && site.names.is_empty() {
+    let carrier = site.preprocess == super::Preprocess::Carrier;
+    if force && site.names.is_empty() && !carrier {
         return Err(n.reject(
             "_forceUseProjectileCachedAtk",
             Data("require a buff template for cached attack"),
@@ -1382,7 +1429,8 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         ));
     }
     let cache = if force {
-        if !n.bool("_getCachedAtkFromBlackboard")? {
+        let from_board = n.bool("_getCachedAtkFromBlackboard")?;
+        if !from_board && !carrier {
             return Err(n.reject(
                 "_getCachedAtkFromBlackboard",
                 Data("require a blackboard cache"),
@@ -1400,11 +1448,22 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
                 Data("require sourceless cached damage"),
             ));
         }
-        let key = n.string("_cachedAtkKey")?;
-        if key.is_empty() {
-            return Err(n.reject("_cachedAtkKey", Data("require a nonempty attack key")));
+        if from_board {
+            if carrier {
+                return Err(n.reject(
+                    "_getCachedAtkFromBlackboard",
+                    Data("require the carrier's handout cache"),
+                ));
+            }
+            let key = n.string("_cachedAtkKey")?;
+            if key.is_empty() {
+                return Err(n.reject("_cachedAtkKey", Data("require a nonempty attack key")));
+            }
+            Some(key.into())
+        } else {
+            n.ignore(Unused::Native, &["_cachedAtkKey"]);
+            None
         }
-        Some(key.into())
     } else {
         n.ignore(
             Unused::Native,
@@ -1436,6 +1495,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         real: n.bool("_assignRealDamageToBB")?,
         final_value: n.bool("_assignFinalDamageToBB")?,
         power: Power::Advanced {
+            force,
             cache,
             shot: None,
             default: n.float("_defaultAtkScale")?,
@@ -1506,6 +1566,7 @@ impl ActionNode for Strike {
                 )
             }
             &Power::Advanced {
+                force,
                 ref cache,
                 ref shot,
                 default,
@@ -1528,7 +1589,7 @@ impl ActionNode for Strike {
                 // 3223A74: a live source wins unless the cache was explicitly requested.
                 let cached = cached.or_else(|| {
                     shot.as_ref()
-                        .filter(|_| source.is_none())
+                        .filter(|_| force || source.is_none())
                         .map(|h| b.hit_state(h).cached)
                 });
                 let Some(id) = target else { return false };
@@ -1895,6 +1956,36 @@ mod tests {
             )?;
             Ok(t.read.remove(name).unwrap())
         })
+    }
+
+    #[test]
+    fn b3_sgass_scales_the_integer_count_only_when_requested() {
+        let mut bb = Blackboard::default();
+        for (key, value) in [("damage", 50.), ("cnt", 3.), ("atk_scale", 2.)] {
+            bb.put(key, BlackboardValue::Number(value));
+        }
+        let (mut b, _, to) = crate::engine::edited_neighbours(|_| {});
+        let board = b.boards.insert(bb.clone());
+        let mut s = b.snapshot();
+        s.target = Some(to);
+        for scale in [true, false] {
+            let row = template("enemy_sgass[damage]", &bb, |events| {
+                if !scale {
+                    events["ON_BUFF_TRIGGER"][0]["_applyAtkScale"] = false.into();
+                }
+            })
+            .unwrap();
+            let list = &row.lists[&BuffEvent::BuffTrigger];
+            let hp = b.unit(to).hp;
+            let info = AttackInfo::new(
+                Fp::from(150),
+                DamageType::Arts,
+                Fp::from(if scale { 2 } else { 1 }),
+            );
+            let expected = b.unit(to).calculate(&info, None);
+            assert!(list.node(0).execute(&mut b, Some(&board), BUFF, &mut s));
+            assert_eq!(hp - b.unit(to).hp, expected);
+        }
     }
 
     #[test]

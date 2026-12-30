@@ -174,6 +174,19 @@ pub(in crate::parts) fn on_axis(
     by_hatred(b, id, Fp::from(distance))
 }
 
+/// CROSS_ONLY_WITH_HATRED_DES 2B09AF0; 2B0219C uses the default gap.
+pub(in crate::parts) fn cross_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let (a, c) = (b.grid(source.id?), b.grid(id));
+    if a.row != c.row && a.col != c.col {
+        return None;
+    }
+    hatred_des(b, id, source)
+}
+
 /// HATRED_DES 2B04A04.
 pub(in crate::parts) fn hatred_des(
     battle: &mut BattleController,
