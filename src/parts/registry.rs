@@ -760,6 +760,7 @@ nodes! {
     ("CreateBuffUseAbilitySelector", super::node::grants::selected),
     ("CreateBuffToCharacterOnTargetRootTile", super::node::grants::on_root),
     ("CreateBuffInCircleRange", super::node::grants::circle),
+    ("CreateBuffOnTileInRange", super::node::grants::on_tile),
     ("CreateBuffInRange", super::node::grants::in_range),
     ("AttributeModifierWithCertainBuffCount", super::node::buff::by_count),
     ("IfTargetEqual", |o, _| super::node::condition::equal(o, true)),
@@ -966,6 +967,8 @@ nodes! {
     ("TriggerAbility", |v,_| trigger_ability(v,false)),
     ("TriggerAttackRangeUpdate", trigger_range_update),
     ("TriggerAbilityMergeBB", |v,_| trigger_ability(v,true)),
+    ("DurBusAbilityCheckPassengers", super::node::enemy::check_passengers),
+    ("DurBusAbilityKillPassengers", super::node::enemy::kill_passengers),
     ("DurBusAbilityReleasePassenger", super::node::enemy::passengers),
     ("TriggerSpecifiedAbility", super::node::steal::give_back),
     ("TriggerBuffsByKeys", trigger_buffs),
@@ -1050,6 +1053,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
     ("AdvancedSelectorWithTagAndBuffWithinHpRatio", selector::tagged_ratio),
     ("AdvancedSelectorWithNoVisionBehind", selector::no_vision_behind),
+    ("AdvancedSelectorWithMassRange", selector::mass),
     ("AdvancedSelectorWithTileHeightType", selector::height),
     ("AdvancedSelectorWithAbnormalFlag", selector::abnormal),
     (
@@ -1093,7 +1097,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
     "AdvancedSelectorWithElementBreak",
     "AdvancedSelectorWithGroupTag", "AdvancedSelectorWithInstanceUid",
-    "AdvancedSelectorWithMassRange", "AdvancedSelectorWithNoObstacleToTarget",
+    "AdvancedSelectorWithNoObstacleToTarget",
     "AdvancedSelectorWithOffsetFromTileBind",
     "AdvancedSelectorWithTagAndBuffKeyAndSecondarySort",
     "AdvancedSelectorWithTagFilteredWithCreatedTime", "AdvancedSelectorWithTrapSheltr",
@@ -1592,6 +1596,8 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         Acts(projectile::scattered),
     ),
     ("RayS2Behaviour", Acts(projectile::ray)),
+    ("ShpkgBurstHitBehaviour", Acts(projectile::shpkg_burst)),
+    ("ShpkgRayHitBehaviour", Acts(projectile::shpkg_ray)),
     ("SelectorHitBehaviour", Acts(projectile::selects)),
     ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
@@ -1682,6 +1688,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 32,
         shorten: tile::equipment,
+    },
+    TileFilter {
+        number: 33,
+        shorten: tile::enemy_with_buff,
     },
     TileFilter {
         number: 42,

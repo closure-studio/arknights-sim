@@ -830,6 +830,12 @@ pub(in crate::parts) fn ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> 
         mark: r.text("_buffkey")?,
     }))
 }
+pub(in crate::parts) fn shpkg_burst(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.selects(selector::shpkg::Burst, false)
+}
+pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.selects(selector::shpkg::Ray, false)
+}
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
 }

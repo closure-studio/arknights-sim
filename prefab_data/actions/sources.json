@@ -56076,6 +56076,13 @@
       ],
       "children": []
     },
+    "enemy_shpkg_skill_01_hit_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_10.6c8c2a.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "enemy_shpkg_skill_01_locked_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_10.6c8c2a.ab",
       "scripts": [
@@ -56087,6 +56094,13 @@
       "bundle": "pkgrps/btl_pfb_fx_enemy_10.6c8c2a.ab",
       "scripts": [
         "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_shpkg_skill_02_pink_die_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_10.6c8c2a.ab",
+      "scripts": [
         "ParticleEffect"
       ],
       "children": []

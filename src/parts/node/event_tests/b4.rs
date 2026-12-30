@@ -1,6 +1,81 @@
 use super::*;
 
 #[test]
+fn b4_cnnon_checks_its_named_bus_and_kills_only_the_last_hidden_passenger() {
+    use crate::parts::ability::read::durbus::cannon;
+    use crate::stage::{AssetKind::Projectile, prefab::shipped::Shipped};
+    let (mut b, owner, _, mut s) = owner();
+    let id = moving_enemy(&mut b);
+    cannon(&mut b, owner, id, &Shipped::open());
+    let check = node(
+        "cnnon_t[death]",
+        "DurBusAbilityCheckPassengers",
+        "_abilityName",
+    );
+    let board = b.boards.insert(Blackboard::default());
+    let mut wrong = b.clone();
+    wrong.write(Some(&board), "ability_name", V::String("missing".into()));
+    assert!(!wrong.run_actions(&check, Some(&board), BUFF, &mut s));
+    assert!(b.run_actions(&check, Some(&board), BUFF, &mut s));
+    let mut raw = token_projectile::prefab_node(
+        Projectile,
+        "projectile_trap_cnnon_small_death",
+        "DurBusAbilityKillPassengers",
+    );
+    let kill = checked_node(raw.clone(), "_killLastPassenger");
+    raw["_killLastPassenger"] = json!(false);
+    let skip = load(json!([raw])).unwrap();
+    assert!(b.run_actions(&skip, Some(&board), BUFF, &mut s));
+    assert!(b.alive(id));
+    assert!(b.run_actions(&kill, Some(&board), BUFF, &mut s));
+    assert!(!b.alive(id));
+    assert!(!b.run_actions(&check, Some(&board), BUFF, &mut s));
+    assert!(b.run_actions(&kill, Some(&board), BUFF, &mut s));
+}
+
+#[test]
+fn b4_shpkg_burst_hits_around_the_snapshot_tile_with_the_action_board() {
+    use crate::engine::action::FROM_PROJECTILE;
+    use crate::stage::AssetKind::Enemy;
+    let key = "enemy_shpkg_burst_hit";
+    let root = Path::new("data");
+    let file = Path::new("prefab_data/enemy/enemy_1545_shpkg.json");
+    let buffs = BuffTable::new(root);
+    let raw = BTreeMap::from([(key.into(), template(key))]);
+    let breaks = BTreeMap::new();
+    let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+    let node = token_projectile::prefab_node(Enemy, "enemy_1545_shpkg", "CreateBuffOnTileInRange");
+    let nodes = json!([node]);
+    let actions = Log::load(|log| {
+        t.ability_actions(
+            Field::root(log, file, &nodes),
+            &Blackboard::default(),
+            User {
+                log,
+                file,
+                path: "actions",
+            },
+        )
+    })
+    .unwrap();
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(t.read));
+    let mut s = b.snapshot();
+    s.source = Some(moving_enemy(&mut b));
+    let board = b.boards.insert(Blackboard::default());
+    let hp = b.unit(id).hp;
+    assert!(!b.run_actions(&actions, Some(&board), FROM_PROJECTILE, &mut s));
+    let mut adjacent = b.grid(id);
+    adjacent.col += 1;
+    s.tile = Some(adjacent);
+    let mut narrow = b.clone();
+    narrow.write(Some(&board), "range_id", V::String("0-1".into()));
+    assert!(narrow.run_actions(&actions, Some(&board), FROM_PROJECTILE, &mut s));
+    assert_eq!(narrow.unit(id).hp, hp);
+    assert!(b.run_actions(&actions, Some(&board), FROM_PROJECTILE, &mut s));
+    assert!(b.unit(id).hp < hp);
+}
+
+#[test]
 fn b4_quicksand_shadow_requires_a_unit() {
     let list = node(
         "tile_quicksand[trigger_falldown]",

@@ -26,6 +26,9 @@ struct Release {
     effects: Vec<Effect>,
     empty: Option<Effect>,
     release_effect: Option<Effect>,
+    buffs: BuffList,
+    branch_route: bool,
+    ignore_host: bool,
     host_route: bool,
     center_before_route: bool,
     center: bool,
@@ -38,6 +41,8 @@ struct Passengers {
     release: Arc<Release>,
     limit: usize,
     aboard: Vec<ObjectPtr>,
+    marked: Vec<ObjectPtr>,
+    search: bool,
     first_tick_done: bool,
     effect_index: Option<usize>,
     effect: Option<crate::parts::effect::Effect>,
@@ -47,10 +52,8 @@ pub(in crate::parts) fn read(r: &mut Row<'_>) -> Result<Class> {
     r.flags(
         Abilities,
         &[
-            ("_ignoreHost", 0),
             ("_killPassengersOnDetach", 0),
             ("_passengerToNearestEndPoint", 0),
-            ("_passengerUseBranchRoute", 0),
             ("_assignPassengerCountToBb", 0),
             ("_passengerAsCarryBuffSource", 0),
             ("_excludeBossEnemy", 0),
@@ -62,12 +65,7 @@ pub(in crate::parts) fn read(r: &mut Row<'_>) -> Result<Class> {
     for key in r.words("_passengerEffects")? {
         effects.push((r.unit_effect("_passengerEffects", &key)?, key.into()));
     }
-    if !r.buffs("_buffsToReleasedPassenger")?.is_empty() {
-        return Err(r.reject(
-            "_buffsToReleasedPassenger",
-            Abilities("require no release buffs"),
-        ));
-    }
+    let buffs = r.buffs("_buffsToReleasedPassenger")?;
     let modes = if r.truth("_onlySearchPassengerInSpecifiedMode")? {
         let extra = r.numbers("_extraModeIndex")?;
         if extra.is_empty() {
@@ -103,6 +101,9 @@ pub(in crate::parts) fn read(r: &mut Row<'_>) -> Result<Class> {
             effects,
             empty: effect("_noPassengerEffect")?,
             release_effect: release_effect?,
+            buffs,
+            branch_route: r.truth("_passengerUseBranchRoute")?,
+            ignore_host: r.truth("_ignoreHost")?,
             host_route: r.truth("_useHostRoute")?,
             center_before_route: r.truth("_setToHostPosBeforeReassignRoute")?,
             center: r.truth("_appearOnTileCenter")?,
@@ -128,6 +129,8 @@ impl AbilityClass for Bus {
             release: self.release.clone(),
             limit: 0,
             aboard: Vec::new(),
+            marked: Vec::new(),
+            search: true, // 308A1F0
             first_tick_done: false,
             effect_index: None,
             effect: None,
@@ -155,6 +158,7 @@ impl AbilityClass for Bus {
     fn attach(&self, b: &mut B, a: &AbilityRef, id: InstanceId, dummy: bool) {
         let state = b.ability_mut(a).own.get_mut::<Passengers>();
         state.aboard.clear();
+        state.marked.clear();
         state.effect = None;
         state.effect_index = None;
         b.set_validator(a, &self.validator);
@@ -175,8 +179,9 @@ impl AbilityClass for Bus {
             self.release.refresh(b, a, host);
         }
         let u = b.unit(host);
-        // 3089FCC–A064. A disappeared host bypasses the six abnormal-state gates.
-        if !u.disappeared
+        // 3089FBC–A064: ignoring the host bypasses only the abnormal-state gates.
+        if !self.release.ignore_host
+            && !u.disappeared
             && (u.machine.current() == EnemyState::Unbalance as i32
                 || u.stunned()
                 || u.has(Flag::Frozen)
@@ -184,6 +189,9 @@ impl AbilityClass for Bus {
                 || u.attributes.flags.combo(1, false)
                 || u.attributes.flags.combo(4, false))
         {
+            return;
+        }
+        if !passengers(b, a).search {
             return;
         }
         // 30871EC / 3087430: mode gating precedes even removal of dead passengers.
@@ -242,13 +250,47 @@ impl AbilityClass for Bus {
     }
 }
 
-// 32FE860–928: only the named DurbusAbility can release its passengers.
-pub(in crate::parts) fn release_all(b: &mut B, a: &AbilityRef) -> bool {
-    let Some(state) = b.ability(a).own.find::<Passengers>() else {
-        return false;
-    };
-    state.release.clone().all(b, a, true);
-    true
+#[derive(Clone, Copy, Debug)]
+pub(in crate::parts) enum PassengerAction {
+    Release,
+    Check,
+    Mark,
+    Search(bool),
+    Kill(bool),
+}
+
+impl PassengerAction {
+    pub(in crate::parts) fn run(self, b: &mut B, a: &AbilityRef) -> bool {
+        let Some(state) = b.ability_mut(a).own.find_mut::<Passengers>() else {
+            return false;
+        };
+        match self {
+            Self::Release => state.release.clone().all(b, a, true),
+            // 3089058 / 308917C / 3089240: neither check nor mark locks the pointers.
+            Self::Check => return !state.aboard.is_empty(),
+            Self::Mark => state.marked.clone_from(&state.aboard),
+            Self::Search(on) => state.search = on,
+            Self::Kill(false) => (),
+            // 3088E48–9030: a miss does not change the node's success.
+            Self::Kill(true) => {
+                for i in (0..state.aboard.len()).rev() {
+                    let Some(id) = passengers(b, a).aboard[i]
+                        .lock(b)
+                        .filter(|&id| b.is_enemy(id) && b.unit(id).disappeared)
+                    else {
+                        continue;
+                    };
+                    aboard(b, a).remove(i);
+                    b.suicide(id, true, true);
+                    if let Some(owner) = b.ability(a).owner.lock(b) {
+                        passengers(b, a).release.clone().refresh(b, a, owner);
+                    }
+                    break;
+                }
+            }
+        }
+        true
+    }
 }
 
 impl Release {
@@ -278,9 +320,13 @@ impl Release {
 
     // 3087C50–7F60 / 3087F78–80E4: capture the route only on the host-route path.
     fn all(&self, b: &mut B, a: &AbilityRef, immediately: bool) {
-        let Some(host) = b.ability(a).owner.lock(b).filter(|&id| b.is_enemy(id)) else {
+        let Some(host) = b.ability(a).owner.lock(b) else {
             return;
         };
+        let enemy_host = b.is_enemy(host);
+        if !enemy_host && (!self.ignore_host || self.host_route) {
+            return;
+        }
         let route = self.host_route.then(|| {
             let cursor = b.cursor(b.main_cursor(host));
             (cursor.route.clone(), cursor.index)
@@ -292,7 +338,7 @@ impl Release {
             else {
                 continue;
             };
-            let center = b.root_tile(host).map(|g| g.center());
+            let center = b.root_tile(host).filter(|_| enemy_host).map(|g| g.center());
             if let Some((route, index)) = &route {
                 if let Some(at) = center.filter(|_| self.center_before_route) {
                     b.set_position(id, at);
@@ -309,8 +355,21 @@ impl Release {
             }
             let a = a.clone();
             let effect = self.release_effect.clone();
+            let branch = self.branch_route;
+            let buffs = self.buffs.clone();
             let finish = move |b: &mut B| {
                 let Some(id) = ptr.lock(b) else { return };
+                // 3089874–9954: resolve at release, before moving the passenger.
+                if branch {
+                    let board = b.board(Some(&b.ability(&a).board));
+                    let key = board.text("branch_id").unwrap_or_default().to_owned();
+                    let index = board.int("action_index").unwrap_or_default();
+                    if let Some((route, _)) = b.branch_route(b.current_sid(), &key, index) {
+                        let data = (*b.stage().routes.get(&route).data).clone();
+                        let route = b.generate_route(data);
+                        b.reassign_route(id, route, 0);
+                    }
+                }
                 // 308998C / 2B835E8: ClearTraceIfExist must not allocate a cursor.
                 let trace = At {
                     id,
@@ -322,6 +381,10 @@ impl Release {
                 b.set_position(id, pos);
                 b.set_disappeared(id, false);
                 aboard(b, &a).retain(|p| *p != ptr);
+                // 30899FC–9AC8: owner, ability and its board, after removing the pointer.
+                for buff in buffs.iter() {
+                    b.give_ability_buff(&a, id, buff);
+                }
                 if let Some((index, key)) = effect {
                     index.create(b, &key, Some(id), None, false);
                 }
@@ -337,6 +400,143 @@ impl Release {
             }
         }
         self.refresh(b, a, host);
+    }
+}
+
+#[cfg(test)]
+pub(in crate::parts) fn cannon(
+    b: &mut B,
+    owner: InstanceId,
+    id: InstanceId,
+    shipped: &crate::stage::prefab::shipped::Shipped,
+) -> AbilityRef {
+    use crate::engine::{BlackboardValue as V, RangeOptions};
+    use crate::stage::AssetKind::Token;
+    let mut spec = shipped
+        .ability(Token, "trap_196_cnnon", "DurbusAbility")
+        .unwrap();
+    b.unit_mut(owner).searches = Arc::new(spec.searches);
+    b.set_up_searches(owner);
+    spec.specs.last_mut().unwrap().active = true;
+    let a = b.make_abilities(owner, &spec.specs).pop().unwrap();
+    let board = [
+        ("max_cnt".into(), V::Number(1.)),
+        ("branch_id".into(), V::String("route_1".into())),
+    ]
+    .into_iter()
+    .collect();
+    b.give_ability(
+        &a,
+        owner,
+        &Assignment {
+            family: crate::entity::Family::General,
+            signal: None,
+            range: RangeOptions {
+                id: None,
+                radius: 1.,
+            },
+            board: Arc::new(board),
+        },
+    );
+    b.attach_ability(&a, owner, false);
+    let ptr = ObjectPtr::new(b, id);
+    aboard(b, &a).push(ptr);
+    b.set_disappeared(id, true);
+    a
+}
+
+#[test]
+fn b4_cnnon_mark_replaces_the_snapshot_without_locking() {
+    use crate::engine::{Buff, action::BUFF, edited_neighbours};
+    use crate::stage::prefab::shipped::{Shipped, scheduler_nodes};
+    let mut list = Vec::new();
+    let (mut b, owner, _) = edited_neighbours(|run| {
+        list = scheduler_nodes(
+            &[("DurBusAbilityCheckPassengers", "cnnon_t[mark_passenger]")],
+            run,
+        );
+    });
+    let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let a = cannon(&mut b, owner, id, &Shipped::open());
+    let mut s = b.snapshot();
+    s.buff = b
+        .add_buff(
+            owner,
+            None,
+            Buff {
+                key: "test".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    let board = b.global_board(0);
+    for pointers in [vec![ObjectPtr::new(&b, id), ObjectPtr::NULL], vec![]] {
+        *aboard(&mut b, &a) = pointers.clone();
+        assert!(b.run_actions(&list[0], Some(&board), BUFF, &mut s));
+        assert_eq!(passengers(&b, &a).marked, pointers);
+    }
+}
+
+#[test]
+fn b4_cnnon_releases_from_a_non_enemy_with_a_fresh_route_and_buffs() {
+    use crate::engine::{By, edited_neighbours};
+    use crate::read::{Field, Log};
+    use crate::stage::{
+        AssetKind::Token,
+        prefab::shipped::Shipped,
+        schedule::{Fragment, read_action},
+    };
+    use serde_json::json;
+    let file = std::path::Path::new("data/levels/activities/act39side/level_act39side_02.json");
+    let log = Log::default();
+    let level = log.json(file).unwrap();
+    let raw = &level["branches"]["route_1"]["phases"][0]["actions"][0];
+    let action = read_action(Field::root(&log, file, raw)).unwrap();
+    let (base, owner, _) = edited_neighbours(|run| {
+        run.templates.insert("empty".into(), Default::default());
+        run.stage.routes.extra = vec![run.stage.routes.level[1].clone()];
+        run.stage.branches.insert(
+            "route_1".into(),
+            vec![Fragment {
+                pre_delay: 0.,
+                actions: vec![action],
+            }],
+        );
+    });
+    let id = base.enemies().find(|&(id, _)| base.alive(id)).unwrap().0;
+    for (field, value) in [
+        ("", json!(null)),
+        ("_ignoreHost", json!(0)),
+        ("_passengerUseBranchRoute", json!(0)),
+        ("_buffsToReleasedPassenger", json!([])),
+    ] {
+        let mut shipped = Shipped::open();
+        if !field.is_empty() {
+            shipped.set(Token, "trap_196_cnnon", ("DurbusAbility", field), value);
+        }
+        let mut b = base.clone();
+        let a = cannon(&mut b, owner, id, &shipped);
+        let at = b.main_cursor(id);
+        let old = b.cursor(at).route.clone();
+        b.detach_ability(&a);
+        let released = field != "_ignoreHost";
+        assert_eq!(!b.unit(id).disappeared, released);
+        assert_eq!(
+            b.cursor(at).route != old,
+            released && field != "_passengerUseBranchRoute"
+        );
+        let granted = b
+            .enabled_buffs(id, "cnnon_projectile_arrive", By::Only(Some(owner)))
+            .next();
+        assert_eq!(
+            granted.is_some(),
+            released && field != "_buffsToReleasedPassenger"
+        );
+        if let Some(buff) = granted {
+            assert_eq!(b.buff_ability(buff).unwrap().lock(&b), Some(&a));
+        }
     }
 }
 

@@ -642,6 +642,14 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
 
 fn grants(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Vec<Grant>> {
     let ends = derived(n)?;
+    read_grants(n, site, ends)
+}
+
+fn read_grants(
+    n: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+    ends: Option<bool>,
+) -> Result<Vec<Grant>> {
     let buffs = n.get("_buffs")?;
     if buffs.value.is_null() {
         return Ok(Vec::new());
@@ -652,6 +660,57 @@ fn grants(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Vec<Grant>> {
             ends,
         })
     }))
+}
+
+#[derive(Debug)]
+struct OnTile {
+    side: BattleSide,
+    options: Arc<OptionsData>,
+    range: Option<String>,
+    source: Target,
+    grants: Vec<Grant>,
+}
+
+pub(in crate::parts) fn on_tile(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    n.ignore(Unused::Native, &["_hasSource"]);
+    Ok(Box::new(OnTile {
+        side: side(n, "_side")?,
+        options: options(n)?,
+        range: optional_key(n, "_rangeId")?,
+        source: target(n, "_buffSourceType")?,
+        grants: read_grants(n, site, None)?,
+    }))
+}
+
+impl ActionNode for OnTile {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31C5784 / 31C615C: facing UP, explicit side, no source-layer predicate.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(tile) = s.tile else { return false };
+        let options = TargetOptions::bind_from(self.options.clone(), b, self.side, ObjectPtr::NULL);
+        let range = b
+            .board(board)
+            .text("range_id")
+            .or(self.range.as_deref())
+            .unwrap_or_default();
+        for id in b.find_on_tiles(range, tile, 0, &options) {
+            for grant in &self.grants {
+                let copy = grant.data.join(b.board(board));
+                let source = b.action_target(s, self.source);
+                grant.give(b, id, source, copy, None, None);
+            }
+        }
+        true
+    }
 }
 
 #[derive(Debug)]

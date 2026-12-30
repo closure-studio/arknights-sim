@@ -1,5 +1,7 @@
 //! SelectorHitBehaviour (cs 1004966) and those of its classes that keep its clock: a projectile that looks for its
 //! targets itself. A bounce is in `bounce`.
+pub(crate) mod shpkg;
+
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin, ProjectilePart};
 use crate::engine::{
@@ -120,7 +122,7 @@ pub(crate) trait Choosing:
     Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'static
 {
     fn state(&self, _: &mut States) {}
-    fn init(&self, _: &mut BattleController, _: PartRef) {}
+    fn init(&self, _: &mut BattleController, _: PartRef, _: &Aim) {}
     fn force(&self) -> bool {
         false
     }
@@ -171,7 +173,7 @@ impl Choosing for Chain {
     fn state(&self, own: &mut States) {
         own.add(Hops::default());
     }
-    fn init(&self, b: &mut BattleController, me: PartRef) {
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim) {
         let key = if self.prefix {
             "chain.atk_scale"
         } else {
@@ -191,8 +193,8 @@ impl Choosing for ValidatedChain {
     fn state(&self, own: &mut States) {
         self.base.state(own);
     }
-    fn init(&self, b: &mut BattleController, me: PartRef) {
-        self.base.init(b, me);
+    fn init(&self, b: &mut BattleController, me: PartRef, target: &Aim) {
+        self.base.init(b, me, target);
         let (boost, bonus) = if self.base.prefix {
             ("chain.atk_scale_2", "chain.extra_cnt")
         } else {
@@ -318,9 +320,9 @@ impl<K: Choosing> ProjectilePart for Selected<K> {
         own.add(Selecting::default());
         self.kind.state(own);
     }
-    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, target: &Aim) {
         self.own.init(b, me);
-        self.kind.init(b, me);
+        self.kind.init(b, me, target);
     }
     /// 2EBE74C.
     fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
@@ -471,7 +473,7 @@ impl Choosing for Scattered {
         own.add(Scatter::default());
     }
     /// 2EBBBE8.
-    fn init(&self, b: &mut BattleController, me: PartRef) {
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim) {
         let shot = b.shot(me.projectile);
         let mut actions = shot.payload.actions[ProjectileEvent::HitObject as usize].clone();
         let ability = shot.ability.as_ref().and_then(|own| own.lock(b)).cloned();
