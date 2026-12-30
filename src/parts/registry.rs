@@ -1096,6 +1096,10 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
         (Owner, Some(trigger::boomberang)),
     ),
     ("HunterBulletTrigger", (Owner, Some(trigger::hunter_bullet))),
+    (
+        "FuzeSkill2Trigger",
+        (NoSelector, Some(trigger::fuze_skill2)),
+    ),
     ("SelectorTrigger", (Owner, Some(trigger::selects))),
     ("TileTrigger", (NoSelector, Some(trigger::tiles))),
     ("BuffTrigger", (NoSelector, None)),
@@ -1238,6 +1242,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     (
         "MultiRangedAttack",
         Scaled(ability::multi_ranged, "atk_scale"),
+    ),
+    (
+        "FuzeSkill2RangedAttack",
+        Scaled(ability::fuze_s2_ranged, "atk_scale"),
     ),
     (
         "MultiFunnelExtraActiveCntAbility",

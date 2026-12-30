@@ -161,3 +161,39 @@ fn coldshot_deploys_reload_cooldown_and_hunter_bullet_trigger() {
     b.write(Some(&trait_bb), "RELOAD_FLAG", V::Number(1.));
     assert!(!b.search_trigger(&trigger, true));
 }
+
+#[test]
+fn fuze_skill2_trigger_and_ranged_attack() {
+    let (mut b, id, _) = w3_r3::deployed("char_4126_fuze", 1, 3);
+    // Fuze S2 trigger is loaded from skchr_fuze_2 through the real skill loader.
+    let trigger = b
+        .unit(id)
+        .triggers
+        .iter()
+        .find(|t| format!("{:?}", b.trigger(t).class).contains("FuzeSkill2"))
+        .cloned()
+        .expect("fuze S2 has FuzeSkill2Trigger");
+    // Facing DOWN (direction 2) from (3, 5): tile 1 ahead is (2, 5) (lowland, no shelter trap),
+    // tile 2 ahead is (1, 5) (WALK-passable) -> trigger must return false.
+    assert!(!b.search_trigger(&trigger, true));
+    // Counterexample: marking tile (2, 5) as highland makes the exact same search succeed.
+    let p1 = crate::stage::GridPosition { row: 2, col: 5 };
+    let mut tile = b.tile(p1).clone();
+    tile.highland = true;
+    b.try_tile(p1, tile, true);
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), Some(id));
+    // FuzeSkill2RangedAttack: cast_start builds 5 targets across WALK-passable tiles 2 ahead;
+    // cast_on_targets launches a projectile on each hit.
+    let attack = b
+        .unit(id)
+        .parts
+        .iter()
+        .find(|a| b.ability(a).name == "FuzeSkill2RangedAttack")
+        .cloned()
+        .expect("fuze S2 has FuzeSkill2RangedAttack");
+    b.cast_start(&attack);
+    let before = b.shots().len();
+    assert!(b.cast_on_targets(&attack, &crate::entity::Effects::default()));
+    assert_eq!(b.shots().len(), before + 1);
+}

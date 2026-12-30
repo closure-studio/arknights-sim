@@ -49,3 +49,16 @@ fn snhunt_skill1_loads_hunter_bullet_trigger_through_skill_loader() {
     });
     assert!(trigger.selector.is_some());
 }
+
+#[test]
+fn fuze_skill2_loads_fuze_trigger_through_loader() {
+    let trigger = Shipped::sample("skill/skchr_fuze_2", &[], |_, _, h| {
+        let c = h
+            .components
+            .values()
+            .find(|c| c.name.ends_with("FuzeSkill2Trigger"))
+            .expect("skchr_fuze_2 has FuzeSkill2Trigger");
+        Faults::read(|f| super::any_trigger(f, h, c.id)).unwrap()
+    });
+    assert!(trigger.selector.is_none());
+}

@@ -835,7 +835,11 @@ fn refresh_target(r: &mut Row<'_>, splash: bool) -> Result<Option<attack::Refres
         trigger: r.trigger(field)?,
     }))
 }
-fn repeated(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<attack::MultiAttack> {
+fn repeated(
+    r: &mut Row<'_>,
+    read: impl FnOnce(&mut Row<'_>) -> Result<Class>,
+    ranged: bool,
+) -> Result<attack::MultiAttack> {
     Ok(attack::MultiAttack {
         base: read(r)?,
         additional: r.whole("_additionalTimes")?,
@@ -1688,6 +1692,32 @@ pub(in crate::parts) fn no_target(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
     let attack = repeated(r, several, true)?;
     split_attack(r, attack)
+}
+pub(in crate::parts) fn fuze_s2_ranged(r: &mut Row<'_>) -> Result<Class> {
+    let offset = r.real("_offset")?;
+    let begin_offset = r.real("_beginOffset")?;
+    // 3028260: visual muzzle effect (fuze_skill_02_bomb_start_01 has no effect actions).
+    r.ignore(Unused::Battle, &["_effectKey"]);
+    let mut saved = None;
+    let attack = repeated(
+        r,
+        |r| {
+            let kind = r.several();
+            let ranged = shooter(r, kind)?;
+            saved = Some((ranged.own.clone(), ranged.kind.clone()));
+            Ok(Arc::new(ranged))
+        },
+        true,
+    )?;
+    let (own, kind) = saved.expect("repeated builds base");
+    let base = split_attack(r, attack)?;
+    Ok(Arc::new(ranged::FuzeSkill2 {
+        base,
+        own,
+        kind,
+        offset,
+        begin_offset,
+    }))
 }
 pub(in crate::parts) fn heals(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.heal(false)?))

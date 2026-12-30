@@ -575,3 +575,132 @@ impl<K: RangedKind, D: DamageKind> AbilityClass for Ranged<K, D> {
         }
     }
 }
+
+/// FuzeSkill2RangedAttack (3027868, 30278D0, 3027EAC, 3027FB0, 30280BC, 30283CC).
+#[derive(Debug)]
+pub(crate) struct FuzeSkill2 {
+    pub base: Arc<dyn AbilityClass>,
+    pub own: Shooting,
+    pub kind: super::attack::Several,
+    pub offset: f32,
+    pub begin_offset: f32,
+}
+
+#[derive(Clone, Default)]
+struct FuzeState {
+    hit_time: usize,
+    targets: [Vec2; 5],
+    start: [f32; 3],
+}
+
+impl AbilityClass for FuzeSkill2 {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(self.base.as_ref())
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(FuzeState::default());
+    }
+    /// 3027868: allowNoTarget is always true.
+    fn allows_no_target(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        true
+    }
+    /// 30278D0: collect up to 3 WALK-passable tiles 2 ahead and build 5 FixedPosition targets.
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.cast_start(b, a);
+        b.ability_mut(a).own.get_mut::<FuzeState>().hit_time = 0;
+        let owner = b.ability_owner(a);
+        let dir = b.unit(owner).direction as usize;
+        if dir >= 4 {
+            return;
+        }
+        let owner_pos = b.root_position(owner);
+        let grid = GridPosition::from_vector_position(owner_pos[0], owner_pos[1]);
+        // 30284C4–30287B0: TARGET_GRIDPOSITION_LIST (row, col) per direction UP/RIGHT/DOWN/LEFT.
+        const TARGET_OFFSETS: [[(i32, i32); 3]; 4] = [
+            [(2, 1), (2, 0), (2, -1)],
+            [(-1, 2), (0, 2), (1, 2)],
+            [(-2, -1), (-2, 0), (-2, 1)],
+            [(1, -2), (0, -2), (-1, -2)],
+        ];
+        // 302880C–30288D0: PROJEJCTILE_OFFSET_DIRECTION = [left, up, right, down].
+        const OFFSET_DIR: [Vec2; 4] = [(-1., 0.), (0., 1.), (1., 0.), (0., -1.)];
+        // 30288F8–3028970: BEGIN_OFFSET_POSITION in mapPositionV3 (x, y, z).
+        const BEGIN_OFFSET: [[f32; 3]; 4] = [
+            [0., 1.5, -0.2],
+            [1.5, 0., -0.2],
+            [0., -1.5, -0.2],
+            [-1.5, 0., -0.2],
+        ];
+        let mut tiles = Vec::with_capacity(3);
+        for &(dr, dc) in &TARGET_OFFSETS[dir] {
+            let cell = GridPosition {
+                row: grid.row + dr,
+                col: grid.col + dc,
+            };
+            if b.map().passable(cell, crate::stage::map::MotionMode::Walk) {
+                tiles.push(cell);
+            }
+        }
+        if tiles.is_empty() {
+            return;
+        }
+        let od = OFFSET_DIR[dir];
+        let first = tiles[0].center();
+        let last = tiles[tiles.len() - 1].center();
+        let start = (first.0 + od.0 * -0.5, first.1 + od.1 * -0.5);
+        let end = (last.0 + od.0 * 0.5, last.1 + od.1 * 0.5);
+        let diff = (end.0 - start.0, end.1 - start.1);
+        let len = (diff.0 * diff.0 + diff.1 * diff.1).sqrt();
+        let unit = if len <= 1e-5 {
+            (0., 0.)
+        } else {
+            (diff.0 / len, diff.1 / len)
+        };
+        let base = (
+            start.0 + unit.0 * self.begin_offset,
+            start.1 + unit.1 * self.begin_offset,
+        );
+        let step = (diff.0 * self.offset, diff.1 * self.offset);
+        let mut targets = [(0., 0.); 5];
+        for (i, slot) in targets.iter_mut().enumerate() {
+            let k = i as f32;
+            *slot = (base.0 + step.0 * k, base.1 + step.1 * k);
+        }
+        let bo = BEGIN_OFFSET[dir];
+        let start_pos = [
+            owner_pos[0] + bo[0],
+            owner_pos[1] + bo[1],
+            owner_pos[2] + bo[2],
+        ];
+        let state = b.ability_mut(a).own.get_mut::<FuzeState>();
+        state.targets = targets;
+        state.start = start_pos;
+    }
+    /// 3027EAC, 3027FB0, 30280BC: fire one projectile per hit from start_pos to targets[m_hitTime].
+    fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, _: &Effects) -> bool {
+        let Some(owner) = b.ability(a).owner.lock(b) else {
+            return false;
+        };
+        let (hit, start, target) = {
+            let s = b.ability(a).own.get::<FuzeState>();
+            let idx = s.hit_time.min(s.targets.len() - 1);
+            (s.hit_time, s.start, s.targets[idx])
+        };
+        let data = self.kind.shot(b, a, &self.own);
+        if let Some(id) = b.launch(Launch {
+            data: &data,
+            from: Origin::Ability(a.clone()),
+            start: Aim::Fixed(start),
+            target: Aim::Fixed([target.0, target.1, 0.]),
+        }) {
+            if self.own.tells_start {
+                let own = ObjectPtr::new(b, id);
+                b.emit(UnitEvent::ProjectileCreated, owner, Arg::Projectile(own));
+            }
+            track(b, a, id);
+        }
+        b.ability_mut(a).own.get_mut::<FuzeState>().hit_time = hit + 1;
+        true
+    }
+}

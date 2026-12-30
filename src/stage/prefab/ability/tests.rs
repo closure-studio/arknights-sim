@@ -110,6 +110,11 @@ fn shipped_component_readers() {
             2072608166835881689,
         ),
         (
+            "FuzeSkill2RangedAttack",
+            "skchr_fuze_2",
+            1058628261399541707,
+        ),
+        (
             "FunnelNormalAttack",
             "char_328_cammou",
             -8074322430056552154,
