@@ -224,21 +224,39 @@ fn siege_global_aura_only_rechecks_with_a_positive_period() {
 #[test]
 fn a6_throw_soil_keeps_the_object_hit_and_requires_a_snapshot_tile() {
     use crate::engine::action::FROM_PROJECTILE;
-    let (mut b, target, owner) = both();
-    let class = "ProjectileToTileWithExtraActionsAbility";
-    let from = (Enemy, "enemy_10257_dsjtsz", class);
-    let a = attach(&mut b, owner, from, &[]);
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "act55side_05", &LEVEL_INPUTS, &Input::default()).unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    frames(&mut b, 30);
+    let (owner, a) = b
+        .enemies()
+        .find_map(|(id, _)| b.named_ability(id, "ThrowSoil").map(|a| (id, a)))
+        .unwrap();
+    let at = b
+        .all_tiles()
+        .find(|&at| &*b.tile(at).key == "tile_trench" && b.bottom(at).is_none())
+        .unwrap();
     assert_eq!(b.shot_actions(&a, 0).unwrap().len(), 1);
     assert!(b.shot_actions(&a, 1).is_none());
     let list = b.shot_actions(&a, 2).unwrap();
     let board = b.ability(&a).board.clone();
     let mut s = b.snapshot();
     s.source = Some(owner);
-    s.target = Some(target);
+    s.target = None;
     assert!(!b.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
-    s.tile = b.root_tile(target);
+    s.tile = Some(at);
+    let mut blank = b.clone();
+    blank.boards.get_mut(&board).remove("token_key");
+    assert!(blank.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
+    assert!(blank.bottom(at).is_none());
     assert!(b.run_actions(&list, Some(&board), FROM_PROJECTILE, &mut s));
+    let trap = b.bottom(at).unwrap();
+    assert_eq!(b.character_data(trap).member.character, "trap_342_dsjhye");
+    assert_eq!(b.unit(trap).side, crate::entity::BattleSide::Enemy);
 
+    let class = "ProjectileToTileWithExtraActionsAbility";
+    let from = (Enemy, "enemy_10257_dsjtsz", class);
     for (replace, count) in [(1, 1), (0, 2)] {
         let fields = [
             ("_extraActionEvent", json!(0)),
