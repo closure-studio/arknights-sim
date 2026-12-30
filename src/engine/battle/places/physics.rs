@@ -130,7 +130,9 @@ impl super::Places {
     ) {
         if let Some(body) = self.bodies.get(&id) {
             for ((p, ..), shape) in body.fixtures(range.path()).zip(range.projected(direction)) {
-                self.stack.order().reshape(p.index, shape);
+                self.stack
+                    .order()
+                    .reshape(p.index, shape, range.projectile.is_some());
             }
         }
     }
@@ -366,7 +368,7 @@ impl BattleController {
             for (_, r) in &self.shot(id).ranges {
                 let r = self.ranges.get(r);
                 for ((p, _, layer, _), shape) in body.fixtures(r.path()).zip(r.mounted(0)) {
-                    order.put(
+                    order.put_shot_shape(
                         p.index,
                         Proxy {
                             body: rigid,

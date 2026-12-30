@@ -906,6 +906,25 @@ impl AbilityRow for Row<'_, '_, '_> {
         let h = self.sources.hierarchy;
         validator(self.f, h, &self.c.data, name, self.sources.user)
     }
+    fn each_item(
+        &mut self,
+        name: &'static str,
+        validator_field: &'static str,
+        read: &mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Checked<()>,
+    ) -> Checked<()> {
+        let missing = |_| self.f.reject(name, Data("require a list"));
+        let h = self.sources.hierarchy;
+        let user = self.sources.user;
+        let list = self.c.data.get(name).map_err(missing)?;
+        let items = list.elements().map_err(missing)?;
+        for (i, item) in items.enumerate() {
+            let own = self.f.below(&format!("{name}[{i}]."));
+            let check = validator(&own, h, &item, validator_field, user)?;
+            read(&mut Raw(&own, &item), check)?;
+            item.close(&own);
+        }
+        Ok(())
+    }
     fn projectile(&mut self, name: &'static str, key: &str) -> Checked<Arc<ProjectileData>> {
         let by = Launcher {
             board: self.sources.board,

@@ -73,3 +73,127 @@ fn botany_check_target_ep_is_full_specific_and_any() {
     assert!(b.run_actions(&specific, None, BUFF, &mut s));
     assert!(!b.run_actions(&any, None, BUFF, &mut s));
 }
+
+#[test]
+fn snhunt_check_enemy_is_stay_still_states() {
+    use crate::engine::EnemyState;
+    let list = checked_node(row("snhunt_2[atk_up]", "CheckEnemyIsStayStill"), "_target");
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    // Moving enemy (not hanging) -> false.
+    b.request_state(enemy, EnemyState::Move as i32);
+    b.enemy_mut(enemy).hanging = false;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    // Counterexample: same Move state with hanging = true -> true.
+    b.enemy_mut(enemy).hanging = true;
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    // Non-moving stun state -> true; Born/Unbalance/Blink/Reborn -> false.
+    b.enemy_mut(enemy).hanging = false;
+    b.request_state(enemy, EnemyState::Stun as i32);
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    for state in [EnemyState::Blink, EnemyState::Unbalance, EnemyState::Born] {
+        b.request_state(enemy, state as i32);
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    }
+    // Character (non-Enemy, non-Trap) -> false.
+    s.buff = Some(attach(&mut b, id, id));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn coldshot_deploys_reload_cooldown_and_hunter_bullet_trigger() {
+    let (mut b, id, _) = w3_r3::deployed("char_4104_coldst", 0, 4);
+    let ta =
+        crate::parts::node::calculation::trait_ability(&b, id).expect("coldshot has trait ability");
+    let trait_bb = b.ability(&ta).board.clone();
+    // Find Coldshot's ReloadAnimatedAbility among her parts.
+    let reload = b
+        .unit(id)
+        .parts
+        .iter()
+        .find(|a| b.ability(a).name == "ReloadAnimatedAbility")
+        .cloned()
+        .expect("coldshot has ReloadAnimatedAbility");
+    let raw_bat = b
+        .unit(id)
+        .attributes
+        .raw
+        .get(crate::engine::Attribute::BaseAttackTime);
+    b.write(Some(&trait_bb), "reload_interval", V::Number(0.5));
+    b.cast_start(&reload);
+    assert_eq!(
+        b.cooldown(&reload),
+        Fp::from_float(raw_bat.as_float()) + Fp::from_float(0.5)
+    );
+    // Counterexample: changing reload_interval changes ReloadAnimatedAbility cooldown at cast_start.
+    b.write(Some(&trait_bb), "reload_interval", V::Number(-0.25));
+    b.cast_start(&reload);
+    assert_eq!(
+        b.cooldown(&reload),
+        Fp::from_float(raw_bat.as_float()) + Fp::from_float(-0.25)
+    );
+    // Coldshot's mode trigger is a GroupTrigger over HunterBulletTriggers; test the
+    // HunterBulletTrigger directly (attack trigger: FULL/HAS_BULLET_BUT_NOT_FULL, RELOAD_FLAG == 0).
+    let trigger = b
+        .unit(id)
+        .triggers
+        .iter()
+        .find(|t| {
+            let dbg = format!("{:?}", b.trigger(t).class);
+            dbg.contains("HunterBullet")
+                && dbg.contains("check_reload: true")
+                && dbg.contains("reload_flag: 0")
+        })
+        .cloned()
+        .expect("coldshot has HunterBulletTrigger with reload_flag 0");
+    let enemy = moving_enemy(&mut b);
+    let pos = b.ability_position(id);
+    b.enemy_mut(enemy).place((pos.0 + 1., pos.1));
+    b.write(Some(&trait_bb), "RELOAD_FLAG", V::Number(0.));
+    b.write(Some(&trait_bb), "max_cnt", V::Number(6.));
+    b.write(Some(&trait_bb), "cnt", V::Number(0.));
+    assert!(!b.search_trigger(&trigger, true));
+    // Counterexample: with ammo > 0 and RELOAD_FLAG == 0, HunterBulletTrigger finds the enemy;
+    // setting RELOAD_FLAG = 1 blocks it again.
+    b.write(Some(&trait_bb), "cnt", V::Number(1.));
+    assert!(b.search_trigger(&trigger, true));
+    b.write(Some(&trait_bb), "RELOAD_FLAG", V::Number(1.));
+    assert!(!b.search_trigger(&trigger, true));
+}
+
+#[test]
+fn fuze_skill2_trigger_and_ranged_attack() {
+    let (mut b, id, _) = w3_r3::deployed("char_4126_fuze", 1, 3);
+    // Fuze S2 trigger is loaded from skchr_fuze_2 through the real skill loader.
+    let trigger = b
+        .unit(id)
+        .triggers
+        .iter()
+        .find(|t| format!("{:?}", b.trigger(t).class).contains("FuzeSkill2"))
+        .cloned()
+        .expect("fuze S2 has FuzeSkill2Trigger");
+    // Facing DOWN (direction 2) from (3, 5): tile 1 ahead is (2, 5) (lowland, no shelter trap),
+    // tile 2 ahead is (1, 5) (WALK-passable) -> trigger must return false.
+    assert!(!b.search_trigger(&trigger, true));
+    // Counterexample: marking tile (2, 5) as highland makes the exact same search succeed.
+    let p1 = crate::stage::GridPosition { row: 2, col: 5 };
+    let mut tile = b.tile(p1).clone();
+    tile.highland = true;
+    b.try_tile(p1, tile, true);
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), Some(id));
+    // FuzeSkill2RangedAttack: cast_start builds 5 targets across WALK-passable tiles 2 ahead;
+    // cast_on_targets launches a projectile on each hit.
+    let attack = b
+        .unit(id)
+        .parts
+        .iter()
+        .find(|a| b.ability(a).name == "FuzeSkill2RangedAttack")
+        .cloned()
+        .expect("fuze S2 has FuzeSkill2RangedAttack");
+    b.cast_start(&attack);
+    let before = b.shots().len();
+    assert!(b.cast_on_targets(&attack, &crate::entity::Effects::default()));
+    assert_eq!(b.shots().len(), before + 1);
+}

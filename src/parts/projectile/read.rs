@@ -448,6 +448,14 @@ pub(in crate::parts) fn harpoon(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
     r.movement(kind)
 }
 
+pub(in crate::parts) fn net_catcher(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::NetCatcher {
+        speed: r.real("_speed")?,
+        acceleration: r.real("_acceleration")?,
+    };
+    r.movement(kind)
+}
+
 /// 2ED4EBC, 2ED50BC: RandomUtil.RandomVector3 drives the visual child, not either battle stream.
 pub(in crate::parts) fn random_body(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.flags(Projectiles, &[("_moveType", 1)]);
@@ -637,6 +645,13 @@ pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
 }
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = r.advanced()?;
+    r.movement(kind)
+}
+pub(in crate::parts) fn token_relay(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::TokenRelay {
+        base: r.advanced()?,
+        token_height: r.real("_tokenHeight")?,
+    };
     r.movement(kind)
 }
 pub(in crate::parts) fn paracurve(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {

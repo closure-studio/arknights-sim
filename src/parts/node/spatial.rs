@@ -26,6 +26,13 @@ enum Face {
 }
 
 #[derive(Debug)]
+enum Direction {
+    Relative(Target),
+    Unit(Target),
+    Custom(i32),
+}
+
+#[derive(Debug)]
 enum Spatial {
     AttackRange,
     RootInAttackRange(Target, Target),
@@ -42,7 +49,7 @@ enum Spatial {
         include_face: bool,
         force: bool,
     },
-    Switch(Target, [ActionList; 4]),
+    Switch(Direction, [ActionList; 4]),
     Facing {
         source: Target,
         target: Target,
@@ -87,15 +94,31 @@ pub(in crate::parts) fn moves_only(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 }
 
 pub(in crate::parts) fn switch(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let direction = Direction::Relative(target(o, "_targetType")?);
+    branches(o, site, direction)
+}
+
+pub(in crate::parts) fn switch_direction(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let direction = if o.bool("_useCustomDirection")? {
+        o.ignore(Unused::Native, &["_source"]);
+        Direction::Custom(cardinal(o, true)?)
+    } else {
+        o.ignore(Unused::Native, &["_direction"]);
+        Direction::Unit(target(o, "_source")?)
+    };
+    branches(o, site, direction)
+}
+
+fn branches(o: &mut Object<'_>, site: &mut Site<'_, '_>, direction: Direction) -> Node {
     let mut site = site.nested(false);
-    // 334B6B4: gather in this order; FOUR_WAYS starts at up instead.
+    // 334B6B4 / 32E5B18: gather in this order; FOUR_WAYS starts at up instead.
     let mut branch = |key| super::list(o.get(key)?, &mut site);
     let right = branch("_rightNodes")?;
     let left = branch("_leftNodes")?;
     let up = branch("_upNodes")?;
     let down = branch("_downNodes")?;
     Ok(Box::new(Spatial::Switch(
-        target(o, "_targetType")?,
+        direction,
         [up, right, down, left],
     )))
 }
@@ -256,14 +279,18 @@ pub(in crate::parts) fn manhattan(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         fallback: o.int("_compareValue")?,
     }))
 }
+// SharedConsts.DIRECTION_DIC 99E13A0–99E13DC, in FOUR_WAYS order.
+pub(super) fn direction_index(name: &str) -> Option<usize> {
+    ["UP", "RIGHT", "DOWN", "LEFT"]
+        .iter()
+        .position(|&d| d == name)
+}
 pub(super) fn cardinal(o: &mut Object<'_>, from_source: bool) -> Result<i32> {
     match o.string("_direction")? {
-        "UP" => Ok(0),
-        "RIGHT" => Ok(1),
-        "DOWN" => Ok(2),
-        "LEFT" => Ok(3),
         "E_NUM" if from_source => Ok(4),
-        _ => Err(o.reject("_direction", Data("require a cardinal direction"))),
+        name => direction_index(name)
+            .map(|d| d as i32)
+            .ok_or_else(|| o.reject("_direction", Data("require a cardinal direction"))),
     }
 }
 pub(in crate::parts) fn face_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -426,21 +453,33 @@ impl ActionNode for Spatial {
                 }
                 true
             }
-            Self::Switch(who, branches) => {
-                let Some(id) = b.action_target(s, *who) else {
-                    return false;
+            Self::Switch(direction, branches) => {
+                let dir = match direction {
+                    Direction::Relative(who) => {
+                        let Some(id) = b.action_target(s, *who) else {
+                            return false;
+                        };
+                        let (x, y) = source_position(b, s);
+                        let (u, v) = b.ability_position(id);
+                        let delta = (x - u, y - v);
+                        // 334B5E4: reject exact coincidence, not a radius around the target.
+                        if delta == (0., 0.) {
+                            return false;
+                        }
+                        parse_direction(delta, 0.) as usize
+                    }
+                    // 32E59A8: body direction, not face vector or last movement.
+                    Direction::Unit(who) => {
+                        let Some(id) = b.action_target(s, *who) else {
+                            return false;
+                        };
+                        b.unit(id).direction as usize
+                    }
+                    Direction::Custom(dir) => *dir as usize,
                 };
-                let (x, y) = source_position(b, s);
-                let (u, v) = b.ability_position(id);
-                let delta = (x - u, y - v);
-                // 334B5E4: reject exact coincidence, not a radius around the target.
-                delta != (0., 0.)
-                    && b.run_actions(
-                        &branches[parse_direction(delta, 0.) as usize],
-                        board,
-                        from,
-                        s,
-                    )
+                branches
+                    .get(dir)
+                    .is_some_and(|list| b.run_actions(list, board, from, s))
             }
             // 32FAF3C / 2BC6FDC: current display tiles, not a selector or collider check.
             Self::RootInAttackRange(owner, target) => {

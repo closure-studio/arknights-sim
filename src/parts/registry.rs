@@ -13,8 +13,8 @@ use super::node::element::{
     element_damage, element_heal, reduce_break, set_max_es, set_max_minus_hp,
 };
 use super::node::finish::{
-    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
-    finish_resistable,
+    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_host_buffs,
+    finish_one, finish_resistable,
 };
 use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
@@ -32,7 +32,7 @@ use super::node::query::{assign_board, assign_count, check_contains, filter_by_s
 use super::node::unit::{CharacterAction, on_character};
 use super::node::unit::{
     clear_sp, enemy_fall_down, instant_kill, interrupt_skill, knockback, reborn, set_disappear,
-    sp_show_buff, switch_mode, switch_side, trigger_ability,
+    sp_show_buff, switch_mode, switch_side, trigger_ability, trigger_range_update,
 };
 use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
 use super::projectile::read::{self as projectile, ShotPart};
@@ -301,6 +301,7 @@ talents! {
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
+    ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
     // 2A8C7EC/2A8C8F0: HUD-only bullet bar plugin.
@@ -362,6 +363,7 @@ nodes! {
     ("SummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,false)),
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
+    ("TrapGarageSummonEnemy", super::node::durcar::garage),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
     ("SummonEnemiesWithRuntimeNearestEndPointRoute", summon::nearest_end),
     ("SummonEnemyToTilesByMainline17", super::node::envs::mainline17),
@@ -388,6 +390,7 @@ nodes! {
     ("SandboxCollectPackedRes",live::collect),
     ("SandboxCheckHasResource",live::resource),
     ("SandboxIsPlacedItem",live::placed),
+    ("CreateRandomEffect",effect::random),
     ("CreateEffect",effect::create),
     ("CreateEffectHookProjectileEffect",effect::hook_projectile),
     ("CreateEffectOnProjectile",effect::projectile),
@@ -525,6 +528,7 @@ nodes! {
     ("HpRatioTrigger",super::node::condition::hp_trigger),
     ("CheckEnemyCountWhenAttackDoCast", super::node::condition::attack_count),
     ("CheckEnemyDirection",super::node::spatial::enemy_direction),
+    ("EnemyDurcarChangeDirection",super::node::durcar::turn),
     ("EnemyDurcarCheckOverlapWithHighland",super::node::durcar::overlap),
     ("CheckEnemyId",super::node::condition::enemy_id),
     ("FilterId", super::node::condition::filter_id),
@@ -554,6 +558,7 @@ nodes! {
     ("IsBlackboardEqualWithString",super::node::condition::text),
     ("FilterByExecuteBlackboardValue",super::node::condition::execute_board),
     ("FilterByBlackboardValue",super::node::condition::board),
+    ("FilterByCharacterSharedBlackboard", super::node::condition::shared_board),
     ("AssignTokenCntToBB", super::node::calculation::token_count),
     ("AssignCurrentBlockNumToBB",super::node::calculation::blocked),
     ("AssignCharacterSkillSpCostToBB",super::node::calculation::sp_cost),
@@ -571,6 +576,7 @@ nodes! {
     ("CheckBlockEnemysLevelType", super::node::condition::blocked_enemy_level),
     ("CheckEnemyLevelMaskInRange", super::node::condition::enemy_level_in_range),
     ("CheckSourceProjectileKey", super::node::condition::source_projectile_key),
+    ("IsTargetGiantBoss", super::node::condition::giant_boss),
     ("CheckEnemyInBornState", super::node::condition::born),
     ("CheckHeightTypeOfRootTile", super::node::condition::root_height),
     ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
@@ -599,6 +605,7 @@ nodes! {
     ("SetBodyDirection", super::node::spatial::turn),
     ("FaceToTarget", super::node::spatial::face_to),
     ("ForceCharacterFaceDefaultDirection", super::node::spatial::face_default),
+    ("SwitchDirection", super::node::spatial::switch_direction),
     ("SwitchSourceDirection", super::node::spatial::switch),
     ("ModifyAnimatorHookerReplacePair", super::node::effect::replace_pairs),
     ("SetSpineSkin", super::node::effect::skin),
@@ -705,6 +712,7 @@ nodes! {
     ("CreateBuffToCastedTargets", super::node::give::casted),
     ("CreateBuffToUnitInCurrentMapLayer", super::node::give::layer),
     ("AttachAsDerivedBuffById",super::node::buff::attach_derived),
+    ("AttachAsDerivedBuff", super::node::buff::attach_as_derived),
     ("CreateBuffUseTargetAsSource",super::node::grants::from_target),
     ("CreateBuffToHost",super::node::grants::host),
     ("CreateBuffToCertainProfession", super::node::grants::to_profession),
@@ -740,6 +748,7 @@ nodes! {
     ("UpdateObjectScaleViaRemainingRatio", super::node::values::ui_scale),
     ("AttributeModifierWithLevelProgress", super::node::values::progress),
     ("AddEnemyIdToCharacterSharedBlackboard", |v, _| enemy_key(v, EnemyKey::AddShared)),
+    ("AddCharacterSharedBlackboard", super::node::calculation::add_shared_board),
     ("CheckHasEnemyIdInCharacterSharedBlackboard", |v, _| enemy_key(v, EnemyKey::CheckShared)),
     ("AssignEnemyIdInBlackboard", |v, _| enemy_key(v, EnemyKey::Assign)),
     ("CheckHasEnemyIdInBlackboard", |v, _| enemy_key(v, EnemyKey::Check)),
@@ -748,6 +757,7 @@ nodes! {
     ("CalculateTraitAbilityBlackboard", super::node::calculation::calculate_trait),
     ("CheckTraitAbilityBlackboard", super::node::calculation::check_trait),
     ("CheckTargetEpIsFull", super::node::condition::ep_full),
+    ("CheckEnemyIsStayStill", super::node::condition::stay_still),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
     ("ModifyBlackboard", |o, _| super::node::calculation::modify(o, false)),
     ("ModifyBlackboardFromTrait", |o, _| super::node::calculation::modify(o, true)),
@@ -795,6 +805,7 @@ nodes! {
     ("FinishBuff", finish_buff),
     ("FinishSeveralBuffsById", super::node::finish::several),
     ("FinishBuffsById", finish_buffs),
+    ("FinishHostBuffsById", finish_host_buffs),
     ("FinishBuffsOfEveryCharacterById", super::node::finish::every_character),
     ("FinishBuffsOfEveryEnemyById", super::node::finish::every_enemy),
     ("FinishBuffsByIdByBuffSource", finish_buffs_by_source),
@@ -823,6 +834,7 @@ nodes! {
     ("ModifyCharacterLimit", modify_character_limit),
     ("AssignCardUIDToBlackBoard", super::node::deck::assign),
     ("CreateDeckBuff",super::node::deck::create),
+    ("CreateDeckBuffWithDeckSelector", super::node::deck::create_by_selector),
     ("FinishDeckBuffByKey",super::node::deck::finish),
     ("Svash2LRCardPositionSwap",super::node::deck::swap),
     ("Svash2RemoveCardOverrideByCardUid",super::node::deck::remove),
@@ -834,6 +846,8 @@ nodes! {
     ("CreateCardBuffToAllCard", card_buff::all),
     ("CreateCardBuffToMyToken", card_buff::token),
     ("CreateCardBuffToMyHost", card_buff::host),
+    ("CreateCardBuffWithDeckSelector", card_buff::by_selector),
+    ("CreateCardBuffByDeckSequenceOrder", card_buff::by_sequence_order),
     ("FinishCardBuff", card_buff::finish),
     ("FinishCardBuffsByKey", card_buff::finish_by_key),
     ("CheckContainsDeckBuff", super::node::deck::contains),
@@ -911,6 +925,7 @@ nodes! {
     ("CharSearchBlockeeImmediate", |v,_| on_character(v,CharacterAction::SearchBlockee)),
     ("TriggerTokensAbility", super::node::unit::trigger_tokens),
     ("TriggerAbility", |v,_| trigger_ability(v,false)),
+    ("TriggerAttackRangeUpdate", trigger_range_update),
     ("TriggerAbilityMergeBB", |v,_| trigger_ability(v,true)),
     ("DurBusAbilityReleasePassenger", super::node::enemy::passengers),
     ("TriggerSpecifiedAbility", super::node::steal::give_back),
@@ -1086,6 +1101,11 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
         "BoomberangAttackTrigger",
         (Owner, Some(trigger::boomberang)),
     ),
+    ("HunterBulletTrigger", (Owner, Some(trigger::hunter_bullet))),
+    (
+        "FuzeSkill2Trigger",
+        (NoSelector, Some(trigger::fuze_skill2)),
+    ),
     ("SelectorTrigger", (Owner, Some(trigger::selects))),
     ("TileTrigger", (NoSelector, Some(trigger::tiles))),
     ("BuffTrigger", (NoSelector, None)),
@@ -1180,6 +1200,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
+    ("ReloadAnimatedAbility", Ability(ability::reload_animated)),
     (
         "SummonEnemyToTileAbility",
         Ability(ability::summon_enemy_to_tile::read),
@@ -1227,6 +1248,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     (
         "MultiRangedAttack",
         Scaled(ability::multi_ranged, "atk_scale"),
+    ),
+    (
+        "FuzeSkill2RangedAttack",
+        Scaled(ability::fuze_s2_ranged, "atk_scale"),
     ),
     (
         "MultiFunnelExtraActiveCntAbility",
@@ -1326,6 +1351,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),
     ("ExtraPassiveBuff", ability::extra_passive),
+    ("DefaultBlackboardBehaviour", ability::default_board),
     ("BuffDuringCasting", ability::casting),
     ("BuffDuringCastingFixed", ability::casting_fixed),
     ("BuffToOwner", ability::owner_buffs),
@@ -1359,6 +1385,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("UberAnimationEffectEmitter", ability::uber_animation),
     ("UpdateAtkScaleByTalentData", ability::talent_scale),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
+    ("UpdateAtkScaleFromSourceData", ability::source_scale),
     ("UpdateHealScaleByTraitData", ability::trait_heal),
     (
         "ExCludeCastTargetsWhenSucceeded",
@@ -1470,7 +1497,9 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         Shaped(projectile::cooldown_hit),
     ),
     ("HarpoonMovement", Acts(projectile::harpoon)),
+    ("NetCatcherMovement", Acts(projectile::net_catcher)),
     ("SnsantChangeForceBehaviour", Acts(projectile::change_force)),
+    ("SnsantSkill2ProjectileEffectBehaviour", Shown),
     (
         "ChangeStateWithHighlandBehaviour",
         Acts(projectile::highland),
@@ -1514,6 +1543,9 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
     ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
+    ("TokenRelayAdvancedMovement", Acts(projectile::token_relay)),
+    ("TokenRelayAudioBehaviour", Shown),
+    ("TokenRelayEffectBehaviour", Shown),
     ("TriggerAudioSignalBehaviour", Shown),
 ];
 
@@ -1561,6 +1593,14 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 12,
         shorten: tile::forward,
+    },
+    TileFilter {
+        number: 14,
+        shorten: |b, s, tiles| tile::crowd(b, s, tiles, true),
+    },
+    TileFilter {
+        number: 15,
+        shorten: |b, s, tiles| tile::crowd(b, s, tiles, false),
     },
     TileFilter {
         number: 16,

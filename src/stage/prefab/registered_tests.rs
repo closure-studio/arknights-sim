@@ -74,7 +74,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "ChantWithProjectileBeforeSkill" => "Chant ",
         "ChantBeforeSkill" => "Chant ",
         "Talent" | "ConstrainedTalent" | "HlslpSpHudPluginTalent" => "Ordinary",
-        "EnergyHudPluginTalent" => "Ordinary",
+        "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
         "SkillInfluencedTalent" => "Influenced",
         "SkillSyncedTalent" => "Synced",
         "TraitTalent" => "Trait(",
@@ -341,6 +341,7 @@ fn shipped_skill_components_and_nodes() {
             scan(&file, &raw, None);
             for key in [
                 "character/char_1052_kalts2",
+                "character/char_4199_makiri",
                 "character/char_183_skgoat",
                 "character/char_185_frncat",
                 "enemy/enemy_10092_hlslp",
@@ -410,4 +411,11 @@ fn shipped_skill_components_and_nodes() {
         }
     }
     assert!(missed.is_empty(), "{missed:#?}");
+}
+
+#[test]
+fn a2_makiri_card_icon_with_num_plugin_talent_loads_cleanly() {
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let graph = prefabs.graph(&Log::default(), "char_4199_makiri").unwrap();
+    assert_eq!(graph.talents.len(), 3);
 }

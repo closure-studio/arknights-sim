@@ -610,7 +610,8 @@ impl BattleController {
                     self.refuse_mix(id, cause.clone());
                     return false;
                 }
-                front_only = Some(cause.clone());
+                // A missing intro resumes the other skeleton; a missing target after a hit is distinct.
+                front_only = edge.attack.map(|_| cause.clone());
                 0
             } else {
                 index
@@ -715,9 +716,7 @@ impl BattleController {
             let delay = Fp::from_float(play.face.duration - fade);
             if Fp::from_float(play.elapsed) >= delay {
                 // 27046BC: carry the excess; target markers wait for its first update.
-                let from = play.face.name.clone();
                 play.start_queued(index, play.elapsed - delay.as_float());
-                play.handoff_from = Some(from);
             }
         }
     }

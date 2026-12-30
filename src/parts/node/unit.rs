@@ -2163,3 +2163,34 @@ impl ActionNode for SwitchSide {
         true
     }
 }
+
+/// TriggerAttackRangeUpdate 32193F4.
+#[derive(Debug)]
+struct TriggerAttackRangeUpdate(ActionTargetType);
+
+pub(in crate::parts) fn trigger_range_update(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(TriggerAttackRangeUpdate(target(node, "_target")?)))
+}
+
+impl ActionNode for TriggerAttackRangeUpdate {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle.action_target(snapshot, self.0) else {
+            return false;
+        };
+        battle.range_changed(id);
+        true
+    }
+}

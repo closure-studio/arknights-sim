@@ -43,6 +43,14 @@ enum Condition {
         use_bb: bool,
     },
     SourceProjectileKey(Option<String>),
+    GiantBoss(Target),
+    SharedBoard {
+        who: Target,
+        key: Option<String>,
+        rhs: f32,
+        rhs_key: Option<String>,
+        compare: Comparison,
+    },
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
     RootHeight(Target, bool),
@@ -99,6 +107,7 @@ enum Condition {
     SpRatio(Target, Comparison, f32),
     EpRatio(Target, Comparison, f32),
     EpFull(Target, Option<Element>),
+    StayStill(Target),
     Resistable(Target),
     Zero(String),
     Float(String, f32),
@@ -125,6 +134,9 @@ enum Threshold {
     Board(String, f32),
 }
 
+pub(in crate::parts) fn stay_still(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::StayStill(target(o, "_target")?)))
+}
 pub(in crate::parts) fn ep_full(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let element = one_of(
         o,
@@ -384,6 +396,22 @@ pub(in crate::parts) fn source_projectile_key(o: &mut Object<'_>, _: &mut Site<'
         o,
         "_projectileKey",
     )?)))
+}
+
+/// IsTargetGiantBoss 32E16F0.
+pub(in crate::parts) fn giant_boss(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::GiantBoss(target(o, "_target")?)))
+}
+
+/// FilterByCharacterSharedBlackboard 32D4FEC.
+pub(in crate::parts) fn shared_board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::SharedBoard {
+        who: target(o, "_target")?,
+        key: optional_key(o, "_blackboardKey")?,
+        rhs: o.get("_valueToCompare")?.float()?,
+        rhs_key: optional_key(o, "_valueToCompareKey")?,
+        compare: Comparison::read(o, "_condType")?,
+    }))
 }
 
 pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1062,6 +1090,31 @@ impl ActionNode for Condition {
                 };
                 s.projectile.is_some_and(|id| &*b.shot(id).data.key == key)
             }
+            // 32E16F0 / 2B7B324 / 2BA2524.
+            Self::GiantBoss(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && b.is_giant_boss(id)),
+            // 32D4FEC: compares sharedData.blackboard FP value against BB or literal float.
+            Self::SharedBoard {
+                who,
+                key,
+                rhs,
+                rhs_key,
+                compare,
+            } => {
+                let Some(id) = b.operator(s, *who) else {
+                    return false;
+                };
+                let Some(key) = key.as_deref() else {
+                    return false;
+                };
+                let lhs = Fp::from_float(b.shared_data(id).number(key).unwrap_or(0.));
+                let rhs_f = rhs_key
+                    .as_deref()
+                    .and_then(|k| b.board(board).number(k))
+                    .unwrap_or(*rhs);
+                compare.test(lhs, Fp::from_float(rhs_f))
+            }
             // 32F222C / 2B7B184: the committed state, not the requested one.
             Self::Born(who) => b
                 .action_target(s, *who)
@@ -1370,6 +1423,27 @@ impl ActionNode for Condition {
             Self::Resistable(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| crate::parts::target::sort::has_resistable(b, id)),
+            // 32F26D4, 27BA584, 2B8AE5C, 2BC2F44: Trap -> true; Enemy -> (!Move || hanging) && !Blink && !Unbalance && !Born && !Reborn.
+            Self::StayStill(who) => b.action_target(s, *who).is_some_and(|id| {
+                if b.unit(id).class.token_data().is_some_and(|t| t.trap) {
+                    return true;
+                }
+                if !b.is_enemy(id) {
+                    return false;
+                }
+                let e = b.enemy(id);
+                let state = e.state();
+                (!matches!(state, Some(EnemyState::Move)) || e.move_hanging())
+                    && !matches!(
+                        state,
+                        Some(
+                            EnemyState::Blink
+                                | EnemyState::Unbalance
+                                | EnemyState::Born
+                                | EnemyState::Reborn
+                        )
+                    )
+            }),
             // 32D17F0, 27AF360: CheckTargetEpIsFull::Execute and Entity::get_epIsFull.
             Self::EpFull(who, element) => b.action_target(s, *who).is_some_and(|id| {
                 let max = b.max_ep(id);

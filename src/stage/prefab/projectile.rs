@@ -216,6 +216,22 @@ fn read(
                     c.data
                         .visual_keys(user, t, &["_mainEffect", "_specialHitEffect"])
                 }
+                "TokenRelayEffectBehaviour" => {
+                    if c.data.is("_replaceMainEffectWhenReachToken", 1) {
+                        c.data.visual_keys(user, t, &["_mainEffectToReplace"]);
+                    }
+                }
+                "SnsantSkill2ProjectileEffectBehaviour" => {
+                    c.data.visual_keys(
+                        user,
+                        t,
+                        &[
+                            "_harpoonEffect",
+                            "_effectsWhenReached",
+                            "_movingEffectsWhenReached",
+                        ],
+                    );
+                }
                 _ => c.data.visual_keys(
                     user,
                     t,

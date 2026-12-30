@@ -131,6 +131,10 @@ pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'sta
     }
     /// v20 DoCheckReached. ParacurveMovement has one of its own beside it, so this one does nothing there.
     fn check(&self, _: &mut BattleController, _: Call<'_>) {}
+    /// v24 GetTraceTargetMapPosition.
+    fn trace_point(&self, b: &BattleController, c: Call<'_>) -> Option<Vec3> {
+        c.trace_point(b)
+    }
     /// v23 DoCheckReachedInternal.
     fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
         c.arrives(b)
@@ -570,7 +574,7 @@ impl Call<'_> {
         let target = self.target(b);
         let at =
             if self.flight.reset_always || (target.is_none() && self.flight.reset_without_target) {
-                let Some(point) = self.trace_point(b) else {
+                let Some(point) = self.top.trace_point(b, *self) else {
                     return;
                 };
                 Some(point)
@@ -660,6 +664,78 @@ impl Moving for Harpoon {
         c.place(b, next);
         // 2EE296C: reach can synchronously hit and attach a lasso before the stop decision.
         if c.reaches(b) && !self.stay {
+            let shot = b.shot(c.me.projectile);
+            if !shot.stopped && shot.count == 0 {
+                c.stop(b);
+            }
+        }
+    }
+}
+
+/// NetCatcherMovement 2EEE2A0, 2EEE308, 2EEE4B4, 2EEE698, 2EEE9EC.
+#[derive(Debug)]
+pub(crate) struct NetCatcher {
+    pub speed: f32,
+    pub acceleration: f32,
+}
+impl NetCatcher {
+    fn adsorption_pos(b: &BattleController, c: Call<'_>) -> Option<Vec3> {
+        super::pull::Net::first_pull_back_destination(b, c.me.projectile)
+            .map(|(x, y)| [x, y, 0.])
+            .or_else(|| c.trace_point(b))
+    }
+}
+impl Moving for NetCatcher {
+    fn state(&self, own: &mut States) {
+        own.add(self.speed);
+    }
+    fn set_up(
+        &self,
+        b: &mut BattleController,
+        c: Call<'_>,
+        start: &Aim,
+        target: &Aim,
+    ) -> Result<(), ()> {
+        c.set_up(b, start, target)?;
+        *b.shot_part_mut(c.me) = self.speed;
+        if let Some(pos) = Self::adsorption_pos(b, c) {
+            let own = c.own_mut(b);
+            own.target = pos;
+            own.direction = normalized(difference(pos, own.origin)).0;
+        }
+        Ok(())
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        c.turn(b);
+        let dt = dt.as_float();
+        *b.shot_part_mut::<f32>(c.me) += self.acceleration * dt;
+        if c.own(b).reached {
+            if c.target(b).is_some() {
+                if let Some(pos) = Self::adsorption_pos(b, c) {
+                    c.place(b, pos);
+                }
+            }
+            return;
+        }
+        let Some(target) = Self::adsorption_pos(b, c) else {
+            return;
+        };
+        let here = c.position(b);
+        let delta = difference(target, here);
+        let (direction, _) = normalized(delta);
+        let own = c.own_mut(b);
+        own.target = target;
+        own.direction = direction;
+        let speed = *b.shot_part::<f32>(c.me);
+        let step = dt * speed;
+        let [x, y, z] = delta;
+        let next = if z * z + (x * x + y * y) <= step * step {
+            target
+        } else {
+            std::array::from_fn(|i| here[i] + speed * (dt * direction[i]))
+        };
+        c.place(b, next);
+        if c.reaches(b) {
             let shot = b.shot(c.me.projectile);
             if !shot.stopped && shot.count == 0 {
                 c.stop(b);
@@ -763,7 +839,7 @@ impl Advanced {
                 [0, 1, 2].map(|i| position[i] + dt * direction[i] * speed)
             }
             MoveType::Trace | MoveType::TraceInLifetime => {
-                let target = c.trace_point(b)?;
+                let target = c.top.trace_point(b, c)?;
                 c.own_mut(b).target = target;
                 let (mut to, long) = normalized(difference(target, position));
                 if self.way == MoveType::TraceInLifetime {
@@ -942,6 +1018,88 @@ impl Moving for Advanced {
             c.top.arrive(b, c);
         }
         arrived
+    }
+}
+
+/// TokenRelayAdvancedMovement 2EF4C44, 2EF4D0C, 2EF5094, 2EF512C.
+#[derive(Debug)]
+pub(crate) struct TokenRelay {
+    pub base: Advanced,
+    pub token_height: f32,
+}
+#[derive(Clone, Default)]
+struct RelayState {
+    flying_to_token: bool,
+    token_position: Vec3,
+}
+impl Moving for TokenRelay {
+    fn state(&self, own: &mut States) {
+        self.base.state(own);
+        own.add(RelayState::default());
+    }
+    fn reset(&self, b: &mut BattleController, c: Call<'_>) {
+        // 2EF4D0C, 2EF5654: capture first alive token position before base.Init.
+        let captured = b
+            .shot_source(c.me.projectile)
+            .filter(|&src| b.is_character(src))
+            .and_then(|src| b.token_or_host(src).find(|&tok| b.alive(tok)))
+            .map(|tok| {
+                let mut pos = b.root_position(tok);
+                if let Some(at) = b.root_tile(tok) {
+                    pos[2] = b.tile_point(at)[2];
+                }
+                pos[2] -= self.token_height;
+                pos
+            });
+        *b.shot_part_mut(c.me) = match captured {
+            Some(pos) => RelayState {
+                flying_to_token: true,
+                token_position: pos,
+            },
+            None => RelayState::default(),
+        };
+        self.base.reset(b, c);
+    }
+    fn set_up(
+        &self,
+        b: &mut BattleController,
+        c: Call<'_>,
+        start: &Aim,
+        target: &Aim,
+    ) -> Result<(), ()> {
+        self.base.set_up(b, c, start, target)
+    }
+    fn trace_point(&self, b: &BattleController, c: Call<'_>) -> Option<Vec3> {
+        let own = b.shot_part::<RelayState>(c.me);
+        if own.flying_to_token && self.base.way == MoveType::Trace {
+            Some(own.token_position)
+        } else {
+            c.trace_point(b)
+        }
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        self.base.tick(b, c, dt);
+    }
+    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.check(b, c);
+    }
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        let own = b.shot_part::<RelayState>(c.me);
+        if own.flying_to_token && self.base.way == MoveType::Trace {
+            if near(c.own(b).target, c.position(b)) {
+                let pos = own.token_position;
+                c.place(b, pos);
+                b.shot_part_mut::<RelayState>(c.me).flying_to_token = false;
+            }
+            return false;
+        }
+        self.base.arrives(b, c)
+    }
+    fn arrive(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.arrive(b, c);
+    }
+    fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.stopped(b, c);
     }
 }
 

@@ -110,6 +110,139 @@ impl TriggerClass for Boomberang {
     }
 }
 
+/// HunterBulletTrigger (2B47BA0, 2B47F14, 2B4818C, 2B4822C).
+#[derive(Debug)]
+struct HunterBullet {
+    base: Selects,
+    valid: Vec<i32>,
+    check_reload: bool,
+    reload_flag: i32,
+}
+#[derive(Clone, Default)]
+struct CachedTrait(Option<crate::entity::AbilityRef>);
+
+pub(in crate::parts) fn hunter_bullet(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(HunterBullet {
+        base: Selects::read(f)?,
+        valid: f.members(
+            "_triggerValidType",
+            &[("FULL", 0), ("HAS_BULLET_BUT_NOT_FULL", 1), ("ZERO", 2)],
+            Data("require a HunterBulletType"),
+        )?,
+        check_reload: f.truth("_checkReloadFlag")?,
+        reload_flag: f.whole("_reloadFlag")?,
+    }))
+}
+impl TriggerClass for HunterBullet {
+    fn period(&self) -> u32 {
+        self.base.period
+    }
+    fn extends(&self) -> bool {
+        true
+    }
+    // 2B47F14: clear cached m_traitAbility on Reset.
+    fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
+        self.base.reset(b, t, ability);
+        b.trigger_mut(t).own.add(CachedTrait(None));
+    }
+    // 2B4818C, 2B4822C: gate base.Search on trait BB RELOAD_FLAG and cnt/max_cnt.
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, force: bool) -> bool {
+        let ta = b
+            .trigger(t)
+            .own
+            .find::<CachedTrait>()
+            .and_then(|c| c.0.clone())
+            .or_else(|| {
+                let ta = b
+                    .trigger(t)
+                    .owner
+                    .lock(b)
+                    .and_then(|id| crate::parts::node::calculation::trait_ability(b, id));
+                b.trigger_mut(t).own.add(CachedTrait(ta.clone()));
+                ta
+            });
+        let Some(ta) = ta else {
+            return false;
+        };
+        let bb = b.board(Some(&b.ability(&ta).board));
+        if self.check_reload && bb.int("RELOAD_FLAG").unwrap_or(0) != self.reload_flag {
+            return false;
+        }
+        let cnt = bb.int("cnt").unwrap_or(0);
+        let max_cnt = bb.int("max_cnt").unwrap_or(0);
+        let ok = self.valid.iter().any(|&kind| match kind {
+            0 => cnt == max_cnt,
+            1 => cnt >= 1 && cnt < max_cnt,
+            2 => cnt == 0,
+            _ => false,
+        });
+        ok && self.base.search(b, t, force)
+    }
+}
+
+/// FuzeSkill2Trigger (2B44DD8, 2B44E50, 2B44EB8, 2B44FDC, 2B4534C, 2B45568).
+#[derive(Debug)]
+struct FuzeSkill2;
+
+pub(in crate::parts) fn fuze_skill2(_: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(FuzeSkill2))
+}
+impl TriggerClass for FuzeSkill2 {
+    /// 2B44E50: isReadyToTrig always returns true.
+    fn ready(&self, _: &BattleController, _: &crate::engine::Trigger) -> bool {
+        true
+    }
+    /// 2B45568: CheckTargetIn always returns true.
+    fn contains(
+        &self,
+        _: &BattleController,
+        _: &crate::engine::Trigger,
+        _: crate::math::Vec2,
+    ) -> bool {
+        true
+    }
+    /// 2B44FDC, 2B4534C: two tiles ahead along owner.direction; first must be HIGHLAND
+    /// (origin or current) or hold Trap "trap_141_sheltr", second must be WALK-passable.
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
+        b.trigger_mut(t).last = None;
+        let Some(owner) = b.trigger(t).owner.lock(b) else {
+            return false;
+        };
+        let pos = b.root_position(owner);
+        let grid = crate::stage::GridPosition::from_vector_position(pos[0], pos[1]);
+        let dir = b.unit(owner).direction as usize;
+        const DELTA: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+        let Some(&(dr, dc)) = DELTA.get(dir) else {
+            return false;
+        };
+        let p1 = crate::stage::GridPosition {
+            row: grid.row + dr,
+            col: grid.col + dc,
+        };
+        let p2 = crate::stage::GridPosition {
+            row: grid.row + dr * 2,
+            col: grid.col + dc * 2,
+        };
+        if !b.on_map(p1) || !b.on_map(p2) {
+            return false;
+        }
+        let origin_highland = b.game().is_some_and(|g| g.run.stage.map.tile(p1).highland);
+        let live_highland = b.tile(p1).highland;
+        let valid_trap = b.bottom(p1).is_some_and(|id| {
+            b.unit(id).class.token_data().is_some_and(|t| t.trap)
+                && b.character_data(id).member.character == "trap_141_sheltr"
+        });
+        if !(origin_highland || live_highland || valid_trap) {
+            return false;
+        }
+        if !b.map().passable(p2, crate::stage::map::MotionMode::Walk) {
+            return false;
+        }
+        b.trigger_mut(t).last = Some(ObjectPtr::new(b, owner));
+        true
+    }
+}
+
 #[derive(Debug)]
 struct Conditional {
     base: Selects,

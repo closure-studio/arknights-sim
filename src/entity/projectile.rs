@@ -160,6 +160,8 @@ pub(crate) struct Projectile {
     pub source: ObjectPtr,
     /// m_sourceMapPos.
     pub source_at: Vec2,
+    /// m_startMapPos (29E3E74, 29E4DDC, 29E5558), before the entity rounds its position.
+    pub start_at: Vec2,
     pub ability: Option<AbilityPtr>,
     /// damageMissFlag, which the entry with an explicit source leaves as the last flight had it.
     pub missed: bool,

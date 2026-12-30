@@ -266,6 +266,72 @@ pub(in crate::parts) fn hook_projectile(
     create(o, site)
 }
 
+#[derive(Debug)]
+struct RandomEffect {
+    index: Arc<Index>,
+    keys: Vec<String>,
+    target: Target,
+    source: Target,
+}
+
+pub(in crate::parts) fn random(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let index = site.t.prefabs.unit_effects();
+    let list = o.get("_effectKeys")?;
+    let mut keys = Vec::new();
+    if !list.value.is_null() {
+        for item in list.indexed()? {
+            let key = item.nullable_string()?.unwrap_or_default();
+            if !key.is_empty() && !index.is_some_and(|i| i.knows(key)) {
+                return Err(item.reject(Data(
+                    "require an effect or explicit null in effect_index.json",
+                )));
+            }
+            keys.push(key.to_owned());
+        }
+    }
+    // 26E2208 delegates to 26E235C: only the visual orientation differs.
+    o.bool("_useSourceFaceVector")?;
+    Ok(Box::new(RandomEffect {
+        index: index.cloned().unwrap_or_default(),
+        keys,
+        target: target(o, "_targetType")?,
+        source: target(o, "_sourceType")?,
+    }))
+}
+
+impl ActionNode for RandomEffect {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+
+    // 3215B28 / 3215CB0: draw on the battle stream before testing the selected key.
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = b.action_target(s, self.target) else {
+            return false;
+        };
+        if self.keys.is_empty() {
+            return false;
+        }
+        let source = b.action_target(s, self.source);
+        let key = &self.keys[b.random_imp().range_int(0, self.keys.len() as i32) as usize];
+        !key.is_empty()
+            && self
+                .index
+                .create(b, key, source, Some(target), false)
+                .is_some()
+    }
+}
+
 pub(in crate::parts) fn create(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
