@@ -9,6 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::engine::{BattleController, BattleError, GameResult, Panel, Phase, SchedulerCounts};
+use crate::nodes::Nodes;
 use crate::stage::{
     GameData, GridPosition, Input, LoadError, Member, Module, Operation, PrefabData, Run,
 };
@@ -1032,6 +1033,7 @@ pub struct Simulation {
     /// None means the frame limit was reached; an error describes a refused action.
     pub result: Result<Option<GameResult>, BattleError>,
     pub trace: Option<Trace>,
+    pub nodes: Option<Nodes>,
 }
 
 pub fn simulate(
@@ -1064,10 +1066,15 @@ pub fn simulate(
             records,
         }
     });
+    let nodes = battle.take_nodes().map(|rows| Nodes {
+        resource: prefabs.resource().into(),
+        rows,
+    });
     Ok(Simulation {
         frame: battle.fixed_frame_cnt(),
         result,
         trace,
+        nodes,
     })
 }
 

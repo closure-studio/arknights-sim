@@ -199,6 +199,19 @@ impl BattleController {
         if source & !node.allowed_source() != 0 || !runs {
             return None;
         }
-        Some(list.node(index).execute(self, board, source, snapshot))
+        let Some(log) = &mut self.nodes else {
+            return Some(list.node(index).execute(self, board, source, snapshot));
+        };
+        let depth = log.depth;
+        log.depth += 1;
+        let place = format!("{} {depth} {index} {source}", self.fixed_frame_cnt());
+        let before = board.map(|board| self.boards.get(board).clone());
+        let result = list.node(index).execute(self, board, source, snapshot);
+        let after = board.map(|board| self.boards.get(board));
+        if let Some(log) = &mut self.nodes {
+            log.depth = depth;
+            log.push(&place, node, result, [before.as_ref(), after]);
+        }
+        Some(result)
     }
 }

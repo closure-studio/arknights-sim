@@ -5,6 +5,11 @@ use std::process::ExitCode;
 
 pub type Error = Box<dyn std::error::Error>;
 
+/// `<id>.nodes.gz`, which stands beside `<id>.trace.gz`.
+pub fn nodes_of(trace: &Path) -> PathBuf {
+    trace.with_extension("").with_extension("nodes.gz")
+}
+
 // Follow a root symlink, but never recurse through links in a batch.
 pub fn files(root: &Path) -> (BTreeSet<PathBuf>, usize) {
     let mut files = BTreeSet::new();
@@ -32,6 +37,9 @@ pub fn files(root: &Path) -> (BTreeSet<PathBuf>, usize) {
                 {
                     files.insert(path.strip_prefix(root).unwrap().to_owned());
                 }
+                Ok((path, kind))
+                    if kind.is_file()
+                        && path.as_os_str().as_encoded_bytes().ends_with(b".nodes.gz") => {}
                 Ok((path, _)) => report(std::io::Error::other(format!(
                     "{}: unexpected or partial file",
                     path.display()

@@ -1,10 +1,11 @@
 mod trace_files;
 
+use arknights_sim::nodes::Nodes;
 use arknights_sim::trace::{Event, Trace, differences};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use trace_files::{Error, batch, files};
+use trace_files::{Error, batch, files, nodes_of};
 
 fn settlement(trace: &Trace) -> String {
     // Trace::open requires exactly one settlement log in the final frame.
@@ -60,8 +61,19 @@ fn diff(reference: &Path, actual: &Path) -> Result<String, Error> {
         }
         writeln!(report, "{change}")?;
     }
+    // A recording from before ArkHook wrote the nodes has none.
+    let nodes = nodes_of(reference);
+    let mut ran = String::new();
+    if nodes.try_exists()? {
+        let open = |path: &Path| Nodes::open(path).map_err(|e| format!("{}: {e}", path.display()));
+        let expected = open(&nodes)?;
+        match expected.difference(&open(&nodes_of(actual))?) {
+            Some(change) => writeln!(report, "{change}")?,
+            None => ran = format!(", {} nodes", expected.rows.len()),
+        }
+    }
     if report.is_empty() {
-        Ok(format!("match {}", settlement(&got)))
+        Ok(format!("match {}{ran}", settlement(&got)))
     } else {
         Err(format!(
             "{report}  settlement: {} -> {}",
