@@ -204,13 +204,48 @@ fn nodes_ask_and_change_the_water_under_a_unit() {
     b.remove_env(POLLUTED);
     assert!(!run(&mut b, road, &water, &[]).0);
     assert!(!run(&mut b, road, &clean, &[]).0);
-    let behind = [("_checkSourceBehindTile", json!(true))];
-    let bad = node(
-        "[env]effect_for_pollute",
-        "Act31SideCheckRootTilePolluteValue",
-        &behind,
-    );
-    assert!(bad.unwrap_err().to_string().contains(behind[0].0));
+}
+
+#[test]
+fn b4_dhsb_checks_the_tile_behind_before_comparing() {
+    let (mut b, id, _) = polluted(|_| {});
+    let water = node("trap_dhsb_t_1", "Act31SideCheckTileInWaterArea", &[]).unwrap();
+    let check = node("trap_dhsb_t_1", "Act31SideCheckRootTilePolluteValue", &[]).unwrap();
+    for (direction, wet) in [(1, true), (2, false), (3, true), (4, false)] {
+        b.unit_mut(id).direction = direction;
+        assert_eq!(run(&mut b, id, &water, &[]).0, wet);
+        assert_eq!(run(&mut b, id, &check, &[]).0, wet);
+    }
+    let threshold = [("value", V::Number(-2.))];
+    b.unit_mut(id).direction = 2;
+    assert!(run(&mut b, id, &check, &threshold).0); // dry: -1 > -2
+    b.character_mut(id).tile.row = b.map().height as i32 - 1;
+    assert!(!run(&mut b, id, &check, &threshold).0); // off map: no comparison
+}
+
+#[test]
+fn b4_dhsb_queues_only_the_last_tile_per_area_until_the_water_tick() {
+    let (mut b, id, _) = polluted(|_| {});
+    let build = node("trap_dhtl_s", "RewriteTileOptions", &[]).unwrap();
+    let pump = node("trap_dhsb_t_1", "Act31SidePumpFlowIntoOtherArea", &[]).unwrap();
+    assert!(run(&mut b, id, &build, &[]).0);
+    b.rebuild_pollution(HERE);
+    b.unit_mut(id).direction = 1;
+    let range = [("range_id", V::String("3-2".into()))];
+    assert!(!run(&mut b, id, &pump, &[]).0);
+    for (input, by) in [(40, 0), (41, 1), (39, 0), (0, -1)] {
+        let mut b = b.clone();
+        b.pollute_area(START, input - 40);
+        assert!(run(&mut b, id, &pump, &range).0);
+        assert_eq!(b.water_value(END, true), Some(40));
+        let tile = b.pollution().unwrap().tiles.get(&END).unwrap();
+        assert_eq!(tile.flush, by);
+        frames(&mut b, 36);
+        assert_eq!(b.water_value(END, true), Some(40 + by));
+        assert_eq!(b.water_value(END, false), Some(40 + by));
+        frames(&mut b, 35);
+        assert_eq!(b.water_value(END, true), Some(40 + by));
+    }
 }
 
 /// 3162CE8: from the wall two tiles of the road are within reach, whose area gets it once.

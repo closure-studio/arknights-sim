@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub(in crate::parts) mod linked;
 pub(in crate::parts) mod ranged;
+pub(in crate::parts) mod sandbox;
 
 /// Of SourceApplyWay.
 pub(in crate::parts) const MELEE: u8 = 1;
@@ -46,10 +47,14 @@ struct Advanced {
 
 impl Advanced {
     fn read(f: &mut dyn Fields) -> Result<Self> {
-        Self::with_hit_range(f, false)
+        Self::with_options(f, false, None)
     }
 
-    fn with_hit_range(f: &mut dyn Fields, always_ignore: bool) -> Result<Self> {
+    fn with_options(
+        f: &mut dyn Fields,
+        always_ignore: bool,
+        fixed_sort: Option<&'static Sort>,
+    ) -> Result<Self> {
         let (limited, most) = (f.truth("_limitTargetNum"), f.whole("_maxNum"));
         let (key, extra) = (f.word("_maxTargetKey"), f.word("_maxTargetExtraKey"));
         // The purpose is that of the ability that resets it.
@@ -62,9 +67,14 @@ impl Advanced {
             f.truth("_ignoreHitRange")
         };
         let takes_camouflaged = f.truth("_forceIgnoreCamouflage");
-        let sort = f.whole("_postFilter").and_then(|number| {
-            sorts(number.into()).ok_or_else(|| f.reject("_postFilter", Scope("not registered")))
-        });
+        let sort = if let Some(sort) = fixed_sort {
+            f.ignore(crate::read::Unused::Native, &["_postFilter"]);
+            Ok(sort)
+        } else {
+            f.whole("_postFilter").and_then(|number| {
+                sorts(number.into()).ok_or_else(|| f.reject("_postFilter", Scope("not registered")))
+            })
+        };
         let taunt_last = f.truth("_sortByTauntAtLast");
         let excludes_owner = f.truth("_excludeOwner");
         let from_input = f.truth("_abilityInputTargetAsSortSource")?;
@@ -372,6 +382,7 @@ struct Plain(Advanced, Filter);
 #[derive(Debug)]
 enum Filter {
     Basic,
+    Sandbox(sandbox::Filter),
     OwnerTile(Option<(super::Comparison, i32)>),
     Enemy(EnemyOptions),
     Height(bool),
@@ -382,6 +393,7 @@ enum Filter {
         immune: bool,
     },
     Name(String),
+    GlobalBuff(String),
     Blocker,
     Extra {
         count: i32,
@@ -548,7 +560,7 @@ pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorC
 /// 2B1D0A8 overrides the getter, not the serialized field.
 pub(in crate::parts) fn ignore_hit_range(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(
-        Advanced::with_hit_range(f, true)?,
+        Advanced::with_options(f, true, None)?,
         Filter::Basic,
     )))
 }
@@ -590,6 +602,12 @@ pub(in crate::parts) fn by_id(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClas
     Ok(Arc::new(Plain(
         Advanced::read(f)?,
         Filter::Name(f.word("_filterID")?.unwrap_or_default()),
+    )))
+}
+pub(in crate::parts) fn global_buff(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::GlobalBuff(f.word("_buffKey")?.unwrap_or_default()),
     )))
 }
 pub(in crate::parts) fn blocker(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
@@ -660,6 +678,35 @@ impl SelectorClass for Plain {
         own: &SelectorRef,
         found: &mut Vec<InstanceId>,
     ) {
+        // 2B209F0: the global additions pass TargetOptions, not the physical range.
+        if let Filter::GlobalBuff(key) = &self.1 {
+            let selector = battle.selector(own);
+            let Some(owner) = battle.selector_owner(selector) else {
+                found.clear();
+                return;
+            };
+            if self.0.excludes_owner && self.0.options.side == ALLY {
+                found.retain(|&id| Some(id) != owner.id);
+            }
+            let most = selector.given.most;
+            let has =
+                |b: &BattleController, id| b.enabled_buffs(id, key, By::Anyone).next().is_some();
+            if let Some(options) = &selector.options {
+                for id in battle.aura_units() {
+                    if !found.contains(&id) && options.verify(battle, id) && has(battle, id) {
+                        found.push(id);
+                    }
+                }
+            }
+            // 2B021AC / 2B20E1C: stable buff-first pass after ordinary ranking.
+            battle.rank(found, self.0.sort, &owner, MOST as usize);
+            found.sort_by_key(|&id| !has(battle, id));
+            found.truncate(most);
+            return;
+        }
+        if let Filter::Sandbox(filter) = &self.1 {
+            return filter.apply(&self.0, battle, own, found);
+        }
         // 2ABE14C: case-sensitive Object.name.Contains, before sorting or capping.
         if let Filter::Name(key) = &self.1 {
             found.retain(|&id| battle.unit_key(id).contains(key));
@@ -1123,6 +1170,7 @@ pub(in crate::parts) enum Preference {
     Way(u8),
     /// It has the tag `_filterTag` (slot 101).
     Tagged(String),
+    Pairs(Vec<[Option<String>; 2]>),
     /// It has the buff `_buffKey`, from this source with `_filterBuffSource`, or `_withoutThisBuff` has not.
     Buffed {
         key: String,
@@ -1153,12 +1201,21 @@ fn preference(f: &mut dyn Fields) -> Result<Preference> {
         .iter()
         .find(|row| row.0 == number)
         .ok_or_else(|| f.reject("_secondaryFilter", Scope("not registered")))?;
-    Ok(read(
+    let mut preference = read(
         f.word("_filterTag")?.unwrap_or_default(),
         f.word("_buffKey")?.unwrap_or_default(),
         f.truth("_filterBuffSource")?,
         f.truth("_withoutThisBuff")?,
-    ))
+    );
+    if let Preference::Pairs(pairs) = &mut preference {
+        f.each("_buffKeyPairs", &mut |pair| {
+            pairs.push([pair.word("ownerBuffKey")?, pair.word("targetBuffKey")?]);
+            Ok(())
+        })?;
+    } else {
+        f.ignore(crate::read::Unused::Native, &["_buffKeyPairs"]);
+    }
+    Ok(preference)
 }
 
 impl Preference {
@@ -1168,6 +1225,16 @@ impl Preference {
             Self::Flyer => !battle.on_ground(id),
             Self::Way(way) => battle.all_apply_way(id) & way != 0,
             Self::Tagged(tag) => has_tag(battle, id, tag),
+            // 2B19C24 / 2B1A8E8: an empty side imposes no condition, an empty list never wins.
+            Self::Pairs(pairs) => {
+                let has =
+                    |id, key: &String| battle.enabled_buffs(id, key, By::Anyone).next().is_some();
+                pairs.iter().any(|[own, other]| {
+                    own.as_ref()
+                        .is_none_or(|key| owner.is_some_and(|id| has(id, key)))
+                        && other.as_ref().is_none_or(|key| has(id, key))
+                })
+            }
             Self::Buffed {
                 key,
                 sourced,
@@ -1754,7 +1821,6 @@ fn group_given(limit: &Option<(String, i32)>, board: &Blackboard) -> Given {
 }
 pub(in crate::parts) fn secondary_group(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let first = preference(f)?;
-    f.ignore(crate::read::Unused::Native, &["_buffKeyPairs"]);
     read_group(f, Some(first))
 }
 pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {

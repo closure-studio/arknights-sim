@@ -51,6 +51,8 @@ struct Tracing {
     on: bool,
     targets: bool,
     tiles: bool,
+    // Only TraceTargetAbility participates in AdvancedSelectorInSandbox's CanTargetBeTraced.
+    trace_enemy: Option<bool>,
     target: Option<ObjectPtr>,
     tile: Option<GridPosition>,
     /// m_tileSelectorRange.
@@ -67,6 +69,7 @@ impl Tracing {
             on: true,
             targets,
             tiles,
+            trace_enemy: None,
             target: None,
             tile: None,
             tile_radius: 0.,
@@ -86,6 +89,15 @@ fn own_mut<'b>(b: &'b mut BattleController, a: &AbilityRef) -> &'b mut Tracing {
 /// traceTarget, as long as it is one.
 fn target(b: &BattleController, a: &AbilityRef) -> Option<InstanceId> {
     own(b, a).target?.lock(b)
+}
+/// Enemy.traceTarget 2B7DB74 / BaseTraceTargetAbility.traceTarget 30BC548.
+pub(in crate::parts) fn current(b: &BattleController, owner: InstanceId) -> Option<InstanceId> {
+    let a = b.enemy(owner).tracer.as_ref()?;
+    if b.ability(a).own.find::<Followed>().is_some() {
+        SimpleTrace::target(b, a)
+    } else {
+        target(b, a)
+    }
 }
 /// hasTraceTarget 30BC78C.
 fn has_target(b: &BattleController, a: &AbilityRef) -> bool {
@@ -173,7 +185,19 @@ impl TraceTarget {
         register_tile(b, a, tile, self.random, self.forced)
     }
     /// CanTargetBeTraced 3104BA8.
-    fn can_trace(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId) -> bool {
+    pub(in crate::parts) fn can_trace(
+        b: &mut BattleController,
+        a: &AbilityRef,
+        id: InstanceId,
+    ) -> bool {
+        let Some(enemies) = b
+            .ability(a)
+            .own
+            .find::<Tracing>()
+            .and_then(|own| own.trace_enemy)
+        else {
+            return true; // 2B1DA94: other classes do not filter.
+        };
         if !b.alive(id) || !traces(b, a) {
             return false;
         }
@@ -189,14 +213,14 @@ impl TraceTarget {
                 return false;
             }
         }
-        if self.enemies || b.is_enemy(id) {
-            return self.enemies && b.is_enemy(id);
+        if enemies || b.is_enemy(id) {
+            return enemies && b.is_enemy(id);
         }
         b.blockable(id, owner) && b.has_block_room(id, owner)
     }
     /// UpdateTraceTargetRoute 310444C.
     fn lead_to(&self, b: &mut BattleController, a: &AbilityRef, id: InstanceId) -> bool {
-        if !self.can_trace(b, a, id) {
+        if !Self::can_trace(b, a, id) {
             return false;
         }
         let owner = b.ability_owner(a);
@@ -253,7 +277,7 @@ impl TraceTarget {
         let Some(id) = target(b, a) else {
             return false;
         };
-        if !self.can_trace(b, a, id) || !tile_leads(b, a) {
+        if !Self::can_trace(b, a, id) || !tile_leads(b, a) {
             return false;
         }
         let owner = b.ability_owner(a);
@@ -360,7 +384,7 @@ impl TraceTarget {
             if let Some(selector) = b.ability_selector(a) {
                 self.try_new(b, a, &selector, id);
             }
-        } else if target(b, a) == Some(id) && !self.can_trace(b, a, id) {
+        } else if target(b, a) == Some(id) && !Self::can_trace(b, a, id) {
             self.register(b, a, None);
         }
     }
@@ -425,6 +449,7 @@ impl AbilityClass for TraceTarget {
             on,
             targets: self.targets,
             tiles: self.tiles,
+            trace_enemy: Some(self.enemies),
             target: None,
             tile: None,
             tile_radius,

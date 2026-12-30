@@ -151,7 +151,7 @@ impl BattleController {
         self.unit(id).block.sides != 0
     }
     /// blockMode (2B536B8, 2B8E970). No tile says one of its own.
-    fn block_mode(&self, id: InstanceId) -> MotionMode {
+    pub(crate) fn block_mode(&self, id: InstanceId) -> MotionMode {
         match self.is_enemy(id) {
             true => self.enemy(id).motion(),
             false => self.unit(id).block.mode,

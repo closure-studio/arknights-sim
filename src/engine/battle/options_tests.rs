@@ -29,6 +29,22 @@ pub(super) fn asks(side: u8, motion: (bool, bool)) -> Arc<OptionsData> {
 }
 
 #[test]
+fn motion_target_free_uses_the_characters_block_mode_only_for_the_advanced_check() {
+    let (mut b, [target, _], [_, source]) = four();
+    let mut data = asks(7, (true, false));
+    let ground = TargetOptions::bind(data.clone(), &b, source);
+    b.add_buff(target, None, flagged("free", Flag::MotionTargetFree))
+        .unwrap();
+    assert!(ground.verify(&b, target));
+    b.change_block_mode(target, Some(crate::stage::map::MotionMode::Fly));
+    assert!(!ground.verify(&b, target));
+    Arc::make_mut(&mut data).ignore_motion = true;
+    assert!(TargetOptions::bind(data, &b, source).verify(&b, target));
+    b.change_block_mode(target, None);
+    assert!(ground.verify(&b, target));
+}
+
+#[test]
 fn each_condition_of_a_target_leaves_out_its_own() {
     let (battle, [operator, _], [_, enemy]) = four();
     let profession = battle.profession(operator);

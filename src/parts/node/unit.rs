@@ -251,7 +251,18 @@ impl ActionNode for OnCharacter {
 }
 
 #[derive(Debug)]
-struct UpdateAttack(ActionTargetType, i32);
+struct UpdateAttack(ActionTargetType, i32, Option<i32>);
+
+pub(in crate::parts) fn attack_max_target(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(UpdateAttack(
+        target(n, "_targetType")?,
+        n.int("_modeIndex")?,
+        Some(n.int("_maxTarget")?),
+    )))
+}
 
 pub(in crate::parts) fn modify_attack(
     n: &mut Object<'_>,
@@ -260,6 +271,7 @@ pub(in crate::parts) fn modify_attack(
     Ok(Box::new(UpdateAttack(
         target(n, "_targetType")?,
         n.int("_modeIndex")?,
+        None,
     )))
 }
 
@@ -281,20 +293,28 @@ impl ActionNode for UpdateAttack {
         else {
             return false;
         };
-        let Some(values) = board
-            .map(|bb| b.boards.get(bb))
-            .filter(|bb| !bb.entries().is_empty())
-        else {
+        let Some(values) = board.map(|bb| b.boards.get(bb)) else {
             return false;
         };
+        if self.2.is_none() && values.entries().is_empty() {
+            return false;
+        }
         let values = values.clone();
-        // 332DBA8, 2BD1588: update the attacks of the modes, not the current replacement.
+        // 332DBA8, 2BD1588 / 2BD1038: update mode attacks, not the current replacement.
         for i in 0..b.unit(id).modes.len() {
             if self.1 >= 0 && self.1 as usize != i {
                 continue;
             }
             if let Some(a) = b.unit(id).modes[i].attack.clone() {
-                b.update_board(&a, &values);
+                if let Some(default) = self.2 {
+                    // 332DE34 / 2BD1188: AssignBlackboard, then UpdateSelector.
+                    let n = values.int("max_target").unwrap_or(default);
+                    let value = crate::engine::BlackboardValue::Number(n as f32);
+                    b.assign_ability_board(&a, "max_target", value);
+                    b.update_selector(&a);
+                } else {
+                    b.update_board(&a, &values);
+                }
             }
         }
         true

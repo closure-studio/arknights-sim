@@ -413,7 +413,7 @@ fn what_no_battle_executes_is_refused_by_its_field() {
 
     let (_root, data) = field_of(|_, row| marking(row));
     let name = "_secondaryFilter";
-    let (_export, prefabs) = mark_by_a_shot(|s| *field(s, name) = json!(4));
+    let (_export, prefabs) = mark_by_a_shot(|s| *field(s, name) = json!(6));
     let error = load(&data, &prefabs, []).err().unwrap();
     assert!(
         error.contains(&format!("RangedAttack._selector.{name}: not registered")),

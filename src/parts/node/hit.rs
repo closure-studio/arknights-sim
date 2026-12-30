@@ -41,6 +41,9 @@ macro_rules! hit {
 }
 impl ActionNode for Damage {
     hit!();
+    fn damage_hit(&self) -> Option<&HitRef> {
+        Some(&self.state)
+    }
     /// ApplyDamage 322211C. A live ordinary source wins over the cache. With `_transferSource`
     /// off, the source still hears CalculateCachedProjectileDamage (2BF8A2C).
     fn execute(

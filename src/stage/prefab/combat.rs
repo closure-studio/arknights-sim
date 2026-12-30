@@ -285,6 +285,22 @@ pub(super) fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
             .into_iter()
             .collect(),
     };
+    if let Some(second) = d.value("_duoMountPointType").and_then(kind) {
+        mounts.push(second);
+        if d.value("_multiProjectilePerTarget")
+            .and_then(Value::as_i64)
+            .is_some_and(|n| n > 0)
+        {
+            let extra = d
+                .get("_multiProjectileMountPointTypes")
+                .map_or(Vec::new(), all);
+            if extra.is_empty() {
+                mounts.push(MountKind(2)); // 30254B4
+            } else {
+                mounts.extend(extra);
+            }
+        }
+    }
     // Of the first spells of a MultiRangedAttack.
     if d.is("_enableMountPointGroup", 1) {
         mounts.extend(d.get("_mountPointGroup").map_or(Vec::new(), all));
