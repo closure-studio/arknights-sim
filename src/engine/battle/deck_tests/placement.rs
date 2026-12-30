@@ -619,6 +619,30 @@ fn rally_death_is_only_the_switch_to_category_two() {
     assert_eq!(b.game().unwrap().players.deploy_delta, 1);
 }
 
+#[test]
+fn footprint_keeps_table_order_while_boxes_use_row_order() {
+    let mut battle = start(two());
+    let tile = |(row, col)| GridPosition { row, col };
+    let center = tile((2, 5));
+    assert_eq!(
+        battle.footprint("x-5", center, 0),
+        [(2, 4), (1, 5), (2, 5), (3, 5), (2, 6)].map(tile)
+    );
+
+    let run = Arc::make_mut(&mut battle.running_game().run);
+    for (key, row) in &mut run.ranges {
+        let mut tiles = std::mem::take(&mut row.tiles);
+        tiles.sort_by_key(|tile| (tile.row, tile.col));
+        let sorted = RangeRow::new(tiles);
+        assert_eq!(row.boxes, sorted.boxes, "{key}");
+        *row = sorted;
+    }
+    assert_eq!(
+        battle.footprint("x-5", center, 0),
+        [(1, 5), (2, 4), (2, 5), (2, 6), (3, 5)].map(tile)
+    );
+}
+
 // 2BAC608 checks the whole footprint at the edge, including on the forced-advanced path.
 #[test]
 fn giant_registers_the_actual_footprint_and_releases_each_cell() {

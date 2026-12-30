@@ -149,8 +149,12 @@ struct Bleeding {
 
 pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
-    if !matches!(kind, DamageType::Pure | DamageType::Element) {
-        return Err(n.reject("_damageType", Data("require PURE or ELEMENT")));
+    // 3231F78: the source-free ramp passes the serialized damage kind through.
+    if !matches!(
+        (kind, attack),
+        (DamageType::Pure | DamageType::Element, _) | (DamageType::Arts, BUFF_ATTACK)
+    ) {
+        return Err(n.reject("_damageType", Data("require PURE, ELEMENT or MAGICAL BUFF")));
     }
     if !matches!(attack, BUFF_ATTACK | crate::entity::NORMAL) {
         return Err(n.reject("_attackType", Data("require BUFF or NORMAL")));
@@ -163,7 +167,7 @@ pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         if kind != DamageType::Element {
             return Err(n.reject(
                 "_isIncreasingToCap",
-                Data("require increasing PURE or flat ELEMENT damage"),
+                Data("require increasing PURE or MAGICAL, or flat ELEMENT damage"),
             ));
         }
         n.ignore(Unused::Native, &["_durationToIncreaseKey"]);

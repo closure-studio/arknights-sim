@@ -1,13 +1,16 @@
-use super::{Site, find, flag, one_of, target};
+use super::{Site, find, flag, one_of, optional_key, target};
 use crate::engine::{
-    Attribute, BattleController, BlackboardValue, By, EnemyState, Flag, Fp, PlayerSide, Reason,
+    Attribute, BattleController, BlackboardValue, By, EnemyState, Flag, Fp, OptionsData,
+    PlayerSide, Reason, TargetOptions,
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::entity::{BattleSide, FLAGS};
-use crate::parts::target::{Comparison, options::PROFESSIONS};
+use crate::entity::{BattleSide, ELEMENTS, Element, FLAGS};
+use crate::parts::target::Comparison;
+use crate::parts::target::options::{PROFESSIONS, target_options};
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use crate::stage::map::MotionMode;
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
@@ -30,7 +33,16 @@ enum Condition {
         threshold: String,
         default: f32,
     },
+    RemainTime(f32),
     EnemyLevel(Target, i32),
+    BlockedEnemyLevel(Target, i32, bool),
+    EnemyLevelInRange {
+        source: Target,
+        mask: i32,
+        options: Arc<OptionsData>,
+        use_bb: bool,
+    },
+    SourceProjectileKey(Option<String>),
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
     RootHeight(Target, bool),
@@ -86,8 +98,10 @@ enum Condition {
     Attribute(Target, Attribute, Comparison, Value),
     SpRatio(Target, Comparison, f32),
     EpRatio(Target, Comparison, f32),
+    EpFull(Target, Option<Element>),
     Resistable(Target),
     Zero(String),
+    Float(String, f32),
     Text {
         key: String,
         other: Option<String>,
@@ -111,6 +125,25 @@ enum Threshold {
     Board(String, f32),
 }
 
+pub(in crate::parts) fn ep_full(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let element = one_of(
+        o,
+        "_elementType",
+        &[
+            ("NONE", None),
+            ("SANITY", Some(Element::Sanity)),
+            ("WATER", Some(Element::Water)),
+            ("FIRE", Some(Element::Fire)),
+            ("DARK", Some(Element::Dark)),
+            ("ANGER", Some(Element::Anger)),
+        ],
+        Data("require an ElementType"),
+    )?;
+    Ok(Box::new(Condition::EpFull(
+        target(o, "_targetType")?,
+        element,
+    )))
+}
 pub(in crate::parts) fn motion(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Motion(
         target(o, "_targetType")?,
@@ -257,6 +290,12 @@ pub(in crate::parts) fn remaining_time(o: &mut Object<'_>, _: &mut Site<'_, '_>)
     }))
 }
 
+pub(in crate::parts) fn remain_time(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RemainTime(
+        o.float("_checkRemainTime")?,
+    )))
+}
+
 pub(in crate::parts) fn available(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.ignore(Unused::Battle, &["_dontShowWarnning"]);
     Ok(Box::new(Condition::Available(
@@ -296,6 +335,55 @@ pub(in crate::parts) fn level(o: &mut Object<'_>, mask: bool) -> Node {
         target(o, "_targetType")?,
         one_of(o, field, values, Data("require an enemy level or its mask"))?,
     )))
+}
+
+/// CheckBlockEnemysLevelType 32F0834.
+pub(in crate::parts) fn blocked_enemy_level(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let level = one_of(
+        o,
+        "_targetLevelType",
+        &[("NORMAL", 0), ("ELITE", 1), ("BOSS", 2)],
+        Data("require an enemy level type"),
+    )?;
+    Ok(Box::new(Condition::BlockedEnemyLevel(
+        target(o, "_targetType")?,
+        level,
+        o.bool("isAND")?,
+    )))
+}
+
+/// CheckEnemyLevelMaskInRange 32E7190.
+pub(in crate::parts) fn enemy_level_in_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mask = one_of(
+        o,
+        "_targetLevelMask",
+        &[
+            ("NONE", 0),
+            ("NORMAL", 1),
+            ("ELITE", 2),
+            ("ELITE_AND_NORMAL", 3),
+            ("BOSS", 4),
+            ("ELITE_AND_BOSS", 6),
+            ("ALL", 7),
+        ],
+        Data("require an enemy level mask"),
+    )?;
+    let mut opts = o.get("_targetOptions")?.object()?;
+    let options = target_options(&mut opts)?;
+    Ok(Box::new(Condition::EnemyLevelInRange {
+        source: target(o, "_sourceType")?,
+        mask,
+        options: Arc::new(options),
+        use_bb: o.bool("_useBbRangeId")?,
+    }))
+}
+
+/// CheckSourceProjectileKey 32822D8.
+pub(in crate::parts) fn source_projectile_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::SourceProjectileKey(optional_key(
+        o,
+        "_projectileKey",
+    )?)))
 }
 
 pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -720,6 +808,13 @@ pub(in crate::parts) fn zero(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Zero(o.string("_var")?.into())))
 }
 
+pub(in crate::parts) fn float(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Float(
+        o.word("_var")?.unwrap_or_default(),
+        o.float("_compareValue")?,
+    )))
+}
+
 pub(in crate::parts) fn text(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let buff = if o.bool("_useBuffBlackboard")? {
         Some(o.word("_buffKey")?.unwrap_or_default())
@@ -786,7 +881,8 @@ impl ActionNode for Condition {
             | Self::SkillIndex(..)
             | Self::HasSp(..)
             | Self::AttackCount(..)
-            | Self::AttackState(..) => BUFF,
+            | Self::AttackState(..)
+            | Self::RemainTime(_) => BUFF,
             _ => ALL,
         }
     }
@@ -847,6 +943,11 @@ impl ActionNode for Condition {
                         compare.test(buff.remaining, Fp::from_float(time))
                     })
             }
+            // 32D15D8: requires snapshot.buff and MathUtil.LE(remainingTime, FP(_checkRemainTime)).
+            Self::RemainTime(limit) => s
+                .buff
+                .and_then(|p| b.unit(p.target).buffs.state(p.uid))
+                .is_some_and(|buff| buff.remaining.at_most(Fp::from_float(*limit))),
             // 32EEEF4 / 2A555F0 counts charges without checking whether the skill can start.
             Self::Available(who, cmp, default) => {
                 let (Some(id), Some(_)) =
@@ -901,6 +1002,66 @@ impl ActionNode for Condition {
             Self::EnemyLevel(who, mask) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_enemy(id) && mask & (1 << b.enemy(id).level_type) != 0),
+            // 32F0834: returns false if target is not a Character or blocks no enemies.
+            Self::BlockedEnemyLevel(who, level, is_and) => {
+                let Some(id) = b.operator(s, *who) else {
+                    return false;
+                };
+                let blocked = b.blocked_by(id);
+                if blocked.is_empty() {
+                    return false;
+                }
+                if *is_and {
+                    blocked.into_iter().all(|e| b.enemy(e).level_type == *level)
+                } else {
+                    blocked.into_iter().any(|e| b.enemy(e).level_type == *level)
+                }
+            }
+            // 32E7190 / 32E796C / 2BD1D88: mode range (or BB range_id), same mapLayer, alive Enemy.
+            Self::EnemyLevelInRange {
+                source,
+                mask,
+                options,
+                use_bb,
+            } => {
+                let Some(src) = b
+                    .action_target(s, *source)
+                    .filter(|&id| b.any_unit(id).is_some())
+                else {
+                    return false;
+                };
+                let unit = b.unit(src);
+                let mode_range = unit.modes.get(unit.mode).and_then(|mode| {
+                    mode.trigger.as_ref()?;
+                    let attack = mode.attack.as_ref()?;
+                    b.ability(attack).range.id.as_deref()
+                });
+                let range = if *use_bb {
+                    b.board(board).text("range_id").or(mode_range)
+                } else {
+                    mode_range
+                };
+                let Some(range) = range.filter(|r| !r.is_empty()) else {
+                    return false;
+                };
+                let opts = TargetOptions::bind(Arc::clone(options), b, src);
+                let layer = unit.map_layer;
+                b.find_on_tiles(range, b.grid(src), unit.direction, &opts)
+                    .into_iter()
+                    .any(|id| {
+                        b.is_enemy(id)
+                            && b.unit(id).map_layer == layer
+                            && b.alive(id)
+                            && (mask & (1 << b.enemy(id).level_type)) != 0
+                    })
+            }
+            // 32822D8: checks snapshot.projectile.key (skin originalKey replacement deferred).
+            Self::SourceProjectileKey(key) => {
+                let Some(key) = key.as_deref() else {
+                    return false;
+                };
+                s.projectile.is_some_and(|id| &*b.shot(id).data.key == key)
+            }
             // 32F222C / 2B7B184: the committed state, not the requested one.
             Self::Born(who) => b
                 .action_target(s, *who)
@@ -1209,6 +1370,15 @@ impl ActionNode for Condition {
             Self::Resistable(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| crate::parts::target::sort::has_resistable(b, id)),
+            // 32D17F0, 27AF360: CheckTargetEpIsFull::Execute and Entity::get_epIsFull.
+            Self::EpFull(who, element) => b.action_target(s, *who).is_some_and(|id| {
+                let max = b.max_ep(id);
+                let ep = &b.unit(id).ep;
+                match element {
+                    Some(e) => max.at_most(ep.left(*e)),
+                    None => ELEMENTS.iter().all(|&e| !ep.left(e).below(max)),
+                }
+            }),
             // 32D22A0: recovery counts as full, even with a depleted gauge.
             Self::EpRatio(who, compare, fallback) => b.action_target(s, *who).is_some_and(|id| {
                 let max = b.max_ep(id);
@@ -1259,6 +1429,13 @@ impl ActionNode for Condition {
             }
             // 3196988 / 99E9F3C
             Self::Zero(key) => b.fp(board, key, 0.).near(Fp::from(0)),
+            // 3197AE0, 99E50D0: empty/missing/string key fails even for 0; raw f32 tolerance 1e-5.
+            Self::Float(key, value) => {
+                !key.is_empty()
+                    && b.board(board)
+                        .number(key)
+                        .is_some_and(|v| (v - *value).abs() <= 1e-5_f32)
+            }
             // 3197298: both strings come from the selected board. A null literal isn't "".
             Self::Text {
                 key,

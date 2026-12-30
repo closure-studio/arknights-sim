@@ -211,10 +211,74 @@ fn b6_fear_cage_scales_before_ramping_and_skips_damage_listeners() {
 }
 
 #[test]
+fn blood_fog_keeps_tile_selectors_and_rejects_unit_selectors() {
+    use crate::stage::AssetKind::{Enemy, Skill};
+    use crate::stage::prefab::shipped::Shipped;
+    let mut shipped = Shipped::open();
+    let class = "ProjectileToTileAbility";
+    for (kind, key, unit_selector) in [
+        (Enemy, "enemy_1547_blord", 8342204107274517195_i64),
+        (Skill, "sktok_bldore", 3818124871771649908_i64),
+    ] {
+        shipped.ability(kind, key, class).unwrap();
+        shipped.set(
+            kind,
+            key,
+            (class, "_selector"),
+            serde_json::json!([0, unit_selector]),
+        );
+        let error = shipped.ability(kind, key, class).err().unwrap().to_string();
+        assert!(error.contains("require a selector of units"), "{error}");
+    }
+}
+
+#[test]
+fn blood_fog_ramps_before_magic_resistance() {
+    let key = "enemy_blord_fog_damage";
+    let loaded = read(key, Event::BuffTrigger, &[], |_| {}).unwrap();
+    let board = enemy_data("enemy_1547_blord")
+        .skills
+        .into_iter()
+        .find(|s| s.prefab_key == "BloodFog")
+        .unwrap()
+        .board
+        .unwrap()
+        .blackboard;
+    let (mut b, target, source) = pair(loaded);
+    let mut data = BuffData::from(Buff {
+        key: key.into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    });
+    data.template = Some(key.into());
+    data.trigger = Some(crate::entity::Trigger {
+        count: -1,
+        interval: Fp::from(1),
+        first: Fp::from(-1),
+        waits: true,
+    });
+    b.create_buff((target, Some(source)), &Arc::new(data), board, None, None)
+        .unwrap();
+    for res in [0, 50] {
+        let mut b = b.clone();
+        b.unit_mut(target).overwrite(Attribute::Res, Fp::from(res));
+        let hp = b.unit(target).hp;
+        assert!(b.trigger_buffs(target, &[key.into()], None, (false, false)));
+        let raw = Fp::from(50) + Fp::from(150) * (Fp::from(1) / Fp::from(10));
+        let info = AttackInfo::new(raw, DamageType::Arts, Fp::from(1));
+        assert_eq!(
+            hp - b.unit(target).hp,
+            b.unit(target).calculate(&info, None)
+        );
+    }
+}
+
+#[test]
 fn bleeding_dragon_fire_rejects_other_damage_rules() {
     let key = "dragon_fire[damage]";
     for (field, invalid) in [
-        ("_damageType", json!("MAGICAL")),
+        ("_damageType", json!("PHYSICAL")),
         ("_attackType", json!("SPLASH")),
         ("_elementDamageType", json!("FIRE")),
         ("_isRatioToMaxHp", json!(1)),

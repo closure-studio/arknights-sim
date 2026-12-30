@@ -1,10 +1,21 @@
 use super::{Site, one_of, target};
 use crate::engine::{
-    Attribute, BattleController as B, BlackboardValue as Value, Fp,
+    Attribute, BattleController as B, BlackboardValue as Value, Fp, InstanceId,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
+use crate::entity::AbilityRef;
+use crate::parts::target::Comparison;
 use crate::read::{Fields, Object, Result, Rule::Data};
+
+/// Character.traitOrTraitAsTalentAbility (2B47D54).
+pub(in crate::parts) fn trait_ability(b: &B, id: InstanceId) -> Option<AbilityRef> {
+    if !b.is_character(id) {
+        return None;
+    }
+    b.own_trait_ability(id)
+        .or_else(|| b.talent_ability(id, b.character_data(id).trait_as_talent?))
+}
 
 type Node = Result<Box<dyn ActionNode>>;
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +44,7 @@ enum Op {
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
+    SpCost(Target, String),
     Hp(Target, String),
     RecordHp(Target, Option<String>, HpRecord, bool),
     Blocked(Target, String),
@@ -62,6 +74,26 @@ enum Op {
         check: bool,
     },
     Calculate(Box<Calculation>),
+    AssignTrait {
+        who: Target,
+        key: String,
+        value: f32,
+    },
+    CalculateTrait {
+        who: Target,
+        from: Option<String>,
+        add: Option<String>,
+        target_key: String,
+        use_trait_add: bool,
+        sub: bool,
+    },
+    CheckTrait {
+        who: Target,
+        left: String,
+        right: Option<String>,
+        value: f32,
+        compare: Comparison,
+    },
 }
 #[derive(Debug)]
 struct Calculation {
@@ -156,6 +188,12 @@ pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
 }
 pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Hp(
+        target(o, "_targetType")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+    )))
+}
+pub(in crate::parts) fn sp_cost(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::SpCost(
         target(o, "_targetType")?,
         o.word("_blackboardKey")?.unwrap_or_default(),
     )))
@@ -256,6 +294,32 @@ pub(in crate::parts) fn modify(o: &mut Object<'_>, from_trait: bool) -> Node {
         value: o.float("_value")?,
         add: o.bool("_addBasedOriginValue")?,
         check: o.bool("_checkFromBlackboardValue")?,
+    }))
+}
+pub(in crate::parts) fn assign_trait(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::AssignTrait {
+        who: target(o, "_targetType")?,
+        key: o.word("_blackboardKey")?.unwrap_or_default(),
+        value: o.float("_value")?,
+    }))
+}
+pub(in crate::parts) fn calculate_trait(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::CalculateTrait {
+        who: target(o, "_targetType")?,
+        from: o.word("_fromBlackboardKey")?,
+        add: o.word("_addBlackboardKey")?,
+        target_key: o.word("_targetBlackboardKey")?.unwrap_or_default(),
+        use_trait_add: o.bool("_useTraitBBToAdd")?,
+        sub: o.bool("_isSub")?,
+    }))
+}
+pub(in crate::parts) fn check_trait(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::CheckTrait {
+        who: target(o, "_targetType")?,
+        left: o.word("_leftBlackboardKey")?.unwrap_or_default(),
+        right: o.word("_rightBlackboardKey")?,
+        value: o.float("_rightValue")?,
+        compare: Comparison::read(o, "_compareType")?,
     }))
 }
 pub(in crate::parts) fn calculate(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -360,6 +424,19 @@ impl ActionNode for Op {
                     return false;
                 }
                 b.write(src, key, Value::Number(b.unit(id).block.list.len() as f32));
+                true
+            }
+            // 31AB6B8: returns true without writing when the character has no mainSkill.
+            Self::SpCost(who, key) => {
+                let Some(id) = b
+                    .action_target(s, *who)
+                    .filter(|&id| b.is_character(id) && !key.is_empty())
+                else {
+                    return false;
+                };
+                if b.has_skill(id) {
+                    b.write(src, key, Value::Number(b.skill(id).config.cost as f32));
+                }
                 true
             }
             // 31A0B7C / 31A1EB4 / 31A1278: FetchHost is virtual; current HP overrides GetValue.
@@ -487,13 +564,7 @@ impl ActionNode for Op {
                     return false;
                 }
                 let bb = if let Some(who) = from_trait {
-                    let Some(id) = b.action_target(s, *who).filter(|&id| b.is_character(id)) else {
-                        return false;
-                    };
-                    // 2B47D54: resolve the component, not a snapshot of its initial board.
-                    let Some(a) = b
-                        .own_trait_ability(id)
-                        .or_else(|| b.talent_ability(id, b.character_data(id).trait_as_talent?))
+                    let Some(a) = b.action_target(s, *who).and_then(|id| trait_ability(b, id))
                     else {
                         return false;
                     };
@@ -561,6 +632,67 @@ impl ActionNode for Op {
                 }
                 b.write(Some(&h), &c.output, Value::Number(v));
                 true
+            }
+            // 31A2750: AssignValueToTraitBB::Execute.
+            Self::AssignTrait { who, key, value } => {
+                if key.is_empty() {
+                    return false;
+                }
+                let Some(a) = b.action_target(s, *who).and_then(|id| trait_ability(b, id)) else {
+                    return false;
+                };
+                let h = b.ability(&a).board.clone();
+                b.write(Some(&h), key, Value::Number(*value));
+                true
+            }
+            // 31A23C0: CalculateTraitAbilityBlackboard::Execute.
+            Self::CalculateTrait {
+                who,
+                from,
+                add,
+                target_key,
+                use_trait_add,
+                sub,
+            } => {
+                let Some(a) = b.action_target(s, *who).and_then(|id| trait_ability(b, id)) else {
+                    return false;
+                };
+                let h = b.ability(&a).board.clone();
+                let lhs = from
+                    .as_ref()
+                    .and_then(|k| b.board(Some(&h)).number(k))
+                    .unwrap_or(0.);
+                let result = if let Some(key) = add {
+                    let rhs = if *use_trait_add {
+                        b.board(Some(&h)).number(key)
+                    } else {
+                        b.board(src).number(key)
+                    }
+                    .unwrap_or(0.);
+                    if *sub { lhs - rhs } else { lhs + rhs }
+                } else {
+                    lhs
+                };
+                b.write(Some(&h), target_key, Value::Number(result));
+                true
+            }
+            // 31A2A34: CheckTraitAbilityBlackboard::Execute.
+            Self::CheckTrait {
+                who,
+                left,
+                right,
+                value,
+                compare,
+            } => {
+                let Some(a) = b.action_target(s, *who).and_then(|id| trait_ability(b, id)) else {
+                    return false;
+                };
+                let bb = b.board(Some(&b.ability(&a).board));
+                let lhs = bb.number(left).unwrap_or(0.);
+                let rhs = right
+                    .as_ref()
+                    .map_or(*value, |k| bb.number(k).unwrap_or(0.));
+                compare.test(Fp::from_float(lhs), Fp::from_float(rhs))
             }
         }
     }

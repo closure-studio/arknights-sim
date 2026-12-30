@@ -216,3 +216,161 @@ fn mayer_blast_samples_the_host_at_cast_start_but_not_with_zero_token_atk() {
         assert_eq!(b.hit_state(&hit).scale, base * Fp::from(factor));
     }
 }
+
+#[test]
+fn a2_finish_buffs_of_every_enemy_by_id_respects_source_and_missing_source() {
+    let by_source = node(
+        "sbell2_t1[dead_clean_buff]",
+        "FinishBuffsOfEveryEnemyById",
+        "_checkBuffSource",
+    );
+    let all = node(
+        "blaze2_s_2[cleaner]",
+        "FinishBuffsOfEveryEnemyById",
+        "_checkBuffSource",
+    );
+    let (mut b, id, other, mut s) = owner();
+    let e1 = moving_enemy(&mut b);
+    let e2 = loop {
+        if let Some((e, _)) = b.enemies().find(|(e, _)| *e != e1) {
+            break e;
+        }
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    };
+    let make = |key: &str| crate::engine::Buff {
+        key: key.into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    let active = |b: &Battle, e, key| b.enabled_buffs(e, key, By::Anyone).next().is_some();
+    b.add_buff(e1, Some(id), make("sbell2_t1[enemy_enter]"))
+        .unwrap()
+        .unwrap();
+    b.add_buff(e2, Some(other), make("sbell2_t1[enemy_enter]"))
+        .unwrap()
+        .unwrap();
+    // Missing BUFF_OWNER (s.buff = None): source is None, nothing removed, still returns true.
+    s.buff = None;
+    assert!(b.run_actions(&by_source, None, BUFF, &mut s));
+    assert!(active(&b, e1, "sbell2_t1[enemy_enter]") && active(&b, e2, "sbell2_t1[enemy_enter]"));
+    // With BUFF_OWNER = id: only b1 (sourced by id) is removed; b2 (sourced by other) stays.
+    s.buff = Some(attach(&mut b, id, other));
+    assert!(b.run_actions(&by_source, None, BUFF, &mut s));
+    assert!(!active(&b, e1, "sbell2_t1[enemy_enter]") && active(&b, e2, "sbell2_t1[enemy_enter]"));
+    // _checkBuffSource = false removes matching key on every enemy regardless of source.
+    b.add_buff(e1, Some(id), make("blaze2_s_2[on_tile]"))
+        .unwrap()
+        .unwrap();
+    b.add_buff(e2, Some(other), make("blaze2_s_2[on_tile]"))
+        .unwrap()
+        .unwrap();
+    assert!(b.run_actions(&all, None, BUFF, &mut s));
+    assert!(!active(&b, e1, "blaze2_s_2[on_tile]") && !active(&b, e2, "blaze2_s_2[on_tile]"));
+}
+
+#[test]
+fn a2_check_source_projectile_key_matches_only_the_configured_key() {
+    use crate::engine::projectile::{Launch, Origin};
+    let list = node(
+        "renatu_tr[heal]",
+        "CheckSourceProjectileKey",
+        "_projectileKey",
+    );
+    let (mut b, id, _, mut s) = owner();
+    s.projectile = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    let shipped = crate::stage::prefab::shipped::Shipped::open();
+    let right = shipped.projectile("projectile_chr_renatu_s1").unwrap();
+    let wrong = shipped.projectile("projectile_arrow").unwrap();
+    let at = b.root_position(id);
+    let a = b.unit(id).modes[0].attack.clone().unwrap();
+    let p_right = b
+        .launch(Launch {
+            data: &right,
+            from: Origin::Unit(id, a.clone()),
+            start: crate::entity::Aim::Fixed(at),
+            target: crate::entity::Aim::Fixed(at),
+        })
+        .unwrap();
+    let p_wrong = b
+        .launch(Launch {
+            data: &wrong,
+            from: Origin::Unit(id, a),
+            start: crate::entity::Aim::Fixed(at),
+            target: crate::entity::Aim::Fixed(at),
+        })
+        .unwrap();
+    s.projectile = Some(p_right);
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    s.projectile = Some(p_wrong);
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn a2_alga_blocked_and_in_range_enemy_level_and_sort_80() {
+    let blocked = node(
+        "alga[check_enemy]",
+        "CheckBlockEnemysLevelType",
+        "_targetLevelType",
+    );
+    let in_range = node(
+        "alga[check_enemy]",
+        "CheckEnemyLevelMaskInRange",
+        "_targetLevelMask",
+    );
+    let (mut b, id, mut s) = w3_r3::deployed("char_4245_alga", 1, 3);
+    let enemy = moving_enemy(&mut b);
+    b.overwrite_raw(enemy, Attribute::MaxHp, Fp::from(100_000), true);
+    b.unit_mut(enemy).hp = Fp::from(100_000);
+    let tile = b.grid(id);
+    b.set_position(enemy, tile.center());
+    b.enemy_mut(enemy).level_type = 0; // NORMAL
+    // Not blocked yet -> false.
+    assert!(!b.run_actions(&blocked, None, BUFF, &mut s));
+    // Normal enemy in range -> false for ELITE_AND_BOSS mask.
+    assert!(!b.run_actions(&in_range, None, BUFF, &mut s));
+    // Promote to ELITE -> in_range becomes true, still not blocked -> blocked false.
+    b.enemy_mut(enemy).level_type = 1;
+    assert!(b.run_actions(&in_range, None, BUFF, &mut s));
+    // Different map_layer -> in_range becomes false.
+    b.unit_mut(enemy).map_layer = crate::engine::PlayerSide::SideB;
+    assert!(!b.run_actions(&in_range, None, BUFF, &mut s));
+    b.unit_mut(enemy).map_layer = b.unit(id).map_layer;
+    // Step until alga blocks the enemy on her tile -> blocked becomes true; demote to NORMAL -> false.
+    for _ in 0..30 {
+        b.set_position(enemy, tile.center());
+        b.on_tick(|_, _| {});
+        if !b.blocked_by(id).is_empty() {
+            break;
+        }
+    }
+    assert!(!b.blocked_by(id).is_empty());
+    assert!(b.run_actions(&blocked, None, BUFF, &mut s));
+    b.enemy_mut(enemy).level_type = 0;
+    assert!(!b.run_actions(&blocked, None, BUFF, &mut s));
+
+    // Sort #80 (ATK_DES_ELITE_BOSS_FIRST): elite with lower ATK ranks ahead of normal with higher ATK.
+    let e2 = loop {
+        if let Some((e, _)) = b.enemies().find(|(e, _)| *e != enemy) {
+            break e;
+        }
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    };
+    b.enemy_mut(enemy).level_type = 0;
+    b.enemy_mut(e2).level_type = 1;
+    b.overwrite_raw(enemy, Attribute::Atk, Fp::from(900), true);
+    b.overwrite_raw(e2, Attribute::Atk, Fp::from(100), true);
+    let sort = crate::parts::sorts(80).expect("sort #80 registered");
+    let by = b.reference(id);
+    let mut list = vec![enemy, e2];
+    b.rank(&mut list, sort, &by, 2);
+    assert_eq!(list, vec![e2, enemy]);
+    // Same tier: higher ATK first.
+    b.enemy_mut(enemy).level_type = 1;
+    let mut list = vec![e2, enemy];
+    b.rank(&mut list, sort, &by, 2);
+    assert_eq!(list, vec![enemy, e2]);
+}

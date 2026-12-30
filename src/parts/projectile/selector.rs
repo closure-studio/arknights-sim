@@ -2,9 +2,12 @@
 //! targets itself. A bounce is in `bounce`.
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin, ProjectilePart};
-use crate::engine::{BattleController, Fp, InstanceId, RangeOptions, Search, SelectorRef};
+use crate::engine::{
+    BattleController, Checks, Fp, InstanceId, RangeOptions, Search, SelectorRef, Validator,
+};
 use crate::entity::{Aim, PartRef, ProjectileData, ProjectileEvent, States};
 use crate::math::Vec2;
+use crate::parts::ability::hit::merge_scale;
 use crate::parts::projectile::hit::size;
 use crate::stage::GridPosition;
 use std::fmt::Debug;
@@ -136,14 +139,37 @@ impl Choosing for Force {
     }
 }
 /// ChainLightningHitBehaviour 2E9E228: the per-jump factor is sampled once per flight.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Chain {
     pub factor: f32,
     pub prefix: bool,
 }
+#[derive(Debug)]
+pub(crate) struct ValidatedChain {
+    pub base: Chain,
+    pub free: Option<Validator>,
+    pub boost: Option<Validator>,
+}
+#[derive(Clone, Default)]
+struct Hops {
+    factor: Fp,
+    boost: Fp,
+    bonus: i32,
+    checks: Checks,
+}
+impl Hops {
+    // 2E9F4E0 / 2E9F5DC
+    fn takes(b: &mut BattleController, me: PartRef, v: &Option<Validator>, id: InstanceId) -> bool {
+        let Some(v) = v else { return false };
+        let mut checks = std::mem::take(&mut b.shot_part_mut::<Self>(me).checks);
+        let ok = !checks.is_empty() && b.shot_validates(me.projectile, (v, &mut checks), id, false);
+        b.shot_part_mut::<Self>(me).checks = checks;
+        ok
+    }
+}
 impl Choosing for Chain {
     fn state(&self, own: &mut States) {
-        own.add(Fp::default());
+        own.add(Hops::default());
     }
     fn init(&self, b: &mut BattleController, me: PartRef) {
         let key = if self.prefix {
@@ -152,16 +178,65 @@ impl Choosing for Chain {
             "atk_scale"
         };
         let board = &b.shot(me.projectile).payload.board;
-        *b.shot_part_mut(me) = b.fp(Some(board), key, self.factor);
+        *b.shot_part_mut(me) = Hops {
+            factor: b.fp(Some(board), key, self.factor),
+            ..Default::default()
+        };
     }
-    /// 2E9E90C, 2E9ED50: update damage before each hit, with no flight between hops.
     fn choose(&self, b: &mut BattleController, own: &Selects, me: PartRef, at: Vec2) {
+        Hops::hit(b, own, me, at, &None, &None);
+    }
+}
+impl Choosing for ValidatedChain {
+    fn state(&self, own: &mut States) {
+        self.base.state(own);
+    }
+    fn init(&self, b: &mut BattleController, me: PartRef) {
+        self.base.init(b, me);
+        let (boost, bonus) = if self.base.prefix {
+            ("chain.atk_scale_2", "chain.extra_cnt")
+        } else {
+            ("atk_scale_2", "extra_cnt")
+        };
+        let board = b.board(Some(&b.shot(me.projectile).payload.board));
+        let mut checks = Checks::new();
+        if b.shot_source(me.projectile).is_some() {
+            for v in self.free.iter().chain(&self.boost) {
+                v.set_data(board, &mut checks);
+            }
+        }
+        let boost = Fp::from_float(board.number(boost).unwrap_or(1.));
+        let bonus = board.int(bonus).unwrap_or(0);
+        let hops = b.shot_part_mut::<Hops>(me);
+        (hops.boost, hops.bonus, hops.checks) = (boost, bonus, checks);
+    }
+    fn choose(&self, b: &mut BattleController, own: &Selects, me: PartRef, at: Vec2) {
+        Hops::hit(b, own, me, at, &self.free, &self.boost);
+    }
+}
+impl Hops {
+    /// 2E9E90C, 2E9ED50: update damage before each hit, with no flight between hops.
+    fn hit(
+        b: &mut BattleController,
+        own: &Selects,
+        me: PartRef,
+        at: Vec2,
+        jump: &Option<Validator>,
+        boost: &Option<Validator>,
+    ) {
         let targets = Selects::find(b, me, at);
-        let factor = *b.shot_part::<Fp>(me);
         let mut scale = Fp::from(1);
+        let mut free = 0;
         for (i, target) in targets.into_iter().enumerate() {
+            if Hops::takes(b, me, boost, target) {
+                scale = merge_scale(scale, b.shot_part::<Hops>(me).boost);
+            }
             if i != 0 {
-                scale = crate::parts::ability::hit::merge_scale(scale, factor);
+                if free > 0 {
+                    free -= 1;
+                } else if !Hops::takes(b, me, jump, target) {
+                    scale = merge_scale(scale, b.shot_part::<Hops>(me).factor);
+                }
             }
             let how = crate::engine::projectile::Scaling {
                 element: true,
@@ -169,6 +244,10 @@ impl Choosing for Chain {
             };
             b.scale_damage(me.projectile, scale, how);
             own.deal(b, me, target, false);
+            // 2E9F2F8: the hit itself can change the target's buffs.
+            if Hops::takes(b, me, jump, target) {
+                free = b.shot_part::<Hops>(me).bonus.wrapping_add(1);
+            }
         }
     }
 }

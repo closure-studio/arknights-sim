@@ -10,7 +10,12 @@ fn caster(
     let mut shipped = Shipped::open();
     let main = "MultiChargeRangedAttack";
     if remove_emitter {
-        shipped.drop(Character, key, "MultiChargeUberEffectEmitter");
+        let emitter = if root == "AbilityExChargeGroup" {
+            "MultiExChargeUberEffectEmitter"
+        } else {
+            "MultiChargeUberEffectEmitter"
+        };
+        shipped.drop(Character, key, emitter);
     }
     let mut specs = shipped.ability(Character, key, root).unwrap().specs;
     let (mut b, id, _) = edited_neighbours(|run| {
@@ -23,7 +28,9 @@ fn caster(
         }
         let own = ComponentKey(base + specs.len() - 1);
         op.combat.abilities.extend(specs);
-        op.combat.assigned.push((own, data(&[("times", 2.)])));
+        op.combat
+            .assigned
+            .push((own, data(&[("times", 2.), ("times_2", 1.)])));
         op.own_trait = vec![own];
     });
     let target = b.enemies().next().unwrap().0;
@@ -35,6 +42,74 @@ fn caster(
         &[("atk_scale", 2.)],
     );
     (b, a, target)
+}
+
+#[test]
+fn ex_charge_group_moves_both_reserves_and_checks_the_tag_at_release() {
+    use crate::parts::ability::charge::consume_charge_times;
+    for remove in [false, true] {
+        let (mut b, a, target) = caster("char_4110_delphn", "AbilityExChargeGroup", remove);
+        let id = b.ability_owner(&a);
+        let group = b.own_trait_ability(id).unwrap();
+        let children = &b.ability(&group).children;
+        let child = children[0].0.clone();
+        let other = children[1].0.clone();
+        assert!(b.ability(&child).attached);
+        assert!(!b.ability(&other).attached);
+        for _ in 0..3 {
+            b.ability_mut(&a).cooldown.make_ready();
+            assert!(b.cast_on(&a, None, None, true));
+            b.emit(UnitEvent::Attack, id, Arg::Nothing);
+            frames(&mut b, 1);
+            b.interrupt_ability(&a);
+        }
+        assert!(!b.always_trigger(&a));
+        b.detach_ability(&a);
+        assert!(!consume_charge_times(&mut b, &child));
+        b.attach_ability(&other, id, false);
+        assert!(consume_charge_times(&mut b, &other));
+        b.detach_ability(&other);
+        b.attach_ability(&a, id, false);
+        assert!(b.always_trigger(&a));
+        b.ability_mut(&a).cooldown.make_ready();
+        assert!(b.cast_on(&a, None, None, true));
+        b.emit(UnitEvent::Attack, id, Arg::Nothing);
+        frames(&mut b, 1);
+        b.interrupt_ability(&a);
+        for tagged in [false, true] {
+            let mut fired = b.clone();
+            if tagged {
+                fired.enemy_mut(target).tags = vec!["sarkaz".into()].into();
+            }
+            let from = fired.trace().unwrap().len();
+            strike(&mut fired, &a, target);
+            let rows = &fired.trace().unwrap()[from..];
+            let shots = rows.iter().filter(|r| matches!(r.event, Event::Launch { source, .. } if source == fired.instance_uid(id)));
+            assert_eq!(shots.count(), 3 + usize::from(tagged));
+            assert_eq!(consume_charge_times(&mut fired, &child), !tagged);
+            assert!(!consume_charge_times(&mut fired, &child));
+        }
+    }
+}
+
+#[test]
+fn ex_charge_rejects_a_link_to_the_group_instead_of_its_reactor() {
+    let mut shipped = Shipped::open();
+    let key = "char_4110_delphn";
+    let main = "MultiChargeRangedAttack";
+    shipped.ability(Character, key, main).unwrap();
+    shipped.set(
+        Character,
+        key,
+        (main, "_chargeAbility"),
+        serde_json::json!([0, 2416990502198958835_i64]),
+    );
+    let err = shipped
+        .ability(Character, key, main)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("_chargeAbility"), "{err}");
 }
 
 // 302C150, 302C4E4, 3022300. Only reaching the spell earns a shot, not starting the cast.

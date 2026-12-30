@@ -1477,6 +1477,26 @@ fn refused(why: std::result::Result<Arc<ProjectileData>, LoadError>) -> (String,
 }
 
 #[test]
+fn a_delayed_main_effect_requires_draw_free_actions() {
+    let mut own = Shipped::open();
+    let shot = "projectile_chr_logos_t";
+    own.projectile(shot).unwrap();
+    for key in ["marcil_skill_03_range_01", "not_indexed"] {
+        own.set(
+            AssetKind::Projectile,
+            shot,
+            ("SimpleProjectile", "_mainEffect"),
+            json!(key),
+        );
+        let (path, _) = refused(own.projectile(shot));
+        assert!(
+            path.contains(key) && path.contains("_randomDelayToBorn"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
     let mut own = Shipped::open();
     // Neighbours and a range that come with P6.

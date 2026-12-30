@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub(in crate::parts) mod linked;
 pub(in crate::parts) mod ranged;
+pub(crate) use ranged::chain_with_validators;
 pub(in crate::parts) mod sandbox;
 
 /// Of SourceApplyWay.

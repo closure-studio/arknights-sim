@@ -4,7 +4,7 @@ use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::entity::Flag;
-use crate::read::{Object, Result, Unused};
+use crate::read::{Fields, Object, Result, Unused};
 
 /// Which buffs with its key a FinishBuffsById ends, and how.
 #[derive(Debug)]
@@ -19,11 +19,21 @@ enum Takes {
     Of(ActionTargetType, bool),
 }
 
-/// FinishBuffsById 31AFA40.
+/// Which units FinishBuffsById visits.
+#[derive(Debug)]
+enum Scope {
+    One(ActionTargetType, bool),
+    /// Every Character in UnitManager order (333958C).
+    Characters,
+    /// Every Enemy in UnitManager order (333995C).
+    Enemies,
+}
+
+/// FinishBuffsById 31AFA40, FinishBuffsOfEveryCharacterById 333958C,
+/// FinishBuffsOfEveryEnemyById 333995C.
 #[derive(Debug)]
 struct FinishBuffsById {
-    /// None visits every Character in UnitManager order (333958C).
-    target: Option<(ActionTargetType, bool)>,
+    scope: Scope,
     key: BuffKey,
     takes: Takes,
     /// `_excludeThisBuff`: not the one that runs the node.
@@ -66,7 +76,7 @@ pub(in crate::parts) fn finish_buffs(
     };
     of.and(stacks)?;
     Ok(Box::new(FinishBuffsById {
-        target: Some((aim?, host)),
+        scope: Scope::One(aim?, host),
         key: key?,
         takes: takes?,
         spares: spares?,
@@ -93,8 +103,49 @@ pub(in crate::parts) fn every_character(
         }
     };
     Ok(Box::new(FinishBuffsById {
-        target: None,
+        scope: Scope::Characters,
         key: BuffKey::read(node, "_buffKey", "_loadFromBlackboard")?,
+        takes,
+        spares: false,
+    }))
+}
+
+/// FinishBuffsOfEveryEnemyById 333995C.
+pub(in crate::parts) fn every_enemy(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (key, takes) = if node.bool("_checkBuffSource")? {
+        // 3339B38: uses literal _buffKey and alsoClearNullSource = true.
+        node.ignore(
+            Unused::Native,
+            &[
+                "_loadFromBlackboard",
+                "_decCntIfStack",
+                "_updateOverrideMap",
+            ],
+        );
+        (
+            BuffKey {
+                own: optional_key(node, "_buffKey")?,
+                from_board: false,
+            },
+            Takes::Of(target(node, "_source")?, true),
+        )
+    } else {
+        node.ignore(Unused::Native, &["_source"]);
+        let key = BuffKey::read(node, "_buffKey", "_loadFromBlackboard")?;
+        let takes = if node.bool("_decCntIfStack")? {
+            Takes::Stacked(1, None, node.bool("_updateOverrideMap")?)
+        } else {
+            node.ignore(Unused::Native, &["_updateOverrideMap"]);
+            Takes::Whole
+        };
+        (key, takes)
+    };
+    Ok(Box::new(FinishBuffsById {
+        scope: Scope::Enemies,
+        key,
         takes,
         spares: false,
     }))
@@ -139,24 +190,76 @@ impl ActionNode for FinishBuffsById {
             }
             true
         };
-        if let Some((aim, host)) = self.target {
-            let Some(target) = battle.action_target(snapshot, aim) else {
-                return true;
-            };
-            if host {
-                let Some(host) = battle.host_of(target) else {
-                    return false;
+        match self.scope {
+            Scope::One(aim, host) => {
+                let Some(target) = battle.action_target(snapshot, aim) else {
+                    return true;
                 };
-                remove(battle, host);
-            } else {
-                remove(battle, target);
+                if host {
+                    let Some(host) = battle.host_of(target) else {
+                        return false;
+                    };
+                    remove(battle, host);
+                } else {
+                    remove(battle, target);
+                }
             }
-        } else {
-            let characters = battle.tables().of_type(false).to_vec();
-            // 333974C: a missing source stops the enumeration but still succeeds.
-            for id in characters {
-                if !remove(battle, id) {
-                    break;
+            Scope::Characters | Scope::Enemies => {
+                let units = battle
+                    .tables()
+                    .of_type(matches!(self.scope, Scope::Enemies))
+                    .to_vec();
+                // 333974C / 3339B1C: a missing source stops or skips every unit and still succeeds.
+                for id in units {
+                    if !remove(battle, id) {
+                        break;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct FinishSeveral {
+    target: ActionTargetType,
+    keys: Vec<String>,
+    decrement: bool,
+    update: bool,
+}
+
+pub(in crate::parts) fn several(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(FinishSeveral {
+        target: target(o, "_targetType")?,
+        keys: o.words("_buffKeys")?,
+        decrement: o.bool("_decCntIfStack")?,
+        update: o.bool("_updateOverrideMap")?,
+    }))
+}
+
+impl ActionNode for FinishSeveral {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31B0120 / 31B0254: resolve once before removal callbacks, even for repeated keys.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if let Some(id) = b.action_target(s, self.target) {
+            for key in &self.keys {
+                if self.decrement {
+                    b.unstack_buffs(id, key, None, (1, self.update));
+                } else {
+                    b.remove_buffs(id, key, None);
                 }
             }
         }

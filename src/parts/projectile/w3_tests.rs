@@ -127,6 +127,90 @@ fn visual_body_offsets_and_sprite_rotation_leave_the_flight_alone() {
 }
 
 #[test]
+fn turdus_chain_budget_and_hit_scales_follow_separate_marks() {
+    let shipped = Shipped::open();
+    let data = shipped.projectile("projectile_chr_turdus").unwrap();
+    let heal = shipped
+        .ability(AssetKind::Character, "char_4224_turdus", "RangedHeal")
+        .unwrap();
+    let (mut b, first, next) = edited_neighbours(|_| {});
+    let a = b.make_abilities(first, &heal.specs).pop().unwrap();
+    let mut board = Blackboard::default();
+    for (key, value) in [
+        ("chain.atk_scale", 0.5),
+        ("chain.atk_scale_2", 2.),
+        ("heal_scale", 0.25),
+    ] {
+        board.put(key, BlackboardValue::Number(value));
+    }
+    b.give_ability(
+        &a,
+        first,
+        &Assignment {
+            family: Family::General,
+            signal: None,
+            board: board.into(),
+            range: RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+        },
+    );
+    let run = |limit: f32, mark: Option<(_, &str)>| {
+        let mut b = b.clone();
+        let board = b.ability(&a).board.clone();
+        b.write(
+            Some(&board),
+            "chain.max_target",
+            BlackboardValue::Number(limit),
+        );
+        for id in [first, next] {
+            b.unit_mut(id).hp = Fp::from(1);
+        }
+        if let Some((id, key)) = mark {
+            b.add_buff(
+                id,
+                Some(first),
+                crate::engine::Buff {
+                    key: key.into(),
+                    flags: vec![],
+                    modifiers: vec![],
+                    lifetime: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        }
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(a.clone()),
+                start: Aim::Fixed(b.root_position(first)),
+                target: Aim::Unit(ObjectPtr::new(&b, first)),
+            })
+            .unwrap();
+        b.reach(shot);
+        assert!(b.was_hit(shot, first));
+        b.unit(next).hp - Fp::from(1)
+    };
+    let base = run(2., None);
+    assert!(base > Fp::default());
+    assert_eq!(run(1., None), Fp::default());
+    assert_eq!(
+        run(1., Some((first, "turdus[free_jump]"))),
+        base * Fp::from(2)
+    );
+    assert_eq!(
+        run(2., Some((next, "turdus[free_jump]"))),
+        base * Fp::from(2)
+    );
+    assert_eq!(
+        run(2., Some((next, "turdus[atk_scale_up]"))),
+        base * Fp::from(2)
+    );
+}
+
+#[test]
 fn leizi_reaches_once_and_scales_each_hit_before_damage() {
     let mut shipped = Shipped::open();
     let key = "projectile_leizi";

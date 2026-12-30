@@ -11,6 +11,8 @@ use crate::parts::{RANGES, SELECTORS, TRIGGERS, find};
 use crate::read::Rule::Scope;
 
 #[cfg(test)]
+mod a1_tests;
+#[cfg(test)]
 mod r3_w3;
 #[cfg(test)]
 mod w3_tests;
@@ -161,14 +163,15 @@ fn read_selector(
             Scope("require a chain without a target count modifier"),
         ));
     }
-    if name == "ChainedSelectorWithFilter" {
-        for field in ["_freeJumpValidator", "_extraValidator"] {
-            if ability::reference(f, h, d, field)?.is_some() {
-                return Err(f.reject(field, Scope("require a chain without jump validators")));
-            }
-        }
-    }
-    let mut class = read(&mut Raw(f, d))?;
+    let mut class = if name == "ChainedSelectorWithFilter" {
+        crate::parts::target::selector::chain_with_validators(
+            &mut Raw(f, d),
+            ability::validator(f, h, d, "_freeJumpValidator", None)?,
+            ability::validator(f, h, d, "_extraValidator", None)?,
+        )?
+    } else {
+        read(&mut Raw(f, d))?
+    };
     if d.declares("_validatorFilterSettings") {
         let field = "_validatorFilterSettings";
         let missing = |_| f.reject(field, Data("require a list of validator settings"));
@@ -575,8 +578,46 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
         center
     };
     assert_eq!(centre(&h), (0., 0.));
-    h.components.get_mut(&89).unwrap().name = "Torappu.Battle.CircleColliderOverlapFixed";
+    h.components.get_mut(&89).unwrap().name = "CircleColliderOverlapFixed";
     assert_eq!(centre(&h), (0.5, -1.));
+}
+
+/// 2AB1124, 2A9AAAC, 2A9AB30, 2A9AC10: catap2's five marked PhysicsRange circles apply m_Offset,
+/// while its unmarked one stays at transform.position despite a non-zero m_Offset.
+#[test]
+fn catap2_physics_range_circles_respect_overlap_fixed_marker() {
+    let log = Log::default();
+    let file = std::path::Path::new("prefab_data/schema.json");
+    let raw = log.json(file).unwrap();
+    let types = schema(&log, file, raw).unwrap();
+    let file = std::path::Path::new("prefab_data/character/char_1049_catap2.json");
+    let record = log.json(file).unwrap();
+    let seen = Seen::default();
+    let h = hierarchy(file, &record, &types, &seen).unwrap();
+    let mut marked = 0usize;
+    let mut unmarked_zero = 0usize;
+    for c in h
+        .components
+        .values()
+        .filter(|c| c.name == "Torappu.Battle.PhysicsRange")
+    {
+        let got = Faults::read(|f| colliders(f, &h, c.owner, true, false)).unwrap();
+        let Shape::Circle { center, .. } = got.shapes[0] else {
+            panic!("expected circle");
+        };
+        let has_marker = h
+            .components
+            .values()
+            .any(|o| o.owner == c.owner && o.name == "CircleColliderOverlapFixed");
+        if has_marker {
+            assert_ne!(center, (0., 0.));
+            marked += 1;
+        } else {
+            assert_eq!(center, (0., 0.));
+            unmarked_zero += 1;
+        }
+    }
+    assert_eq!((marked, unmarked_zero), (5, 1));
 }
 
 /// Collider in the coordinates of the range or projectile that carries it.
@@ -628,7 +669,7 @@ pub(super) fn colliders(
         check_axes(f, &frame);
         // Its centre is the object, whatever its offset, but for one that this moves (2A99E38, 2A9AAAC).
         let mut near_by = h.components.values().filter(|o| o.owner == c.owner);
-        let fixed = near_by.any(|o| o.name == "Torappu.Battle.CircleColliderOverlapFixed");
+        let fixed = near_by.any(|o| o.name == "CircleColliderOverlapFixed");
         if let (true, Kind::CircleCollider2D { offset, .. }) = (shapes.is_empty(), &c.kind) {
             first = offset.map(f32::from_bits).into();
         }

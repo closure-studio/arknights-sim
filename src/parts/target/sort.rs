@@ -65,6 +65,18 @@ pub(in crate::parts) fn hp_ratio(battle: &BattleController, id: InstanceId) -> F
     (unit.hp / unit.max_hp()).clamp(Fp::from(0), Fp::from(1))
 }
 
+/// HP_RATIO_ASC_DIST_TO_SOURCE_ASC 2B04340: full HP remains eligible.
+pub(in crate::parts) fn hp_then_distance(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: hp_ratio(b, id),
+        ..dist_to_source_asc(b, id, source)?
+    })
+}
+
 /// HP_RATIO_ASC 2B04164.
 pub(in crate::parts) fn hp_ratio_asc(
     battle: &mut BattleController,
@@ -293,6 +305,19 @@ pub(in crate::parts) fn unblocked(b: &mut BattleController, id: InstanceId, _: &
 pub(in crate::parts) fn elite(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     let preferred = b.is_enemy(id) && matches!(b.enemy(id).level_type, 1 | 2);
     by_hatred(b, id, Fp::from(i32::from(!preferred)))
+}
+
+/// ATK_DES_ELITE_BOSS_FIRST 2B098F0: elite/boss enemies first, then ATK descending.
+pub(in crate::parts) fn atk_des_elite_boss_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    let preferred = b.is_enemy(id) && matches!(b.enemy(id).level_type, 1 | 2);
+    Some(Weights {
+        prior: Fp::from(i32::from(!preferred)),
+        weight: -b.unit(id).atk(),
+    })
 }
 
 /// 2B0A4E4: a live blocker implies combat (2B7BBE8).

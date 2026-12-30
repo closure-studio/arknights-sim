@@ -149,12 +149,13 @@ fn a_projectile_is_refused_only_by_a_field_that_nobody_executes() {
         (PROJECTILE, "_stopWhenSourceInvalid", json!(1), ""),
         (PROJECTILE, "_alwaysHitTraceTargetInTheEnd", json!(0), ""),
         (PROJECTILE, "_alwaysReachInTheEnd", json!(1), ""),
-        // 29E49C4 shares the stream with factory draws; the export lacks the index.
+        // The arrow's hit effect is indexed and its movement creates no other effects.
+        (PROJECTILE, "_randomDelayToBorn", bits(1.), ""),
         (
             PROJECTILE,
             "_randomDelayToBorn",
-            bits(1.),
-            "require effect_index.json",
+            bits(f32::NAN),
+            "require a finite number",
         ),
         (MOVEMENT, "_forceReachedWhenTimeup", json!(0), ""),
         (MOVEMENT, "_awayFromSourceAsDirection", json!(1), ""),
@@ -181,10 +182,7 @@ fn a_projectile_is_refused_only_by_a_field_that_nobody_executes() {
         let short = class.rsplit('.').next().unwrap();
         let path = format!("{RANG}._modes[0]._attack._projectileKey {ARROW} {short}");
         // Path, field and reason of one and the same failure.
-        let end = match name {
-            "_randomDelayToBorn" => format!(".{name} EffectBehaviour: {reason}"),
-            _ => format!(".{name}: {reason}"),
-        };
+        let end = format!(".{name}: {reason}");
         let own = |line: &str| line.contains(&path) && line.ends_with(&end);
         assert!(error.lines().any(own), "{path} {end}\n{error}");
     }

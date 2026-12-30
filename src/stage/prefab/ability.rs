@@ -107,7 +107,9 @@ pub(in crate::stage) fn registered(name: &str) -> bool {
     let Some(name) = name.strip_prefix("Torappu.Battle.Abilities.") else {
         return matches!(
             name,
-            "Torappu.Battle.EmptyAbility" | "Torappu.Battle.EmptyActiveAbility"
+            "Torappu.Battle.EmptyAbility"
+                | "Torappu.Battle.EmptyActiveAbility"
+                | "Torappu.Battle.DummyRangeAbility"
         );
     };
     find(ABILITIES, name).is_some()
@@ -122,6 +124,7 @@ fn class<'a>(c: &Component<'a>) -> Option<&'a str> {
     match c.name {
         "Torappu.Battle.EmptyAbility" => Some("EmptyAbility"),
         "Torappu.Battle.EmptyActiveAbility" => Some("EmptyActiveAbility"),
+        "Torappu.Battle.DummyRangeAbility" => Some("DummyRangeAbility"),
         "Torappu.Battle.AbilityBehaviourEventLink" => Some("AbilityBehaviourEventLink"),
         name => name.strip_prefix("Torappu.Battle.Abilities."),
     }
@@ -267,12 +270,12 @@ pub(super) fn component_actions(
         .component_actions(field, board, user, preprocess)
 }
 /// The validator that the field `key` refers to.
-pub(super) fn validator(
+pub(super) fn validator<'a>(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     data: &Slot<'_, '_>,
     key: &'static str,
-    user: User<'_>,
+    user: impl Into<Option<User<'a>>>,
 ) -> Checked<Option<Validator>> {
     let Some(k) = reference(f, h, data, key)? else {
         return Ok(None);
@@ -280,7 +283,7 @@ pub(super) fn validator(
     let missed = || f.reject(key, Data("require a target validator"));
     let v = h.components.get(&k).ok_or_else(missed)?;
     let own = f.below(&format!("{key}."));
-    read_validator(&own, h, v, Some(user), &mut Vec::new()).map(Some)
+    read_validator(&own, h, v, user.into(), &mut Vec::new()).map(Some)
 }
 impl Slot<'_, '_> {
     // 3137BC8, 312C538: the groups contain the same options as the base emitter.
@@ -502,6 +505,7 @@ impl Components {
                     "UberEffectEmitter"
                     | "MultiHitUberEffectEmitter"
                     | "MultiChargeUberEffectEmitter"
+                    | "MultiExChargeUberEffectEmitter"
                     | "UberAnimationEffectEmitter" => part.data.effect_options(user, t),
                     "ChannelingEffectEmitter" => {
                         part.data.visual_keys(user, t, &["_effect", "_hitEffect"])
@@ -520,7 +524,9 @@ impl Components {
                     "ProjectileProbElimateBehaviour" => {
                         part.data.visual_keys(user, t, &["_effectOnEliminatePos"])
                     }
-                    "SimpleEffectEmitter" => part.data.visual_keys(user, t, &["_effects"]),
+                    "SimpleEffectEmitter" | "ExtraAbilityPreloads" => {
+                        part.data.visual_keys(user, t, &["_effects"])
+                    }
                     "UberEffectEmitterInCertainMode" if row.sources.prefabs.effects.is_none() => {
                         part.data.effect_options(user, t)
                     }
@@ -541,12 +547,15 @@ impl Components {
                 }
             }
             // 3128270/84A4/8DA8/9B78: the charge emitter only reads the counter and manages effects.
+            // 3142598/3142724: ExtraAbilityPreloads only preloads effects and projectiles.
             if matches!(
                 name,
                 "UberEffectEmitter"
                     | "MultiChargeUberEffectEmitter"
+                    | "MultiExChargeUberEffectEmitter" // 313392C / 3133B3C / 3133D84
                     | "SimpleEffectEmitter"
                     | "SoundEmitter"
+                    | "ExtraAbilityPreloads"
             ) {
                 continue;
             }
@@ -950,19 +959,17 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(parts)
     }
-    fn check_effect(&self, name: &str, key: &str) -> Checked<()> {
-        if self
-            .sources
-            .prefabs
-            .effects
-            .as_ref()
-            .is_some_and(|index| index.knows(key))
-        {
-            Ok(())
-        } else {
-            Err(self
+    fn shared_effect(&self, name: &str, key: &mut String) -> Checked<()> {
+        let prefabs = self.sources.prefabs;
+        match &prefabs.effects {
+            Some(index) if index.knows(key) => Ok(()),
+            None if prefabs.visual_action(key) => {
+                key.clear();
+                Ok(())
+            }
+            _ => Err(self
                 .f
-                .reject(&format!("{name}.{key}"), Data("require effect_index.json")))
+                .reject(&format!("{name}.{key}"), Data("require effect_index.json"))),
         }
     }
     fn unit_effect(&self, name: &str, key: &str) -> Checked<Arc<crate::parts::effect::Index>> {
@@ -1077,11 +1084,13 @@ impl AbilityRow for Row<'_, '_, '_> {
             if name == "_abilitiesToRefresh" && index.is_none() {
                 continue;
             }
-            let key = self.graph.read(
-                &path,
-                self.sources,
-                index.ok_or_else(|| path.reject("", Data("require a child ability")))?,
-            )?;
+            let index = index.ok_or_else(|| path.reject("", Data("require a child ability")))?;
+            if class(self.c) == Some("AbilityExChargeGroup")
+                && h.components.get(&index).and_then(class) != Some("ExChargeRangedAttack")
+            {
+                return Err(path.reject("", Data("require an ExChargeRangedAttack")));
+            }
+            let key = self.graph.read(&path, self.sources, index)?;
             self.children.push((key, trigger));
         }
         if self.children.is_empty()
@@ -1140,21 +1149,34 @@ impl AbilityRow for Row<'_, '_, '_> {
         };
         let root = root.ok_or_else(|| self.f.reject(field, pending))?;
         let ability = reference(self.f, h, &self.c.data, "_chargeAbility")?
-            .filter(|i| h.components.get(i).and_then(class) == Some("ChargeRangedAttack"))
-            .ok_or_else(|| {
-                self.f
-                    .reject("_chargeAbility", Data("require a local ChargeRangedAttack"))
-            })?;
+            .ok_or_else(|| self.f.reject("_chargeAbility", pending))?;
+        let ex = match h.components.get(&ability).and_then(class) {
+            Some("ChargeRangedAttack") => false,
+            Some("ExChargeRangedAttack") if !grouped => true,
+            _ => {
+                return Err(self
+                    .f
+                    .reject("_chargeAbility", Data("require a local ChargeRangedAttack")));
+            }
+        };
         let own = reference(self.f, h, &root.data, "_traitAbility")?;
-        if !grouped {
+        let (group, expected) = if grouped {
+            (
+                reference(self.f, h, &self.c.data, field)?,
+                "AbilityChargeableGroup",
+            )
+        } else {
             self.ignore(Unused::Native, &["_chargeableGroup"]);
-            self.check(own == Some(ability), field, pending);
-            return Ok(None);
-        }
-        let group = reference(self.f, h, &self.c.data, field)?
+            if own == Some(ability) {
+                return Ok(None);
+            }
+            self.check(ex, field, pending);
+            (own, "AbilityExChargeGroup")
+        };
+        let group = group
             .filter(|&i| own == Some(i))
             .and_then(|i| h.components.get(&i))
-            .filter(|c| class(c) == Some("AbilityChargeableGroup"))
+            .filter(|c| class(c) == Some(expected))
             .ok_or_else(|| self.f.reject(field, pending))?;
         let members = group
             .data

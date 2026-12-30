@@ -18,6 +18,38 @@ fn mark(b: &mut Battle, id: InstanceId, key: &str) -> crate::engine::BuffId {
 }
 
 #[test]
+fn minima_refresh_finishes_only_the_listed_shields_on_the_owner() {
+    let list = node(
+        "enemy_minima_shield[refresh]",
+        "FinishSeveralBuffsById",
+        "_buffKeys",
+    );
+    let (mut b, id, other, mut s) = owner();
+    let keys = [
+        "enemy_minima_shield[a]",
+        "enemy_minima_shield[b]",
+        "enemy_minima_shield[c]",
+        "enemy_minima_shield[aura]",
+    ];
+    for key in keys {
+        mark(&mut b, id, key);
+        mark(&mut b, other, key);
+    }
+    let buff = s.buff.take();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert!(b.enabled_buffs(id, keys[0], By::Anyone).next().is_some());
+    s.buff = buff;
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    for key in keys {
+        assert_eq!(
+            b.enabled_buffs(id, key, By::Anyone).next().is_some(),
+            key == keys[3]
+        );
+        assert!(b.enabled_buffs(other, key, By::Anyone).next().is_some());
+    }
+}
+
+#[test]
 fn philae_and_agoat_consume_the_selected_shield_without_cancelling() {
     let (mut b, id, other, mut s) = owner();
     s.buff = Some(attach(&mut b, id, other));

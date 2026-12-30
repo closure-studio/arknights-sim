@@ -704,7 +704,7 @@ fn invalid_attack_data_is_local_to_its_users() {
             "projectile_arrow",
             "SimpleProjectile",
             "_randomDelayToBorn",
-            json!("3f800000"),
+            json!("7fc00000"),
         ),
     ] {
         let entry = manifest["prefabs"]

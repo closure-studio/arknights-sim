@@ -40,6 +40,7 @@ enum Live {
         kill: bool,
         edit: Option<Edit>,
     },
+    TileOptions(Option<i32>),
     TileMode(Vec<i32>, bool),
     RefreshTile(Target),
     Switch {
@@ -230,6 +231,16 @@ pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
 }
 pub(in crate::parts) fn refresh_tile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Live::RefreshTile(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn tile_options(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mask = if o.bool("_ignoreAdvancedBuildableMask")? {
+        o.ignore(Unused::Native, &["_advancedBuildableMask"]);
+        None
+    } else {
+        Some(o.mask("_advancedBuildableMask", crate::parts::tile::ADVANCED)?)
+    };
+    Ok(Box::new(Live::TileOptions(mask)))
 }
 
 pub(in crate::parts) fn tile_mode(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -491,6 +502,10 @@ impl ActionNode for Live {
                 }
                 true
             }
+            // 32C2A88: even an ignored mask requires a tile.
+            Self::TileOptions(mask) => s
+                .tile
+                .is_some_and(|at| mask.is_none_or(|m| b.tile(at).conditions == m)),
             // 32B9130–9214: exclusion inverts membership, not the dynamic-tile check.
             Self::TileMode(modes, exclude) => s
                 .tile
