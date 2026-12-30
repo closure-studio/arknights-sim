@@ -561,6 +561,7 @@ nodes! {
     ("FilterModifierByRealDelta", super::node::modifier::real_delta),
     ("FilterModifierCancelReason", super::node::modifier::cancelled_by),
     ("EnsureDmgOrHeal", super::node::modifier::ensure),
+    ("SetIgnoreCancelReasonMask", super::node::modifier::ignore_cancel),
     ("CancelModifier", super::node::modifier::cancel),
     ("HpNoLessThanCertainPercentModifier", super::node::modifier::hp_floor),
     ("BlockDamage", block_damage),
