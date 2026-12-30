@@ -67,6 +67,7 @@ enum Spatial {
     DefaultDirection(Target, i32, Option<String>),
     Direction(Target, Target, Judge),
     Distance(Target, Target, f32, Option<String>),
+    RootDistance(Target, Comparison, Fp),
 }
 
 pub(in crate::parts) fn moves_only(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -281,6 +282,15 @@ pub(in crate::parts) fn direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         judge,
     )))
 }
+pub(in crate::parts) fn root_distance(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let distance = o.float("_distance")?;
+    Ok(Box::new(Spatial::RootDistance(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        Fp::from_float(distance * distance),
+    )))
+}
+
 pub(in crate::parts) fn distance(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     // 32E6C80: the position branch requires both floats, not a fallback when a key is missing.
     if o.bool("_checkCertainPosition")? {
@@ -557,6 +567,16 @@ impl ActionNode for Spatial {
                     Judge::Equal | Judge::FaceTarget => dot > EPS,
                 }
             }
+            // 3361488–16D8: the squared limit is the left operand, not the displacement.
+            Self::RootDistance(who, compare, limit) => b.action_target(s, *who).is_some_and(|id| {
+                let Some(root) = b.root_tile(id) else {
+                    return false;
+                };
+                let (x, y) = b.ability_position(id);
+                let (a, c) = root.center();
+                let (dx, dy) = (a - x, c - y);
+                compare.test(*limit, Fp::from_float(dx * dx + dy * dy))
+            }),
             // 32E6B38 / 99EBEA4 uses a float radius, not the FP range query.
             Self::Distance(source, target, radius, key) => {
                 let Some(t) = b.action_target(s, *target) else {

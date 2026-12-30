@@ -1496,11 +1496,31 @@ pub(in crate::parts) fn multi_melee_heal(r: &mut Row<'_>) -> Result<Class> {
         delta: r.fp_number("_triggerDelta")?,
     }))
 }
-pub(in crate::parts) fn ranged_heal(r: &mut Row<'_>) -> Result<Class> {
-    Ok(Arc::new(heal::RangedHeal {
+fn read_ranged_heal(r: &mut Row<'_>) -> Result<heal::RangedHeal> {
+    Ok(heal::RangedHeal {
         base: r.heal(true)?,
         shot: r.shot()?,
         mount: r.mount()?,
+    })
+}
+pub(in crate::parts) fn ranged_heal(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(read_ranged_heal(r)?))
+}
+pub(in crate::parts) fn continuous_heal(r: &mut Row<'_>) -> Result<Class> {
+    let base = read_ranged_heal(r)?;
+    if base.base.no_node {
+        return Err(r.reject(
+            "_hasNoActionNode",
+            Abilities("require a heal node to scale"),
+        ));
+    }
+    r.check_fp_override("heal_continuously_scale")?;
+    let key = r.text("_secondProjectileKey")?;
+    Ok(Arc::new(heal::Continuous {
+        base,
+        scale: r.fp_number("_continuousHealScale")?,
+        scale_ep: r.truth("_applyScaleForEPHeal")?,
+        second: r.projectile("_secondProjectileKey", &key)?,
     }))
 }
 pub(in crate::parts) fn to_owner(r: &mut Row<'_>) -> Result<Class> {

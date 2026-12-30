@@ -23,6 +23,7 @@ fn a_separate_trait_gets_no_range_from_the_default_mode() {
             .id
             .is_some()
     );
+    assert_eq!(data.family, crate::entity::Family::Attack);
     assert_eq!(data.range.id, None);
     assert_eq!(data.range.radius, -1.);
     let key = *key;

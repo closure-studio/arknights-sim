@@ -373,6 +373,7 @@ nodes! {
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
     ("RewriteTileOptions",live::rewrite),
     ("SwitchDynamicBuffTileModeInRange",super::node::tile_range::switch),
+    ("RewriteTileOptionsInRange",super::node::tile_range::rewrite),
     ("SwitchDynamicBuffTileMode",live::switch),
     ("TriggerTileInRange",live::trigger),
     ("AddGlobalBlackboard",super::node::level::add),
@@ -441,6 +442,7 @@ nodes! {
     ("CheckBuffAttributeModifierChanged", super::node::query::terms_changed),
     ("AddBuffBlackboard",super::node::query::add_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
+    ("AssignEntityEsIntoBlackboard", super::node::impact::es),
     ("AssignHpRatioToBB", super::node::calculation::hp),
     ("RecordCurrentHpRatio", super::node::calculation::record_hp),
     ("AtkScaleUp", atk_scale_up),
@@ -515,6 +517,9 @@ nodes! {
     ("FilterModifierTargetType", super::node::condition::modifier_target),
     ("CheckBlockMode", super::node::unit::block_mode),
     ("CheckMotionMode", super::node::condition::motion),
+    ("CheckRouteMotionMode", super::node::condition::route_motion),
+    ("CheckRootTileAdvBuildableMask", super::node::condition::root_mask),
+    ("FilterDistanceToRootTile", super::node::spatial::root_distance),
     ("AssignGridPositionToBlackboard", super::node::spatial::assign),
     ("FilterByGridManhattanDistance", super::node::spatial::manhattan),
     ("CheckManhattanDistance", super::node::unit::manhattan),
@@ -560,6 +565,7 @@ nodes! {
     ("FilterElementDamageModifer", super::node::impact::filtered),
     ("IsAtkScaleZero", super::node::impact::zero_scale),
     ("IsElementDamage", super::node::impact::damage),
+    ("IsElementHeal", super::node::impact::heal),
     ("FilterByTargetHpRatio",super::node::condition::hp),
     ("FilterDeathReason",super::node::condition::death),
     ("PlayAudio",super::node::condition::audio),
@@ -659,6 +665,7 @@ nodes! {
     ("DamageViaCurHpRatio", super::node::damage::current_hp),
     ("AdvancedApplyDamage", super::node::damage::advanced),
     ("DamageViaAttr", super::node::damage::via_attr),
+    ("DamageViaEs", super::node::damage::via_es),
     ("FixedValueDamage", super::node::damage::fixed),
     ("FixedValueHeal", super::node::damage::fixed_heal),
     ("BleedingDamageIncreasingReset", super::node::damage::bleeding_reset),
@@ -803,8 +810,10 @@ nodes! {
     ("HpRatioToAttributeAdd", super::node::change::hp_ratio_add),
     ("UpdateBuffAttributeModifier", set_modifier),
     ("UpdateBuffPriorityBlackboardValues", set_priority),
+    ("SetStackCountViaBlockNum", super::node::change::block_limit),
     ("UpdateStackBuffMaxStackCnt", stack_limit),
     ("VertifyTarget", verify_target),
+    ("VerifyTargetWithCertainSource", super::node::flow::verify_side),
 }
 
 // Reference resolution precedes construction; a typed PPtr to an unregistered component is not null.
@@ -1101,6 +1110,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Scaled(ability::ranged_controlled, "atk_scale"),
     ),
     ("RangedHeal", Scaled(ability::ranged_heal, "heal_scale")),
+    (
+        "ContinuouslyRangedHeal",
+        Scaled(ability::continuous_heal, "heal_scale"),
+    ),
     (
         "ToggleableOnlyOncePassiveBuffAbility",
         Ability(ability::toggle_once),
