@@ -2,7 +2,7 @@
 //! not necessarily those of the owner of the skill.
 use super::{Site, one_of, optional_key, target};
 use crate::engine::{
-    BattleController, BlackboardValue as Value, BuffEvent, Fp,
+    BattleController, BlackboardValue as Value, BuffEvent, Fp, InstanceId,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType, Layer, Snapshot},
 };
@@ -106,6 +106,13 @@ readers! {
     restore(n,"_targetType")=>Action::Progress(ProgressAction::Restore);
     assign_progress(n,"_character")=>Action::Assign(optional_key(n,"_progressBBKey")?);
 }
+// Character.TriggerAutoSkill 2B6010C / 2A54460: an explicit request skips the tick's trigger search.
+fn trigger_auto(b: &mut BattleController, id: InstanceId) -> bool {
+    b.skill_available(id)
+        && b.skill(id).kind == crate::stage::SkillType::Auto
+        && b.skill(id).class.clone().use_skill(b, id)
+}
+
 impl ActionNode for Node {
     fn allowed_source(&self) -> SourceType {
         if matches!(self.1, Action::Distance(_)) {
@@ -182,11 +189,7 @@ impl ActionNode for Node {
                 // 32AAF38–32AB02C: a snapshot of the links, not a fold over cast results.
                 for unit in b.token_or_host(id).collect::<Vec<_>>() {
                     if *auto {
-                        if b.skill_available(unit)
-                            && b.skill(unit).kind == crate::stage::SkillType::Auto
-                        {
-                            b.skill(unit).class.clone().use_skill(b, unit);
-                        }
+                        trigger_auto(b, unit);
                     } else {
                         b.op_trig_skill(unit, true, false);
                     }
@@ -226,7 +229,7 @@ impl ActionNode for Node {
                     });
                     b.use_auto_skill_to_target(id, target)
                 } else {
-                    b.automatic_skill(id)
+                    trigger_auto(b, id)
                 };
             }
             Action::Update(refresh) => {
