@@ -1122,6 +1122,7 @@ const BUILT: &[(&str, &str)] = &[
     ("BouncedAdvancedMovement", "Movement/Bounced"),
     ("ChainLightningEffectBehaviour", "Shown"),
     ("EffectBehaviour", "Shown"),
+    ("RandomHitEffectBehaviour", "RandomHit"),
     ("HarpoonRenderer", "Shown"),
     ("HitBehaviour", "Hits/Plain"),
     ("ForcerSkill2HitBehaviour", "Forcer"),
@@ -1376,6 +1377,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
+        "projectile_enemy_stmkgt_s",
     ];
     // Isolate the missing hit behaviour from the ray's unsupported camera-facing box.
     let ray = "projectile_enemy_sfsui_s3_ray";

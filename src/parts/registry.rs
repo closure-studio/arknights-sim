@@ -367,6 +367,7 @@ nodes! {
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
     ("SummonEnemiesWithRuntimeNearestEndPointRoute", summon::nearest_end),
     ("SummonEnemyToTilesByMainline17", super::node::envs::mainline17),
+    ("SpawnTokenOnRangeTile", summon::spawn_range),
     ("SpawnTokenOnTargetTile", summon::spawn_token),
     ("SpawnTokenByIdUseAbilitySelector", summon::on_found_tiles),
     ("SpawnTokenInCharacterRangeById", summon::in_character_range),
@@ -1523,6 +1524,10 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("BounceHitBehaviour", Acts(projectile::bounces)),
     ("BouncedAdvancedMovement", Bounces(projectile::bounced)),
     ("EffectBehaviour", Shown),
+    (
+        "RandomHitEffectBehaviour",
+        Acts(super::projectile::random_hit_effect_behaviour::read),
+    ),
     ("HarpoonRenderer", Shown),
     ("HitBehaviour", Shaped(projectile::hit)),
     ("FunnelHitbehaviour", Acts(projectile::single_funnel)),

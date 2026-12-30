@@ -14,7 +14,9 @@ use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
+mod spawn_token_on_range_tile;
 mod spawn_token_on_target_tile;
+pub(in crate::parts) use spawn_token_on_range_tile::read as spawn_range;
 pub(in crate::parts) use spawn_token_on_target_tile::read as spawn_token;
 
 type Part = Result<Box<dyn ActionNode>>;
