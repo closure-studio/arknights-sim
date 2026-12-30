@@ -221,6 +221,17 @@ fn read(
                         c.data.visual_keys(user, t, &["_mainEffectToReplace"]);
                     }
                 }
+                "SnsantSkill2ProjectileEffectBehaviour" => {
+                    c.data.visual_keys(
+                        user,
+                        t,
+                        &[
+                            "_harpoonEffect",
+                            "_effectsWhenReached",
+                            "_movingEffectsWhenReached",
+                        ],
+                    );
+                }
                 _ => c.data.visual_keys(
                     user,
                     t,

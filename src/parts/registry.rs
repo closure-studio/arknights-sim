@@ -1492,7 +1492,9 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         Shaped(projectile::cooldown_hit),
     ),
     ("HarpoonMovement", Acts(projectile::harpoon)),
+    ("NetCatcherMovement", Acts(projectile::net_catcher)),
     ("SnsantChangeForceBehaviour", Acts(projectile::change_force)),
+    ("SnsantSkill2ProjectileEffectBehaviour", Shown),
     (
         "ChangeStateWithHighlandBehaviour",
         Acts(projectile::highland),
