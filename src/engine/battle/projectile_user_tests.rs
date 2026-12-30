@@ -167,6 +167,43 @@ fn a_shot_tracks_the_flying_hit_transform_separately_from_the_baked_socket() {
 }
 
 #[test]
+fn a_shot_keeps_aiming_low_after_a_flying_operator_falls() {
+    use crate::stage::map::MotionMode;
+    let shot = arrow("slow", 0.01, 5.);
+    let (mut b, _, [enemy, ..]) = field(shot.clone());
+    let target = b.operators().next().unwrap().0;
+    let a = install(&mut b, enemy, spec(slow(shot.clone())));
+    b.change_block_mode(target, Some(MotionMode::Fly));
+    run_for(&mut b, 1);
+    let aim = b.hit_mount(target);
+    let projectile = fire_at(&mut b, &a, &shot, aim);
+    let me = PartRef {
+        projectile,
+        index: b.shot(projectile).movement.unwrap(),
+    };
+    let at = |b: &BattleController| b.shot_part::<Motion>(me).target;
+    let raised = at(&b);
+    let mut fallen = b.clone();
+    struck(
+        &mut fallen,
+        Some(enemy),
+        target,
+        Fp::from(1_000_000),
+        DamageType::Pure,
+    );
+    assert!(!fallen.unfinished(target));
+    assert_eq!(fallen.block_mode(target), MotionMode::Fly);
+    let lowered = fallen.aim_point(&aim).unwrap().unwrap();
+    assert!(lowered[1] < raised[1]);
+    // The shot reads the result of the first late tick on the second tick.
+    run_for(&mut b, 2);
+    run_for(&mut fallen, 2);
+    assert!(b.alive(target));
+    assert_eq!(at(&b), raised);
+    assert_eq!(at(&fallen), lowered);
+}
+
+#[test]
 fn a_projectile_goes_where_its_ability_sends_it() {
     let shot = arrow("slow", 0.01, 5.);
     for (to, traced) in [

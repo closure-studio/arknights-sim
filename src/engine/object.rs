@@ -702,9 +702,10 @@ impl BattleController {
             return;
         }
         self.tick_animation_fp(id, dt);
-        // 2BD0210 → 26A5CAC–5D08: the animator samples block mode after its base tick.
+        // 26A5CD4 skips block mode after OnFinish clears the cached character (26A5D7C).
         if self.is_character(id) {
-            let flies = self.block_mode(id) == crate::stage::map::MotionMode::Fly;
+            let flies =
+                self.unfinished(id) && self.block_mode(id) == crate::stage::map::MotionMode::Fly;
             self.unit_mut(id).set_fly_hit(flies);
         }
     }
