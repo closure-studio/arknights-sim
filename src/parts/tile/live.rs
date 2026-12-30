@@ -354,6 +354,7 @@ fn needs_hierarchy(r: &mut dyn Fields) -> Result<Arc<dyn TileClass>> {
 }
 pub(crate) const TILES: &[(&str, New)] = &[
     (super::trigger::CAST, needs_hierarchy),
+    (super::trigger::CREEP, needs_hierarchy),
     (super::trigger::BUTTON, needs_hierarchy),
     (super::ice::CORNER, needs_hierarchy),
     ("Torappu.Battle.IceTile", |_| {

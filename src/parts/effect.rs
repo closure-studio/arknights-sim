@@ -197,6 +197,11 @@ impl Index {
     pub fn knows(&self, key: &str) -> bool {
         self.effects.contains_key(key)
     }
+    pub(crate) fn visual_only(&self, key: &str) -> bool {
+        self.effects
+            .get(key)
+            .is_some_and(|steps| steps.as_ref().is_none_or(Vec::is_empty))
+    }
     pub fn replaced<'a>(&'a self, b: &B, key: &'a str, source: Option<Id>) -> &'a str {
         source
             .filter(|&id| b.is_character(id))
