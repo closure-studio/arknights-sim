@@ -610,13 +610,19 @@ fn known(
     Some(By::Only(Some(source)))
 }
 
-/// CheckContainsBuff 32D6680, and CheckHostContainsBuff 32D7C44.
+#[derive(Debug)]
+enum BuffHolder {
+    Target,
+    Host,
+    Blocker,
+}
+
+/// CheckContainsBuff 32D6680, CheckHostContainsBuff 32D7C44, CheckBlockerContainsBuff 32D5B08.
 #[derive(Debug)]
 struct CheckContainsBuff {
     host: bool,
     target: ActionTargetType,
-    /// It asks the host of the target instead.
-    of_host: bool,
+    holder: BuffHolder,
     /// None for the one that the board names, which is all that counts then (32D67B4).
     keys: Option<Vec<String>>,
     /// `isAND`: it asks for all of them.
@@ -646,7 +652,7 @@ pub(in crate::parts) fn check_contains(
     Ok(Box::new(CheckContainsBuff {
         host,
         target: aim?,
-        of_host: false,
+        holder: BuffHolder::Target,
         keys: keys?,
         all: all?,
         source: source?,
@@ -660,10 +666,30 @@ pub(in crate::parts) fn host_contains(
     Ok(Box::new(CheckContainsBuff {
         host: false,
         target: target(node, "_targetType")?,
-        of_host: true,
+        holder: BuffHolder::Host,
         keys: Some(node.words("_buffKeys")?),
         all: node.bool("isAND")?,
         source: None,
+    }))
+}
+
+pub(in crate::parts) fn blocker_contains(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let (keys, all) = if o.bool("_loadFromBlackboard")? {
+        o.ignore(Unused::Native, &["_buffKeys", "_isAND"]);
+        (None, false)
+    } else {
+        (Some(o.words("_buffKeys")?), o.bool("_isAND")?)
+    };
+    Ok(Box::new(CheckContainsBuff {
+        host: false,
+        target: target(o, "_targetType")?,
+        holder: BuffHolder::Blocker,
+        keys,
+        all,
+        source: source(o, "_checkBuffSource", "_buffSourceType")?,
     }))
 }
 
@@ -680,11 +706,13 @@ impl ActionNode for CheckContainsBuff {
         snapshot: &mut Snapshot,
     ) -> bool {
         let target = battle.action_target(snapshot, self.target);
-        let host = |id| match self.of_host {
-            true => battle.host_of(id),
-            false => Some(id),
+        let holder = |id| match self.holder {
+            BuffHolder::Target => Some(id),
+            BuffHolder::Host => battle.host_of(id),
+            BuffHolder::Blocker if battle.is_enemy(id) => battle.blocker(id),
+            BuffHolder::Blocker => None,
         };
-        let Some(target) = target.and_then(host) else {
+        let Some(target) = target.and_then(holder) else {
             return false;
         };
         // A source that is gone finds the buffs without one (2754DDC).

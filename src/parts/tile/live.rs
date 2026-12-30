@@ -18,6 +18,23 @@ impl TileClass for Fixed {
         TargetOptions::bind_from(d.options.clone(), b, d.side, ObjectPtr::NULL).verify(b, id)
     }
 }
+#[derive(Debug)]
+struct QuickSand;
+impl TileClass for QuickSand {
+    // 298C588–610: overwrite live cost after dynamic initialization, not the restore point.
+    fn init(&self, b: &mut B, g: Grid) {
+        let mut tile = b.tile(g).clone();
+        tile.cost = self.move_cost(true);
+        b.try_tile(g, tile, true);
+    }
+    fn is_fixed_dynamic(&self) -> bool {
+        true
+    }
+    fn accepts_switch(&self, b: &B, g: Grid, id: InstanceId) -> bool {
+        Fixed.accepts_switch(b, g, id)
+    }
+}
+
 pub(crate) const EXTRA: &str = "Torappu.Battle.DynamicBuffTileWithExtraOptions";
 #[derive(Debug)]
 struct Extra {
@@ -385,6 +402,9 @@ pub(crate) const TILES: &[(&str, New)] = &[
     }),
     ("Torappu.Battle.DynamicBuffWoodrdTile", |_| {
         Ok(Arc::new(Woodrd))
+    }),
+    ("Torappu.Battle.DynamicBuffQuickSandTile", |_| {
+        Ok(Arc::new(QuickSand))
     }),
     ("Torappu.Battle.DynamicBuffTileFixed", |_| {
         Ok(Arc::new(Fixed))

@@ -35,6 +35,16 @@ fn air_support_changes_its_disarm_only_at_the_exit() {
 
 /// 3130354: a tile marker with gameplay or random actions is not a visual-only effect.
 #[test]
+fn b2_vtzepl_muzzle_group_requires_draw_free_cached_effects() {
+    let (key, attack) = ("enemy_10026_vtzepl", "MultiRangedAttack");
+    SHIPPED.ability(Enemy, key, attack).unwrap();
+    let mut own = Shipped::open();
+    own.effects(&["enemy_vtzepl_attack_start"]);
+    let error = own.ability(Enemy, key, attack).err().unwrap();
+    assert!(error.to_string().contains("_muzzleEffect"), "{error}");
+}
+
+#[test]
 fn air_support_requires_a_visual_lock_marker() {
     let mut own = Shipped::open();
     SHIPPED.ability(Enemy, DRONE, TOGGLE).unwrap();

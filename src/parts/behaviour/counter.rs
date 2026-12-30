@@ -3,20 +3,21 @@ use crate::engine::ability::{BehaviourClass, BuffList};
 use crate::engine::{Arg, BattleController, BattleEvent, BuffId, Fp};
 use crate::entity::{AbilityEvent, AbilityRef, PartState};
 
-/// BehaviourLink.OnEvent 313F828 forwards only the event, never SetData or Tick.
+/// BehaviourLink 313F828 and TriggerExtraBehaviours 314DDE0 forward only OnEvent.
 #[derive(Debug)]
-pub(crate) struct Link(pub Option<i64>);
+pub(crate) struct Link(pub Vec<i64>);
 
 impl BehaviourClass for Link {
     fn event(&self, b: &mut BattleController, a: &AbilityRef, _: usize, event: AbilityEvent) {
-        let Some(path) = self.0 else { return };
-        let parts = &b.unit(b.ability_owner(a)).parts;
-        let Some(host) = parts.iter().find(|p| b.ability(p).path == path).cloned() else {
-            return;
-        };
-        let i = b.behaviour_index::<Count>(&host).expect("linked counter");
-        let linked = b.ability(&host).behaviours[i].class.clone();
-        linked.event(b, &host, i, event);
+        for &path in &self.0 {
+            let parts = &b.unit(b.ability_owner(a)).parts;
+            let Some(host) = parts.iter().find(|p| b.ability(p).path == path).cloned() else {
+                continue;
+            };
+            let i = b.behaviour_index::<Count>(&host).expect("linked counter");
+            let linked = b.ability(&host).behaviours[i].class.clone();
+            linked.event(b, &host, i, event);
+        }
     }
 }
 

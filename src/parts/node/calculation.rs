@@ -77,6 +77,12 @@ enum Op {
         text: bool,
         value: f32,
     },
+    ModifyStr {
+        key: String,
+        from: String,
+        value: String,
+        check: bool,
+    },
     Modify {
         from_trait: Option<Target>,
         key: String,
@@ -319,6 +325,15 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         value: o.float("_value")?,
     }))
 }
+pub(in crate::parts) fn modify_str(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::ModifyStr {
+        key: o.word("_blackboardKeys")?.unwrap_or_default(),
+        from: o.word("_fromBlackboardKeys")?.unwrap_or_default(),
+        value: o.word("_value")?.unwrap_or_default(),
+        check: o.bool("_checkFromBlackboardValue")?,
+    }))
+}
+
 pub(in crate::parts) fn modify(o: &mut Object<'_>, from_trait: bool) -> Node {
     Ok(Box::new(Op::Modify {
         from_trait: from_trait.then(|| target(o, "_targetType")).transpose()?,
@@ -654,6 +669,24 @@ impl ActionNode for Op {
                     Value::Number(copy.as_ref().and_then(|k| bb.number(k)).unwrap_or(*value))
                 };
                 b.write(src, &key, v);
+                true
+            }
+            // ModifyBlackboardStr 3338140: a missing copy reads empty, not the literal.
+            Self::ModifyStr {
+                key,
+                from,
+                value,
+                check,
+            } => {
+                if key.is_empty() || src.is_none() || *check && !b.board(src).has(from) {
+                    return false;
+                }
+                let text = if from.is_empty() {
+                    value.clone()
+                } else {
+                    b.board(src).text(from).unwrap_or_default().into()
+                };
+                b.write(src, key, Value::String(text));
                 true
             }
             // 3337EB4 / 33754E4: ContainsKey accepts text, TryGetFP does not. Only a copied FP can be added.

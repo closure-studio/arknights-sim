@@ -94,6 +94,7 @@ enum Spatial {
     },
     Direction(Target, Target, Judge),
     Distance(Target, Target, f32, Option<String>),
+    CenterDistance(Target, Comparison, Fp),
     RootDistance(Target, Comparison, Fp),
 }
 
@@ -401,6 +402,15 @@ pub(in crate::parts) fn direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         judge,
     )))
 }
+pub(in crate::parts) fn center_distance(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let distance = o.float("_distance")?;
+    Ok(Box::new(Spatial::CenterDistance(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        Fp::from_float(distance * distance),
+    )))
+}
+
 pub(in crate::parts) fn root_distance(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let distance = o.float("_distance")?;
     Ok(Box::new(Spatial::RootDistance(
@@ -837,6 +847,15 @@ impl ActionNode for Spatial {
                     Judge::Vertical => dot.abs() <= EPS,
                     Judge::Equal | Judge::FaceTarget => dot > EPS,
                 }
+            }
+            // 32E6ED8–70A8: round coordinates in FP, but subtract and square in float.
+            Self::CenterDistance(who, compare, limit) => {
+                b.action_target(s, *who).is_some_and(|id| {
+                    let (x, y) = b.ability_position(id);
+                    let dx = x - Fp::from_float(x).round().as_float();
+                    let dy = y - Fp::from_float(y).round().as_float();
+                    compare.test(Fp::from_float(dx * dx + dy * dy), *limit)
+                })
             }
             // 3361488–16D8: the squared limit is the left operand, not the displacement.
             Self::RootDistance(who, compare, limit) => b.action_target(s, *who).is_some_and(|id| {

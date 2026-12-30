@@ -857,11 +857,65 @@ fn duskls_loads_its_fire_passive_and_checks_the_ratio() {
     );
 }
 
+/// 268BFF8, 322387C, 3223A4C: a forced hit may replace the handout cache before checking its target.
+#[test]
+fn shared_extra_damage_can_force_the_cache_and_keep_the_source() {
+    use crate::engine::action::FROM_PROJECTILE;
+    let from = (Skill, "skchr_bgsnow_2", ACTIONS);
+    let record = LEVEL_INPUTS.asset_record(from.0, from.1).unwrap();
+    let rows: Vec<Value> = serde_json::from_str(record).unwrap();
+    let serialized = rows
+        .iter()
+        .flat_map(|r| r[2].as_array().unwrap())
+        .find_map(|v| v[0].as_str().filter(|s| s.contains("AdvancedApplyDamage")))
+        .unwrap();
+    let mut list: Vec<Value> = serde_json::from_str(serialized).unwrap();
+    list.truncate(2); // Discard the unsupported $id / $ref alias pair.
+    list[1].as_object_mut().unwrap().remove("$id");
+    list[1]["_forceUseProjectileCachedAtk"] = json!(true);
+    for (from_board, with_source) in [(false, false), (true, false), (true, true)] {
+        list[1]["_getCachedAtkFromBlackboard"] = json!(from_board);
+        list[1]["_useSourceWhenUseCachedAtk"] = json!(with_source);
+        let json = serde_json::to_string(&list).unwrap();
+        let fields = [("_actions", json!([json, []]))];
+        let edited = changed(from, ACTIONS, &fields);
+        let (mut b, owner, target) = both();
+        let a = attach_of(&edited, &mut b, owner, from, &[]);
+        let actions = b.shot_actions(&a, 0).unwrap();
+        let hit = actions.node(actions.len() - 1);
+        let board = b.ability(&a).board.clone();
+        let launched = b.unit(owner).atk();
+        b.unit_mut(owner).overwrite(Attribute::Atk, Fp::from(300));
+        let mut s = b.snapshot();
+        s.source = Some(owner);
+        s.target = None;
+        b.write(Some(&board), "atk", BlackboardValue::Number(200.));
+        assert!(!hit.execute(&mut b, Some(&board), FROM_PROJECTILE, &mut s));
+        b.remove_board_key(&board, "atk");
+        s.target = Some(target);
+        let atk = if from_board { Fp::from(200) } else { launched };
+        let info = AttackInfo::new(atk, DamageType::Physical, Fp::from(1));
+        let by = with_source.then(|| b.unit(owner));
+        let expected = b.unit(target).calculate(&info, by);
+        let before = b.unit(target).hp;
+        let start = b.trace().unwrap().len();
+        assert!(hit.execute(&mut b, Some(&board), FROM_PROJECTILE, &mut s));
+        assert_eq!(before - b.unit(target).hp, expected);
+        let uid = if with_source {
+            b.instance_uid(owner)
+        } else {
+            0
+        };
+        let mut rows = b.trace().unwrap()[start..].iter();
+        assert!(rows.any(|r| matches!(r.event, Event::Modify { source, .. } if source == uid)));
+    }
+}
+
 /// What keeps these shipped ones from loading.
 #[test]
 fn an_extra_part_names_what_its_shipped_users_lack() {
     let bow = &[
-        "_actions.SerializedState[1].$type: require AdvancedApplyDamage without projectile preprocessing",
+        "_actions.SerializedState[1].$id: expected known field",
         "_actions.SerializedState[3].$type: expected required member",
     ][..];
     for key in ["sktok_fcanon", "sktok_fxdtwr_1"] {
