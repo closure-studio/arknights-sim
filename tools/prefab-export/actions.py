@@ -122,10 +122,10 @@ def inspect(bundle, path, key):
             if not tree['_effectSettings']:
                 raise ValueError(f'{key}: require named firework children')
             children.extend(s['effectKey'] for s in tree['_effectSettings'])
-        elif root and name == 'Torappu.Battle.Effects.RandomEmitter':
-            # _DoEmit 339EF7C: a coroutine of Unity, too, and places from UnityEngine.Random (9A1EA6C).
-            if not tree['_effect']:
-                raise ValueError(f'{key}: require a random emitter with a named child')
+        elif root and name in ('Torappu.Battle.Effects.RandomEmitter', 'Torappu.Battle.Effects.SwitchableEffectByBuffStackCnt'):
+            # RandomEmitter 339EF7C uses Unity time and RNG; 33AB8D8/33AB9F8 selects one child by buff count only.
+            if not isinstance(tree['_effect'], str) or not tree['_effect']:
+                raise ValueError(f'{key}: require a named emitter child')
             children.append(tree['_effect'])
         elif root and name == 'Torappu.Battle.Effects.LineEffectEmitterDynamic':
             # 3394200, 33949CC: every frame of Unity it lays these (3396B7C) between two units.
