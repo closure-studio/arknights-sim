@@ -62,15 +62,17 @@ pub(crate) enum Hinge {
 
 /// The nodes an animation draws under, which place its baked points.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Graphic {
-    /// The node that holds the animator of a character: where it is, and x and w of its rotation. An enemy
-    /// holds its own.
-    pub holder: ([f32; 3], [f32; 2]),
-    /// Where the animator, which faces the camera, is from there.
-    pub offset: [f32; 3],
-    pub scale: [f32; 3],
-    /// Those below the animator, from the top, down to the one that the points are in the space of.
-    pub below: Arc<[Joint]>,
+pub(crate) enum Graphic {
+    /// A mount whose parent is the unit itself, above the animator.
+    Root,
+    Animator {
+        /// The node that holds the animator of a character: where it is, and x and w of its rotation.
+        holder: ([f32; 3], [f32; 2]),
+        offset: [f32; 3],
+        scale: [f32; 3],
+        /// From the animator down to the parent of the mount.
+        below: Arc<[Joint]>,
+    },
 }
 /// FlipSkeletonAnimation (26B0CA4): half a turn, whose cosine in f32 is not zero.
 const FLIPPED: [f32; 4] = [0., 1., 0., -4.371139e-8];
@@ -107,6 +109,15 @@ impl Graphic {
         self.transform(point, pose, true, true)
     }
     fn transform(&self, point: [f32; 3], pose: Pose, position: bool, scale: bool) -> [f32; 3] {
+        let Self::Animator {
+            holder,
+            offset,
+            scale: size,
+            below,
+        } = self
+        else {
+            return point;
+        };
         let sized = |v: [f32; 3], by: [f32; 3]| {
             if scale {
                 [0, 1, 2].map(|i| v[i] * by[i])
@@ -121,7 +132,7 @@ impl Graphic {
                 v
             }
         };
-        let below = self.below.iter().rev().fold(point, |point, joint| {
+        let below = below.iter().rev().fold(point, |point, joint| {
             let [mut x, y, z] = joint.at;
             let turn = match joint.part {
                 Hinge::Still => joint.rotation,
@@ -141,9 +152,9 @@ impl Graphic {
         // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
         let (c, d) = (0.25881913_f32, -0.9659258_f32);
         // Transform.set_rotation (2B683CC): the animator turns by inverse(holder) × camera, then its holder does.
-        let (at, [g, h]) = self.holder;
+        let (at, [g, h]) = *holder;
         let tilt = [h * c - g * d, 0., 0., h * d + g * c];
-        let held = moved(rotate(tilt, sized(below, self.scale)), self.offset);
+        let held = moved(rotate(tilt, sized(below, *size)), *offset);
         moved(rotate([g, 0., 0., h], held), at)
     }
 }
@@ -291,7 +302,7 @@ impl Graphic {
             rotation: [0., 0., 0., 1.],
             scale: [1.; 3],
         };
-        Self {
+        Self::Animator {
             holder: ([0.; 3], [0., 1.]),
             offset: [0.; 3],
             scale,

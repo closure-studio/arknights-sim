@@ -226,12 +226,14 @@ pub(super) fn spine(
             n if nodes.contains(&n) => Hinge::Skeleton,
             _ => Hinge::Still,
         };
-        h.chain(down).any(|n| n == c.owner).then(|| Graphic {
-            holder,
-            offset,
-            scale: own.scale,
-            below: below.into_iter().map(|n| joint(h, n, part(n))).collect(),
-        })
+        h.chain(down)
+            .any(|n| n == c.owner)
+            .then(|| Graphic::Animator {
+                holder,
+                offset,
+                scale: own.scale,
+                below: below.into_iter().map(|n| joint(h, n, part(n))).collect(),
+            })
     };
     let shared = |mut frames: Vec<Option<Graphic>>| {
         let first = frames.pop()?;
@@ -271,10 +273,15 @@ pub(super) fn spine(
             }
             bare.push(kind);
         } else if named.iter().any(|(own, skeleton)| own != skeleton) {
-            elsewhere.push((
-                kind,
-                shared(named.iter().map(|&(own, _)| frame(own)).collect()),
-            ));
+            // 2706B48–C54: the baked point is a sibling of the original, even of the animator itself.
+            let frames = named.iter().map(|&(parent, _)| {
+                if parent == 0 && c.owner != 0 {
+                    Some(Graphic::Root)
+                } else {
+                    frame(parent)
+                }
+            });
+            elsewhere.push((kind, shared(frames.collect())));
         }
     }
     Ok(Spine {
