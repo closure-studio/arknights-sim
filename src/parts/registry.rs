@@ -1046,6 +1046,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveAbilityWrapper", Ability(ability::wrapper)),
     ("ActiveBuffAbility", Buff(ability::active)),
+    (
+        "ColliderControllerAbility",
+        Ability(ability::collider_controller),
+    ),
     ("CreepTileLogAbility", Ability(ability::creep_log)),
     ("TriggerTileAbility", Ability(ability::trigger_tile)),
     (

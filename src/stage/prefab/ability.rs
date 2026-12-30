@@ -928,6 +928,10 @@ impl AbilityRow for Row<'_, '_, '_> {
                     None,
                 )
             };
+            // 315B790 skips nulls, and an empty refresh list is valid.
+            if name == "_abilitiesToRefresh" && index.is_none() {
+                continue;
+            }
             let key = self.graph.read(
                 &path,
                 self.sources,
@@ -935,7 +939,10 @@ impl AbilityRow for Row<'_, '_, '_> {
             )?;
             self.children.push((key, trigger));
         }
-        if self.children.is_empty() && class(self.c) != Some("ExtraAbilities") {
+        if self.children.is_empty()
+            && class(self.c) != Some("ExtraAbilities")
+            && name != "_abilitiesToRefresh"
+        {
             return Err(self
                 .f
                 .reject(name, Abilities("require at least one child ability")));
