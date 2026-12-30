@@ -83345,6 +83345,23 @@
         "logos_skill2_buff_03_B"
       ]
     },
+    "logos_skill2_hitloop_01": {
+      "bundle": "battle/prefabs/effects/logos.5b7104.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableEffectByBuffStackCnt"
+      ],
+      "children": [
+        "logos_skill2_hitloop_02"
+      ]
+    },
+    "logos_skill2_hitloop_02": {
+      "bundle": "battle/prefabs/effects/logos.5b7104.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "logos_skill2_line_01": {
       "bundle": "battle/prefabs/effects/logos.5b7104.ab",
       "scripts": [
