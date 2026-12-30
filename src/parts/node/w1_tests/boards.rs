@@ -212,7 +212,7 @@ fn heatwave_requires_the_selected_board_and_rejects_unknown_sources() {
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains(file.to_str().unwrap()) && err.contains("_includeSourceContext"),
+            err.contains(file.to_str().unwrap()) && err.contains("_forceUseProjectileCachedAtk"),
             "{err}"
         );
         mark["_blackboardSource"] = json!("CURRENT");

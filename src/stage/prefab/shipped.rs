@@ -1697,6 +1697,16 @@ fn b1_projectile_effect_hook_requires_a_proven_empty_launcher_skin() {
             "{error}"
         );
     }
+    // Unmodified shipped heatwave loads end-to-end (ForEachTargetInRange + CheckSourceInHitRange + FilterEPBreakRecoveryType + nested cached atk).
+    let full = Shipped::open();
+    full.reads_with(vec![wanted(name)], &[], &board, |_, user, templates| {
+        templates.no_effect_pairs = full.prefabs.no_effect_pairs("char_4247_oxi");
+        let to = crate::parts::node::Subject { own: true };
+        templates.read(&[(name, to)], &board, user)?;
+        assert!(templates.shots.contains_key(key));
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
