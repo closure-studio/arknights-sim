@@ -1,6 +1,129 @@
 use super::*;
 
 #[test]
+fn murad_measures_the_buff_pair_and_checks_the_owners_current_block_mode() {
+    let distance = node(
+        "enemy_murad_pollut_buff",
+        "AssignManhattanDistanceToBB",
+        "_sourceType",
+    );
+    let walk = node(
+        "enemy_murad_pollut_buff[ally]",
+        "CheckBlockMode",
+        "_blockMode",
+    );
+    let (mut b, id, other, mut s) = owner();
+    s.source = Some(id);
+    s.target = Some(id);
+    s.buff = Some(attach(&mut b, id, other));
+    let h = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&distance, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int("distance"), Some(1));
+    assert!(b.run_actions(&walk, None, BUFF, &mut s));
+    b.change_block_mode(id, Some(MotionMode::Fly));
+    assert!(!b.run_actions(&walk, None, BUFF, &mut s));
+    s.buff = None;
+    assert!(!b.run_actions(&distance, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int("distance"), Some(1));
+}
+
+#[test]
+fn murad_grants_only_to_covered_professions_and_inherits_the_parent_source() {
+    use crate::{engine::BuffEvent, trace::Event};
+    let key = "enemy_murad_check_appear";
+    let child = "enemy_murad_check_appear[sp_recover]";
+    let loaded = templates(&[key, child, "empty"], &Blackboard::default()).unwrap();
+    let list = loaded[key].lists[&BuffEvent::BuffTrigger].clone();
+    let (mut b, id, other) = edited_neighbours(|run| run.templates.extend(loaded));
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.buff = Some(attach(&mut b, id, other));
+    let h = b.boards.insert(Blackboard::default());
+    let run = |b: &mut Battle| {
+        let start = b.trace().unwrap().len();
+        assert_eq!(
+            b.run_node(&list, 0, true, Some(&h), BUFF, &mut s.clone()),
+            Some(true)
+        );
+        b.trace().unwrap()[start..]
+            .iter()
+            .filter_map(|row| match &row.event {
+                Event::BuffNew {
+                    uid, source, key, ..
+                } if key == child => Some((*uid, *source)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let source = b.instance_uid(other);
+    assert_eq!(
+        run(&mut b.clone()),
+        [(b.instance_uid(id), source), (source, source)]
+    );
+    let data = b.character(id).data;
+    std::sync::Arc::make_mut(&mut b.running_game().run).squad[data].profession =
+        crate::parts::find(crate::parts::target::options::PROFESSIONS, "TRAP").unwrap();
+    assert_eq!(run(&mut b), [(source, source)]);
+}
+
+#[test]
+fn murad_finishes_the_named_buff_on_each_character_but_not_other_buffs() {
+    let key = "enemy_murad_check_appear[sp_recover]";
+    let list = node(
+        "enemy_murad_passive_buff",
+        "FinishBuffsOfEveryCharacterById",
+        "_buffKey",
+    );
+    let (mut b, id, other, mut s) = owner();
+    for to in [id, other] {
+        for name in [key, "control"] {
+            b.add_buff(
+                to,
+                Some(id),
+                crate::engine::Buff {
+                    key: name.into(),
+                    lifetime: None,
+                    modifiers: vec![],
+                    flags: vec![],
+                },
+            )
+            .unwrap()
+            .unwrap();
+            assert!(b.enabled_buffs(to, name, By::Anyone).next().is_some());
+        }
+    }
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    for to in [id, other] {
+        assert!(b.enabled_buffs(to, key, By::Anyone).next().is_none());
+        assert!(b.enabled_buffs(to, "control", By::Anyone).next().is_some());
+    }
+}
+
+#[test]
+fn murad_without_a_firewall_fails_before_reading_the_radiation_source() {
+    let raw = row(
+        "enemy_murad_check_appear",
+        "CreateFirewallVulnerabilityButton",
+    );
+    let list = load(json!([raw])).unwrap();
+    let (mut b, _, _, mut s) = owner();
+    assert_eq!(b.run_node(&list, 0, true, None, BUFF, &mut s), Some(false));
+    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let err = Log::load(|log| {
+        crate::parts::env::Env::read(
+            (&data, &LEVEL_INPUTS, &mut Default::default()),
+            log,
+            "env_v073_mainline17_boss_ctrl",
+            Blackboard::default(),
+        )
+    })
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(err.contains("Mainline17BossManager"), "{err}");
+}
+
+#[test]
 fn ayer_checks_the_snapshot_against_the_next_attack_skill_instance() {
     let list = node(
         "ayer_e_002_tr",

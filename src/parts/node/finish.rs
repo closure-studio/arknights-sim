@@ -22,8 +22,8 @@ enum Takes {
 /// FinishBuffsById 31AFA40.
 #[derive(Debug)]
 struct FinishBuffsById {
-    host: bool,
-    target: ActionTargetType,
+    /// None visits every Character in UnitManager order (333958C).
+    target: Option<(ActionTargetType, bool)>,
     key: BuffKey,
     takes: Takes,
     /// `_excludeThisBuff`: not the one that runs the node.
@@ -66,11 +66,37 @@ pub(in crate::parts) fn finish_buffs(
     };
     of.and(stacks)?;
     Ok(Box::new(FinishBuffsById {
-        host,
-        target: aim?,
+        target: Some((aim?, host)),
         key: key?,
         takes: takes?,
         spares: spares?,
+    }))
+}
+
+pub(in crate::parts) fn every_character(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let takes = if node.bool("_checkBuffSource")? {
+        node.ignore(Unused::Native, &["_decCntIfStack", "_updateOverrideMap"]);
+        Takes::Of(
+            target(node, "_sourceType")?,
+            node.bool("_alsoClearNullSource")?,
+        )
+    } else {
+        node.ignore(Unused::Native, &["_sourceType", "_alsoClearNullSource"]);
+        if node.bool("_decCntIfStack")? {
+            Takes::Stacked(1, None, node.bool("_updateOverrideMap")?)
+        } else {
+            node.ignore(Unused::Native, &["_updateOverrideMap"]);
+            Takes::Whole
+        }
+    };
+    Ok(Box::new(FinishBuffsById {
+        target: None,
+        key: BuffKey::read(node, "_buffKey", "_loadFromBlackboard")?,
+        takes,
+        spares: false,
     }))
 }
 
@@ -87,35 +113,50 @@ impl ActionNode for FinishBuffsById {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let Some(target) = battle.action_target(snapshot, self.target) else {
-            return true;
-        };
-        let target = if self.host {
-            let Some(host) = battle.host_of(target) else {
-                return false;
-            };
-            host
-        } else {
-            target
-        };
         let key = self.key.get(battle, board);
         let except = snapshot.buff.filter(|_| self.spares);
-        match (&self.takes, key.as_deref()) {
-            (&Takes::Of(source, orphans), key) => {
-                let source = battle.action_target(snapshot, source);
-                if source.is_some() {
-                    battle.remove_buffs_of(target, source, key, orphans);
+        let remove = |battle: &mut BattleController, target| {
+            match (&self.takes, key.as_deref()) {
+                (&Takes::Of(source, orphans), key) => {
+                    let Some(source) = battle.action_target(snapshot, source) else {
+                        return false;
+                    };
+                    battle.remove_buffs_of(target, Some(source), key, orphans);
+                }
+                (_, None) => {}
+                (Takes::Whole, Some(key)) => {
+                    battle.remove_buffs(target, key, except);
+                }
+                (Takes::Stacked(count, counted, updates), Some(key)) => {
+                    let written = counted.as_deref().and_then(|k| battle.board(board).int(k));
+                    battle.unstack_buffs(
+                        target,
+                        key,
+                        except,
+                        (written.unwrap_or(*count), *updates),
+                    );
                 }
             }
-            (_, None) => {}
-            (Takes::Whole, Some(key)) => {
-                battle.remove_buffs(target, key, except);
+            true
+        };
+        if let Some((aim, host)) = self.target {
+            let Some(target) = battle.action_target(snapshot, aim) else {
+                return true;
+            };
+            if host {
+                let Some(host) = battle.host_of(target) else {
+                    return false;
+                };
+                remove(battle, host);
+            } else {
+                remove(battle, target);
             }
-            (Takes::Stacked(count, counted, updates), Some(key)) => {
-                let counted = counted.as_deref();
-                let written = counted.and_then(|counted| battle.board(board).int(counted));
-                let count = written.unwrap_or(*count);
-                battle.unstack_buffs(target, key, except, (count, *updates));
+        } else {
+            // 333974C: a missing source stops the enumeration but still succeeds.
+            for id in battle.tables().of_type(false).to_vec() {
+                if !remove(battle, id) {
+                    break;
+                }
             }
         }
         true
