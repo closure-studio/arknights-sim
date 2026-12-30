@@ -21,6 +21,7 @@ enum Action {
     Move(String, String, f32, String),
     Endpoint(Option<(String, String)>),
     Swap(String, bool),
+    SkipWait(bool),
     Remove,
     Interrupt,
     Profile(u8, bool),
@@ -66,6 +67,12 @@ pub(in crate::parts) fn endpoint(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     Ok(Box::new(Command(
         target(v, "_target")?,
         Action::Endpoint(keys),
+    )))
+}
+pub(in crate::parts) fn skip_wait(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::SkipWait(v.bool("_useSkipInsteadOfSetToZero")?),
     )))
 }
 pub(in crate::parts) fn swap(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -221,16 +228,16 @@ impl ActionNode for Command {
         let Some(id) = b.action_target(s, self.0) else {
             return false;
         };
-        let bb = b.board(board);
+        let bb = || b.board(board);
         let grid = |row: &str, col: &str| {
             Some(GridPosition {
-                row: bb.int(row)?,
-                col: bb.int(col)?,
+                row: bb().int(row)?,
+                col: bb().int(col)?,
             })
         };
         match &self.1 {
             Action::Motion(mode) => {
-                let mode = match mode.map(|m| bb.int("motion").unwrap_or(m)) {
+                let mode = match mode.map(|m| bb().int("motion").unwrap_or(m)) {
                     None => None,
                     Some(0) => Some(MotionMode::Walk),
                     Some(1) => Some(MotionMode::Fly),
@@ -257,6 +264,11 @@ impl ActionNode for Command {
                     i += 1;
                 }
             }
+            // 334C024 / 2B7D810: the main cursor, even when movement follows a trace.
+            Action::SkipWait(skip) => {
+                let at = b.main_cursor(id);
+                return b.has_cursor(at) && crate::parts::checkpoint::skip_wait(b, at, *skip);
+            }
             Action::Blink(blink) => return blink.execute(b, id, board),
             Action::Height {
                 key,
@@ -264,7 +276,7 @@ impl ActionNode for Command {
                 set,
                 instant,
             } => {
-                let delta = bb.number(key).unwrap_or(*offset);
+                let delta = bb().number(key).unwrap_or(*offset);
                 let z = if *set {
                     delta
                 } else {
@@ -282,7 +294,7 @@ impl ActionNode for Command {
                 b.set_height_offset(id, z, *instant);
             }
             Action::Volume(value, minus) => {
-                let n = bb.int("block_volume").unwrap_or(*value);
+                let n = bb().int("block_volume").unwrap_or(*value);
                 let delta = if *minus { n.wrapping_neg() } else { n };
                 b.set_volume_addition(id, b.enemy(id).volume_addition.wrapping_add(delta));
             }
@@ -335,7 +347,7 @@ impl ActionNode for Command {
                 }
             }
             Action::Skill(t) => {
-                let name = bb.text("skill_name").unwrap_or(&t.name);
+                let name = bb().text("skill_name").unwrap_or(&t.name);
                 if name.is_empty() {
                     return false;
                 }
@@ -373,7 +385,7 @@ impl ActionNode for Command {
                 let radius = if key.is_empty() {
                     *max
                 } else {
-                    bb.number(key).unwrap_or(*max)
+                    bb().number(key).unwrap_or(*max)
                 };
                 let offset = if radius > 0. {
                     let rng = b.random_imp();
