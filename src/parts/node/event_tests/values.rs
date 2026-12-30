@@ -49,6 +49,33 @@ fn dufrbl_scales_only_ui_and_requires_a_buff() {
 }
 
 #[test]
+fn bouncy_restores_friction_instead_of_reading_the_board_again() {
+    let actions = &template("enemy_bouncy_friction")["eventToActions"];
+    let start = checked_node(
+        actions["ON_BUFF_START"][0].clone(),
+        "_restoreFrictionFactor",
+    );
+    let finish = checked_node(
+        actions["ON_BUFF_FINISH"][0].clone(),
+        "_restoreFrictionFactor",
+    );
+    let (mut b, _, _, mut s) = owner();
+    let mut board = Blackboard::default();
+    board.put(
+        "friction_factor",
+        crate::engine::BlackboardValue::Number(0.25),
+    );
+    let board = b.boards.insert(board);
+    assert!(!b.run_actions(&start, Some(&board), BUFF, &mut s));
+    let id = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, id, id));
+    for (list, expected) in [(&start, 0.25), (&finish, 1.)] {
+        assert!(b.run_actions(list, Some(&board), BUFF, &mut s));
+        assert_eq!(b.enemy(id).forced.friction, expected);
+    }
+}
+
+#[test]
 fn chiave_checks_the_robot_deck_grant_not_the_held_card_buff() {
     use crate::engine::{PlayerSide, Spawn, SpawnResult};
     use crate::stage::{GameData, GridPosition, Input, Member, Run};

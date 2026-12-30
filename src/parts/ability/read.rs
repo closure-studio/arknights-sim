@@ -1399,6 +1399,11 @@ pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 
+/// 30E8B08/70, 30E9090–30E9510: only writes end-of-battle statistics.
+pub(in crate::parts) fn creep_log(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_tileMode"]);
+    Ok(Arc::new(passive::Passive))
+}
 pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(false)))
 }

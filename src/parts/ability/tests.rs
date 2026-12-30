@@ -1147,10 +1147,15 @@ fn a_trait_without_an_ability_scales_a_heal() {
 fn only_an_active_empty_ability_is_ever_ready() {
     let luton = (Character, "char_4130_luton", "EmptyActiveAbility");
     let siege = (Module, "siege_equip_2_3_p2", "EmptyAbility");
-    for (from, active) in [(luton, true), (siege, false)] {
+    let creep = (AssetKind::Token, "trap_061_creep", "CreepTileLogAbility");
+    for (from, active) in [(luton, true), (siege, false), (creep, false)] {
         let (mut b, target, id) = both();
         let a = attach(&mut b, id, from, &[]);
         assert_eq!(b.ready(&a), active, "{}", from.1);
+        if from == creep {
+            assert_eq!(b.cooldown(&a), Fp::from(0));
+            assert!(!b.active_category(&a));
+        }
         if !active {
             continue;
         }
