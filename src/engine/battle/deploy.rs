@@ -45,7 +45,6 @@ struct Build {
     side: Side,
     tile: Grid,
     direction: u8,
-    volume: i32,
     price: i32,
     dummy: bool,
     preset: bool,
@@ -536,7 +535,6 @@ impl BattleController {
             side,
             tile: Grid { row: 0, col: 0 },
             direction: 3,
-            volume: 0,
             price: 0,
             dummy: true,
             preset: true,
@@ -564,7 +562,6 @@ impl BattleController {
             side,
             tile,
             direction,
-            volume: 0,
             price: 0,
             dummy: false,
             preset: options.preset,
@@ -598,6 +595,9 @@ impl BattleController {
         // 26DB8A4–8D8: the old occupant leaves before BuildAsPredefined.
         if options.preset {
             self.clear_characters(tile);
+        } else {
+            // CreateRuntimeInst 26DEA24, before BuildAsRuntimeInst.
+            self.character_mut(id).volume = 0;
         }
         self.init_build(id, spec);
         if !self.locate_character(id, false, false) {
@@ -615,7 +615,6 @@ impl BattleController {
             side: c.side,
             tile: Grid { row: 0, col: 0 },
             direction: 3,
-            volume: 0,
             price,
             dummy: true,
             preset: false,
@@ -692,7 +691,8 @@ impl BattleController {
                 stock: 0,
                 hit_tiles: vec![],
                 sp_group: None,
-                volume: b.volume,
+                volume: 1, // Character ctor 2B6FC2C and OnRecycle 2B687D4.
+                dont_occupy: false,
                 manual: false,
                 free: false,
                 predefined: b.preset,
@@ -968,7 +968,6 @@ impl BattleController {
             side: c.side,
             tile: at,
             direction,
-            volume: card.condition.occupy,
             price,
             dummy: false,
             preset: false,
@@ -1004,6 +1003,7 @@ impl BattleController {
         let (condition, grants, state) =
             (card.condition.clone(), card.grants.clone(), card.advance);
         let ch = self.character_mut(id);
+        ch.dont_occupy = condition.occupy == 0;
         ch.build_condition = condition;
         ch.deck_grants = grants;
         ch.advanced_build = state;
