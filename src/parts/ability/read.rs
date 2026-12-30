@@ -39,6 +39,8 @@ pub(in crate::parts) mod summon_enemy_to_tile;
 
 type Class = Arc<dyn AbilityClass>;
 type Behaviour = Arc<dyn BehaviourClass>;
+pub(crate) type ItemReader<'r> =
+    &'r mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Result<()>;
 
 /// A component of a unit with what lies around it in the prefab.
 pub(crate) trait AbilityRow: Fields {
@@ -75,7 +77,7 @@ pub(crate) trait AbilityRow: Fields {
         &mut self,
         name: &'static str,
         validator_field: &'static str,
-        read: &mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Result<()>,
+        read: ItemReader<'_>,
     ) -> Result<()>;
     /// The projectile `key`, which the field `name` has.
     fn projectile(&mut self, name: &'static str, key: &str) -> Result<Arc<ProjectileData>>;
@@ -2490,9 +2492,12 @@ pub(in crate::parts) fn paused_effect(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(effect::Shown { random: 0 }))
 }
 pub(in crate::parts) fn extra(r: &mut Row<'_>) -> Result<Behaviour> {
-    r.flags(Abilities, &[("_useExtraAbilitySignal", 0)]);
+    let named = r.truth("_useExtraAbilitySignal")?;
     r.add_children("_abilities")?;
-    Ok(Arc::new(crate::parts::behaviour::extra::Extra))
+    Ok(Arc::new(crate::parts::behaviour::extra::Extra {
+        named,
+        count: r.children(),
+    }))
 }
 pub(in crate::parts) fn has_flag(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     let field = "_abnormalCombos";
