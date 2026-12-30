@@ -130,6 +130,7 @@ pub struct PrefabData {
     pub(crate) manifest: PathBuf,
     records: BTreeMap<AssetKind, BTreeMap<Arc<str>, Record>>,
     externals: Arc<BTreeMap<String, Vec<String>>>,
+    pub(super) scene_heights: Arc<BTreeMap<String, f32>>,
     legacy: Arc<legacy::Index>,
     /// The skeletons by their bundle and path ID.
     local: Arc<BTreeMap<(String, i64), String>>,
@@ -171,6 +172,56 @@ fn checked(
     }
     let value = log.parse(file, text.as_bytes())?;
     Ok((text, value))
+}
+
+fn scene_heights(field: Field<'_>, resource: &str) -> Checked<BTreeMap<String, f32>> {
+    let mut root = field.object()?;
+    let version = root.get("resource")?;
+    version.require(
+        version.string()? == resource,
+        Data("require the manifest resource"),
+    )?;
+    let mut heights = BTreeMap::new();
+    let mut last = "";
+    let levels = root.get("levels")?;
+    for row in levels.indexed()? {
+        let mut row = row.object()?;
+        let key = row.get("level")?;
+        let name = key.string()?;
+        let Some((_, stem)) = name.rsplit_once('/') else {
+            return Err(key.shape("a scene level path"));
+        };
+        if name <= last
+            || name
+                .split('/')
+                .any(|p| p.is_empty() || p == "." || p == "..")
+        {
+            return Err(key.shape("strictly increasing scene level paths"));
+        }
+        last = name;
+        let bundle = row.get("bundle")?;
+        bundle.require(
+            bundle.string()? == format!("scenes/{name}/{stem}.ab"),
+            Data("require this level's scene bundle"),
+        )?;
+        let md5 = row.get("md5")?;
+        let hex = md5.string()?;
+        md5.require(
+            hex.len() == 32 && hex.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')),
+            Data("require 32 lowercase MD5 digits"),
+        )?;
+        let field = row.get("height")?;
+        let height = f32::from_bits(field.bits()?);
+        field.require(
+            height.is_finite() && height >= 0.,
+            Data("require finite nonnegative highland height"),
+        )?;
+        heights.insert(name.to_owned(), height);
+        row.close();
+    }
+    levels.require(!heights.is_empty(), Data("require at least one scene"))?;
+    root.close();
+    Ok(heights)
 }
 
 type Entry<'a> = (&'a str, AssetKind, &'a str, Option<&'a str>, Field<'a>);
@@ -396,6 +447,13 @@ impl PrefabData {
             Some(field) => field.string()?,
             None => base.map_or("", Self::resource),
         };
+        let heights = if let Some(digest) = m.optional("sceneHeights") {
+            let file = dir.join("scene_heights.json");
+            let (_, table) = checked(log, &file, &manifest, digest.path.clone(), digest.string()?)?;
+            scene_heights(Field::root(log, &file, &table), resource)?
+        } else {
+            BTreeMap::new()
+        };
         m.leave(&["source", "unread", "absent"]);
         m.close();
         let mut last = ("", "");
@@ -451,10 +509,10 @@ impl PrefabData {
             let all = records.entry(kind).or_default();
             all.extend(own.into_iter().flatten());
         }
-        let legacy = legacy::open(log, dir, resource)?.map(Arc::new).or_else(|| {
-            base.filter(|p| p.resource == resource)
-                .map(|p| Arc::clone(&p.legacy))
-        });
+        let same_version = base.filter(|p| p.resource == resource);
+        let legacy = legacy::open(log, dir, resource)?
+            .map(Arc::new)
+            .or_else(|| same_version.map(|p| Arc::clone(&p.legacy)));
         let effects = crate::parts::effect::Index::open(log, dir)?;
         let action_effects = crate::parts::effect::Index::open(log, &dir.join("actions"))?;
         Ok(Self {
@@ -464,6 +522,7 @@ impl PrefabData {
             schema_digest,
             records,
             externals: over(externals, base.map(|base| &base.externals)),
+            scene_heights: over(heights, same_version.map(|p| &p.scene_heights)),
             legacy: legacy.unwrap_or_default(),
             local: over(local, base.map(|base| &base.local)),
             effects: effects.or_else(|| base?.effects.clone()),

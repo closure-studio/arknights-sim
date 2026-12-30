@@ -69,6 +69,18 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 
 版本 `26-12-23-16-37-55-81331393`：首次 `--all` 导出 14,311 键，跳过 554 键；补导上述 12 键后共 14,323 键。首次导出时拒绝最多的组件是 `SwitchableBackEffect`（180）、`SwitchableRightEffect`（37）、`PauseEffectWithAnimation`（32）、`CameraEffect`（23）和 `FollowTileHeight`（22）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
+## 补导场景高台高度
+
+在同版、尚未补导场景高度的全量导出上运行。场景目录下保留 `scenes/.../level_x/level_x.ab` 路径，可与资源清单分开放置。
+
+```sh
+/tmp/prefab-venv/bin/python tools/prefab-export/scene_heights.py <场景目录> <拉取目录>/hot_update_list.json data/levels <新目录>/prefab_data
+/tmp/prefab-venv/bin/python tools/prefab-export/test_scene_heights.py
+python3 tools/prefab-export/check.py <新目录>/prefab_data
+```
+
+逐包核对资源版本、大小和 MD5，按 `Map._tiles` 的引用顺序与关卡倒序行逐格比对。低地高度和 `_locateHeightOffset` 必须为零，所有高台的 `_height` 必须一致。`scene_heights.json` 保存资源版本、关卡、包名、MD5 和高度的 binary32 位型，`manifest.json` 的 `sceneHeights` 保存文件摘要。`Tile.Init`（2986ED4）用烘焙高度；缺记录的关卡沿用地图配置。直接调用 `Map.GetTileHeight` 的弹道仍使用地图配置。
+
 ## 补导骨架混合时长
 
 `python mixes.py <APK 或仅含同版 MonoScript 的 zip> <Bundles 目录> <原导出的 bundles.txt> <prefab_data 目录>`
@@ -81,7 +93,7 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 
 ```sh
 mkdir -p <新目录>/prefab_data
-cp -a prefab_data/{manifest.json,schema.json,unread.json,character,enemy,token,skin,skill,module,projectile,tile,envsystem,globalbuff,dynamicability,spine,bake,actions} <新目录>/prefab_data/
+cp -a prefab_data/{manifest.json,schema.json,scene_heights.json,unread.json,character,enemy,token,skin,skill,module,projectile,tile,envsystem,globalbuff,dynamicability,spine,bake,actions} <新目录>/prefab_data/
 /tmp/prefab-venv/bin/python tools/prefab-export/legacy.py <安装包> <拉取目录> <新目录>/prefab_data
 python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/legacy <新目录>/prefab_data/legacy
