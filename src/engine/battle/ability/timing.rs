@@ -104,6 +104,11 @@ pub(crate) struct Animated {
     pub empty: bool,
     pub buffs: BuffList,
 }
+enum ClipRate {
+    Multiplier(f32),
+    Effective(f32),
+}
+
 #[derive(Clone, Copy, Default)]
 struct Times {
     period: f32,
@@ -307,13 +312,14 @@ impl AbilityClass for Animated {
     }
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
         self.base.cast_start(b, a);
-        if b.ability(a).owner.lock(b).is_none() {
+        let Some(id) = b.ability(a).owner.lock(b) else {
             return;
-        }
+        };
         b.face(a);
         if let Some(key) = b.anim_key(a) {
-            let times = b.ability(a).own.get::<Times>();
-            b.play_ability_clip(a, &key, times.speed / times.scale);
+            // 306B3DC–3F0: the default key supplies the multiplier, not the final rate.
+            let rate = ClipRate::Multiplier(b.anim_speed(a));
+            b.play_clip(id, Some(a.clone()), &key, rate, true);
         }
     }
     fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
@@ -336,7 +342,7 @@ impl AbilityClass for Animated {
             return;
         }
         if let Some(key) = self.key(b, a, &self.ends) {
-            b.play_ability_clip(a, &key, 1.);
+            b.play_clip(id, Some(a.clone()), &key, ClipRate::Multiplier(1.), true);
             if let Some(play) = &mut b.unit_mut(id).playback {
                 play.by = None;
             }
@@ -491,7 +497,7 @@ impl BattleController {
         let speed = if normalize {
             // 2B5E1B0, 26AB85C, 26AB5FC: the mesh clip's length cancels its playback speed.
             if self.unit(id).clips.mesh().is_some() && self.has_clip(id, key) {
-                let played = self.play_clip(id, None, key, 1., false);
+                let played = self.play_clip(id, None, key, ClipRate::Multiplier(1.), false);
                 return Some(if played { 1. } else { 0. });
             }
             self.clip_time(id, key).map_or(1., |t| t.0)
@@ -505,27 +511,27 @@ impl BattleController {
         let Some((seconds, _)) = self.clip_time(id, key) else {
             // A missing export does not prove that the Unity clip is absent.
             if self.unit(id).clips.mesh().is_some() {
-                self.play_clip(id, None, key, speed, false);
+                self.play_clip(id, None, key, ClipRate::Multiplier(speed), false);
             }
             return None;
         };
-        let played = self.play_clip(id, None, key, speed, false);
+        let played = self.play_clip(id, None, key, ClipRate::Multiplier(speed), false);
         Some(if played { seconds / speed } else { 0. })
     }
     /// Unit.PlayAnimation 2BC8374, at the clip's own speed.
     pub(crate) fn play_animation(&mut self, id: InstanceId, key: &str, force: bool) -> bool {
-        self.play_clip(id, None, key, 1., force)
+        self.play_clip(id, None, key, ClipRate::Multiplier(1.), force)
     }
     pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
         let id = self.ability_owner(a);
-        self.play_clip(id, Some(a.clone()), key, speed, true);
+        self.play_clip(id, Some(a.clone()), key, ClipRate::Effective(speed), true);
     }
     fn play_clip(
         &mut self,
         id: InstanceId,
         by: Option<AbilityRef>,
         key: &str,
-        speed: f32,
+        rate: ClipRate,
         force: bool,
     ) -> bool {
         self.guard_front_mix(id);
@@ -539,6 +545,7 @@ impl BattleController {
             };
             // 26AB5C0/5F4: Unity owns this clock, not the fixed-step Spine playback.
             let unit = self.unit_mut(id);
+            let (ClipRate::Multiplier(speed) | ClipRate::Effective(speed)) = rate;
             unit.animator_state = Some((clip.name.clone(), speed));
             clip.start(&mut unit.moved);
             return true;
@@ -547,11 +554,10 @@ impl BattleController {
             return false;
         };
         let (resolved, clip) = (resolved.clone(), clip.clone());
-        // Unlike state requests, casts supply the final rate, including the clip's speed.
-        let (multiplier, speed) = if by.is_some() {
-            (speed / clip.speed, speed)
-        } else {
-            (speed, speed * clip.speed)
+        // 26B89FC–8A50: save the request, then apply the resolved clip's speed before any intro.
+        let (multiplier, speed) = match rate {
+            ClipRate::Multiplier(m) => (m, clip.speed * m),
+            ClipRate::Effective(s) => (s / clip.speed, s),
         };
         let Some(index) = clip.face(unit.animation_face(), unit.clips.1) else {
             return false;
