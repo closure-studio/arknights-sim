@@ -603,6 +603,117 @@ impl ActionNode for AttachDerived {
     }
 }
 
+/// AttachAsDerivedBuff 31C45EC / Buff.AddDerivedBuffSafe 2743B60.
+#[derive(Debug)]
+struct AttachAsDerived {
+    source_type: ActionTargetType,
+    key: BuffKey,
+    finish_if_parent: bool,
+    buff: Arc<BuffData>,
+    use_snapshot_source: bool,
+    filter_by_source: bool,
+    buff_source_type: ActionTargetType,
+    use_parent_source: bool,
+    parent_source: ActionTargetType,
+    create_by_source: bool,
+    create_source: ActionTargetType,
+}
+
+pub(in crate::parts) fn attach_as_derived(
+    n: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let source_type = target(n, "_sourceType")?;
+    let key = BuffKey::read(n, "_buffKey", "_loadFromBlackboard")?;
+    let finish_if_parent = n.bool("_finishDerivedBuffIfParentFinish")?;
+    let buff = n.get("_buff")?.object()?;
+    let buff = new_buff(n, buff, source_type, site)?;
+    let use_snapshot_source = n.bool("_useSnapshotSource")?;
+    let filter_by_source = n.bool("_filterBuffBySource")?;
+    let buff_source_type = target(n, "_buffSourceType")?;
+    let use_parent_source = n.bool("_useParentBuffSource")?;
+    let parent_source = target(n, "_parentBuffSource")?;
+    let create_by_source = n.bool("_createBuffBySource")?;
+    let create_source = target(n, "_createBuffSource")?;
+    Ok(Box::new(AttachAsDerived {
+        source_type,
+        key,
+        finish_if_parent,
+        buff,
+        use_snapshot_source,
+        filter_by_source,
+        buff_source_type,
+        use_parent_source,
+        parent_source,
+        create_by_source,
+        create_source,
+    }))
+}
+
+impl ActionNode for AttachAsDerived {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(owner) = b
+            .action_target(s, self.source_type)
+            .filter(|&id| b.any_unit(id).is_some())
+        else {
+            return false;
+        };
+        if self.use_snapshot_source && s.buff.is_none() {
+            return false;
+        }
+        let filter_src = b.action_target(s, self.buff_source_type);
+        if self.filter_by_source && filter_src.is_none() {
+            return false;
+        }
+        let parent_holder = if self.use_parent_source {
+            let Some(h) = b
+                .action_target(s, self.parent_source)
+                .filter(|&id| b.any_unit(id).is_some())
+            else {
+                return false;
+            };
+            h
+        } else {
+            owner
+        };
+        let key = self.key.get(b, board).unwrap_or_default();
+        let by = if self.filter_by_source {
+            By::Only(filter_src)
+        } else {
+            By::Anyone
+        };
+        let Some(parent) = b.enabled_buffs(parent_holder, &key, by).next() else {
+            return true;
+        };
+        let child_source = if self.create_by_source {
+            b.action_target(s, self.create_source)
+        } else if self.use_snapshot_source {
+            s.buff
+                .and_then(|bf| b.any_unit(bf.target)?.buffs.source(bf.uid)?.lock(b))
+        } else {
+            None
+        };
+        let given = crate::entity::AbilityBuff {
+            data: Arc::clone(&self.buff),
+            board: Arc::new(b.board(board).clone()),
+        };
+        if let Some(child) = b.new_buff(owner, child_source, &given, None) {
+            b.derive(child, parent, self.finish_if_parent);
+        }
+        true
+    }
+}
+
 pub(super) fn derived(n: &mut Object<'_>) -> Result<Option<bool>> {
     let enabled = n.bool("_isDerivedBuff")?;
     if enabled {
