@@ -56,6 +56,75 @@ fn turns(b: &mut B, at: Grid) -> u32 {
         .unwrap()
 }
 
+fn shpkg(b: &mut B, owner: Id, key: &str, at: Grid) -> crate::entity::PartRef {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::{Aim, PartRef};
+    let data = crate::stage::prefab::shipped::Shipped::open()
+        .projectile(key)
+        .unwrap();
+    let index = data
+        .parts
+        .iter()
+        .position(|(name, _)| name.ends_with("HitBehaviour"))
+        .unwrap();
+    let projectile = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(b.unit(owner).modes[0].attack.clone().unwrap()),
+            start: Aim::Tile(b.grid(owner)),
+            target: Aim::Tile(at),
+        })
+        .unwrap();
+    b.shot_mut(projectile).reached = true;
+    PartRef { projectile, index }
+}
+
+#[test]
+fn b4_shpkg_burst_waits_once_then_skips_to_the_first_enemy_column() {
+    let (mut b, owner, _) = painted(&[]);
+    let part = shpkg(&mut b, owner, "projectile_enemy_shpkg_3", HERE);
+    let class = b.shot(part.projectile).parts[part.index].class.clone();
+    for side in [ENEMY, ALLY] {
+        let mut b = b.clone();
+        b.paint_tile(HERE, side);
+        class.tick(&mut b, part, Fp::from(1));
+        assert!(!b.shot(part.projectile).stopped);
+        class.tick(&mut b, part, Fp::from(1));
+        assert_eq!(b.shot(part.projectile).stopped, side == ALLY);
+        class.tick(&mut b, part, Fp::from(1));
+        assert!(b.shot(part.projectile).stopped);
+    }
+}
+
+#[test]
+fn b4_shpkg_ray_paints_one_row_per_selection_in_the_initial_column() {
+    let (mut b, owner, _) = painted(&[]);
+    let part = shpkg(&mut b, owner, "projectile_enemy_shpkg_2", HERE);
+    let shot = part.projectile;
+    let class = b.shot(shot).parts[part.index].class.clone();
+    let paint = node(
+        "enemy_ymshp_dye",
+        "Act27sideModifyTileCachedSideType",
+        &[("_useTileInSnapShot", json!(true))],
+    )
+    .unwrap();
+    b.shot_mut(shot).payload.actions[crate::entity::ProjectileEvent::HitTile as usize] = paint;
+    b.shot_mut(shot).position[0] += 1.;
+    let mut missing = b.clone();
+    missing.remove_env(PAINT);
+    // 2EC13F8: replacing the manager does not retarget a shot already in flight.
+    missing.create_env(b.env(PAINT).unwrap().def.clone(), None);
+    class.tick(&mut missing, part, Fp::from(1));
+    assert!(missing.shot(shot).stopped);
+    for row in (0..b.stage().map.height as i32).rev() {
+        assert_eq!(color(&b, HERE), if row < HERE.row { ENEMY } else { None });
+        class.tick(&mut b, part, Fp::from(1));
+        assert!(!b.shot(shot).stopped);
+    }
+    class.tick(&mut b, part, Fp::from(1));
+    assert!(b.shot(shot).stopped);
+}
+
 #[test]
 fn initial_paint_waits_for_playing() {
     let (mut b, _, _) = painted(&[("init_ally_tiles", V::String("(3,5)".into()))]);

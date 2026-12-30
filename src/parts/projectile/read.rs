@@ -823,6 +823,12 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
     Ok(Arc::new(Selected { own, kind }))
 }
 
+pub(in crate::parts) fn shpkg_burst(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.selects(selector::shpkg::Burst, false)
+}
+pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.selects(selector::shpkg::Ray, false)
+}
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
 }
