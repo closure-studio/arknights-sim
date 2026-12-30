@@ -57,6 +57,44 @@ fn yukari_can_give_levitate_from_a_shot_without_a_parent_buff() {
 }
 
 #[test]
+fn r4_a1_humus_caps_new_stacks_at_block_capacity_and_finishes_at_zero() {
+    use crate::engine::{Attribute, Buff, BuffData};
+    use crate::entity::OverrideType;
+    use std::sync::Arc;
+    let key = "humus_trait[heal_fake]";
+    let check = load(json!([row(key, "SetStackCountViaBlockNum")])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let mut data = BuffData::from(Buff {
+        key: key.into(),
+        flags: vec![],
+        modifiers: vec![],
+        lifetime: None,
+    });
+    data.alone = false;
+    data.limits.kind = OverrideType::Stack;
+    data.limits.most = -1;
+    let data = Arc::new(data);
+    let add =
+        |b: &mut Battle| b.create_buff((id, Some(id)), &data, Blackboard::default(), None, None);
+    let buff = add(&mut b).unwrap();
+    s.target = Some(id);
+    s.buff = Some(buff);
+    for capacity in [0, 1, 2] {
+        let mut b = b.clone();
+        b.unit_mut(id)
+            .overwrite(Attribute::BlockCnt, Fp::from(capacity));
+        assert!(b.run_actions(&check, None, BUFF, &mut s));
+        if capacity == 0 {
+            assert!(b.unit(id).buffs.is_marked(buff.uid));
+        } else {
+            add(&mut b);
+            add(&mut b);
+            assert_eq!(b.stack_of(id, key, By::Anyone, false), capacity);
+        }
+    }
+}
+
+#[test]
 fn ltniak_gives_the_last_registered_operator_the_first_hit() {
     use crate::trace::Event;
     let key = "enemy_ltniak[AOE_dmg_s2]";

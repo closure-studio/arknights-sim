@@ -116,6 +116,23 @@ fn moving_enemy(b: &mut Battle) -> InstanceId {
 }
 
 #[test]
+fn r4_a1_pithst_switches_to_the_second_selector_only_with_enough_sp() {
+    // CastSkill.DoCast 2A62938, ActiveBuffAbility 303C310, SwitchMode 31D7330.
+    let (mut b, id, _) = w3_r3::deployed("char_616_pithst", 0, 4);
+    let cost = Fp::from(b.unit(id).sp.max);
+    for (sp, ready) in [(cost - Fp::from(1), false), (cost, true)] {
+        b.unit_mut(id).sp.set(sp);
+        assert_eq!(b.op_trig_skill(id, false, false), ready);
+        for _ in 0..3 {
+            b.on_tick(|_, _| {});
+        }
+        assert_eq!(b.unit(id).mode, usize::from(ready));
+        let sel = b.mode_selector(id).unwrap();
+        assert_eq!(b.selector(&sel).given.most, if ready { 2 } else { 1 });
+    }
+}
+
+#[test]
 fn wisdel_requires_two_links_but_only_one_match() {
     let list = node(
         "token_wisdel_host[Camouflage]",

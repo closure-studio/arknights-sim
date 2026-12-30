@@ -30,6 +30,7 @@ enum Impact {
     IgnoreSp,
     Hp(Target, Comparison, Fp),
     Share(u32),
+    Es(Target, String),
     Value(String, bool),
     Damage {
         owner: Target,
@@ -155,6 +156,12 @@ pub(in crate::parts) fn share(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
     )?;
     Ok(Box::new(Impact::Share(bit)))
 }
+pub(in crate::parts) fn es(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Es(
+        target(o, "_targetType")?,
+        o.string("_blackboardKey")?.into(),
+    )))
+}
 pub(in crate::parts) fn value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::Value(
         o.string("_blackboardKey")?.into(),
@@ -206,7 +213,7 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
 }
 impl ActionNode for Impact {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self, Self::Value(..)) {
+        if matches!(self, Self::Value(..) | Self::Es(..)) {
             crate::engine::action::BUFF
         } else {
             ALL
@@ -290,6 +297,11 @@ impl ActionNode for Impact {
                 s.modifier.flags |= *bit;
                 true
             }
+            // 319D0A0 / 4351278: Blackboard.Assign converts current ES to float.
+            Self::Es(who, key) => b.action_target(s, *who).is_some_and(|id| {
+                b.write(board, key, Number(b.unit(id).es.as_float()));
+                true
+            }),
             // 3198334: this is the current value, even before a real delta exists.
             Self::Value(key, filter) => {
                 if *filter && m.is_cancelled() {

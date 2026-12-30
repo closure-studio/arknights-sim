@@ -439,6 +439,7 @@ nodes! {
     ("CheckBuffAttributeModifierChanged", super::node::query::terms_changed),
     ("AddBuffBlackboard",super::node::query::add_board),
     ("AssignBuffCountIntoBlackboard", assign_count),
+    ("AssignEntityEsIntoBlackboard", super::node::impact::es),
     ("AssignHpRatioToBB", super::node::calculation::hp),
     ("RecordCurrentHpRatio", super::node::calculation::record_hp),
     ("AtkScaleUp", atk_scale_up),
@@ -645,6 +646,7 @@ nodes! {
     ("DamageViaCurHpRatio", super::node::damage::current_hp),
     ("AdvancedApplyDamage", super::node::damage::advanced),
     ("DamageViaAttr", super::node::damage::via_attr),
+    ("DamageViaEs", super::node::damage::via_es),
     ("FixedValueDamage", super::node::damage::fixed),
     ("FixedValueHeal", super::node::damage::fixed_heal),
     ("BleedingDamageIncreasingReset", super::node::damage::bleeding_reset),
@@ -779,6 +781,7 @@ nodes! {
     ("HpRatioToAttributeAdd", super::node::change::hp_ratio_add),
     ("UpdateBuffAttributeModifier", set_modifier),
     ("UpdateBuffPriorityBlackboardValues", set_priority),
+    ("SetStackCountViaBlockNum", super::node::change::block_limit),
     ("UpdateStackBuffMaxStackCnt", stack_limit),
     ("VertifyTarget", verify_target),
 }
@@ -1054,6 +1057,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         Scaled(ability::ranged_controlled, "atk_scale"),
     ),
     ("RangedHeal", Scaled(ability::ranged_heal, "heal_scale")),
+    (
+        "ContinuouslyRangedHeal",
+        Scaled(ability::continuous_heal, "heal_scale"),
+    ),
     (
         "ToggleableOnlyOncePassiveBuffAbility",
         Ability(ability::toggle_once),
