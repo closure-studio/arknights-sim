@@ -100,8 +100,17 @@ impl BattleController {
         let unit = self.unit(id);
         if let Some(mesh) = unit.clips.mesh() {
             let moved = unit.moved.get(&kind);
-            if let (None, Some(point)) = (moved, mesh.points.get(&kind)) {
-                return Ok(*point);
+            let point = unit
+                .mesh_direction
+                .and_then(|d| {
+                    mesh.rotation
+                        .as_ref()?
+                        .get(&kind)
+                        .map(|p| p[usize::from(d)])
+                })
+                .or_else(|| mesh.points.get(&kind).copied());
+            if let (None, Some(point)) = (moved, point) {
+                return Ok(point);
             }
             let mount = match kind.0 {
                 0 => "FOOT".into(),
