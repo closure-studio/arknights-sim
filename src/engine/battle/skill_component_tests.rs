@@ -312,6 +312,24 @@ fn chant_buffs_follow_two_independent_timers_and_interrupt_cleanup() {
 #[test]
 fn progress_hook_locks_unlocks_restores_and_resets_shared_pairs() {
     use crate::entity::ProgressAction::*;
+    use crate::parts::tile::TileClass;
+    use crate::stage::GridPosition;
+
+    type Calls = Vec<(InstanceId, bool)>;
+    #[derive(Debug)]
+    struct Reset;
+    impl TileClass for Reset {
+        fn exclude_from_reset(
+            &self,
+            b: &mut BattleController,
+            g: GridPosition,
+            id: InstanceId,
+            add: bool,
+        ) {
+            b.cell_state(g).get_mut::<Calls>().push((id, add));
+        }
+    }
+
     let (mut b, id) = charged();
     behaviour(&mut b, id, "skchr_kalts2_3", &[], &["restore", "end"]);
     b.skill_mut(id).state.remaining = Fp::from(4);
@@ -342,6 +360,9 @@ fn progress_hook_locks_unlocks_restores_and_resets_shared_pairs() {
     b.skill_event(id, SkillEvent::Tick(Fp::from(3)));
     assert_eq!(keyed(&b, id, "end").len(), 1);
     assert!(b.skill(id).state.progress_timer.is_none());
+    let root = b.root_tile(id).unwrap();
+    b.tile_mut(root).behaviours = Arc::from([Arc::new(Reset) as Arc<dyn TileClass>]);
+    b.cell_state(root).add(Calls::new());
     b.unit_mut(id).finish_reason = Some(Reason::MoveLikeRespawnSelf);
     for v in [1., 0.] {
         b.shared_data(id)
@@ -349,6 +370,7 @@ fn progress_hook_locks_unlocks_restores_and_resets_shared_pairs() {
         b.skill_event(id, SkillEvent::Leave);
         assert_eq!(b.shared_data(id).number("kalts2_keep_tile_option"), Some(v));
     }
+    assert_eq!(b.cell(root).get::<Calls>(), &[(id, true), (id, false)]);
 }
 
 #[test]
