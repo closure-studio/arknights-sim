@@ -591,7 +591,12 @@ impl AbilityRow for Row<'_, '_, '_> {
                 .extend(names);
         } else if timed {
             let there = |key: &str| {
-                clips.0.contains_key(key) || clips.mesh().and_then(|m| m.timing(key)).is_some()
+                // MeshAnimator 26AB84C/26AB908 returns zero for an absent key. A listed
+                // clip with no exported timing is still unknown.
+                clips.0.contains_key(key)
+                    || clips
+                        .mesh()
+                        .is_some_and(|m| m.clips.get(key).is_none_or(|clip| clip.timing.is_some()))
             };
             let hooks = self.sources.hooks;
             let plain = hooks.iter().find(|hook| hook.when.is_none());

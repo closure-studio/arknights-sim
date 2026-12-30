@@ -1,6 +1,10 @@
 {
   "resource": "26-12-23-16-37-55-81331393",
   "pins": {
+    "arts/maps/common/meshes/s_boat_trap.9c3941.ab": [
+      29138,
+      "598bad185f9ba331c067b74bc9ab9909e6468fee1cfb22bc6b0339158809902b"
+    ],
     "arts/maps/common/meshes/s_common_emp_01.ed6701.ab": [
       76436,
       "482fd65f92ffa65e0a6119467760964f268f4e9efffd7d365963309c10fa9ad1"
@@ -29,9 +33,10 @@
   "bundles": {
     "archive:/CAB-2d4135ca7df10854a48b3bb26e67004f/CAB-2d4135ca7df10854a48b3bb26e67004f": "arts/maps/common/meshes/s_common_emp_01.ed6701.ab",
     "archive:/CAB-3a01486d8a8547c7932c7b0313982dc2/CAB-3a01486d8a8547c7932c7b0313982dc2": "arts/maps/common/trap/s_043_dupilr/trap_043_dupilr.7a8d75.ab",
+    "archive:/CAB-848d7ec333c703f014094913acbf63a8/CAB-848d7ec333c703f014094913acbf63a8": "arts/maps/common/meshes/s_boat_trap.9c3941.ab",
     "battle/prefabs/skins/trap.358983.ab": "battle/prefabs/skins/trap.358983.ab",
     "pkgrps/btl_pfb_tokens_1.f31710.ab": "pkgrps/btl_pfb_tokens_1.f31710.ab",
     "pkgrps/btl_pfb_tokens_6.440845.ab": "pkgrps/btl_pfb_tokens_6.440845.ab"
   },
-  "fnv1a64": "b8a5fc14d531c7b9"
+  "fnv1a64": "3a45385650b6ee56"
 }

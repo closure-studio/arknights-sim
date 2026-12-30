@@ -558,6 +558,45 @@ pub(in crate::parts) fn grid_stop(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
 pub(in crate::parts) fn increase(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(grid::Increase(r.real("_initAtkScale")?)))
 }
+pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // All shipped sectors fly in a direction without consulting RangeDB (2EF27D8, 2EF2EAC).
+    r.flags(Projectiles, &[("_moveType", 4), ("_withinAbilityRange", 0)]);
+    r.check(
+        r.turned()?.is_none(),
+        "_bodyTransform",
+        Projectiles("require centered circles: the sector rotates the root"),
+    );
+    let direction = if r.truth("_useConstDirection")? {
+        let d = r.whole("_constDirection")?;
+        r.check(
+            (0..=4).contains(&d),
+            "_constDirection",
+            Projectiles("require a cardinal direction or E_NUM"),
+        );
+        Some(d as u8)
+    } else {
+        r.ignore(Unused::Native, &["_constDirection"]);
+        None
+    };
+    r.ignore(
+        Unused::Native,
+        &[
+            "_targetHeightType",
+            "_useStartDirection",
+            "_useDirToTarget",
+            "_useVerticalDir",
+            "_useHorizontalDir",
+            "_removeTraceTargetAtStart",
+            "_useEightWaysDirection",
+            "_useTraceTargetDirection",
+        ],
+    );
+    let mut base = r.advanced()?;
+    // 2EF2F00, 2EF32F0: no _UpdateDynamicSpeed, always smooth after the step.
+    base.dynamic = None;
+    base.sharp = false;
+    r.movement(super::movement::sector::Sector { base, direction })
+}
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = r.advanced()?;
     r.movement(kind)

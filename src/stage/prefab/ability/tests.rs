@@ -416,6 +416,11 @@ fn shipped_component_readers() {
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
+            "NoTargetRangedAttack",
+            "enemy_10211_murad",
+            -3297816983592835983,
+        ),
+        (
             "NoPreOneshotAnimation",
             "enemy_1010_demon",
             413111401963979532,

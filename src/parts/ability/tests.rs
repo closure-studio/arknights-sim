@@ -834,7 +834,12 @@ fn creep_skill_cast_triggers_only_a_triggerable_tile() {
         }
     }
     let (mut b, id, _) = edited_neighbours(|_| {});
-    let a = attach(&mut b, id, (Skill, "sktok_creep", "TriggerTileAbility"), &[]);
+    let a = attach(
+        &mut b,
+        id,
+        (Skill, "sktok_creep", "TriggerTileAbility"),
+        &[],
+    );
     let at = b.grid(id);
     for enabled in [false, true] {
         b.tile_mut(at).class = Arc::new(Cell(enabled));

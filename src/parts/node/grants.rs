@@ -12,7 +12,7 @@ use crate::engine::{
 };
 use crate::entity::{AbilityPtr, BattleSide, BuffData};
 use crate::read::Rule::Abilities;
-use crate::read::{Object, Result, Unused, every};
+use crate::read::{Fields, Object, Result, Unused, every};
 use std::sync::Arc;
 
 type Node = Result<Box<dyn ActionNode>>;
@@ -161,6 +161,7 @@ enum Give {
     },
     Side {
         side: BattleSide,
+        professions: Option<i32>,
         anonymous: bool,
         grant: Grant,
     },
@@ -195,14 +196,34 @@ pub(in crate::parts) fn from_target(n: &mut Object<'_>, site: &mut Site<'_, '_>)
 pub(in crate::parts) fn to_side(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Give::Side {
         side: side(n, "_sideMask")?,
+        professions: None,
         anonymous: n.bool("_noSource")?,
         grant: Grant::read(n, site)?,
+    }))
+}
+pub(in crate::parts) fn to_profession(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let buff = n.get("_buffData")?.object()?;
+    Ok(Box::new(Give::Side {
+        side: BattleSide::Ally,
+        professions: Some(n.mask(
+            "_professionMask",
+            crate::parts::target::options::PROFESSIONS,
+        )?),
+        anonymous: false,
+        grant: Grant {
+            data: new_buff(n, buff, None, site)?,
+            ends: derived(n)?,
+        },
     }))
 }
 impl ActionNode for Give {
     fn allowed_source(&self) -> SourceType {
         match self {
-            Self::FromTarget { to: Some(_), .. } => crate::engine::action::BUFF,
+            Self::FromTarget { to: Some(_), .. }
+            | Self::Side {
+                professions: Some(_),
+                ..
+            } => crate::engine::action::BUFF,
             _ => ALL,
         }
     }
@@ -236,6 +257,7 @@ impl ActionNode for Give {
             }
             Self::Side {
                 side,
+                professions,
                 anonymous,
                 grant,
             } => {
@@ -248,6 +270,12 @@ impl ActionNode for Give {
                 while let Some(&to) = b.tables().of_side(*side).get(i) {
                     i += 1;
                     if b.any_unit(to).is_none() {
+                        continue;
+                    }
+                    // 31B48C0 / 2BF7BE0: even a wildcard profession mask requires a Character.
+                    if professions.is_some_and(|mask| {
+                        !b.is_character(to) || mask != 0 && b.profession(to) & !mask != 0
+                    }) {
                         continue;
                     }
                     let source = parent.and_then(|_| b.action_target(s, Target::BuffSource));
