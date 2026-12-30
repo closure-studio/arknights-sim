@@ -23,6 +23,7 @@ pub(crate) mod shadow;
 mod sight;
 #[cfg(test)]
 mod tests;
+pub(crate) mod view;
 pub(crate) use actions::{buff_tiles, global_actions, on_tile, tile_actions, unit_actions};
 pub(crate) use sight::{TILE_INFO, maker, sight_manager};
 pub(crate) const FIRE_RAIN: &str = "env_051_oxi_fire_rain_slot";
@@ -324,6 +325,12 @@ pub(crate) fn births(o: &mut Object<'_>, _: &mut Load<'_>) -> Result<Arc<dyn Man
         (BattleEvent::UnitFinish, o.string("_finishEvent")?.into()),
         (BattleEvent::UnitReborn, o.string("_rebornEvent")?.into()),
     ])))
+}
+pub(crate) fn dummy_births(o: &mut Object<'_>, _: &mut Load<'_>) -> Result<Arc<dyn Manager>> {
+    // 2905E80: ON_DUMMY_LOCATE is a drag preview (344583C/3445A6C/3445E18); no UI exits at 26E735C.
+    o.string("_bornEvent")?;
+    o.string("_finishEvent")?;
+    Ok(Arc::new(Events(Vec::new())))
 }
 pub(crate) fn events(o: &mut Object<'_>, _: &mut Load<'_>) -> Result<Arc<dyn Manager>> {
     Ok(Arc::new(Events(every(
