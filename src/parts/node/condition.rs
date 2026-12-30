@@ -60,6 +60,9 @@ enum Condition {
     Immune(Target, Flag, bool),
     Audio(Target, bool),
     Bgm(bool),
+    ProjectileAudio(bool),
+    FaceFront,
+    ValidToken(Target),
     Death(Target, Option<Reason>),
     PlayerSide {
         who: Target,
@@ -222,6 +225,21 @@ pub(in crate::parts) fn immune(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
 
 pub(in crate::parts) fn bgm(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Bgm(o.bool("_needSourceStateRunning")?)))
+}
+
+pub(in crate::parts) fn projectile_audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::ProjectileAudio(
+        o.word("_audioSignal")?.is_some(),
+    )))
+}
+
+pub(in crate::parts) fn face_front(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_FroceFaceFront")?;
+    Ok(Box::new(Condition::FaceFront))
+}
+
+pub(in crate::parts) fn valid_token(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::ValidToken(target(o, "_hostType")?)))
 }
 
 pub(in crate::parts) fn audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1165,6 +1183,19 @@ impl ActionNode for Condition {
                 s.source.is_some_and(|id| !running || b.alive_or_reborn(id))
                     && b.board(board).text("bgm").is_some()
             }
+            // 3333724: PlayAudioAtPos has no battle side effects.
+            Self::ProjectileAudio(signal) => *signal && s.projectile.is_some(),
+            // 3254C38, 26A4140: only CharacterAnimator receives the visual flag.
+            Self::FaceFront => s.target.is_some_and(|id| b.is_character(id)),
+            // 32CA334–32CA480: FetchTokenOrHost caps the list before checking alive.
+            Self::ValidToken(who) => b
+                .action_target(s, *who)
+                .filter(|&id| b.is_character(id))
+                .is_some_and(|id| {
+                    b.token_or_host(id)
+                        .take(128)
+                        .any(|t| b.is_character(t) && b.alive(t))
+                }),
             // 32F50D4.
             Self::Death(who, reason) => b
                 .action_target(s, *who)

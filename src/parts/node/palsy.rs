@@ -12,35 +12,36 @@ type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
 enum Action {
-    FinishReason(FinishReason),
+    FinishReason(FinishReason, bool),
     Ignores(bool, bool),
     Main(String),
     BlockFlags(Vec<Flag>),
     Resistance(Target, Flag, Fp),
     BuffResistance(bool, Flag, Fp),
     Dice(Target, String, String, bool),
-    TriggerBuff(bool),
+    TriggerBuff(bool, bool),
     Add(Target),
     Trigger(Target),
     Decay(Target, String, Fp),
 }
 
 pub(in crate::parts) fn finish_reason(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    if n.bool("_useBuffAbility")? {
-        return Err(n.reject("_useBuffAbility", Data("require the event ability")));
-    }
-    Ok(Box::new(Action::FinishReason(one_of(
-        n,
-        "_finishReason",
-        &[
-            ("NORMAL_EXIT", FinishReason::Normal),
-            ("INTERRUPTED", FinishReason::Interrupted),
-            ("OWNER_DEAD", FinishReason::OwnerDead),
-            ("TARGET_DEAD", FinishReason::TargetDead),
-            ("PALSY", FinishReason::Palsy),
-        ],
-        Data("require an Ability.FinishReason"),
-    )?)))
+    let buff = n.bool("_useBuffAbility")?;
+    Ok(Box::new(Action::FinishReason(
+        one_of(
+            n,
+            "_finishReason",
+            &[
+                ("NORMAL_EXIT", FinishReason::Normal),
+                ("INTERRUPTED", FinishReason::Interrupted),
+                ("OWNER_DEAD", FinishReason::OwnerDead),
+                ("TARGET_DEAD", FinishReason::TargetDead),
+                ("PALSY", FinishReason::Palsy),
+            ],
+            Data("require an Ability.FinishReason"),
+        )?,
+        buff,
+    )))
 }
 
 pub(in crate::parts) fn ignores_palsy(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -91,10 +92,10 @@ pub(in crate::parts) fn dice(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
 }
 
 pub(in crate::parts) fn trigger_buff(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    if n.bool("_triggerDerivedBuffs")? {
-        return Err(n.reject("_triggerDerivedBuffs", Data("require the current buff")));
-    }
-    Ok(Box::new(Action::TriggerBuff(n.bool("_force")?)))
+    Ok(Box::new(Action::TriggerBuff(
+        n.bool("_force")?,
+        n.bool("_triggerDerivedBuffs")?,
+    )))
 }
 
 pub(in crate::parts) fn add(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -116,7 +117,7 @@ pub(in crate::parts) fn decay(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 impl ActionNode for Action {
     fn allowed_source(&self) -> SourceType {
         match self {
-            Self::BlockFlags(_) | Self::TriggerBuff(_) | Self::Add(_) | Self::Decay(..) => BUFF,
+            Self::BlockFlags(_) | Self::TriggerBuff(..) | Self::Add(_) | Self::Decay(..) => BUFF,
             _ => ALL,
         }
     }
@@ -130,10 +131,17 @@ impl ActionNode for Action {
         s: &mut Snapshot,
     ) -> bool {
         match self {
-            // 32CDE8C, 32CDED0: the getter defaults to NORMAL_EXIT until OnCastEnd (2692EFC).
-            Self::FinishReason(reason) => s.ability.as_ref().is_some_and(|a| {
-                b.ability(a).cast.reason.unwrap_or(FinishReason::Normal) == *reason
-            }),
+            // 32CDE70–32CDEDC: the getter defaults to NORMAL_EXIT until OnCastEnd (2692EFC).
+            Self::FinishReason(reason, buff) => {
+                let a = if *buff {
+                    super::unit::parent_ability(b, s)
+                } else {
+                    s.ability.clone()
+                };
+                a.is_some_and(|a| {
+                    b.ability(&a).cast.reason.unwrap_or(FinishReason::Normal) == *reason
+                })
+            }
             // 32CE0B8-32CE13C.
             Self::Ignores(unset, skip) => s.ability.as_ref().is_some_and(|a| {
                 let ignores = if *skip {
@@ -180,13 +188,27 @@ impl ActionNode for Action {
                     .reduce(|a, p| a * p);
                 chance.is_some_and(|p| b.dice(p.as_float()))
             }
-            // 31BD224.
-            Self::TriggerBuff(force) => s.buff.is_some_and(|own| {
-                if !b.unit(own.target).buffs.can_trigger(own.uid, *force) {
-                    return false;
+            // 31BD154–31BD224: capture the count before triggering; OR does not short circuit.
+            Self::TriggerBuff(force, derived) => s.buff.is_some_and(|own| {
+                let trigger = |b: &mut BattleController, id: crate::engine::BuffId| {
+                    if !b.has_buff(id) || !b.unit(id.target).buffs.can_trigger(id.uid, *force) {
+                        return false;
+                    }
+                    b.trigger_buff(id);
+                    true
+                };
+                if !derived {
+                    return trigger(b, own);
                 }
-                b.trigger_buff(own);
-                true
+                let buffs = &b.unit(own.target).buffs;
+                let count = (0..).map_while(|i| buffs.derived(own.uid, i)).count();
+                let mut any = false;
+                for i in 0..count {
+                    if let Some(id) = b.unit(own.target).buffs.derived(own.uid, i) {
+                        any |= trigger(b, id);
+                    }
+                }
+                any
             }),
             // 31C75D8, 2BD3870.
             Self::Add(who) => {

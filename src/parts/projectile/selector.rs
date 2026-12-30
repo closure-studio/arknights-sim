@@ -253,6 +253,50 @@ impl Hops {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct Ray {
+    pub mark: String,
+    pub buffs: crate::engine::ability::BuffList,
+}
+impl ProjectilePart for Ray {
+    /// 2EB8230: both enumerators stop after one MoveNext (2EB84C4, 2EB85A4).
+    fn reached(&self, b: &mut BattleController, me: PartRef) {
+        let id = me.projectile;
+        let Some(source) = b.shot_source(id).filter(|&s| b.is_character(s)) else {
+            return;
+        };
+        let Some(token) = b.token_or_host(source).next() else {
+            return;
+        };
+        let shot = b.shot(id);
+        if let Some(target) = b.shot_target(id).filter(|&t| b.alive(t)) {
+            if b.enabled_buffs(target, &self.mark, crate::engine::By::Anyone)
+                .next()
+                .is_none()
+            {
+                return;
+            }
+        } else {
+            let u = b.unit(token);
+            let [x, y, _] = shot.position;
+            if !b.alive(token)
+                || !u
+                    .modes
+                    .get(u.mode)
+                    .and_then(|m| m.attack.as_ref())
+                    .and_then(|a| b.ability_selector(a))
+                    .is_some_and(|s| b.selector_contains(&s, (x, y), false))
+            {
+                return;
+            }
+        }
+        let (board, by) = (shot.payload.board.clone(), shot.ability.clone());
+        for buff in self.buffs.iter() {
+            b.new_buff_from_boards(token, Some(source), buff, &board, None, by.as_ref());
+        }
+    }
+}
+
 /// SelectorHitBehaviour itself.
 #[derive(Debug)]
 pub(crate) struct Plain;
