@@ -20,6 +20,49 @@ pub(super) fn strike(b: &mut BattleController, a: &AbilityRef, target: InstanceI
     b.emit(UnitEvent::Attack, id, Arg::Nothing);
     frames(b, 1);
 }
+#[test]
+fn b3_murad_fires_at_the_input_even_without_a_live_target() {
+    let (b, target, owner) = two();
+    let from = (Enemy, "enemy_10211_murad", "NoTargetRangedAttack");
+    for alive in [false, true] {
+        let mut b = b.clone();
+        let a = attach(
+            &mut b,
+            owner,
+            from,
+            &[("projectileNum", 2.), ("startAngle", 0.), ("endAngle", 90.)],
+        );
+        b.ability_mut(&a).cast.targets = vec![ObjectPtr::new(&b, target)];
+        if !alive {
+            b.unit_mut(target).hp = Fp::from(0);
+        }
+        let before = b.shots();
+        let effects = b.ability_effects(&a);
+        assert_eq!(b.cast_on_targets(&a, &effects), alive);
+        let shots: Vec<_> = b
+            .shots()
+            .into_iter()
+            .filter(|p| !before.contains(p))
+            .map(|p| p.lock(&b).unwrap())
+            .collect();
+        assert_eq!(shots.len(), 2);
+        let [first, second] = [shots[0], shots[1]];
+        let [x, y, z] = b.shot(first).position;
+        assert_eq!(b.shot(second).position, [x, y, z]);
+        assert!(b.shot(first).trace.is_none());
+        assert_eq!(b.unit(owner).direction, 2);
+        for id in [first, second] {
+            b.common_tick_shot(id, crate::engine::FIXED_DELTA_TIME_FP);
+        }
+        assert_eq!(b.shot(first).position, [x, crate::math::round4(y - 0.2), z]);
+        assert_eq!(
+            b.shot(second).position,
+            [crate::math::round4(x + 0.2), y, z]
+        );
+        assert_eq!(b.shot(second).facing, (1., 0.));
+    }
+}
+
 /// 3116640, 26B8798: an attack already playing slows in place, but never catches up.
 #[test]
 fn mounted_oneshot_retimes_only_a_slowing_cast() {
@@ -303,6 +346,53 @@ fn a_group_that_takes_all_does_not_draw_for_the_last_one() {
         _ => None,
     });
     assert_eq!(ranges.collect::<Vec<_>>(), [(0, 2), (0, 2)]);
+}
+
+#[test]
+fn uareap_excludes_before_the_limit_and_retries_only_when_empty() {
+    let from = (Enemy, "enemy_10123_uareap", "MultiRangedAttack");
+    let persistent = changed(
+        from,
+        "ExCludeCastTargetsWhenSucceeded",
+        &[("_clearSelectorCacheWhenCastOnTarget", json!(0))],
+    );
+    for (shipped, clear) in [(&*SHIPPED, true), (&persistent, false)] {
+        let (mut b, left, right) = two();
+        frames(&mut b, 30); // The second operator was just deployed.
+        let owner = b.enemies().next().unwrap().0;
+        let a = attach_of(
+            shipped,
+            &mut b,
+            owner,
+            from,
+            &[("range_radius", 100.), ("max_target", 1.)],
+        );
+        let s = b.ability_selector(&a).unwrap();
+        let pick = |b: &mut BattleController| {
+            let mut candidates = vec![left, right];
+            b.selector(&s)
+                .class
+                .clone()
+                .post_filter(b, &s, &mut candidates);
+            candidates
+        };
+        let first = pick(&mut b)[0];
+        let other = if first == left { right } else { left };
+        let hit = |b: &mut BattleController, id| {
+            b.behaviours(&a, |b, c, i| c.cast_on_target(b, &a, i, Some(id)))
+        };
+        hit(&mut b, first);
+        assert_eq!(pick(&mut b), [other]);
+        let mut next = b.clone();
+        next.behaviours(&a, |b, c, i| c.cast_start(b, &a, i));
+        assert_eq!(pick(&mut next), [if clear { first } else { other }]);
+        hit(&mut b, other);
+        assert!(pick(&mut b).is_empty());
+        assert_eq!(b.find_targets(&s).unwrap().len(), 1);
+        assert_eq!(pick(&mut b), [first]);
+        hit(&mut b, first);
+        assert_eq!(pick(&mut b), [other]);
+    }
 }
 
 /// 311B2A8: enemy_8011_mcndog attacks faster, at most once, from its second cast on the same target on. A cast on

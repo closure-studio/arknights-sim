@@ -23,6 +23,71 @@ fn r4_a1_chestnut_forces_only_a_character_back_to_its_direction() {
 }
 
 #[test]
+fn mcreep_uses_the_registered_root_in_the_targets_live_tiles() {
+    let ask = node(
+        "mcreep_t[get_heal]",
+        "CheckUnitRootTileInTargetAttackRange",
+        "_ownerType",
+    );
+    let (mut b, _, target, mut s) = owner();
+    let source = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, target, source));
+    let tiles = b.attack_range_tiles(target, false);
+    let outside = b.all_tiles().find(|at| !tiles.contains(at)).unwrap();
+    b.set_position(source, outside.center());
+    for (root, want) in [
+        (Some(tiles[0]), true),
+        (Some(outside), false),
+        (None, false),
+    ] {
+        b.enemy_mut(source).registered = root;
+        assert_eq!(b.run_actions(&ask, None, BUFF, &mut s), want);
+    }
+}
+
+#[test]
+fn uasnip_checks_other_units_at_the_exact_board_radius() {
+    let listener = template("uasnip_t[power_listener]");
+    let pair =
+        &listener["eventToActions"]["ON_BUFF_TRIGGER"][0]["_succeedNodes"][1]["_conditionsNode"];
+    let ask = checked_node(pair[0].clone(), "_targetSide");
+    let marked = checked_node(pair[1].clone(), "_checkContainsBuff");
+    let (mut b, _, other, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    assert!(b.run_actions(&ask, h, BUFF, &mut s));
+    for (radius, want) in [(0.99, false), (1., true)] {
+        b.write(h, "radius_2", V::Number(radius));
+        assert_eq!(b.run_actions(&ask, h, BUFF, &mut s), want);
+    }
+    b.switch_side(other, crate::entity::BattleSide::Neutral);
+    assert!(!b.run_actions(&ask, h, BUFF, &mut s));
+    assert!(!b.run_actions(&marked, h, BUFF, &mut s));
+    b.add_buff(
+        other,
+        None,
+        crate::engine::Buff {
+            key: "enemy_mcreep_self_mark".into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(b.run_actions(&marked, h, BUFF, &mut s));
+}
+
+#[test]
+fn uacann_empty_requires_the_previous_action_to_succeed() {
+    let empty = load(json!([row("uacann_ma[emit_projectile]", "Empty")])).unwrap();
+    let (mut b, _, _, mut s) = owner();
+    let from = crate::engine::action::FROM_PROJECTILE;
+    assert_eq!(b.run_node(&empty, 0, true, None, from, &mut s), Some(true));
+    assert_eq!(b.run_node(&empty, 0, false, None, from, &mut s), None);
+}
+
+#[test]
 fn stormcoord_compares_start_with_final_target_and_tjgly_writes_row_first() {
     let key = "enemy_stormcoord[lock_hp]";
     node(key, "AssignGridPositionToBlackboard", "_targetType");

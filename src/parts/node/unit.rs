@@ -11,13 +11,30 @@ use crate::stage::map::MotionMode;
 
 /// CheckManhattanDistance 32EA514, GridPosition.manhattan 4155B54.
 #[derive(Debug)]
-struct Manhattan(i32, i32);
+enum Manhattan {
+    Check(i32, i32),
+    Assign(ActionTargetType, ActionTargetType, String),
+}
 
 pub(in crate::parts) fn manhattan(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    Ok(Box::new(Manhattan(n.int("_minDist")?, n.int("_maxDist")?)))
+    Ok(Box::new(Manhattan::Check(
+        n.int("_minDist")?,
+        n.int("_maxDist")?,
+    )))
+}
+
+pub(in crate::parts) fn assign_manhattan(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Manhattan::Assign(
+        target(n, "_sourceType")?,
+        target(n, "_targetType")?,
+        n.word("_blackboardKey")?.unwrap_or_default(),
+    )))
 }
 
 impl ActionNode for Manhattan {
@@ -28,16 +45,26 @@ impl ActionNode for Manhattan {
         &self,
         b: &mut BattleController,
         _: NodeRef<'_>,
-        _: Option<&BoardRef>,
+        board: Option<&BoardRef>,
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let Some((from, to)) = s.source.zip(s.target) else {
-            return false;
+        let pair = match self {
+            Self::Check(..) => s.source.zip(s.target),
+            // 31A1C14: the two targets are independent of snapshot.source and snapshot.target.
+            Self::Assign(_, _, key) if key.is_empty() => return false,
+            Self::Assign(from, to, _) => b.action_target(s, *from).zip(b.action_target(s, *to)),
         };
+        let Some((from, to)) = pair else { return false };
         let (a, z) = (b.grid(from), b.grid(to));
         let d = a.row.abs_diff(z.row).wrapping_add(a.col.abs_diff(z.col)) as i32;
-        d >= self.0 && (self.1 < 0 || d <= self.1)
+        match self {
+            Self::Check(min, max) => d >= *min && (*max < 0 || d <= *max),
+            Self::Assign(_, _, key) => {
+                b.write(board, key, crate::engine::BlackboardValue::Number(d as f32));
+                true
+            }
+        }
     }
 }
 
@@ -46,7 +73,21 @@ pub(in crate::parts) enum CharacterAction {
     Trait(bool),
     BoomberangLimit(bool),
     SearchBlockee,
+    BlockMode(MotionMode),
     AssignSkill { from: String, to: String },
+}
+
+pub(in crate::parts) fn block_mode(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mode = one_of(
+        n,
+        "_blockMode",
+        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+        Data("require a motion mode"),
+    )?;
+    on_character(n, CharacterAction::BlockMode(mode))
 }
 
 pub(in crate::parts) fn assign_skill(
@@ -99,6 +140,8 @@ impl ActionNode for OnCharacter {
                     crate::engine::BlackboardValue::Number(value.as_float()),
                 );
             }
+            // 32F1428 / 2B536B8: block mode, not the character's own movement.
+            CharacterAction::BlockMode(mode) => return b.unit(id).block.mode == *mode,
             CharacterAction::SearchBlockee => b.search_blockee_at_once(id),
             // 335903C: the non-reset path alone reads cnt.
             CharacterAction::BoomberangLimit(reset) => {
@@ -261,7 +304,15 @@ const FORCE: &str = "force";
 enum Push {
     Away(Option<i32>),
     Toward,
-    Facing { turns: bool },
+    Facing {
+        turns: bool,
+    },
+    Cardinal {
+        direction: i32,
+        key: Option<String>,
+        from_source: bool,
+        force: i32,
+    },
 }
 
 /// Knockback 327A3D8, DragTowardSource 327BA40, KnockBackWithCharacterDirection 327B344.
@@ -300,10 +351,35 @@ pub(in crate::parts) fn directional_knockback(
     push(node, site, Push::Facing { turns })
 }
 
+/// KnockBackWithDirection 327A8B8: reads the snapshot directly, never the buff's owner.
+pub(in crate::parts) fn cardinal_knockback(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let key = if node.bool("_useDirectionFromBlackboard")? {
+        Some(node.string("_directionKey")?.into())
+    } else {
+        node.ignore(Unused::Native, &["_directionKey"]);
+        None
+    };
+    let kind = Push::Cardinal {
+        direction: super::spatial::cardinal(node, true)?,
+        key,
+        from_source: node.bool("_useSourceDirection")?,
+        force: node.int("_defaultForceLevel")?,
+    };
+    push(node, site, kind)
+}
+
 fn push(node: &mut Object<'_>, site: &mut Site<'_, '_>, push: Push) -> Result<Box<dyn ActionNode>> {
+    let (source, target) = if matches!(push, Push::Cardinal { .. }) {
+        (ActionTargetType::Source, ActionTargetType::Target)
+    } else {
+        (target(node, "_source")?, target(node, "_target")?)
+    };
     Ok(Box::new(Knockback {
-        source: target(node, "_source")?,
-        target: target(node, "_target")?,
+        source,
+        target,
         push,
         forces: site
             .t
@@ -334,12 +410,41 @@ impl ActionNode for Knockback {
         if matches!(self.push, Push::Facing { .. }) && !battle.is_character(source) {
             return false;
         }
-        let more = battle.board(board).int(FORCE).unwrap_or(0);
-        let mut level = battle.force_level(source, target, more);
-        let own = battle.unit(source).direction;
+        let default = match self.push {
+            Push::Cardinal { force, .. } => force,
+            _ => 0,
+        };
+        let more = battle.board(board).int(FORCE).unwrap_or(default);
+        let level = battle.force_level(source, target, more);
+        let mut force = self.forces.at(level);
         let (to, turns) = match self.push {
+            Push::Cardinal {
+                direction,
+                ref key,
+                from_source,
+                ..
+            } => {
+                if force <= EPS {
+                    return false;
+                }
+                let dir = if let Some(key) = key {
+                    battle.board(board).int(key).unwrap_or(direction)
+                } else if from_source {
+                    let [a, z] = [source, target].map(|id| battle.root_position(id));
+                    parse_direction((z[0] - a[0], z[1] - a[1]), 0.).into()
+                } else {
+                    direction
+                };
+                let Some(&to) = DIRECTIONS.get(dir as usize) else {
+                    return false;
+                };
+                (to, true)
+            }
             // 327B65C–6B4: no test of distance or alignment.
-            Push::Facing { turns } => (DIRECTIONS[usize::from(own)], turns),
+            Push::Facing { turns } => (
+                DIRECTIONS[usize::from(battle.unit(source).direction)],
+                turns,
+            ),
             Push::Toward => {
                 let [from, to] = [source, target].map(|id| battle.root_position(id));
                 (nds((from[0] - to[0], from[1] - to[1])), false)
@@ -349,18 +454,18 @@ impl ActionNode for Knockback {
                 let away = (to[0] - from[0], to[1] - from[1]);
                 let mut to = nds(away);
                 if let Some(less) = aimed {
+                    let own = battle.unit(source).direction;
                     if parse_direction(away, 0.) == own
                         && away.0 * away.0 + away.1 * away.1 > 0.0625
                     {
                         to = DIRECTIONS[usize::from(own)];
                     } else {
-                        level -= less;
+                        force = self.forces.at(level - less);
                     }
                 }
                 (to, true)
             }
         };
-        let force = self.forces.at(level);
         if force <= EPS {
             return matches!(self.push, Push::Toward);
         }

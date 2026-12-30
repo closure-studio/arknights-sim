@@ -12,7 +12,7 @@ use crate::engine::{
 };
 use crate::entity::{AbilityPtr, BattleSide, BuffData};
 use crate::read::Rule::Abilities;
-use crate::read::{Object, Result, Unused, every};
+use crate::read::{Fields, Object, Result, Unused, every};
 use std::sync::Arc;
 
 type Node = Result<Box<dyn ActionNode>>;
@@ -154,17 +154,31 @@ fn side(n: &mut Object<'_>, field: &str) -> Result<BattleSide> {
 #[derive(Debug)]
 enum Give {
     FromTarget {
-        to: Target,
+        /// None selects the source's host (31BA3C8).
+        to: Option<Target>,
         from: Target,
         grant: Grant,
     },
     Side {
         side: BattleSide,
+        professions: Option<i32>,
         anonymous: bool,
         grant: Grant,
     },
 }
 
+/// CreateBuffToHost 31BA24C / GatherBuffs 31BA4C8.
+pub(in crate::parts) fn host(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let buff = n.get("_buffData")?.object()?;
+    Ok(Box::new(Give::FromTarget {
+        to: None,
+        from: target(n, "_sourceType")?,
+        grant: Grant {
+            data: new_buff(n, buff, None, site)?,
+            ends: derived(n)?,
+        },
+    }))
+}
 pub(in crate::parts) fn from_target(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let to = target(n, "_buffOwner")?;
     let from = target(n, "_target")?;
@@ -173,20 +187,44 @@ pub(in crate::parts) fn from_target(n: &mut Object<'_>, site: &mut Site<'_, '_>)
         data: new_buff(n, buff, to, site)?,
         ends: derived(n)?,
     };
-    Ok(Box::new(Give::FromTarget { to, from, grant }))
+    Ok(Box::new(Give::FromTarget {
+        to: Some(to),
+        from,
+        grant,
+    }))
 }
 pub(in crate::parts) fn to_side(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Give::Side {
         side: side(n, "_sideMask")?,
+        professions: None,
         anonymous: n.bool("_noSource")?,
         grant: Grant::read(n, site)?,
+    }))
+}
+pub(in crate::parts) fn to_profession(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let buff = n.get("_buffData")?.object()?;
+    Ok(Box::new(Give::Side {
+        side: BattleSide::Ally,
+        professions: Some(n.mask(
+            "_professionMask",
+            crate::parts::target::options::PROFESSIONS,
+        )?),
+        anonymous: false,
+        grant: Grant {
+            data: new_buff(n, buff, None, site)?,
+            ends: derived(n)?,
+        },
     }))
 }
 impl ActionNode for Give {
     fn allowed_source(&self) -> SourceType {
         match self {
-            Self::FromTarget { .. } => crate::engine::action::BUFF,
-            Self::Side { .. } => ALL,
+            Self::FromTarget { to: Some(_), .. }
+            | Self::Side {
+                professions: Some(_),
+                ..
+            } => crate::engine::action::BUFF,
+            _ => ALL,
         }
     }
     fn execute(
@@ -199,10 +237,14 @@ impl ActionNode for Give {
     ) -> bool {
         match self {
             Self::FromTarget { from, to, grant } => {
-                let Some((to, from)) = b.action_target(s, *to).zip(b.action_target(s, *from))
-                else {
+                let Some(from) = b.action_target(s, *from) else {
                     return false;
                 };
+                let to = match to {
+                    Some(to) => b.action_target(s, *to),
+                    None => b.any_unit(from).and_then(|_| b.host_of(from)),
+                };
+                let Some(to) = to else { return false };
                 let ability = s.buff.and_then(|id| b.buff_ability(id));
                 grant.give(
                     b,
@@ -215,6 +257,7 @@ impl ActionNode for Give {
             }
             Self::Side {
                 side,
+                professions,
                 anonymous,
                 grant,
             } => {
@@ -227,6 +270,12 @@ impl ActionNode for Give {
                 while let Some(&to) = b.tables().of_side(*side).get(i) {
                     i += 1;
                     if b.any_unit(to).is_none() {
+                        continue;
+                    }
+                    // 31B48C0 / 2BF7BE0: even a wildcard profession mask requires a Character.
+                    if professions.is_some_and(|mask| {
+                        !b.is_character(to) || mask != 0 && b.profession(to) & !mask != 0
+                    }) {
                         continue;
                     }
                     let source = parent.and_then(|_| b.action_target(s, Target::BuffSource));

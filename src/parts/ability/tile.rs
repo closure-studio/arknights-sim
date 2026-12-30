@@ -83,6 +83,18 @@ impl<T: AbilityClass + 'static> AbilityClass for Tiles<T> {
         i != 0
     }
 }
+/// TriggerTileAbility 305DD3C/305DDB4: no actions; Tile.Trigger rechecks triggerable (2992D78).
+#[derive(Debug)]
+pub(crate) struct Trigger(pub Animated);
+impl AbilityClass for Trigger {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn cast_on_tile(&self, b: &mut B, _: &AbilityRef, at: Grid, _: &Effects) {
+        b.trigger_tile(at);
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Action {
     pub base: Animated,

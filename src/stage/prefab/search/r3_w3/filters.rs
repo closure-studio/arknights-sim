@@ -160,6 +160,52 @@ fn filtered(b: &mut BattleController, s: &SelectorRef, mut tiles: Vec<Grid>) -> 
 }
 
 #[test]
+fn r4_b4_tree_trigger_searches_units_but_the_tree_node_queries_tiles() {
+    use crate::stage::prefab::shipped::shipped_trigger;
+    let (mut b, owner, a, c) = crowd();
+    let mut searches = Searches::default();
+    let slot = shipped_trigger("token/trap_218_fttree", 2452024951538501448, &mut searches);
+    b.unit_mut(owner).searches = searches.into();
+    b.set_up_searches(owner);
+    let trigger = b.unit(owner).triggers[slot.0].clone();
+    b.reset_trigger(&trigger, &targeting());
+    let s = b.trigger(&trigger).selector.clone().unwrap();
+    assert!(b.find_tiles(&s).is_empty());
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), Some(a));
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(-1));
+    assert!(b.hatred(c) > b.hatred(a));
+    assert_eq!(b.find_targets(&s).unwrap(), [c, a]);
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), Some(c)); // _keepTarget is false.
+}
+
+#[test]
+fn r4_b4_drink_limits_tiles_but_not_units_with_the_same_selector() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    for _ in 0..40 {
+        b.on_tick(|_, _| {});
+    }
+    let owner = enemy(&b);
+    b.release_from_blocker(owner);
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1393_dhele_2",
+        -5631870148375869177,
+    );
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(2));
+    let mut ids = vec![a, c];
+    b.selector(&s)
+        .class
+        .clone()
+        .post_filter(&mut b, &s, &mut ids);
+    assert_eq!(ids, [c, a]);
+    let tiles = vec![b.grid(a), b.grid(c)];
+    assert_eq!(filtered(&mut b, &s, tiles), [b.grid(c)]);
+}
+
+#[test]
 fn dhele_prefers_its_blocker_to_the_highest_hatred_before_limiting() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     // The second operator is still invincible during Born.

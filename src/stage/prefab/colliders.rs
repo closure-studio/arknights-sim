@@ -36,6 +36,7 @@ pub(crate) struct Tree {
     pub static_children: Vec<(usize, bool)>,
     pub key: Arc<str>,
     pub preload: u8,
+    pub shadow: bool,
     pub nodes: Vec<Node>,
     pub children_first: Vec<usize>,
     pub paths: BTreeMap<i64, usize>,
@@ -118,6 +119,19 @@ impl Tree {
         }
         let mut bodies = vec![None; h.nodes.len()];
         for c in h.components.values() {
+            // 2BC5C64: the referenced controller, not any ShadowController under the unit.
+            if c.owner == 0 && c.data.declares("_shadow") {
+                let shadow = c.data.get("_shadow")?;
+                tree.shadow = match shadow.pointer()? {
+                    (0, _) => shadow
+                        .component(h, "ShadowController", |c| {
+                            c.name == "Torappu.Battle.ShadowController"
+                        })?
+                        .is_some(),
+                    (1.., id) if id != 0 => true,
+                    _ => return Err(shadow.field.shape("a ShadowController reference or null")),
+                };
+            }
             if let Kind::Rigidbody2D(r) = &c.kind {
                 let root = c.owner == 0
                     && matches!(

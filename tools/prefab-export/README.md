@@ -82,7 +82,7 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/legacy <新目录>/prefab_data/legacy
 ```
 
-沿 `MeshAnimator._animation` 取 `Animation.m_Animation` 和 `m_Animations`。派生类 `MeshChangeableAnimator` 只多了切换渲染器（26B6D88），片段表与基类相同（26B68A4），一并导出。没有曲线的片段按零时长、零路径保存。本地引用按包名，外部引用只在索引所列依赖内按实际 CAB 匹配，均再核对有符号 pathID。缺包时只记引用，不用同名或同 pathID 的别包替代。只支持无事件、未压缩的 legacy Transform 曲线；路径以 Animation 所在节点为根，保存全部路径和显式挂点、首个活跃 Renderer 的祖先（含自身）的关键帧。来源清单记录用到的包和索引摘要；`check.py` 独立检查引用闭包、摘要和曲线结构，核对原始数值需重导。
+沿 `MeshAnimator._animation` 取 `Animation.m_Animation` 和 `m_Animations`。派生类 `MeshChangeableAnimator` 只多了切换渲染器（26B6D88），片段表与基类相同（26B68A4），一并导出。没有曲线的片段按零时长、零路径保存。本地引用按包名，外部引用只在索引所列依赖内按实际 CAB 匹配，均再核对有符号 pathID。缺包时只记引用，不用同名或同 pathID 的别包替代。支持无事件、未压缩的 legacy Transform 曲线，另计入 `Renderer.m_Enabled` 浮点曲线的首末键时间（不移动挂点）；路径以 Animation 所在节点为根，保存全部 Transform 路径和显式挂点、首个活跃 Renderer 的祖先（含自身）的关键帧。来源清单记录用到的包和索引摘要；`check.py` 独立检查引用闭包、摘要和曲线结构，核对原始数值需重导。
 
 ## 补齐缺失的包
 

@@ -46,6 +46,8 @@ pub(super) struct FighterData {
     /// The table that has it.
     kind: Option<AssetKind>,
     facing: Option<Judged<Facing>>,
+    /// Scene animation need not supply a HIT transform until the first lookup (27B21DC).
+    scene_animator: bool,
     pub(super) animations: Animations,
     skeletons: Vec<Skeleton>,
     /// Down key -> (attack path, key used for its clock, required projectile mounts).
@@ -778,7 +780,8 @@ impl FighterData {
         });
         match Faults::read(|f| animator::still(f, h, data, bundle)) {
             Ok(None) => {}
-            Ok(Some((points, mesh))) => {
+            Ok(Some((points, mesh, scene))) => {
+                self.scene_animator = scene;
                 self.animations.mesh = mesh;
                 self.animations.faces = Some(&[]);
                 self.animations.fixed = points.map(|point| point.map(|point| [point; 2]));
@@ -1261,10 +1264,13 @@ impl PrefabData {
             self.reject(log, key, "Graphic", rule)
         });
         let mounts = f.animations.fixed;
-        let hit = f.animations.has_hit().then_some(()).ok_or_else(|| {
-            let rule = Projectiles("require a readable hit mount point in the bake record");
-            self.bake_error(log, key, "mountPoints", rule)
-        });
+        // 26A95FC: an empty renderer array fails at lookup. mount_local rejects an absent mesh point.
+        let hit = (f.scene_animator || f.animations.has_hit())
+            .then_some(())
+            .ok_or_else(|| {
+                let rule = Projectiles("require a readable hit mount point in the bake record");
+                self.bake_error(log, key, "mountPoints", rule)
+            });
         let graphic = graphic?;
         let facing = f.facing.as_ref().expect("read with the graphic");
         let facing = facing.as_ref();

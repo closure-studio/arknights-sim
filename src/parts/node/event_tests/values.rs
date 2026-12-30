@@ -19,6 +19,18 @@ fn deploy_cost_checks_the_buff_owners_live_born_state() {
 }
 
 #[test]
+fn dufrbl_death_effect_needs_its_owner_but_no_draws() {
+    let action = &template("enemy_dufrbl_t")["eventToActions"]["ON_BUFF_FINISH"][0];
+    let list = load(json!([action])).unwrap();
+    let (mut b, _, _, mut s) = owner();
+    let before = b.random_trivial().drawn;
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert_eq!(b.random_trivial().drawn, before);
+    s.buff = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
 fn dufrbl_scales_only_ui_and_requires_a_buff() {
     let list = node(
         "enemy_dufrbl_t",
@@ -49,6 +61,20 @@ fn dhtl_restores_hp_from_dynamic_only_for_a_nonzero_change() {
         assert_eq!(b.run_actions(&list, Some(&board), BUFF, &mut s), applied);
         assert_eq!(b.unit(id).hp, wanted);
     }
+}
+
+#[test]
+fn stmpq_board_effect_overrides_even_a_nonempty_default() {
+    let list = node(
+        "stmpq_tile_effect",
+        "CreateEffectToSurroundingTiles",
+        "_targetType",
+    );
+    let (mut b, _, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "effect", V::String(String::new()));
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
 }
 
 #[test]

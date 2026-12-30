@@ -5,8 +5,8 @@ use crate::engine::{
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType, Snapshot},
 };
-use crate::read::{Object, Result, Rule::Data, Unused};
-use crate::stage::{GridPosition, map::MotionMode};
+use crate::read::{Fields, Object, Result, Rule::Data, Unused, every};
+use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
 mod blink;
 pub(in crate::parts) use blink::read as blink;
@@ -25,6 +25,7 @@ enum Action {
     Remove,
     Interrupt,
     Profile(u8, bool),
+    Block(BlockCondition),
     Motion(Option<i32>),
     UpdateTile(bool),
     Release,
@@ -100,6 +101,33 @@ pub(in crate::parts) fn profile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
     Ok(Box::new(Command(
         target(v, "_target")?,
         Action::Profile(which, v.bool("_enable")?),
+    )))
+}
+pub(in crate::parts) fn block(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let kind = one_of(
+        v,
+        "_type",
+        &[
+            ("NONE", 0),
+            ("BUFF_KEY_PAIR_OR", 1),
+            ("BUFF_KEY_MATCH_AND", 2),
+            ("FILTER_TAGS", 3),
+        ],
+        Data("require a SpecialBlockCondition type"),
+    )?;
+    let pairs = every(v.get("_buffKeyPairs")?.indexed()?.map(|pair| {
+        let mut pair = pair.object()?;
+        let keys = [
+            pair.string("blockeeBuffKey")?.into(),
+            pair.string("blockerBuffKey")?.into(),
+        ];
+        pair.close();
+        Ok(keys)
+    }))?;
+    let condition = BlockCondition::new(kind, pairs, v.words("_filterTags")?);
+    Ok(Box::new(Command(
+        target(v, "_enemy")?,
+        Action::Block(condition),
     )))
 }
 pub(in crate::parts) fn update_tile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -246,6 +274,8 @@ impl ActionNode for Command {
                 b.change_motion(id, mode);
             }
             _ if !b.is_enemy(id) => return false,
+            // 3346694 → 2B78BB0: replaces the condition until enemy reset, not buff end.
+            Action::Block(condition) => b.enemy_mut(id).block_condition.clone_from(condition),
             // 336557C, 3343B70. The latter also kills an unfinished block slide.
             Action::UpdateTile(force) => b.update_current_tile(id, *force),
             Action::Release => b.release_from_blocker(id),

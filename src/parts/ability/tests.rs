@@ -821,6 +821,35 @@ fn a_heal_takes_its_scale_from_the_trait() {
 }
 
 #[test]
+fn creep_skill_cast_triggers_only_a_triggerable_tile() {
+    use crate::stage::GridPosition;
+    #[derive(Debug)]
+    struct Cell(bool);
+    impl crate::parts::tile::TileClass for Cell {
+        fn triggerable(&self, _: &BattleController, _: GridPosition, _: i32) -> bool {
+            self.0
+        }
+        fn trigger(&self, b: &mut BattleController, g: GridPosition, _: i32) {
+            b.tile_mut(g).blockable = Some(true);
+        }
+    }
+    let (mut b, id, _) = edited_neighbours(|_| {});
+    let a = attach(
+        &mut b,
+        id,
+        (Skill, "sktok_creep", "TriggerTileAbility"),
+        &[],
+    );
+    let at = b.grid(id);
+    for enabled in [false, true] {
+        b.tile_mut(at).class = Arc::new(Cell(enabled));
+        b.tile_mut(at).blockable = Some(false);
+        b.cast_on_tile(&a, at, &b.ability_effects(&a));
+        assert_eq!(b.tile(at).blockable, Some(enabled));
+    }
+}
+
+#[test]
 fn ice_shield_replaces_an_occupant_and_seals_empty_ground_without_a_card() {
     use crate::engine::{Direct, GameMode, PlayerSide, scheduler::MAIN};
     use crate::stage::GridPosition;
