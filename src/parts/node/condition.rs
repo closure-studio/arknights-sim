@@ -1,13 +1,18 @@
-use super::{Site, find, flag, one_of, target};
+use super::{Site, find, flag, one_of, optional_key, target};
 use crate::engine::{
-    Attribute, BattleController, BlackboardValue, By, EnemyState, Flag, Fp, PlayerSide, Reason,
+    Attribute, BattleController, BlackboardValue, By, EnemyState, Flag, Fp, OptionsData,
+    PlayerSide, Reason, TargetOptions,
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::entity::{BattleSide, FLAGS};
-use crate::parts::target::{Comparison, options::PROFESSIONS};
+use crate::parts::target::{
+    Comparison,
+    options::{PROFESSIONS, target_options},
+};
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use crate::stage::map::MotionMode;
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
@@ -31,6 +36,14 @@ enum Condition {
         default: f32,
     },
     EnemyLevel(Target, i32),
+    BlockedEnemyLevel(Target, i32, bool),
+    EnemyLevelInRange {
+        source: Target,
+        mask: i32,
+        options: Arc<OptionsData>,
+        use_bb: bool,
+    },
+    SourceProjectileKey(Option<String>),
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
     RootHeight(Target, bool),
@@ -296,6 +309,55 @@ pub(in crate::parts) fn level(o: &mut Object<'_>, mask: bool) -> Node {
         target(o, "_targetType")?,
         one_of(o, field, values, Data("require an enemy level or its mask"))?,
     )))
+}
+
+/// CheckBlockEnemysLevelType 32F0834.
+pub(in crate::parts) fn blocked_enemy_level(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let level = one_of(
+        o,
+        "_targetLevelType",
+        &[("NORMAL", 0), ("ELITE", 1), ("BOSS", 2)],
+        Data("require an enemy level type"),
+    )?;
+    Ok(Box::new(Condition::BlockedEnemyLevel(
+        target(o, "_targetType")?,
+        level,
+        o.bool("isAND")?,
+    )))
+}
+
+/// CheckEnemyLevelMaskInRange 32E7190.
+pub(in crate::parts) fn enemy_level_in_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mask = one_of(
+        o,
+        "_targetLevelMask",
+        &[
+            ("NONE", 0),
+            ("NORMAL", 1),
+            ("ELITE", 2),
+            ("ELITE_AND_NORMAL", 3),
+            ("BOSS", 4),
+            ("ELITE_AND_BOSS", 6),
+            ("ALL", 7),
+        ],
+        Data("require an enemy level mask"),
+    )?;
+    let mut opts = o.get("_targetOptions")?.object()?;
+    let options = target_options(&mut opts)?;
+    Ok(Box::new(Condition::EnemyLevelInRange {
+        source: target(o, "_sourceType")?,
+        mask,
+        options: Arc::new(options),
+        use_bb: o.bool("_useBbRangeId")?,
+    }))
+}
+
+/// CheckSourceProjectileKey 32822D8.
+pub(in crate::parts) fn source_projectile_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::SourceProjectileKey(optional_key(
+        o,
+        "_projectileKey",
+    )?)))
 }
 
 pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -901,6 +963,66 @@ impl ActionNode for Condition {
             Self::EnemyLevel(who, mask) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_enemy(id) && mask & (1 << b.enemy(id).level_type) != 0),
+            // 32F0834: returns false if target is not a Character or blocks no enemies.
+            Self::BlockedEnemyLevel(who, level, is_and) => {
+                let Some(id) = b.operator(s, *who) else {
+                    return false;
+                };
+                let blocked = b.blocked_by(id);
+                if blocked.is_empty() {
+                    return false;
+                }
+                if *is_and {
+                    blocked.into_iter().all(|e| b.enemy(e).level_type == *level)
+                } else {
+                    blocked.into_iter().any(|e| b.enemy(e).level_type == *level)
+                }
+            }
+            // 32E7190 / 32E796C / 2BD1D88: mode range (or BB range_id), same mapLayer, alive Enemy.
+            Self::EnemyLevelInRange {
+                source,
+                mask,
+                options,
+                use_bb,
+            } => {
+                let Some(src) = b
+                    .action_target(s, *source)
+                    .filter(|&id| b.any_unit(id).is_some())
+                else {
+                    return false;
+                };
+                let unit = b.unit(src);
+                let mode_range = unit.modes.get(unit.mode).and_then(|mode| {
+                    mode.trigger.as_ref()?;
+                    let attack = mode.attack.as_ref()?;
+                    b.ability(attack).range.id.as_deref()
+                });
+                let range = if *use_bb {
+                    b.board(board).text("range_id").or(mode_range)
+                } else {
+                    mode_range
+                };
+                let Some(range) = range.filter(|r| !r.is_empty()) else {
+                    return false;
+                };
+                let opts = TargetOptions::bind(Arc::clone(options), b, src);
+                let layer = unit.map_layer;
+                b.find_on_tiles(range, b.grid(src), unit.direction, &opts)
+                    .into_iter()
+                    .any(|id| {
+                        b.is_enemy(id)
+                            && b.unit(id).map_layer == layer
+                            && b.alive(id)
+                            && (mask & (1 << b.enemy(id).level_type)) != 0
+                    })
+            }
+            // 32822D8: checks snapshot.projectile.key (skin originalKey replacement deferred).
+            Self::SourceProjectileKey(key) => {
+                let Some(key) = key.as_deref() else {
+                    return false;
+                };
+                s.projectile.is_some_and(|id| &*b.shot(id).data.key == key)
+            }
             // 32F222C / 2B7B184: the committed state, not the requested one.
             Self::Born(who) => b
                 .action_target(s, *who)
