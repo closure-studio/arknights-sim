@@ -47,6 +47,7 @@ pub(crate) struct Tree {
     pub lite: Vec<i64>,
     pub boxes: Vec<i64>,
     pub solid: Option<i64>,
+    pub solid_abilities: Vec<i64>,
     pub shapes: BTreeMap<i64, (bool, [Shape; 4])>,
 }
 
@@ -115,7 +116,15 @@ impl Tree {
             ..Self::default()
         };
         if kind == AssetKind::Enemy {
-            tree.solid = super::enemy::solid_collider(h).map(|c| c.id);
+            if let Some(solid) = super::enemy::solid_collider(h) {
+                tree.solid = Some(solid.id);
+                tree.solid_abilities = h
+                    .components
+                    .values()
+                    .filter(|c| c.owner == solid.owner && modes::is_ability(c))
+                    .map(|c| c.id)
+                    .collect();
+            }
         }
         let mut bodies = vec![None; h.nodes.len()];
         for c in h.components.values() {

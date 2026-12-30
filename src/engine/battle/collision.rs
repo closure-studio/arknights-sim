@@ -73,9 +73,29 @@ impl BattleController {
         })
     }
 
+    /// 315B628–315B6AC. A begun manifold already has contacts; the other collider need not be a unit.
+    fn notify_solid(&mut self, id: InstanceId) {
+        let tree = self.unit(id).combat.tree.clone();
+        for path in &tree.solid_abilities {
+            let receiver = self
+                .unit(id)
+                .attached
+                .iter()
+                .find(|a| self.ability(a).path == *path);
+            let Some(a) = receiver.cloned() else { continue };
+            if self.ability(&a).attached
+                && self.ability(&a).owner.lock(self) == Some(id)
+                && self.alive(id)
+            {
+                self.solid_contact(&a);
+            }
+        }
+    }
+
     /// The callbacks of Physics2D.Simulate, to both. The object of a tile or of an ability has no Entity.
     pub(in crate::engine) fn enter_collisions(&mut self, begun: Vec<(InstanceId, ObstacleKey)>) {
         for (one, key) in begun {
+            self.notify_solid(one);
             let ObstacleKey::Unit(uid) = key else {
                 continue;
             };
@@ -84,6 +104,7 @@ impl BattleController {
                 enemies.find(|&(id, _)| self.instance_uid(id) == uid)
             };
             if let Some(other) = other.map(|(id, _)| id) {
+                self.notify_solid(other);
                 self.collision_enter(one, other);
                 self.collision_enter(other, one);
             }
