@@ -161,6 +161,7 @@ pub struct Run {
     pub(crate) prd: Arc<[f32]>,
     pub(crate) stage: Stage,
     pub(crate) highland: f32,
+    pub(crate) graphic_highland: f32,
     pub(crate) initial: i32,
     pub(crate) cap: i32,
     pub(crate) cost_ceil: i32,
@@ -951,13 +952,20 @@ fn request(log: &Log, op: &Operation, stage: Result<&Stage>, file: &Path) -> Res
     }
 }
 
-/// The height of the highland tiles of a level (MapGraphic.GetTileHeight 296C1CC). `needed`: somebody can stand there.
-fn highland(log: &Log, data: &GameData, level_id: &str, needed: bool) -> Result<f32> {
+/// Tile.Init 2986ED4 uses the baked height; MapGraphic.GetTileHeight 296C1CC uses the map setting.
+fn highland(
+    log: &Log,
+    data: &GameData,
+    prefabs: &PrefabData,
+    level_id: &str,
+    needed: bool,
+) -> Result<(f32, f32)> {
+    let baked = prefabs.scene_heights.get(level_id).copied();
     let summary = data.cameras.get(log)?;
     let entries = summary.as_object();
     if !needed && entries.is_some_and(|entries| !entries.contains_key(level_id)) {
         // shortcut: 403 levels have no entry and count as flat for such a squad, until their scenes are exported.
-        return Ok(0.);
+        return Ok((baked.unwrap_or(0.), 0.));
     }
     let value = &summary[level_id]["_debug"]["highlandHeight"];
     let highland = Field {
@@ -966,7 +974,7 @@ fn highland(log: &Log, data: &GameData, level_id: &str, needed: bool) -> Result<
     };
     let height = highland.float()?;
     highland.check(height >= 0., Data("require nonnegative highland height"));
-    Ok(height)
+    Ok((baked.unwrap_or(height), height))
 }
 
 impl Run {
@@ -1279,7 +1287,7 @@ impl Run {
         let needed = fighters.squad.iter().flatten().any(|d| {
             d.deployment.buildable & 2 != 0 || d.deployment.manual_type.is_some_and(|t| t & 2 != 0)
         });
-        let highland = highland(log, data, &scene, needed)?;
+        let (highland, graphic_highland) = highland(log, data, prefabs, &scene, needed)?;
         let enemies: Result<_> = fighters.enemies.into_iter().collect();
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
@@ -1294,6 +1302,7 @@ impl Run {
             inputs: Arc::new(inputs),
             prd: data.prd.clone(),
             highland,
+            graphic_highland,
             initial: rules.initial,
             cap: rules.cap,
             cost_ceil: rules.ceiling,
@@ -1320,6 +1329,17 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn baked_scene_height_precedes_the_graphic_setting() {
+        let data = GameData::open(Path::new("data")).unwrap();
+        let prefabs = &crate::stage::prefab::shipped::LEVEL_INPUTS;
+        let load = |id| Run::load(&data, id, prefabs, &Input::default()).unwrap();
+        assert_eq!(load("main_00-01").highland, 0.2);
+        let wall = load("act34side_04");
+        assert_eq!(wall.graphic_highland, 0.35);
+        assert_eq!(wall.highland, 0.25);
+    }
 
     // A row must survive the production hierarchy, close, conversion and combat graph, not just its class reader.
     #[test]

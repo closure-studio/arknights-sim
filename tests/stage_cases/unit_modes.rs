@@ -108,11 +108,9 @@ pub(super) fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Val
 pub(super) fn whole_export(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Root {
     let root = Root::new();
     let mut manifest = read(&format!("{PREFAB_DIR}/manifest.json"));
-    std::fs::copy(
-        format!("{PREFAB_DIR}/schema.json"),
-        root.0.join("schema.json"),
-    )
-    .unwrap();
+    for file in ["schema.json", "scene_heights.json"] {
+        std::fs::copy(format!("{PREFAB_DIR}/{file}"), root.0.join(file)).unwrap();
+    }
     let records = manifest["prefabs"].as_array_mut().unwrap();
     records.retain(|e| e["kind"] != "enemy" || enemies.contains(&e["key"].as_str().unwrap()));
     for group in records.chunk_by_mut(|a, b| a["kind"] == b["kind"]) {
