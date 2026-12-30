@@ -113,7 +113,6 @@ pub(crate) trait GameMode: Send + Sync + UnwindSafe + RefUnwindSafe {
         None
     }
     fn drop_item(&self, _: &mut BattleController, _: InstanceId) {}
-    fn exclude_from_tile_reset(&self, _: &mut BattleController, _: InstanceId, _: bool) {}
     fn tile_category_changed(&self, _: &mut BattleController, _: InstanceId) {}
     fn tile_change(
         &self,

@@ -155,8 +155,11 @@ impl BattleController {
         let tile = self.tile(at);
         tile.overlap && (manual || !tile.manual_overlap)
     }
+    /// SkillProgressHooker 2A600BC / 2A60244 looks up the reset behaviour on the root tile.
     pub(crate) fn exclude_from_tile_reset(&mut self, id: Id, add: bool) {
-        self.mode.clone().exclude_from_tile_reset(self, id, add);
+        if let Some(at) = self.root_tile(id) {
+            self.tile_parts(at, |p, b| p.exclude_from_reset(b, at, id, add));
+        }
     }
     fn extra_checks(&self, at: Grid, source: Option<(Side, usize)>) -> bool {
         self.checkers(at).iter().all(|h| h.allows(self, at, source))
