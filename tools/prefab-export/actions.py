@@ -76,10 +76,9 @@ def inspect(bundle, path, key):
         root = tree['m_GameObject']['m_PathID'] == owner
         # A delay is a coroutine of Unity on its clock (33807E0, 33818AC, 339859C) and a random one draws from
         # UnityEngine.Random (3380770, 9A1EA44): no stream and no coroutine of the battle hears of either.
+        # ProjectileEffect also rotates only its own transform (33B7FD8 → 9A1EA44 → 9C8D2C8, 33B8004).
         if not tree['m_Enabled']:
             raise ValueError(f'{key}: disabled {name}')
-        if name == 'Torappu.Battle.Effects.ProjectileEffect' and (tree['_randomAngle'] or tree['_delayToPlay']):
-            raise ValueError(f'{key}: random or delayed {name}')
         if root and name in {f'Torappu.Battle.Effects.{r}' for r in ROOTS}:
             roots += 1
             if name == 'Torappu.Battle.Effects.ParticleEffect':
@@ -112,6 +111,12 @@ def inspect(bundle, path, key):
             if delayed or not isinstance(tree['_effects'], list) or not tree['_effects']:
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
+        elif root and name == 'Torappu.Battle.Effects.SwitchableBackEffect':
+            # Both creation paths (33A8B8C, 33A8EC0) use the single child of GatherEffects (33A8F74).
+            back = tree['_backEffect']
+            if not isinstance(back, str) or not back:
+                raise ValueError(f'{key}: require a named back effect')
+            children.append(back)
         elif root and name == 'Torappu.Battle.Effects.Act38sideSwitchableEffect':
             # 338678C/679C select by type and level, not RNG. Gather every candidate (3386584).
             if not tree['_effectSettings']:
@@ -127,6 +132,7 @@ def inspect(bundle, path, key):
             children.extend(tree[f] for f in ('_startEffect', '_midEffect', '_endEffect', '_effectGeneratedOnTargetIfFinish',
                                               '_effectGeneratedOnSourceIfFinish') if tree[f])
         elif not (root and name in ('Torappu.Battle.Effects.FollowMountPoint',
+                                    'Torappu.Battle.Effects.SyncEffectScaleWithAuraRangeRadius',
                                     'Torappu.Battle.Effects.OnPlayAudioPlayer')):
             raise ValueError(f'{key}: unsupported component or placement: {name}')
     if roots != 1:

@@ -940,6 +940,47 @@ fn a_refused_mode_does_not_contribute_its_delayed_shot_or_effects() {
     assert!(!why.contains("heyak_skill_02_trail_01"), "{why}");
 }
 
+fn without_action_effect(key: &str) -> crate::stage::PrefabData {
+    let mut missing = crate::stage::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
+    let file = std::path::Path::new("prefab_data/actions/effect_index.json");
+    let index = crate::read::Log::load(|log| {
+        let mut v = log.json(file)?;
+        assert!(v["effects"].as_object_mut().unwrap().remove(key).is_some());
+        crate::parts::effect::Index::read(crate::read::Field::root(log, file, &v))
+    })
+    .unwrap();
+    missing.action_effects = Some(Arc::new(index));
+    missing
+}
+
+#[test]
+fn a_delayed_shot_needs_proof_for_the_other_units_visual_effects() {
+    let (data, prefabs) = &*DATA;
+    let mut h = crate::trace::Trace::parse(
+        "trace 4 test
+stage main_14-01
+run seed=78182649
+member 2147483813 char_102_texas 2 80 0 5 1 7
+member 2147483820 char_332_archet 2 90 0 5 0 7
+",
+    )
+    .unwrap()
+    .header;
+    Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
+    let key = "enemy_lrmm_range_01";
+    let missing = without_action_effect(key);
+    let why = Run::load(data, &h.stage_id, &missing, &h.input)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        why.contains(key) && why.contains("_randomDelayToBorn"),
+        "{why}"
+    );
+    h.input.squad[0].skill = 0; // Texas S1 has no delayed shot.
+    Run::load(data, &h.stage_id, &missing, &h.input).unwrap();
+}
+
 #[test]
 fn a_gem_spawn_draws_before_the_sword_rain_delay() {
     use crate::trace::{Event, Trace};
@@ -956,18 +997,7 @@ op 40c22216 0 2147483813 5 10 0
     .header;
     let run = Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
     // The same battle with the index from before the gem export must still fail closed.
-    let mut missing = crate::stage::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
-    let file = std::path::Path::new("prefab_data/actions/effect_index.json");
-    let index = crate::read::Log::load(|log| {
-        let mut v = log.json(file)?;
-        v["effects"]
-            .as_object_mut()
-            .unwrap()
-            .remove("trap_sglink_00");
-        crate::parts::effect::Index::read(crate::read::Field::root(log, file, &v))
-    })
-    .unwrap();
-    missing.action_effects = Some(Arc::new(index));
+    let missing = without_action_effect("trap_sglink_00");
     let why = Run::load(data, &h.stage_id, &missing, &h.input)
         .err()
         .unwrap()
