@@ -9,8 +9,9 @@ use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{BattleController, BlackboardValue, InstanceId, ObjectPtr};
 use crate::entity::{AbilityRef, Aim, BuffData, MountKind, ProjectileData, ProjectileEvent};
 use crate::math::{norm, round4};
+use crate::parts::ability::ranged::MountGroup;
 use crate::read::Rule::{Data, Projectiles};
-use crate::read::{Object, Result, every};
+use crate::read::{Field, Object, Result, Unused, every};
 use crate::stage::GridPosition;
 use std::sync::Arc;
 
@@ -81,6 +82,13 @@ struct Emit {
     /// `_useSourceAsProjectileSource`.
     by_source: bool,
     snapshot_ability: bool,
+    registration: Registration,
+    /// `_dealHitTargetAfterCreate`, and whether by force.
+    hits: Option<bool>,
+}
+
+#[derive(Debug)]
+struct Registration {
     event: ProjectileEvent,
     actions: ActionList,
     more_actions: bool,
@@ -89,9 +97,17 @@ struct Emit {
     more_buffs: bool,
     /// `_extraBlackboard`, and whether it goes into the board of the projectile.
     board: Option<bool>,
-    /// `_dealHitTargetAfterCreate`, and whether by force.
-    hits: Option<bool>,
 }
+
+fn mount(field: Field<'_>) -> Result<MountKind> {
+    let name = field.string()?;
+    MOUNTS
+        .iter()
+        .position(|&s| s == name)
+        .map(|i| MountKind(i as u8))
+        .ok_or_else(|| field.reject(Data("require a MountPointType")))
+}
+
 pub(in crate::parts) fn emit(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
@@ -117,13 +133,36 @@ pub(in crate::parts) fn emit(
         );
         None
     };
-    let mounts = MOUNTS.map(|name| (name, name));
-    let mount = one_of(
-        node,
-        "_mountPoint",
-        &mounts,
-        Data("require a MountPointType"),
+    let mount = node.get("_mountPoint").and_then(mount);
+    let registration = registration(node, site);
+    let (source, to) = (target(node, "_sourceType"), target(node, "_targetType"));
+    let mut flag = |name: &str| node.bool(name);
+    let (tile, root) = (flag("_useTileAsTarget")?, flag("_useTargetRootTile")?);
+    let (place, checked) = (flag("_targetPosFromBB")?, flag("_checkPosAsTile")?);
+    let (hits, force) = (
+        flag("_dealHitTargetAfterCreate")?,
+        flag("_forceDealHitTarget")?,
     );
+    Ok(Box::new(Emit {
+        source: source?,
+        target: to?,
+        from_tile: flag("_emitOnRootTile")?,
+        from_target: flag("_useTargetAsStartPoint")?,
+        from_projectile: flag("_useSourceProjectileAsStartPoint")?,
+        to_place: place.then_some(checked),
+        to_projectile: flag("_useProjectileAsTarget")?,
+        to_tile: tile.then_some(root),
+        tile_selector,
+        by_source: flag("_useSourceAsProjectileSource")?,
+        snapshot_ability: flag("_useSnapshotAbilityWhenFromBuff")?,
+        registration: registration?,
+        hits: hits.then_some(force),
+        mount: mount?,
+        key: key(node, site)?,
+    }))
+}
+
+fn registration(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Registration> {
     let events = ProjectileEvent::ALL.map(|event| (event.name(), event));
     let event = one_of(
         node,
@@ -148,43 +187,43 @@ pub(in crate::parts) fn emit(
             )
         }))?;
     }
-    let (source, to) = (target(node, "_sourceType"), target(node, "_targetType"));
-    let mut flag = |name: &str| node.bool(name);
-    let (tile, root) = (flag("_useTileAsTarget")?, flag("_useTargetRootTile")?);
-    let (place, checked) = (flag("_targetPosFromBB")?, flag("_checkPosAsTile")?);
-    let (extra, own_board) = (flag("_extraBlackboard")?, flag("_overwriteBlackboard")?);
-    let (hits, force) = (
-        flag("_dealHitTargetAfterCreate")?,
-        flag("_forceDealHitTarget")?,
+    let (extra, own_board) = (
+        node.bool("_extraBlackboard")?,
+        node.bool("_overwriteBlackboard")?,
     );
-    let mut emit = Emit {
-        key: None,
-        source: source?,
-        target: to?,
-        mount: MountKind(0),
-        from_tile: flag("_emitOnRootTile")?,
-        from_target: flag("_useTargetAsStartPoint")?,
-        from_projectile: flag("_useSourceProjectileAsStartPoint")?,
-        to_place: place.then_some(checked),
-        to_projectile: flag("_useProjectileAsTarget")?,
-        to_tile: tile.then_some(root),
-        tile_selector,
-        by_source: flag("_useSourceAsProjectileSource")?,
-        snapshot_ability: flag("_useSnapshotAbilityWhenFromBuff")?,
+    Ok(Registration {
         event: event?,
         actions: actions?,
-        more_actions: !flag("_overwriteActions")?,
+        more_actions: !node.bool("_overwriteActions")?,
         caches,
         buffs,
-        more_buffs: !flag("_overwriteBuffs")?,
+        more_buffs: !node.bool("_overwriteBuffs")?,
         board: extra.then_some(!own_board),
-        hits: hits.then_some(force),
-    };
-    let mount = mount?;
-    let place = MOUNTS.iter().position(|name| *name == mount);
-    emit.mount = MountKind(place.expect("one of them") as u8);
-    emit.key = key(node, site)?;
-    Ok(Box::new(emit))
+    })
+}
+
+impl Registration {
+    fn apply(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        board: Option<&BoardRef>,
+        register_empty: bool,
+    ) {
+        b.register_actions(
+            id,
+            self.event,
+            &self.actions,
+            self.more_actions,
+            self.caches,
+        );
+        if register_empty || !self.buffs.is_empty() {
+            b.register_buffs(id, &self.buffs, self.more_buffs);
+        }
+        if let (Some(additive), Some(board)) = (self.board, board) {
+            b.register_board(id, board, additive);
+        }
+    }
 }
 impl Emit {
     /// _TryGetProjectileTarget 327C6BC. None ends the node.
@@ -318,21 +357,184 @@ impl ActionNode for Emit {
         }) else {
             return false;
         };
-        b.register_actions(
-            id,
-            self.event,
-            &self.actions,
-            self.more_actions,
-            self.caches,
-        );
-        b.register_buffs(id, &self.buffs, self.more_buffs);
-        if let (Some(additive), Some(board)) = (self.board, board) {
-            b.register_board(id, board, additive);
-        }
+        self.registration.apply(b, id, board, true);
         if let (Some(force), Some(target)) = (self.hits, target) {
             b.hit_with(id, target, force);
         }
         true
+    }
+}
+
+#[derive(Debug)]
+struct SelectorEmit {
+    key: Option<String>,
+    source: ActionTargetType,
+    target: ActionTargetType,
+    name: String,
+    owner: Option<ActionTargetType>,
+    exclude: Option<ActionTargetType>,
+    hook: Option<ActionTargetType>,
+    mounts: Option<MountGroup>,
+    count: i32,
+    registration: Registration,
+}
+
+pub(in crate::parts) fn selector_emit(
+    n: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mounts = if n.bool("_useProjectilePos")? {
+        n.ignore(
+            Unused::Native,
+            &["_mountPoint", "_useMountPointGroup", "_mountPointGroup"],
+        );
+        None
+    } else if n.bool("_useMountPointGroup")? {
+        n.ignore(Unused::Native, &["_mountPoint"]);
+        let mut group = n.get("_mountPointGroup")?.object()?;
+        let random = one_of(
+            &mut group,
+            "loopType",
+            &[("RANDOM", true), ("LOOP", false)],
+            Data("require RANDOM or LOOP"),
+        )?;
+        let points = group.get("mountPoints")?;
+        let points = if points.value.is_null() {
+            Vec::new()
+        } else {
+            every(points.indexed()?.map(mount))?
+        };
+        group.close();
+        Some(MountGroup { random, points })
+    } else {
+        n.ignore(Unused::Native, &["_mountPointGroup"]);
+        Some(MountGroup {
+            random: false,
+            points: vec![mount(n.get("_mountPoint")?)?],
+        })
+    };
+    let mut switched = |on, name| {
+        if n.bool(on)? {
+            target(n, name).map(Some)
+        } else {
+            n.ignore(Unused::Native, &[name]);
+            Ok(None)
+        }
+    };
+    Ok(Box::new(SelectorEmit {
+        owner: switched("_useAbilityFromOther", "_abilityOwner")?,
+        exclude: switched("_excludeTarget", "_excludeTargetType")?,
+        hook: switched("_hookStartPoint", "_startPointTarget")?,
+        mounts,
+        key: key(n, site)?,
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        name: optional_key(n, "_abilityName")?.unwrap_or_default(),
+        count: n.int("_emitCount")?,
+        registration: registration(n, site)?,
+    }))
+}
+
+impl ActionNode for SelectorEmit {
+    fn allowed_source(&self) -> SourceType {
+        BUFF | FROM_ABILITY | FROM_PROJECTILE
+    }
+
+    /// EmitProjectileUseAbilitySelector.Execute 327EFCC.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        me: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        by: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let get = |t| b.action_target(s, t);
+        let (Some(source), Some(target)) = (get(self.source), get(self.target)) else {
+            return false;
+        };
+        if self.mounts.is_none() && s.projectile.is_none() {
+            return false;
+        }
+        let Some(data) = data(b, board, self.key.as_ref()) else {
+            return false;
+        };
+        let name = b.board(board).text(super::ABILITY).unwrap_or(&self.name);
+        if name.is_empty() || ability(b, by, s, false).is_none() {
+            return false;
+        }
+        let Some(owner) = get(self.owner.unwrap_or(self.source)) else {
+            return false;
+        };
+        let Some(selector) = b
+            .named_ability(owner, name)
+            .and_then(|a| b.ability_selector(&a))
+        else {
+            return false;
+        };
+        if let Some(exclude) = self.exclude {
+            if !b.selector(&selector).class.can_exclude() {
+                return false;
+            }
+            if let Some(id) = get(exclude) {
+                b.exclude_target(&selector, id);
+            }
+        }
+        // 327F4B0: a missing hook exits before ClearExcludeTarget.
+        let Some(hook) = b.action_target(s, self.hook.unwrap_or(self.source)) else {
+            return false;
+        };
+        let count = b.board(board).int("emit_count").unwrap_or(self.count);
+        let anchor = if self.owner.is_some() { owner } else { target };
+        let projectile = s.projectile.filter(|_| self.mounts.is_none());
+        let mut emitted = false;
+        for _ in 0..count {
+            let [x, y, _] =
+                projectile.map_or_else(|| b.root_position(anchor), |id| b.shot(id).position);
+            let input = b
+                .selector(&selector)
+                .ability
+                .as_ref()
+                .and_then(|a| b.input_target(a));
+            let found = b
+                .find_targets_at(&selector, (x, y), input)
+                .unwrap_or_default();
+            for id in found {
+                // 327F978: the original ability, not the one lending its selector.
+                let Some(a) = ability(b, by, s, false) else {
+                    continue;
+                };
+                let start = if let Some(group) = &self.mounts {
+                    // 327FE9C: one mount per target. Only LOOP reads its previous index.
+                    let loops = !group.random && group.points.len() > 1;
+                    let mut turn = if loops {
+                        me.value(b, 0.into()).as_int() as usize
+                    } else {
+                        0
+                    };
+                    let point = group.next(b, &mut turn);
+                    if loops {
+                        *me.value(b, 0.into()) = (turn as i32).into();
+                    }
+                    b.aim_at(hook, point)
+                } else {
+                    Aim::Shot(ObjectPtr::new(b, projectile.unwrap()))
+                };
+                if let Some(shot) = b.launch(Launch {
+                    data: &data,
+                    from: Origin::Unit(source, a),
+                    start,
+                    target: b.aim_at(id, MountKind::HIT),
+                }) {
+                    self.registration.apply(b, shot, board, false);
+                    emitted = true;
+                }
+            }
+        }
+        if self.exclude.is_some() {
+            b.clear_excluded(&selector);
+        }
+        emitted
     }
 }
 

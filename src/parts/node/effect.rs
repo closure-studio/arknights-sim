@@ -247,6 +247,22 @@ pub(in crate::parts) fn preview(
     read(o, site, at)
 }
 
+/// 3214004: actions.py checks every indexed literal against skin replacement sources.
+pub(in crate::parts) fn hook_projectile(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let key = o.field.value.get("_effectKey").and_then(|v| v.as_str());
+    let verified = site.t.prefabs.action_effects.as_ref();
+    if !key.is_some_and(|k| !k.is_empty() && verified.is_some_and(|i| i.knows(k))) {
+        return Err(o.reject(
+            "_effectKey",
+            Data("require a literal with verified projectile routing in actions/effect_index.json"),
+        ));
+    }
+    create(o, site)
+}
+
 pub(in crate::parts) fn create(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,

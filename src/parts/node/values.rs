@@ -23,6 +23,7 @@ enum Assign {
     },
     Decay,
     Dynamic(Target, Attribute, Option<String>),
+    RandomValue(String, String, String),
     Random {
         key: String,
         min: String,
@@ -64,6 +65,13 @@ pub(in crate::parts) fn dynamic(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         target(o, "_targetType")?,
         attribute(o)?,
         optional_key(o, "_scaleVar")?,
+    )))
+}
+pub(in crate::parts) fn random_value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::RandomValue(
+        optional_key(o, "_targetKey")?.unwrap_or_default(),
+        optional_key(o, "_minValueKey")?.unwrap_or_default(),
+        optional_key(o, "_maxValueKey")?.unwrap_or_default(),
     )))
 }
 pub(in crate::parts) fn random(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -210,6 +218,15 @@ impl ActionNode for Assign {
                 let value =
                     b.unit(id).get(*attr) * scale.as_ref().map_or(one, |key| b.fp(board, key, 1.));
                 b.write(board, "dynamic", Value::Number(value.as_float()));
+            }
+            // 31AAF08: missing bounds are zero; only missing names suppress the draw.
+            Self::RandomValue(key, min, max) => {
+                if key.is_empty() || min.is_empty() || max.is_empty() {
+                    return false;
+                }
+                let (lo, hi) = (b.fp(board, min, 0.), b.fp(board, max, 0.));
+                let value = b.random_imp().range_fp(lo, hi);
+                b.write(board, key, Value::Number(value.as_float()));
             }
             // 3286920: equal bounds still draw; missing bounds never do.
             Self::Random {
