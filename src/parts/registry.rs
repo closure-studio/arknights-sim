@@ -303,6 +303,8 @@ talents! {
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
+    // 2A8C7EC/2A8C8F0: HUD-only bullet bar plugin.
+    ("HunterBulletBarPluginTalent", talent::sandbox_hud),
     ("FootBallHudPluginTalent", super::unit::bar),
     ("ProbAdditionNextAtkTalent", talent::addition),
     ("ProbReplaceNextAtkTalent", talent::replace),
@@ -730,6 +732,10 @@ nodes! {
     ("AssignEnemyIdInBlackboard", |v, _| enemy_key(v, EnemyKey::Assign)),
     ("CheckHasEnemyIdInBlackboard", |v, _| enemy_key(v, EnemyKey::Check)),
     ("AssignValueToBB",super::node::calculation::assign),
+    ("AssignValueToTraitBB", super::node::calculation::assign_trait),
+    ("CalculateTraitAbilityBlackboard", super::node::calculation::calculate_trait),
+    ("CheckTraitAbilityBlackboard", super::node::calculation::check_trait),
+    ("CheckTargetEpIsFull", super::node::condition::ep_full),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
     ("ModifyBlackboard", |o, _| super::node::calculation::modify(o, false)),
     ("ModifyBlackboardFromTrait", |o, _| super::node::calculation::modify(o, true)),
@@ -1075,6 +1081,10 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
 /// `Torappu.Battle.<class>` of the validators.
 pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("FilterBuffTargetValidator", validator::filter_buff),
+    (
+        "FilterIsInEpBreakRecoveryValidator",
+        validator::ep_break_recovery,
+    ),
     ("FilterGroupTagTargetValidator", validator::group_tag),
     ("FilterTargetUnitModeValidator", validator::mode),
     ("MultiTargetValidator", validator::multi),

@@ -520,7 +520,9 @@ impl Components {
                     "ProjectileProbElimateBehaviour" => {
                         part.data.visual_keys(user, t, &["_effectOnEliminatePos"])
                     }
-                    "SimpleEffectEmitter" => part.data.visual_keys(user, t, &["_effects"]),
+                    "SimpleEffectEmitter" | "ExtraAbilityPreloads" => {
+                        part.data.visual_keys(user, t, &["_effects"])
+                    }
                     "UberEffectEmitterInCertainMode" if row.sources.prefabs.effects.is_none() => {
                         part.data.effect_options(user, t)
                     }
@@ -541,12 +543,14 @@ impl Components {
                 }
             }
             // 3128270/84A4/8DA8/9B78: the charge emitter only reads the counter and manages effects.
+            // 3142598/3142724: ExtraAbilityPreloads only preloads effects and projectiles.
             if matches!(
                 name,
                 "UberEffectEmitter"
                     | "MultiChargeUberEffectEmitter"
                     | "SimpleEffectEmitter"
                     | "SoundEmitter"
+                    | "ExtraAbilityPreloads"
             ) {
                 continue;
             }

@@ -11,6 +11,8 @@ use crate::parts::{RANGES, SELECTORS, TRIGGERS, find};
 use crate::read::Rule::Scope;
 
 #[cfg(test)]
+mod a1_tests;
+#[cfg(test)]
 mod r3_w3;
 #[cfg(test)]
 mod w3_tests;
