@@ -1441,6 +1441,7 @@ impl PrefabData {
         h: &Hierarchy<'_>,
         parts: &mut Components,
         mode: &ModeSpec,
+        def: &UnitMode,
     ) -> Checked<()> {
         let fighter = self.fighter(key);
         let clips = &fighter.animations;
@@ -1502,6 +1503,17 @@ impl PrefabData {
                 let Some(keys) = parts.animations.get(&ability.path) else {
                     continue;
                 };
+                // EmptyAnimator has no clock (26A7EA4); NeverTrigger cannot start this attack (2B493E8).
+                if mode.attack == Some(ComponentKey(index))
+                    && clips.still()
+                    && clips.mesh.is_none()
+                    && def
+                        .trigger
+                        .as_ref()
+                        .is_some_and(|t| t.class == "Torappu.Battle.NeverTrigger")
+                {
+                    continue;
+                }
                 let c = &h.components[&h.ids[&ability.path]];
                 for (key, timed) in keys {
                     let Some(name) = play(key) else { continue };
@@ -1574,7 +1586,7 @@ impl PrefabData {
                                     (key, i),
                                 )
                             })?;
-                            self.check_clips(log, key, h, &mut parts, &spec)
+                            self.check_clips(log, key, h, &mut parts, &spec, def)
                         })
                         .err()
                     })
@@ -1636,7 +1648,7 @@ impl PrefabData {
                     let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
                         read_mode(f, &mut parts, &mut src, def, range.clone(), (key, i))
                     })?;
-                    self.check_clips(log, key, h, &mut parts, &spec)?;
+                    self.check_clips(log, key, h, &mut parts, &spec, def)?;
                     Ok(spec)
                 };
                 let mode = if i == 0 {

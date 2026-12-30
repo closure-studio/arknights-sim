@@ -741,6 +741,7 @@ nodes! {
     ("BleedingDamageIncreasingReset", super::node::damage::bleeding_reset),
     ("BleedingDamagePerSec", super::node::damage::bleeding),
     ("NoSourceDamage", super::node::damage::no_source),
+    ("NoSourceDamageNew", super::node::damage::no_source_new),
     ("DamageViaMaxHpRatio", super::node::damage::max_hp),
     ("FilterDamageModifer", super::node::damage::filter),
     ("DamageFixedValueResistance", super::node::modifier::resistance),
@@ -1371,6 +1372,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("EnvTileMarkInRangeBehaviour", Acts(projectile::area_mark)),
     ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
+    ("FarthestPointMovement", Acts(projectile::farthest)),
     ("SectorFarthestPointMovement", Acts(projectile::sector)),
     ("ConditionalGridStopMovement", Acts(projectile::grid_stop)),
     (
@@ -1549,6 +1551,7 @@ static SORTS: &[Sort] = &[
     kind(44, sort::sleeping_mass),
     kind(45, sort::hp_ratio_des),
     kind(53, sort::elite),
+    kind(54, sort::cross_hatred),
     kind(56, sort::nearest_blocker),
     kind(57, sort::not_recovering),
     kind(59, sort::blocked_by_owner),

@@ -741,6 +741,27 @@ fn b3_rift_missing_mesh_key_has_zero_time_but_a_missing_export_is_unknown() {
 }
 
 #[test]
+fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
+    let key = "enemy_1420_lrmm";
+    let check = |p: &PrefabData| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        p.check_modes(key, graph, false).remove(0)
+    };
+    assert!(check(&LEVEL_INPUTS).is_none());
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |_, rows| {
+        let trigger = rows
+            .iter_mut()
+            .find(|r| r[1] == "Torappu.Battle.NeverTrigger")
+            .unwrap();
+        trigger[1] = json!("Torappu.Battle.AlwaysTrigger");
+    });
+    decode_unit(&mut own.prefabs, key);
+    let why = check(&own.prefabs).unwrap().to_string();
+    assert!(why.contains("require this clip in the skeleton"), "{why}");
+}
+
+#[test]
 fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     let mut own = Shipped::open();
     let check = |p: &PrefabData, key, character| {
@@ -1019,6 +1040,7 @@ const BUILT: &[(&str, &str)] = &[
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("FarthestPointMovement", "Movement/Farthest"),
     ("SectorFarthestPointMovement", "Movement/Sector"),
     ("ConditionalGridStopMovement", "Movement/Conditional"),
     ("ProjectileBBIncreaseByGridBehaviour", "Increase"),
@@ -1059,7 +1081,7 @@ const BUILT: &[(&str, &str)] = &[
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 6] = [
+const LATER: [(&str, &[&str]); 4] = [
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
@@ -1068,12 +1090,7 @@ const LATER: [(&str, &[&str]); 6] = [
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
     ),
-    (
-        "projectile_enemy_bdguad",
-        &["BoomerHitBehaviour", "FarthestPointMovement"],
-    ),
-    ("projectile_enemy_bolicp", &["FarthestPointMovement"]),
-    ("projectile_enemy_bolicp_2", &["FarthestPointMovement"]),
+    ("projectile_enemy_bdguad", &["BoomerHitBehaviour"]),
     ("projectile_enemy_sfsui_s3_ray", &["LaserHitBehaviour"]),
 ];
 
@@ -1276,6 +1293,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",
         "projectile_enemy_murad",
+        "projectile_fcanon",
+        "projectile_enemy_bolicp",
+        "projectile_enemy_bolicp_2",
         "projectile_enemy_shchmr_fire",
         "projectile_enemy_shchmr_fire_damage",
         "projectile_frstar_s1",

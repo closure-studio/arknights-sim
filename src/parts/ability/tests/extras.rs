@@ -723,12 +723,12 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         "_actions.SerializedState[1].$type: require AdvancedApplyDamage without projectile preprocessing",
         "_actions.SerializedState[3].$type: expected required member",
     ][..];
-    let movement = &["FarthestPointMovement: not registered"][..];
+    for key in ["sktok_fcanon", "sktok_fxdtwr_1"] {
+        SHIPPED.ability(Skill, key, ACTIONS).unwrap();
+    }
     for ((kind, key, class), reasons) in [
         ((Skill, "skchr_bgsnow_2", ACTIONS), bow),
         ((Skill, "sktok_bgsnow_2", ACTIONS), bow),
-        ((Skill, "sktok_fcanon", ACTIONS), movement),
-        ((Skill, "sktok_fxdtwr_1", ACTIONS), movement),
         ((Token, "trap_026_inverter", ACTIONS), &["_damageType"][..]),
     ] {
         let why = SHIPPED.ability(kind, key, class).err();
@@ -738,7 +738,6 @@ fn an_extra_part_names_what_its_shipped_users_lack() {
         }
     }
     for key in ["projectile_fcanon", "projectile_trap_fxdtwr"] {
-        let why = SHIPPED.projectile(key).err().unwrap().to_string();
-        assert!(why.contains("FarthestPointMovement"), "{key}: {why}");
+        SHIPPED.projectile(key).unwrap();
     }
 }

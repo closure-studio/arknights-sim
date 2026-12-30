@@ -563,6 +563,49 @@ pub(in crate::parts) fn grid_stop(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
 pub(in crate::parts) fn increase(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(grid::Increase(r.real("_initAtkScale")?)))
 }
+fn constant_direction(r: &mut Row<'_>) -> Result<Option<u8>> {
+    if !r.truth("_useConstDirection")? {
+        r.ignore(Unused::Native, &["_constDirection"]);
+        return Ok(None);
+    }
+    let d = r.whole("_constDirection")?;
+    r.check(
+        (0..=4).contains(&d),
+        "_constDirection",
+        Projectiles("require a cardinal direction or E_NUM"),
+    );
+    Ok(Some(d as u8))
+}
+
+pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(Projectiles, &[("_useEightWaysDirection", 0)]);
+    let height = if r.truth("_withinAbilityRange")? {
+        let height = r.whole("_targetHeightType")?;
+        r.check(
+            (0..=3).contains(&height),
+            "_targetHeightType",
+            Data("require a target height type from 0 to 3"),
+        );
+        Some(height as u8)
+    } else {
+        r.ignore(Unused::Native, &["_targetHeightType"]);
+        None
+    };
+    let kind = super::movement::farthest::Farthest {
+        base: r.advanced()?,
+        direction: constant_direction(r)?,
+        start_face: r.truth("_useStartDirection")?,
+        target_face: r.truth("_useTargetDirection")?,
+        toward: r.truth("_useDirToTarget")?,
+        vertical: r.truth("_useVerticalDir")?,
+        horizontal: r.truth("_useHorizontalDir")?,
+        trace: r.truth("_useTraceTargetDirection")?,
+        remove: r.truth("_removeTraceTargetAtStart")?,
+        height,
+    };
+    r.movement(kind)
+}
+
 pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     // All shipped sectors fly in a direction without consulting RangeDB (2EF27D8, 2EF2EAC).
     r.flags(Projectiles, &[("_moveType", 4), ("_withinAbilityRange", 0)]);
@@ -571,18 +614,7 @@ pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
         "_bodyTransform",
         Projectiles("require centered circles: the sector rotates the root"),
     );
-    let direction = if r.truth("_useConstDirection")? {
-        let d = r.whole("_constDirection")?;
-        r.check(
-            (0..=4).contains(&d),
-            "_constDirection",
-            Projectiles("require a cardinal direction or E_NUM"),
-        );
-        Some(d as u8)
-    } else {
-        r.ignore(Unused::Native, &["_constDirection"]);
-        None
-    };
+    let direction = constant_direction(r)?;
     r.ignore(
         Unused::Native,
         &[
