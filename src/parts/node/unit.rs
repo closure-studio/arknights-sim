@@ -16,6 +16,57 @@ enum Manhattan {
     Assign(ActionTargetType, ActionTargetType, String),
 }
 
+#[derive(Debug)]
+struct RestartAura(ActionTargetType, u8, bool);
+
+pub(in crate::parts) fn restart_aura(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    for field in [
+        "_dealWithGlobalAuraAbility",
+        "_dealWithNonPhysicsAuraAbility",
+    ] {
+        if n.bool(field)? {
+            return Err(n.reject(field, Data("require a collider-based aura restart")));
+        }
+    }
+    Ok(Box::new(RestartAura(
+        target(n, "_target")?,
+        one_of(
+            n,
+            "_sideType",
+            crate::parts::target::options::SIDES,
+            Data("require a SideType"),
+        )? as u8,
+        n.bool("_dealWithAuraAbility")?,
+    )))
+}
+impl ActionNode for RestartAura {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.0) else {
+            return false;
+        };
+        // 3301C08: retiring a contact can change the attachment list.
+        if self.2 {
+            for a in b.unit(id).attached.clone() {
+                crate::parts::ability::aura::restart(b, &a, id, self.1);
+            }
+        }
+        true
+    }
+}
+
 pub(in crate::parts) fn manhattan(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,

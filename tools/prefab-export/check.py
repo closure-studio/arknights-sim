@@ -29,7 +29,7 @@ COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTween
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
 ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
 # What gives an effect its children.
-EMITTERS = {'OnPlayEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic'}
+EMITTERS = {'OnPlayEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect'}
 
 
 def fnv1a64(data):
@@ -208,7 +208,7 @@ class Check:
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
             # Only a LineEffectEmitterDynamic can be without a child.
-            named = sum(s in ('OnPlayEmitter', 'RandomEmitter') for s in scripts)
+            named = sum(s in EMITTERS and s != 'LineEffectEmitterDynamic' for s in scripts)
             steps = row.get('steps', [])
             expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
                    [s for s in scripts if s == 'EffectRandomRotate']

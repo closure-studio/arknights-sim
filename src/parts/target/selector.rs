@@ -418,14 +418,14 @@ pub(super) fn enemy_matches(
 }
 
 /// Trap.CheckHasFilterTag 2BC2E98 adds its own tags to the character rule.
-pub(super) fn has_tag(b: &BattleController, id: InstanceId, tag: &String) -> bool {
+pub(in crate::parts) fn has_tag(b: &BattleController, id: InstanceId, tag: &str) -> bool {
     if b.is_enemy(id) {
-        b.enemy(id).tags.contains(tag)
+        b.enemy(id).tags.iter().any(|own| own == tag)
     } else {
         b.character_data(id)
             .token
             .as_ref()
-            .is_some_and(|t| t.filter_tags.contains(tag))
+            .is_some_and(|t| t.filter_tags.iter().any(|own| own == tag))
     }
 }
 
