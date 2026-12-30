@@ -50,6 +50,25 @@ pub(super) fn still(
     read.transpose()
 }
 
+/// 26AC688–6AC → Internal_FromEulerRad (9C86EEC) → SetLocalRotation (2D746C–74D4):
+/// UP (0°), RIGHT (−90°), DOWN (−180°), LEFT (−270°).
+const MESH_ROTATIONS: [[f32; 4]; 4] = [
+    [0., 0., 0., 1.],
+    [
+        0.,
+        0.,
+        f32::from_bits(0xbf35_04f4),
+        f32::from_bits(0x3f35_04f4),
+    ],
+    [0., 0., -1., f32::from_bits(0xb33b_bd2e)],
+    [
+        0.,
+        0.,
+        f32::from_bits(0xbf35_04f4),
+        f32::from_bits(0xbf35_04f4),
+    ],
+];
+
 /// A node as its transform has it.
 fn joint(h: &Hierarchy<'_>, node: usize, part: Hinge) -> Joint {
     let own = &h.nodes[node];
@@ -61,6 +80,14 @@ fn joint(h: &Hierarchy<'_>, node: usize, part: Hinge) -> Joint {
     }
 }
 
+fn joint_at(h: &Hierarchy<'_>, node: usize, pivot: Option<(usize, [f32; 4])>) -> Joint {
+    let mut own = joint(h, node, Hinge::Still);
+    if let Some((_, rotation)) = pivot.filter(|&(at, _)| at == node) {
+        own.rotation = rotation;
+    }
+    own
+}
+
 /// A `point` below a node, turned and scaled with that.
 fn turned(own: &Joint, point: [f32; 3]) -> [f32; 3] {
     rotate(own.rotation, [0, 1, 2].map(|i| point[i] * own.scale[i]))
@@ -68,12 +95,21 @@ fn turned(own: &Joint, point: [f32; 3]) -> [f32; 3] {
 
 /// Where a node is in the space of the one `above` it.
 fn within(h: &Hierarchy<'_>, above: usize, node: usize) -> Option<[f32; 3]> {
+    within_with(h, above, node, None)
+}
+
+fn within_with(
+    h: &Hierarchy<'_>,
+    above: usize,
+    node: usize,
+    pivot: Option<(usize, [f32; 4])>,
+) -> Option<[f32; 3]> {
     let mut point = [0.; 3];
     for n in h.chain(node) {
         if n == above {
             return Some(point);
         }
-        let own = joint(h, n, Hinge::Still);
+        let own = joint_at(h, n, pivot);
         let ([a, b, c], [x, y, z]) = (turned(&own, point), own.at);
         point = [a + x, b + y, c + z];
     }
@@ -82,13 +118,22 @@ fn within(h: &Hierarchy<'_>, above: usize, node: usize) -> Option<[f32; 3]> {
 
 /// Where the mount lies on its unit. Only enemies add the holder's x and y at runtime.
 fn placed(h: &Hierarchy<'_>, animator: usize, node: usize) -> Option<[f32; 3]> {
+    placed_with(h, animator, node, None)
+}
+
+fn placed_with(
+    h: &Hierarchy<'_>,
+    animator: usize,
+    node: usize,
+    pivot: Option<(usize, [f32; 4])>,
+) -> Option<[f32; 3]> {
     if animator != 0 && !super::combat::root_enemy(h) {
         // 29D32A8 → Unity 2D388C: follow the whole transform chain of a local graphic.
         h.chain(node).find(|&n| n == animator)?;
-        return within(h, 0, node);
+        return within_with(h, 0, node, pivot);
     }
-    let own = joint(h, animator, Hinge::Still);
-    let [a, b, c] = turned(&own, within(h, animator, node)?);
+    let own = joint_at(h, animator, pivot);
+    let [a, b, c] = turned(&own, within_with(h, animator, node, pivot)?);
     Some([a, b, c + own.at[2]])
 }
 
@@ -488,24 +533,14 @@ fn mesh<'a>(
             c.data.ignore(Unused::Native, &["_meshTransform"]);
             c.owner
         };
-        let transform = joint(h, pivot, Hinge::Still);
-        let moves = nodes
+        let rotated = nodes
             .iter()
             .filter_map(|&(k, n)| {
-                let point = within(h, pivot, n)?;
-                let axis = [0., 0., point[2] * transform.scale[2]];
-                (point[0] != 0. || point[1] != 0. || turned(&transform, point) != axis).then_some(k)
+                let p = MESH_ROTATIONS.map(|rot| placed_with(h, c.owner, n, Some((pivot, rot))));
+                Some((k, [p[0]?, p[1]?, p[2]?, p[3]?]))
             })
             .collect();
-        let upright = transform.rotation == [0., 0., 0., 1.];
-        mesh.rotation = Some((
-            upright,
-            MeshClip {
-                name: "_enableRotate".into(),
-                moves,
-                timing: None,
-            },
-        ));
+        mesh.rotation = Some(rotated);
     } else {
         c.data.ignore(
             Unused::Native,

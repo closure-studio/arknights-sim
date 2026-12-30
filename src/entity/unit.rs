@@ -32,8 +32,8 @@ pub(crate) struct Mesh {
     pub points: BTreeMap<MountKind, [f32; 3]>,
     pub clips: BTreeMap<String, MeshClip>,
     pub automatic: Option<MeshClip>,
-    /// Whether the pivot starts at UP, and which transforms its rotation can move.
-    pub rotation: Option<(bool, MeshClip)>,
+    /// Mount positions for each MeshAnimator cardinal direction (UP, RIGHT, DOWN, LEFT).
+    pub rotation: Option<BTreeMap<MountKind, [[f32; 3]; 4]>>,
 }
 
 impl Mesh {
@@ -220,6 +220,7 @@ pub(crate) struct Kept {
     pub mount_sample: Option<MountSample>,
     // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
     pub moved: BTreeMap<MountKind, Arc<str>>,
+    pub mesh_direction: Option<u8>,
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
     pub skins: Vec<Arc<str>>,
     pub parts: Vec<AbilityRef>,
@@ -304,6 +305,8 @@ pub(crate) struct Unit {
     pub mount_sample: Option<MountSample>,
     /// First Unity animation to touch each mount's transform chain.
     pub moved: BTreeMap<MountKind, Arc<str>>,
+    /// Last cardinal direction written by MeshAnimator._enableRotate (26AC608).
+    pub mesh_direction: Option<u8>,
     /// 26B3108 builds the hooker's list at Awake, not on reuse.
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
     pub skins: Vec<Arc<str>>,
@@ -401,6 +404,7 @@ impl Unit {
             hit: self.body.as_ref().and_then(|b| b.hit.clone()),
             mount_sample: self.mount_sample.clone(),
             moved: self.moved.clone(),
+            mesh_direction: self.mesh_direction,
             animation_pairs: self.animation_pairs.clone(),
             skins,
             parts: self.parts.clone(),
@@ -670,6 +674,7 @@ impl Unit {
                 .last
                 .and_then(|_| combat.clips.reset_mounts(kept.mount_sample)),
             moved: kept.moved,
+            mesh_direction: kept.mesh_direction,
             animation_pairs: kept.animation_pairs,
             skins: if kept.skins.is_empty() {
                 combat
@@ -847,11 +852,9 @@ impl Unit {
     /// caller passes a unit vector or one longer than 0.2, so a mostly horizontal one always turns.
     pub fn look(&mut self, to: Vec2, forced: bool, tweens: &mut UnitTweens) {
         if let Some(mesh) = self.clips.mesh() {
-            // 26F2E00, 26AC608: only UP writes the identity rotation.
-            if let Some((upright, turn)) = &mesh.rotation {
-                if !upright || to.0.abs() > 0.05 || parse_direction(to, 0.) != 0 {
-                    turn.start(&mut self.moved);
-                }
+            // 26F2EB4, 26AC608: MeshAnimator replaces the pivot's localRotation immediately.
+            if mesh.rotation.is_some() {
+                self.mesh_direction = Some(mesh_direction(to));
             }
             return;
         }
@@ -940,6 +943,16 @@ pub(crate) fn parse_direction(to: Vec2, sideways: f32) -> u8 {
         }
     }
     nearest.1
+}
+
+/// UnitAnimator.OnFaceChanged (26F2EB4) → MapUtil.ParseDirection (2BFEB54).
+fn mesh_direction(to: Vec2) -> u8 {
+    match parse_direction(to, 0.) {
+        d @ (1 | 3) => d,
+        _ if to.0 < -0.05 => 3,
+        _ if to.0 > 0.05 => 1,
+        d => d,
+    }
 }
 
 impl Character {

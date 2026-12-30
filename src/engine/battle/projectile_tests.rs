@@ -267,6 +267,54 @@ fn mesh_mount_is_checked_when_the_projectile_reads_it_not_at_cast() {
     assert!(untouched.game().unwrap().checked_result().is_err());
 }
 
+// F182 is the first flying sample of the F181 shell in battles 58 and 59.
+#[test]
+fn mesh_mount_follows_the_cannon_before_the_first_flight_tick() {
+    for (stage, x, y) in [
+        ("act39side_04", 0x40ff_14e4, 4.),
+        ("act39side_02", 0x3f83_ac71, 3.),
+    ] {
+        let mut b = super::side_tests::start(super::ability_tests::load(stage, &[]));
+        for _ in 0..182 {
+            b.on_tick(|_, _| {});
+            b.game().unwrap().checked_result().unwrap();
+        }
+        let shots = super::projectile_user_tests::flying(&b, "projectile_trap_cnnon_small_death");
+        let [a, c, _] = b.shot(shots[0]).position;
+        assert_eq!((a.to_bits(), c), (x, y));
+    }
+}
+
+#[test]
+fn mesh_mount_turns_the_same_cannon_muzzle_in_place() {
+    let mut b = super::side_tests::start(super::ability_tests::load("act39side_02", &[]));
+    let id = b
+        .bottom(crate::stage::GridPosition { row: 3, col: 1 })
+        .unwrap();
+    let muzzle = b.aim_at(id, MountKind(2));
+    for (to, x, y) in [
+        ((0., 1.), 1., 2.862),
+        ((1., 0.), 0.862, 3.),
+        ((0., -1.), 1., 3.138),
+        ((-1., 0.), 1.138, 3.),
+        ((0.05, 1.), 1., 2.862),
+        ((0.051, 1.), 0.862, 3.),
+        ((0., 0.), 1., 2.862),
+    ] {
+        b.face_to(id, to, true, false);
+        let at = b.aim_point(&muzzle).unwrap().unwrap();
+        assert_eq!(at.map(round4), [x, y, -0.456]);
+    }
+    // Counterexample: a missing prefab mount is still refused after rotation.
+    let missing = b.aim_at(id, MountKind(6));
+    assert!(b.aim_point(&missing).is_err());
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(
+        error.contains("SPECIAL_1") && error.contains("missing prefab transform"),
+        "{error}"
+    );
+}
+
 #[test]
 fn mesh_mount_distinguishes_the_fixed_muzzle_from_the_moving_special_point() {
     let mut b = super::side_tests::start(super::ability_tests::load("main_01-08", &[]));
@@ -300,7 +348,9 @@ fn mesh_mount_distinguishes_the_fixed_muzzle_from_the_moving_special_point() {
         "{error}"
     );
     turned.face_to(id, (1., 0.), true, false);
-    assert!(shoot(&mut turned, muzzle).is_none());
+    let pid = shoot(&mut turned, muzzle).unwrap();
+    assert_ne!(turned.shot(pid).position, initial.map(round4));
+    assert!(shoot(&mut turned, special).is_none());
     let error = turned
         .game()
         .unwrap()
@@ -308,7 +358,7 @@ fn mesh_mount_distinguishes_the_fixed_muzzle_from_the_moving_special_point() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("MUZZLE") && error.contains("_enableRotate"),
+        error.contains("SPECIAL_0") && error.contains("bolt_shot"),
         "{error}"
     );
 }
