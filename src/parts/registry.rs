@@ -945,6 +945,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ),
     ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorInSandbox", selector::sandbox::read),
     ("AdvancedSelectorBaseOnOwnerTile", selector::owner_tile),
     ("AdvancedSelectorIgnoredHitRange", selector::ignore_hit_range),
     ("AdvancedSelectorWithValidatorFilter", selector::advanced),
@@ -991,7 +992,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
     "AdvancedSelectorClemnt", "AdvancedSelectorForSandboxV3Gather",
-    "AdvancedSelectorInSandbox", "AdvancedSelectorNightm",
+    "AdvancedSelectorNightm",
     "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
     "AdvancedSelectorWithBuildableType", "AdvancedSelectorWithElementBreak",
     "AdvancedSelectorWithGroupTag", "AdvancedSelectorWithInstanceUid",
@@ -1449,6 +1450,7 @@ pub(super) const SECONDARY: &[(i32, selector::PreferenceReader)] = &[
         sourced,
         without,
     }),
+    (4, |_, _, _, _| selector::Preference::Pairs(Vec::new())),
     (5, |_, _, _, _| selector::Preference::Way(selector::MELEE)),
 ];
 static TILE_FILTERS: &[TileFilter] = &[
