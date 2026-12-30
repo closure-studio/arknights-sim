@@ -344,6 +344,58 @@ impl ActionNode for Blockees {
     }
 }
 
+/// CreateBuffToCurTarget 31BB8CC, GatherBuffs 31BBE2C.
+#[derive(Debug)]
+struct Current(Target, Grant);
+
+pub(in crate::parts) fn current(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    // 31BBBD8 dereferences snapshot.buff for the ability.
+    if site.names.is_empty() {
+        return Err(n.reject("$type", Abilities("require a parent buff")));
+    }
+    Ok(Box::new(Current(
+        target(n, "_buffSource")?,
+        Grant::read(n, site)?,
+    )))
+}
+
+impl ActionNode for Current {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.action_target(s, self.0) else {
+            return false;
+        };
+        let selector =
+            super::damage::current_attack(b, source).and_then(|a| b.ability_selector(&a));
+        let Some(selector) = selector else {
+            return true;
+        };
+        let found = b.find_targets(&selector).unwrap_or_default();
+        let copy = b.board(board).clone();
+        for id in found {
+            let ability = s.buff.and_then(|parent| b.buff_ability(parent));
+            self.1.give(
+                b,
+                id,
+                source,
+                self.1.data.join(&copy),
+                ability.as_ref(),
+                s.buff,
+            );
+        }
+        true
+    }
+}
+
 /// CreateBuffUseAbilitySelector.Execute 31C142C.
 #[derive(Debug)]
 struct Selected {
