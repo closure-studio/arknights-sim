@@ -164,6 +164,37 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
 }
 
 #[test]
+fn a1_bobb_projects_the_first_enemy_onto_the_facing_axis() {
+    let (mut b, id, _) = both();
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let from = (Character, "char_487_bobb", "ProjectileToTileAbility");
+    let a = attach(&mut b, id, from, &[]);
+    let s = b.ability_selector(&a).unwrap();
+    let mut targeting = b.targeting(&a);
+    targeting.range.id = Some("x-4".into());
+    b.reset_selector(&s, &targeting, None);
+    let own = b.grid(id);
+    let (x, y) = own.center();
+    b.set_position(enemy, (x + 1., y + 1.));
+    b.unit_mut(enemy).overwrite(Attribute::TauntLevel, Fp::from(1));
+    let child = b.selector(&s).children[0].clone();
+    assert_eq!(b.find_targets(&child).unwrap(), [enemy]);
+    let mut vertical = own;
+    vertical.row += 1;
+    let mut horizontal = own;
+    horizontal.col += 1;
+    for (direction, expected) in [
+        (0, vertical),
+        (1, horizontal),
+        (2, vertical),
+        (3, horizontal),
+    ] {
+        b.unit_mut(id).direction = direction;
+        assert_eq!(b.find_tiles_at(&s, (x, y)), [expected]);
+    }
+}
+
+#[test]
 fn r4_b6_extra_passive_lasts_until_detach_not_cast_end() {
     let (mut b, id, target) = both();
     let a = attach(&mut b, id, (Skill, "skchr_tiger_1", "MeleeAttack"), &[]);

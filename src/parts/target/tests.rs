@@ -14,6 +14,90 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn a1_ctrail_prefers_only_its_own_blockee() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(id)).route.clone();
+    let rival = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    b.unit_mut(rival)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_4165_ctrail",
+        6545768909944732538,
+    );
+    for (blocker, expected) in [(owner, id), (other, rival)] {
+        b.release_from_blocker(id);
+        b.set_position(id, b.ability_position(blocker));
+        b.add_blockee(blocker, id);
+        assert_eq!(b.blocker(id), Some(blocker));
+        let mut found = vec![rival, id];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+    }
+}
+
+#[test]
+fn a1_taraxa_prefers_flying_block_mode_but_never_full_hp() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "character/char_4222_taraxa", 5064085090217097404);
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a, c];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    b.unit_mut(a).hp = b.unit(a).max_hp() / Fp::from(3);
+    b.unit_mut(c).hp = b.unit(c).max_hp() / Fp::from(2);
+    assert_eq!(pick(&mut b), [a]);
+    b.change_block_mode(c, Some(crate::stage::map::MotionMode::Fly));
+    assert_eq!(pick(&mut b), [c]);
+    b.unit_mut(c).hp = b.unit(c).max_hp();
+    assert_eq!(pick(&mut b), [a]);
+}
+
+#[test]
+fn a1_kafka_rejects_sleep_immunity_not_sleep() {
+    use crate::entity::{Masks, Provider, Spared};
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let id = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "skill/skchr_kafka_1", -632599811205511737);
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![id];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    let sleep = Masks {
+        combos: Spared::SLEEP.combos,
+        ..Masks::default()
+    };
+    let immune = Masks {
+        combo_immunes: Spared::SLEEP.combos,
+        ..Masks::default()
+    };
+    b.unit_mut(id)
+        .attributes
+        .flags
+        .add(Provider::Buff(1), &sleep);
+    assert_eq!(pick(&mut b), [id]);
+    b.unit_mut(id)
+        .attributes
+        .flags
+        .add(Provider::Buff(2), &immune);
+    assert!(pick(&mut b).is_empty());
+}
+
+#[test]
 fn r4_a1_chestnut_prefers_low_ep_but_treats_recovery_as_full() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "skill/skchr_chnut_1", 5150379605545327938);

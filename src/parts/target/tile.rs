@@ -756,27 +756,43 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
 }
 
 #[derive(Debug)]
-struct TargetRoot {
+struct TargetRelated {
     base: Tiles,
     tiles: bool,
     validate: bool,
-    outside: bool,
-    duplicates: bool,
+    projection: Projection,
+}
+
+#[derive(Debug)]
+enum Projection {
+    Root { outside: bool, duplicates: bool },
+    Bobb,
 }
 
 pub(in crate::parts) fn target_root(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let projection = Projection::Root {
+        outside: f.truth("_allowOutRangeTile")?,
+        duplicates: f.truth("_allowDuplicatedRootTile")?,
+    };
+    related(f, projection)
+}
+
+pub(in crate::parts) fn bobb(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    related(f, Projection::Bobb)
+}
+
+fn related(f: &mut dyn Fields, projection: Projection) -> Result<Arc<dyn SelectorClass>> {
     let mut base = read_tiles(f, None)?;
     // 2B3A344 shrinks inside _DoFilter, before OnPostFilter can shuffle.
     base.shuffles = false;
-    Ok(Arc::new(TargetRoot {
+    Ok(Arc::new(TargetRelated {
         base,
         tiles: f.truth("_selectorIsTile")?,
         validate: f.truth("_useValidate")?,
-        outside: f.truth("_allowOutRangeTile")?,
-        duplicates: f.truth("_allowDuplicatedRootTile")?,
+        projection,
     }))
 }
-impl SelectorClass for TargetRoot {
+impl SelectorClass for TargetRelated {
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.read_board(board)
     }
@@ -814,15 +830,22 @@ impl SelectorClass for TargetRoot {
         at: crate::math::Vec2,
     ) -> Vec<GridPosition> {
         let child = b.selector(s).children[0].clone();
-        let mut found = if self.tiles {
-            b.find_tiles_at(&child, at)
-        } else {
+        let targets = |b: &mut BattleController| {
             let input = b
                 .selector(s)
                 .ability
                 .as_ref()
                 .and_then(|a| b.input_target(a));
-            let targets = b.find_targets_at(&child, at, input).unwrap_or_default();
+            b.find_targets_at(&child, at, input).unwrap_or_default()
+        };
+        let mut found = if self.tiles {
+            b.find_tiles_at(&child, at)
+        } else if let Projection::Root {
+            outside,
+            duplicates,
+        } = self.projection
+        {
+            let targets = targets(b);
             let Some(center) = b.selector_position(s) else {
                 return Vec::new();
             };
@@ -831,9 +854,9 @@ impl SelectorClass for TargetRoot {
                 .into_iter()
                 .filter(|&id| b.instance_uid(id) != 0)
                 .filter_map(|id| b.root_tile(id))
-                .filter(|t| self.outside || candidates.contains(t))
+                .filter(|t| outside || candidates.contains(t))
                 .collect();
-            if !self.duplicates {
+            if !duplicates {
                 // 673073C: fill a duplicate from the tail, then advance past the replacement.
                 let mut i = 0;
                 while i < roots.len() {
@@ -848,6 +871,20 @@ impl SelectorClass for TargetRoot {
                 }
             }
             roots
+        } else {
+            // BobbTileSelector._GetRelatedTile 2B26420 projects only the first target.
+            let first = targets(b).first().copied();
+            let owner = b.selector_owner(b.selector(s)).and_then(|r| r.id);
+            let Some((id, owner)) = first.zip(owner) else {
+                return Vec::new();
+            };
+            let mut tile = b.grid(owner);
+            match b.unit(owner).direction {
+                0 | 2 => tile.row = b.grid(id).row,
+                1 | 3 => tile.col = b.grid(id).col,
+                _ => return Vec::new(),
+            }
+            vec![tile]
         };
         if self.validate {
             found.retain(|&tile| self.validates_tile(b, b.selector(s), tile));
