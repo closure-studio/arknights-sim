@@ -644,3 +644,51 @@ fn crossing_a_marker_with_excess_time_waits_for_the_next_update() {
     b.tick_animation(id, 0.01);
     assert_eq!(playing(&b, id).next, 1);
 }
+
+#[test]
+fn a_missing_intro_keeps_the_track_queue_and_bake_and_copies_request_loop_on_turn() {
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let mut clips = (*crate::stage::prefab::shipped::Shipped::clips("char_322_lmlee")).clone();
+    clips.2.push(crate::entity::Transition {
+        from: "Skill_3_Loop".into(),
+        to: "Idle".into(),
+        intro: None,
+        attack: None,
+        front: None,
+    });
+    clips.2.push(crate::entity::Transition {
+        from: "Skill_3_Loop".into(),
+        to: "Attack".into(),
+        intro: None,
+        attack: None,
+        front: None,
+    });
+    b.unit_mut(id).clips = std::sync::Arc::new(clips);
+    b.play_at_speed(id, "Skill_3_Loop", 1.).unwrap();
+    b.tick_animation(id, 0.01);
+    let old = b.unit(id).playback.clone().unwrap();
+    let idle = b.clip_time(id, "Idle").unwrap().0;
+    assert_eq!(b.play_at_speed(id, "Idle", 2.), Some(idle / 2.));
+    let u = b.unit(id);
+    let p = u.playback.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&p.face, &old.face));
+    assert_eq!((p.elapsed, p.next, p.speed), (old.elapsed, old.next, 2.));
+    assert!(p.queued.is_none() && !p.clip.looping);
+    assert_eq!(u.animator_state, Some((std::sync::Arc::from("Idle"), 2.)));
+    assert_eq!(u.mount_sample.as_ref().unwrap().time, old.elapsed);
+
+    // 26B42D4: turning to the other face copies SkeletonAnimation.loop (+138), not TrackEntry.loop.
+    let mut turned = b.clone();
+    turned.face_to(id, (0., 1.), true, false);
+    let tp = turned.unit(id).playback.as_ref().unwrap();
+    assert_eq!(tp.spine_name(), "Skill_3_Loop");
+    assert!(tp.clip.looping);
+
+    // Old marker still fires at the new speed; forced target also keeps the track (26B8E58).
+    b.tick_animation(id, old.face.markers[0].0 / 2.);
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().next, 1);
+    assert!(b.play_animation(id, "Attack", true));
+    let p = b.unit(id).playback.as_ref().unwrap();
+    assert_eq!((p.spine_name(), p.next), ("Skill_3_Loop", 1));
+    assert!(!p.clip.looping);
+}

@@ -85,7 +85,12 @@ impl BattleController {
         if !std::sync::Arc::ptr_eq(&face, &p.face) {
             // 26B429C/4364: Spine can have consumed its queue without the bake following it.
             let duration = playing.faces[old].as_ref().unwrap().duration;
-            p.clip = playing.clone();
+            let mut next = playing.clone();
+            let src_loop = p.spine.track().looping;
+            if next.looping != src_loop {
+                std::sync::Arc::make_mut(&mut next).looping = src_loop;
+            }
+            p.clip = next;
             let time = (duration > 0.)
                 .then(|| (p.spine.track().time / duration * face.duration).clamp(0., 1.));
             p.face = face.clone();
