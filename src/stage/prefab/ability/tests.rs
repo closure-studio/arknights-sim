@@ -651,15 +651,8 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if matches!(
-            name,
-            "BurstAttackGroup" | "AbilityChargeableGroup" | "MultiChargeRangedAttack"
-        ) {
-            let expected = [if name == "BurstAttackGroup" {
-                "Torappu.Battle.Abilities.BehaviourLink"
-            } else {
-                "Torappu.Battle.Abilities.MultiChargeUberEffectEmitter"
-            }];
+        if name == "BurstAttackGroup" {
+            let expected = ["Torappu.Battle.Abilities.BehaviourLink"];
             let refusal = result.unwrap_err();
             let classes = refusal
                 .failures()
