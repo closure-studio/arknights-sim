@@ -476,8 +476,7 @@ fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Deployment> {
         if named {
             result.host_ability = Some(name.unwrap_or_default());
         }
-        // Both belong to the interactive placement preview, not CheckBuildable (2BEEE90).
-        q.truth("needSpecifyDirection")?;
+        result.need_specify_direction = q.truth("needSpecifyDirection")?;
         q.truth("_checkUpdateBuildable")?;
         q.below("overlapOptions", &mut |v| {
             result.overlap = Overlap {
@@ -2382,6 +2381,13 @@ fn mounted_points_go_through_the_nodes_of_devices_and_of_single_faces() {
             assert_eq!(point, expected, "{key} {clip} {kind}");
         }
     }
+}
+
+#[test]
+fn a_trap_keeps_its_direction_requirement() {
+    let p = &*shipped::LEVEL_INPUTS;
+    assert!(p.deployment("trap_080_garage").need_specify_direction);
+    assert!(!p.deployment("trap_001_crate").need_specify_direction);
 }
 
 /// Character.isToken 2B5B8E8 asks the character table, and TokenCard.OnFetchDataFromPrefab 279DD78 a component of
