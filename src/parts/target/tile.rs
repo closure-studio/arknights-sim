@@ -119,6 +119,20 @@ pub(in crate::parts) fn blocker_then_hatred(
     tiles.truncate(selector.given.most);
 }
 
+/// _DoFilter 2B2FFE8/2B30060: only tile keys, even on occupied tiles.
+pub(in crate::parts) fn matching_keys(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let filter = b.selector(s).own.get::<Arc<CharacterFilter>>();
+    tiles.retain(|&at| filter.keys.iter().any(|k| k == &*b.tile(at).key));
+    if filter.random {
+        let count = tiles.len();
+        b.random_imp().shuffle(tiles, count);
+    }
+}
+
 /// 2B2FC7C, 2B31950, 2B327C0. Both branches shuffle before testing the preferred keys.
 pub(in crate::parts) fn preferred(
     b: &mut BattleController,
@@ -132,9 +146,7 @@ pub(in crate::parts) fn preferred(
     let filter = selector.own.get::<Arc<CharacterFilter>>();
     let most = selector.given.most.min(count);
     if filter.random {
-        tiles.retain(|&at| filter.keys.iter().any(|k| k == &*b.tile(at).key));
-        let count = tiles.len();
-        b.random_imp().shuffle(tiles, count);
+        matching_keys(b, s, tiles);
         tiles.truncate(most);
     } else {
         let mut matched = 0;
@@ -246,15 +258,29 @@ pub(in crate::parts) fn nearest_vacant(
     without_character(b, s, tiles);
     let selector = b.selector(s);
     if selector.own.get::<Arc<CharacterFilter>>().by_distance {
-        let (x, y) = b.ability_position(owner);
-        let distance = |t: GridPosition| {
-            let (u, v) = t.center();
-            (u - x) * (u - x) + (v - y) * (v - y)
-        };
-        // 2B3F3D4: both centers are integral; only ties fall within MathUtil.Equals.
-        tiles.sort_by(|&a, &c| distance(a).total_cmp(&distance(c)));
+        nearest_first(tiles, b.ability_position(owner));
     }
     tiles.truncate(selector.given.most);
+}
+
+// 2B3E510/2B3F4D0: stable bubble sort; MathUtil.GT (99EA740) is not a total order.
+fn nearest_first(tiles: &mut [GridPosition], (x, y): crate::math::Vec2) {
+    let distance = |t: GridPosition| {
+        let (u, v) = t.center();
+        (u - x) * (u - x) + (v - y) * (v - y)
+    };
+    for end in (1..tiles.len()).rev() {
+        let mut sorted = true;
+        for i in 0..end {
+            if distance(tiles[i]) > distance(tiles[i + 1]) + crate::math::EPS {
+                tiles.swap(i, i + 1);
+                sorted = false;
+            }
+        }
+        if sorted {
+            break;
+        }
+    }
 }
 
 /// 2B308E0 and 2B2F050 both discard occupied character tiles before testing entities.
@@ -543,6 +569,7 @@ struct Tiles {
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
     excludes_own: bool,
+    nearest_first: bool,
     /// `_alwaysRandomInTheEnd`.
     shuffles: bool,
     ignores_hit_range: bool,
@@ -626,11 +653,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
     let excludes_own = f.truth("_excludeOwnerRootTile");
     let shuffles = f.truth("_alwaysRandomInTheEnd");
     let ignores_hit_range = f.truth("_ignoreHitRange");
-    // _SortTiles.
-    if f.truth("_alwaysSort")? {
-        let rule = Scope("require 0: the kinds of order of tiles come with P6");
-        return Err(f.reject("_alwaysSort", rule));
-    }
+    let always_sort = f.truth("_alwaysSort")?;
     let mut more = 0;
     f.each("_extraFilterTypeList", &mut |_| {
         more += 1;
@@ -642,12 +665,17 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
     }
     let most = most?;
     let filter = filter?;
-    let (keys, random, all) = if filter.number == 8 {
-        let random = f.truth("_randomBeforeShrink")?;
+    let (keys, random, all) = if matches!(filter.number, 8 | 42) {
+        let all = if filter.number == 8 {
+            f.truth("_excludeAllCharacter")?
+        } else {
+            f.ignore(Unused::Native, &["_excludeAllCharacter"]);
+            false
+        };
         (
             f.words("_tileOrTokenIdListPreferred")?,
-            random,
-            f.truth("_excludeAllCharacter")?,
+            f.truth("_randomBeforeShrink")?,
+            all,
         )
     } else {
         f.ignore(
@@ -661,22 +689,17 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         (Vec::new(), false, filter.number == 27)
     };
     let by_distance = match filter.number {
-        27 => match f.whole("_tileSortType")? {
-            0 => false,
-            2 => true,
-            _ => {
-                return Err(f.reject(
-                    "_tileSortType",
-                    Scope("filter 27 requires no sort or stable nearest first"),
-                ));
-            }
-        },
         8 if !random => {
             if f.whole("_tileSortType")? != 0 {
                 return Err(f.reject("_tileSortType", Scope("require unsorted tile preferences")));
             }
             false
         }
+        _ if always_sort || filter.number == 27 => match f.whole("_tileSortType")? {
+            0 => false,
+            2 => true,
+            _ => return Err(f.reject("_tileSortType", Scope("require 0 or stable nearest first"))),
+        },
         _ => {
             f.ignore(Unused::Native, &["_tileSortType"]);
             false
@@ -688,7 +711,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 2 | 8 | 9 | 26 | 27).then(|| {
+    let characters = matches!(filter.number, 2 | 8 | 9 | 26 | 27 | 42).then(|| {
         Arc::new(CharacterFilter {
             all,
             keys,
@@ -750,7 +773,8 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         characters,
         blacklist: blacklist?,
         excludes_own: excludes_own?,
-        shuffles: shuffles?,
+        nearest_first: always_sort && by_distance,
+        shuffles: shuffles? && !always_sort,
         ignores_hit_range: ignores_hit_range?,
     })
 }
@@ -1020,6 +1044,10 @@ impl SelectorClass for Tiles {
             }
         } else {
             (self.filter.shorten)(battle, own, found);
+        }
+        // 2B3B630/65C: sort before checking the cap; alwaysSort disables the final shuffle.
+        if let Some(owner) = owner.filter(|_| self.nearest_first) {
+            nearest_first(found, battle.ability_position(owner));
         }
         if found.len() > most {
             if self.shuffles {

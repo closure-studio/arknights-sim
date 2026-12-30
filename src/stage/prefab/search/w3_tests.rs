@@ -621,6 +621,35 @@ fn w3_dangling_selector_settings_report_the_entry() {
 }
 
 #[test]
+fn a6_throw_soil_keeps_occupied_trenches_and_sorts_only_the_cast() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let near = b.root_tile(other).unwrap();
+    let far = b.all_tiles().find(|t| t.row == 0 && t.col == 0).unwrap();
+    let cast = ("enemy/enemy_10257_dsjtsz", -5649948691900482925);
+    let shot = (
+        "projectile/projectile_enemy_dsjtsz_throw",
+        4778156629046058394,
+    );
+    let pick = |b: &mut BattleController, (key, path), changes: &[(&str, Value)]| {
+        let s = selector(b, owner, key, path, changes);
+        let mut tiles = vec![far, near];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(b, &s, &mut tiles);
+        tiles
+    };
+    b.tile_mut(far).key = "tile_trench".into();
+    assert_eq!(pick(&mut b, cast, &[]), [far]);
+    b.tile_mut(near).key = "tile_trench".into();
+    let mut rng = b.random_imp().clone();
+    assert_eq!(pick(&mut b, cast, &[]), [near]);
+    assert_eq!(pick(&mut b, cast, &[("_alwaysSort", json!(0))]), [far]);
+    assert_eq!(pick(&mut b, shot, &[]), [far]);
+    assert_eq!(b.random_imp().next(), rng.next());
+}
+
+#[test]
 fn w3_tile_filters() {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let end = b
