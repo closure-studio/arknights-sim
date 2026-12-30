@@ -198,11 +198,11 @@ impl Pollution {
             let Some(area) = tile.area else { continue };
             let target = &mut self.targets[area];
             let by = net[area];
-            if by > 0 {
-                *target = (*target).max(tile.value + by).min(MOST);
-            } else if by < 0 {
+            match by.cmp(&0) {
+                std::cmp::Ordering::Greater => *target = (*target).max(tile.value + by).min(MOST),
                 // VerifyCurPollute 294A168 precedes the ordinary -10 step.
-                tile.value = tile.value.min(*target);
+                std::cmp::Ordering::Less => tile.value = tile.value.min(*target),
+                std::cmp::Ordering::Equal => {}
             }
         }
     }

@@ -187,16 +187,21 @@ fn b4_dsdevr_only_spawns_marks_retained_at_the_next_fixed_step() {
     }
     let id = ready(&b).unwrap();
     let from = (Enemy, "enemy_1529_dsdevr", "DsdevrMarkTileAuraAbility");
-    let a = attach(&mut b, id, from, &[("markp2.max_target", 1.)]);
     let spawned = |b: &BattleController| {
         b.enemies()
             .filter(|(_, e)| {
                 e.prefab_key() == "enemy_1529_dsdevr_2" && e.host_uid == b.instance_uid(id)
             })
-            .count()
+            .map(|(id, _)| b.grid(id))
+            .collect::<Vec<_>>()
     };
-    for (key, expected) in [("buff_dsdevr_remains", 1), ("buff_dsdevr_mark", 0)] {
+    for (key, max, expected) in [
+        ("buff_dsdevr_remains", 2., 2),
+        ("buff_dsdevr_remains", 1., 1),
+        ("buff_dsdevr_mark", 1., 0),
+    ] {
         let mut b = b.clone();
+        let a = attach(&mut b, id, from, &[("markp2.max_target", max)]);
         let buff = crate::engine::Buff {
             key: key.into(),
             flags: vec![],
@@ -207,10 +212,24 @@ fn b4_dsdevr_only_spawns_marks_retained_at_the_next_fixed_step() {
         b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
         b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
         frames(&mut b, 1);
-        b.detach_ability(&a);
-        assert_eq!(spawned(&b), 0);
+        let first = b.root_tile(id).unwrap();
+        for _ in 0..180 {
+            if b.root_tile(id) != Some(first) {
+                break;
+            }
+            frames(&mut b, 1);
+        }
+        b.emit(BattleEvent::UnitBorn, id, Arg::Nothing);
         frames(&mut b, 1);
-        assert_eq!(spawned(&b), expected);
+        let nearer = b.root_tile(id).unwrap();
+        assert_ne!(nearer, first);
+        b.detach_ability(&a);
+        assert!(spawned(&b).is_empty());
+        let ranked = [nearer, first];
+        frames(&mut b, 1);
+        assert_eq!(spawned(&b), ranked[..expected.min(1)]);
+        frames(&mut b, 2);
+        assert_eq!(spawned(&b), ranked[..expected]);
     }
 }
 
