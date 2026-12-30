@@ -1443,6 +1443,10 @@ static TILE_FILTERS: &[TileFilter] = &[
         number: 27,
         shorten: tile::nearest_vacant,
     },
+    TileFilter {
+        number: 42,
+        shorten: tile::matching_keys,
+    },
 ];
 
 /// The kind of filter for tiles `number`.
