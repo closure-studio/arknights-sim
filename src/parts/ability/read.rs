@@ -2081,6 +2081,14 @@ pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>>
         exclude: r.truth("_excludeBuff")?,
     }))
 }
+pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_markOnTargetSignal"]);
+    Ok(Arc::new(unique::UniqueSet {
+        buff: r.buff("_uniqueBuff", false)?,
+        base: r.animated()?,
+        clear_on_end: r.truth("_removeBuffWhenCastEnd")?,
+    }))
+}
 pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {
     // No shipped one has another selector than of tiles for it (3091308).
     r.flags(Abilities, &[("_useTileSelectorForSearchCharacter", 0)]);

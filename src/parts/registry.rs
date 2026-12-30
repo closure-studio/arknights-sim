@@ -1144,6 +1144,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
     ("InstantActionToOwnerAbility", Ability(ability::instant)),
     ("GloballUniqueBuffAbility", Ability(ability::unique)),
+    ("GlobalUniqueBuffToTargetsBySelectorAbility", Ability(ability::unique_set)),
     (
         "RangedAttackWithConditionalActions",
         Scaled(ability::conditional::conditional, "atk_scale"),

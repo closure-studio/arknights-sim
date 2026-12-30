@@ -63,6 +63,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "achunt_s_1[reached]",
         "agoat2_s_3[heal_clear]",
         "empty",
+        "bryota_s_2_ally",
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
         "excu2_ammo_cost",
