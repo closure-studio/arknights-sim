@@ -572,6 +572,7 @@ struct InRange {
     area: Search,
     options: Arc<OptionsData>,
     exclude: bool,
+    exclude_attack: bool,
     grants: Vec<Grant>,
 }
 
@@ -596,7 +597,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         Abilities,
         wants! {
             "_useHostAsSource": "false", "_useCentainSide": "false",
-            "_randomTarget": "false", "_excludeCurAtkTarget": "false",
+            "_randomTarget": "false",
             "_alwaysIncudeCurAtkTarget": "false", "_alwaysIncludeSourceBlocker": "false",
             "_filterByBuildableType": "false", "_filterTargets": "false", "_limitMaxTarget": "false",
         },
@@ -688,6 +689,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         anchor: target(n, "_targetType")?,
         options: options(n)?,
         exclude: n.bool("_excludeTarget")?,
+        exclude_attack: n.bool("_excludeCurAtkTarget")?,
         area,
         grants,
     }))
@@ -1030,6 +1032,13 @@ impl ActionNode for InRange {
         ) {
             found
                 .retain(|&id| source.is_none_or(|by| b.unit(id).map_layer == b.unit(by).map_layer));
+        }
+        // 31B8410–8454, 31B8D78: exclude the cast list after selection, before any grant can change it.
+        if self.exclude_attack {
+            if let Some(attack) = source.and_then(|id| super::damage::current_unit_attack(b, id)) {
+                let targets = &b.ability(&attack).cast.targets;
+                found.retain(|id| !targets.iter().any(|ptr| ptr.lock(b) == Some(*id)));
+            }
         }
         for id in found {
             if self.exclude && id == anchor {

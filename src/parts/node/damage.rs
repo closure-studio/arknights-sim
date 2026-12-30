@@ -1780,10 +1780,19 @@ pub(super) fn current_attack(
     b: &BattleController,
     source: crate::engine::InstanceId,
 ) -> Option<crate::entity::AbilityRef> {
-    use crate::engine::ability::Channel;
     if !b.is_character(source) {
         return None;
     }
+    current_unit_attack(b, source)
+}
+
+// Unit slot 182: Character 2B6E310 and Enemy 2B7F380 select the same channels.
+pub(super) fn current_unit_attack(
+    b: &BattleController,
+    source: crate::engine::InstanceId,
+) -> Option<crate::entity::AbilityRef> {
+    use crate::engine::ability::Channel;
+    b.any_unit(source)?;
     b.in_combat(source)
         .then(|| b.channel(source, Channel::Combat))
         .flatten()
