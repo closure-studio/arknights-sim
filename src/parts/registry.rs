@@ -491,6 +491,7 @@ nodes! {
     ("CheckHasSp",super::node::condition::has_sp),
     ("CheckUnitInAttackState",super::node::condition::attack_state),
     ("HpRatioTrigger",super::node::condition::hp_trigger),
+    ("CheckEnemyCountWhenAttackDoCast", super::node::condition::attack_count),
     ("CheckEnemyId",super::node::condition::enemy_id),
     ("FilterId", super::node::condition::filter_id),
     ("RestartAuraAbilityBySideType", super::node::unit::restart_aura),
@@ -890,6 +891,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ),
     ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
     ("AdvancedSelector", selector::advanced),
+    ("AdvancedSelectorBaseOnOwnerTile", selector::owner_tile),
     ("AdvancedSelectorIgnoredHitRange", selector::ignore_hit_range),
     ("AdvancedSelectorWithValidatorFilter", selector::advanced),
     ("AdvancedSelectorWithExCludeWhenSucceeded", selector::advanced),
@@ -931,7 +933,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("TileSelector", tile::tiles),
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
-    "AdvancedSelectorBaseOnOwnerTile", "AdvancedSelectorClemnt", "AdvancedSelectorForSandboxV3Gather",
+    "AdvancedSelectorClemnt", "AdvancedSelectorForSandboxV3Gather",
     "AdvancedSelectorInSandbox", "AdvancedSelectorNightm",
     "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
     "AdvancedSelectorWithBuildableType", "AdvancedSelectorWithElementBreak",
@@ -1253,6 +1255,7 @@ pub(crate) enum Still {
 pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("AdjacentAllyToggleChecker", ability::adjacent),
     ("AdvancedCompoundToggleChecker", ability::compound),
+    ("AttributeChecker", ability::attribute_checker),
     ("HpRatioToggleChecker", ability::hp_ratio),
     ("SpRatioToggleChecker", ability::sp_ratio),
     ("RoguelikeModeLifePointToggleChecker", |r| {

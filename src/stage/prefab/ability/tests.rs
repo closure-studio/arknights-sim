@@ -345,6 +345,7 @@ fn shipped_component_readers() {
             "enemy_1009_lurker",
             1915533585889569724,
         ),
+        ("AttributeChecker", "skchr_cement_2", -2512444064722010212),
         (
             "HpRatioToggleChecker",
             "enemy_1025_reveng",

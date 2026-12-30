@@ -1809,6 +1809,14 @@ pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         reborn: r.truth("_disableDuringReborn")?,
     }))
 }
+pub(in crate::parts) fn attribute_checker(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("value")?;
+    Ok(Arc::new(checker::AttributeCheck {
+        attr: attribute(r)?.attribute,
+        op: crate::parts::target::Comparison::read(r, "_condType")?,
+        fallback: r.fp_number("_condition")?,
+    }))
+}
 pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     r.check_fp_override("delay")?;
     r.check_fp_override("hp_ratio")?;

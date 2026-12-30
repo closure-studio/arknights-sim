@@ -39,6 +39,25 @@ fn a_toggle_follows_the_conditions_of_the_tile_under_its_owner() {
     assert_eq!(buffs(&b, id, key), 0);
 }
 
+#[test]
+fn r4_b6_cement_samples_defense_each_tick_but_value_only_on_load() {
+    let (mut b, id, _) = two();
+    b.unit_mut(id).overwrite(Attribute::Def, Fp::from(50));
+    let a = attach(
+        &mut b,
+        id,
+        (Skill, "skchr_cement_2", TOGGLE),
+        &[("value", 50.)],
+    );
+    let key = "cement_s_2[ban_skill]";
+    assert_eq!(buffs(&b, id, key), 1);
+    let board = b.ability(&a).board.clone();
+    b.write(Some(&board), "value", BlackboardValue::Number(51.));
+    b.unit_mut(id).overwrite(Attribute::Def, Fp::from(51));
+    b.tick_ability(&a, b.delta_play_time_fp());
+    assert_eq!(buffs(&b, id, key), 0);
+}
+
 /// 3099AF8 and 309A168 on the Rangers at (4, 5) of main_01-01, who face down. Two of the four tiles beside them are
 /// highland, as char_230_savage asks: the one behind them and the one on their left. Offsets that turn with them
 /// find both, the same ones on the map only the first.

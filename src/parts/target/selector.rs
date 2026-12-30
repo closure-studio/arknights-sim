@@ -372,6 +372,7 @@ struct Plain(Advanced, Filter);
 #[derive(Debug)]
 enum Filter {
     Basic,
+    OwnerTile(Option<(super::Comparison, i32)>),
     Enemy(EnemyOptions),
     Height(bool),
     Abnormal {
@@ -550,6 +551,21 @@ pub(in crate::parts) fn ignore_hit_range(f: &mut dyn Fields) -> Result<Arc<dyn S
         Filter::Basic,
     )))
 }
+pub(in crate::parts) fn owner_tile(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let mass = if f.truth("_filterEnemyMassLevel")? {
+        Some((
+            super::Comparison::read(f, "_massLevelCondType")?,
+            f.whole("_massLevelToCompare")?,
+        ))
+    } else {
+        f.ignore(
+            crate::read::Unused::Native,
+            &["_massLevelCondType", "_massLevelToCompare"],
+        );
+        None
+    };
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::OwnerTile(mass))))
+}
 pub(in crate::parts) fn height(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let high = f.member(
         "_heightType",
@@ -643,6 +659,24 @@ impl SelectorClass for Plain {
         // 2ABE14C: case-sensitive Object.name.Contains, before sorting or capping.
         if let Filter::Name(key) = &self.1 {
             found.retain(|&id| battle.unit_key(id).contains(key));
+        }
+        // 2AB7CA0: a missing candidate tile bypasses only the tile check, not enemy mass.
+        if let Filter::OwnerTile(mass) = &self.1 {
+            if let Some(owner) = battle
+                .selector(own)
+                .owner
+                .lock(battle)
+                .filter(|&id| battle.alive(id))
+            {
+                let root = battle.root_tile(owner);
+                found.retain(|&id| {
+                    battle.root_tile(id).is_none_or(|tile| Some(tile) == root)
+                        && mass.as_ref().is_none_or(|(op, limit)| {
+                            !battle.is_enemy(id)
+                                || op.test(Fp::from(battle.unit(id).mass_level()), Fp::from(*limit))
+                        })
+                });
+            }
         }
         if let Filter::Height(high) = self.1 {
             found.retain(|&id| {

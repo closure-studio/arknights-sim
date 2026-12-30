@@ -18,7 +18,7 @@ pub(super) mod validator;
 pub(super) struct Comparison(i32);
 impl Comparison {
     pub(super) fn read(
-        f: &mut dyn crate::read::Fields,
+        f: &mut (impl crate::read::Fields + ?Sized),
         key: &'static str,
     ) -> crate::read::Result<Self> {
         f.member(

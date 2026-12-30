@@ -72,6 +72,7 @@ enum Condition {
     SkillIndex(Target, i32, bool),
     HasSp(Target, Comparison, String, i32),
     AttackState(Target, bool),
+    AttackCount(Target, bool, String, Comparison),
     HpTrigger(Target, Comparison, f32, Option<String>),
     EnemyId(Target, Option<Vec<String>>, bool),
     Group(Target, String),
@@ -528,6 +529,14 @@ pub(in crate::parts) fn has_sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     )))
 }
 
+pub(in crate::parts) fn attack_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::AttackCount(
+        target(o, "_ownerType")?,
+        o.bool("_checkSkillAbility")?,
+        o.word("_countKey")?.unwrap_or_default(),
+        Comparison::read(o, "_condType")?,
+    )))
+}
 pub(in crate::parts) fn attack_state(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::AttackState(
         target(o, "_ownerType")?,
@@ -750,6 +759,7 @@ impl ActionNode for Condition {
             | Self::Born(..)
             | Self::SkillIndex(..)
             | Self::HasSp(..)
+            | Self::AttackCount(..)
             | Self::AttackState(..) => BUFF,
             _ => ALL,
         }
@@ -971,6 +981,22 @@ impl ActionNode for Condition {
                         .unwrap_or(fallback);
                     (actual == wanted || ids.iter().any(|k| k == actual)) != *unset
                 })
+            }
+            // 32DF150–2EC: the chosen channel's raw cast list, not the event's living targets.
+            Self::AttackCount(who, skill, key, op) => {
+                let Some(id) = b.action_target(s, *who).filter(|&id| b.is_character(id)) else {
+                    return false;
+                };
+                let a = if *skill {
+                    b.has_skill(id).then(|| b.main_skill(id))
+                } else {
+                    b.channel(id, crate::engine::ability::Channel::Attack)
+                };
+                a.and_then(|a| b.ability(&a).locked_targets())
+                    .is_some_and(|targets| {
+                        let count = b.board(board).int(key).unwrap_or(0);
+                        op.test(Fp::from(targets.len() as i32), Fp::from(count))
+                    })
             }
             // 3255744, 31ABBC8: count live entries in this cast, including duplicates.
             Self::ValidTargets(_) | Self::AssignTargets(_) => {
