@@ -747,6 +747,7 @@ nodes! {
     ("CreateBuffToUnitInCurrentMapLayer", super::node::give::layer),
     ("AttachAsDerivedBuffById",super::node::buff::attach_derived),
     ("AttachAsDerivedBuff", super::node::buff::attach_as_derived),
+    ("CreateBuffUseHostAsSource",super::node::grants::from_host),
     ("CreateBuffUseTargetAsSource",super::node::grants::from_target),
     ("CreateBuffToHost",super::node::grants::host),
     ("CreateBuffToCertainProfession", super::node::grants::to_profession),
