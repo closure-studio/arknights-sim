@@ -8,7 +8,7 @@ use crate::entity::{
     States,
 };
 use crate::parts::node::flow::Pass::AlwaysNext;
-use crate::parts::node::hit::{Damage, ElementHit};
+use crate::parts::node::hit::{Damage, DamageKind, ElementHit};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -89,9 +89,9 @@ impl<T: ActionNode + Clone + 'static> HitList<T> {
     }
 }
 #[derive(Clone, Debug)]
-pub(crate) struct BasicAttack {
+pub(crate) struct BasicAttack<D = DamageType> {
     pub base: Animated,
-    pub kind: DamageType,
+    pub kind: D,
     pub extra: Option<DamageType>,
     pub scale: Fp,
     pub key: String,
@@ -113,7 +113,7 @@ pub(in crate::parts) fn original_scale(b: &BattleController, a: &AbilityRef) -> 
     Some(b.ability(a).own.find::<BasicState>()?.0.as_ref()?.original)
 }
 
-impl BasicAttack {
+impl<D: DamageKind> BasicAttack<D> {
     fn hits(
         &self,
         b: &mut BattleController,
@@ -124,8 +124,9 @@ impl BasicAttack {
     ) -> HitList<Damage> {
         let extra = self
             .extra
-            .map(|kind| b.new_damage_node(a, kind, scale, flags));
-        let main = b.new_damage_node(a, self.kind, scale, flags);
+            .map(|kind| b.new_damage_node(a, Some(kind), scale, flags));
+        // 30191D4: the main node exists even for NONE.
+        let main = b.new_damage_node(a, self.kind.into(), scale, flags);
         let element = self
             .element
             .filter(|_| ep > Fp::from(0))
@@ -151,7 +152,7 @@ impl BasicAttack {
     }
 }
 
-impl AbilityClass for BasicAttack {
+impl<D: DamageKind> AbilityClass for BasicAttack<D> {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)
     }
@@ -193,9 +194,9 @@ impl AbilityClass for BasicAttack {
     /// 30194E0: one draw before any start callbacks, shared by every target and segment.
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
         let unit = b.unit(b.ability_owner(a));
-        let rate = match self.kind {
-            DamageType::Physical => unit.get(Attribute::HitratePhysical),
-            DamageType::Arts => unit.get(Attribute::HitrateMagical),
+        let rate = match self.kind.into() {
+            Some(DamageType::Physical) => unit.get(Attribute::HitratePhysical),
+            Some(DamageType::Arts) => unit.get(Attribute::HitrateMagical),
             _ => Fp::from(1),
         };
         b.ability_mut(a).missed = rate < Fp::from(1) && !b.dice(rate.as_float());
@@ -256,7 +257,7 @@ impl BattleController {
     fn new_damage_node(
         &mut self,
         a: &AbilityRef,
-        kind: DamageType,
+        kind: Option<DamageType>,
         scale: Fp,
         flags: u32,
     ) -> Damage {
@@ -319,7 +320,7 @@ impl BattleController {
     fn replace_damage(
         &mut self,
         a: &AbilityRef,
-        kind: DamageType,
+        kind: Option<DamageType>,
         scale: Fp,
         deliver: bool,
         element: Option<(Fp, HitRef)>,
@@ -357,8 +358,8 @@ impl BattleController {
         let Some(list) = &self.ability(a).own.get::<BasicState>().0 else {
             return;
         };
-        if list.main.kind != kind {
-            self.replace_damage(a, kind, list.original, false, None);
+        if list.main.kind != Some(kind) {
+            self.replace_damage(a, Some(kind), list.original, false, None);
         }
     }
     // 3022E4C, 302304C: merge or restore both ApplyDamage nodes, not the element node.

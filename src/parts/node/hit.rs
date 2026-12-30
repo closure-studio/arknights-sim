@@ -4,10 +4,25 @@ use crate::engine::context::{AttackInfo, Snapshot};
 use crate::engine::{BattleController, BuffEvent, Fp, InstanceId, Modifier, ObjectPtr};
 use crate::entity::{DamageType, Element, HitRef, NORMAL, SPLASH};
 
+/// Ordinary attacks require a type; an attack with separate tile actions may also carry NONE.
+pub(crate) trait DamageKind:
+    Copy
+    + Into<Option<DamageType>>
+    + std::fmt::Debug
+    + Send
+    + Sync
+    + std::panic::RefUnwindSafe
+    + std::panic::UnwindSafe
+    + 'static
+{
+}
+impl DamageKind for DamageType {}
+impl DamageKind for Option<DamageType> {}
+
 #[derive(Clone, Debug)]
-pub(crate) struct Damage {
+pub(crate) struct Damage<D = Option<DamageType>> {
     pub state: HitRef,
-    pub kind: DamageType,
+    pub kind: D,
     pub way: u8,
     pub attack: u8,
     pub dynamic: bool,
@@ -39,7 +54,7 @@ macro_rules! hit {
         }
     };
 }
-impl ActionNode for Damage {
+impl<D: DamageKind> ActionNode for Damage<D> {
     hit!();
     fn damage_hit(&self) -> Option<&HitRef> {
         Some(&self.state)
@@ -80,7 +95,7 @@ pub(super) fn by_source(
     hit
 }
 
-impl Damage {
+impl<D: DamageKind> Damage<D> {
     pub(crate) fn calculate(
         &self,
         b: &mut BattleController,
@@ -93,7 +108,14 @@ impl Damage {
             .filter(|_| self.cached.is_none())
             .map(|id| b.unit(id).atk());
         let atk = state.attack(current)?;
-        let mut info = AttackInfo::new(atk, self.kind, state.scale);
+        // 32227B8: NONE is not zero damage. A live hit still goes through the formula (2735474).
+        let mut info = AttackInfo {
+            damage: self.kind.into(),
+            origin_atk: atk,
+            atk,
+            atk_scale: state.scale,
+            ..Default::default()
+        };
         let mut source = source;
         if let Some(transfer) = self.cached {
             if let Some(id) = source {
