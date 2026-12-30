@@ -1092,6 +1092,37 @@ fn bslime_reuse_does_not_hand_out_the_previous_action_list() {
 }
 
 #[test]
+fn b3_ltlntc_uses_handout_attack_even_while_alive() {
+    use crate::engine::{action::FROM_PROJECTILE, context::AttackInfo};
+    let (mut b, target, id) = both();
+    let specs = SHIPPED
+        .ability(Enemy, "enemy_1089_ltlntc", "BslimeTalent_1")
+        .unwrap()
+        .specs;
+    let a = b.make_abilities(id, &specs).pop().unwrap();
+    b.give_ability(&a, id, &data(&[]));
+    let board = b.ability(&a).board.clone();
+    let first = b.shot_actions(&a, 0).unwrap();
+    let before = b.unit(id).atk();
+    b.overwrite_raw(id, Attribute::Atk, before + Fp::from(100), true);
+    for refresh in [false, true] {
+        let mut b = b.clone();
+        if refresh {
+            b.shot_actions(&a, 0).unwrap();
+        }
+        let atk = if refresh { b.unit(id).atk() } else { before };
+        let info = AttackInfo::new(atk, DamageType::Arts, Fp::from(1));
+        let expected = b.unit(target).calculate(&info, None);
+        let hp = b.unit(target).hp;
+        let mut s = b.snapshot();
+        s.source = Some(id);
+        s.target = Some(target);
+        assert!(b.run_actions(&first, Some(&board), FROM_PROJECTILE, &mut s));
+        assert_eq!(hp - b.unit(target).hp, expected);
+    }
+}
+
+#[test]
 fn bslime_hit_uses_the_last_handout_only_when_the_source_is_gone() {
     use crate::engine::action::FROM_PROJECTILE;
     use crate::engine::context::AttackInfo;
