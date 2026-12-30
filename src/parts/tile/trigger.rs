@@ -105,22 +105,56 @@ impl TileClass for Uniform {
     }
 }
 
-/// Tile actions have no squad or template context. Only the read-only damage list is supported.
-pub(crate) fn damage_list(field: crate::read::Field<'_>) -> Result<ActionList> {
+/// Tile actions are decoded before the level supplies squad and template context.
+pub(crate) fn action_list(field: crate::read::Field<'_>, key: &str) -> Result<ActionList> {
     let mut list = Vec::new();
     if !field.value.is_null() {
         for entry in field.indexed()? {
             let mut n = entry.object()?;
             let class = n.get("$type")?;
-            class.require(
-                crate::parts::node::node_name(class.string()?) == "NoSourceDamage",
-                Data("require NoSourceDamage on a cast tile"),
-            )?;
-            list.push(crate::parts::node::damage::no_source_damage(&mut n)?);
+            list.push(
+                match (key, crate::parts::node::node_name(class.string()?)) {
+                    ("_actions", "NoSourceDamage") => {
+                        crate::parts::node::damage::no_source_damage(&mut n)?
+                    }
+                    ("_actionsOnGameStart" | "_actionsOnGameOver", "LogExtraBattleInfoForTile") => {
+                        crate::parts::node::log::tile(&mut n)?
+                    }
+                    _ => return Err(class.reject(Data("unsupported action for this tile event"))),
+                },
+            );
             n.close();
         }
     }
     Ok(ActionList::new(list))
+}
+
+#[derive(Debug)]
+pub(crate) struct RunActionsForTile {
+    pub start: ActionList,
+    pub over: ActionList,
+}
+/// 2985898 / 2985A58: scope the tile, not a unit, and run with SourceType.NONE.
+fn run(b: &mut B, g: Grid, actions: &ActionList) {
+    if actions.is_empty() {
+        return;
+    }
+    b.within(
+        |layer| layer.tile = Some(g),
+        |b| {
+            let board = b.boards.insert(b.tile(g).board.clone());
+            let mut s = b.snapshot();
+            b.run_actions(actions, Some(&board), 0, &mut s);
+        },
+    );
+}
+impl TileClass for RunActionsForTile {
+    fn start(&self, b: &mut B, g: Grid) {
+        run(b, g, &self.start);
+    }
+    fn end(&self, b: &mut B, g: Grid) {
+        run(b, g, &self.over);
+    }
 }
 
 #[derive(Debug)]

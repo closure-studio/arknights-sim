@@ -10,6 +10,9 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub(super) struct Fixed;
 impl TileClass for Fixed {
+    fn is_fixed_dynamic(&self) -> bool {
+        true
+    }
     fn accepts_switch(&self, b: &B, g: Grid, id: InstanceId) -> bool {
         let d = b.tile(g).terrain.as_ref().unwrap();
         TargetOptions::bind_from(d.options.clone(), b, d.side, ObjectPtr::NULL).verify(b, id)
@@ -147,6 +150,9 @@ struct Reed([String; 3]);
 #[derive(Clone, Default)]
 pub(crate) struct Fire([Fp; 3]);
 impl TileClass for Reed {
+    fn is_fixed_dynamic(&self) -> bool {
+        true
+    }
     fn accepts_switch(&self, b: &B, g: Grid, id: InstanceId) -> bool {
         Fixed.accepts_switch(b, g, id)
     }
@@ -197,6 +203,9 @@ struct Direction {
     effect: Option<(String, String)>,
 }
 impl TileClass for CoopStart {
+    fn is_fixed_dynamic(&self) -> bool {
+        true
+    }
     fn accepts_switch(&self, b: &B, g: Grid, id: InstanceId) -> bool {
         Fixed.accepts_switch(b, g, id)
     }
