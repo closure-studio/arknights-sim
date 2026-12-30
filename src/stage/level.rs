@@ -70,7 +70,7 @@ pub struct GameData {
     stages: Dict,
     handbooks: super::schedule::Handbooks,
     quiet_finish: BTreeSet<String>,
-    scenes: BTreeSet<String>,
+    scenes: Dict,
     slowing: String,
     doze: (Arc<str>, f32),
     limited_palsy: i32,
@@ -193,8 +193,8 @@ fn enemy_table(log: &Log, file: &Path) -> Result<Rows> {
 /// Of battle_misc_table.json.
 struct Misc {
     prd: Arc<[f32]>,
-    /// The levels, in lower case, that load the scene of another one.
-    pairs: BTreeSet<String>,
+    /// Case-sensitive levelScenePairs, keyed by the stage table's levelId.
+    pairs: Dict,
     /// The template of the buff that slows a unit down.
     slowing: String,
     doze: (Arc<str>, f32),
@@ -207,9 +207,7 @@ fn misc(log: &Log, root: &Path) -> Result<Misc> {
     let file = root.join(MISC);
     let data = log.json(&file)?;
     let mut table = Field::root(log, &file, &data).object()?;
-    let pairs = table
-        .get("levelScenePairs")
-        .and_then(|f| Ok(f.dict()?.keys().cloned().collect::<BTreeSet<_>>()));
+    let pairs = table.get("levelScenePairs").and_then(|f| f.dict().cloned());
     let slowing = table.get("miscConfig").and_then(|config| {
         let mut config = config.object()?;
         let slowing = config.get("slowDownTemplateKey");
@@ -241,7 +239,7 @@ fn misc(log: &Log, root: &Path) -> Result<Misc> {
     let shown = &["effectBlacklist", "particleEffectManagerConfigs"];
     table.ignore(Unused::Battle, shown);
     table.close();
-    let pairs = pairs?.iter().map(|key| key.to_lowercase()).collect();
+    let pairs = pairs?;
     let (slowing, limited_palsy, prd, doze) = slowing?;
     Ok(Misc {
         prd,
@@ -500,23 +498,41 @@ impl GameData {
         row.close();
         let level = level?;
         level.require(!level.value.is_null(), Data("require a battle level id"))?;
+        let key = level.string()?;
+        let safe = |key: &str| {
+            key.split('/')
+                .all(|s| !matches!(s, "" | "." | "..") && !s.contains('\\'))
+        };
+        let relative = Data("require a relative level path beneath levels/");
+        level.require(safe(key), relative)?;
+        // 2A10AD0–AE0 redirects the data path once. 2BFE19C selects the scene independently.
+        let misc = self.root.join(MISC);
+        let (level, scene) = if let Some(pair) = self.scenes.get(key) {
+            let mut pair = Field {
+                path: format!("levelScenePairs.{key}"),
+                ..Field::root(log, &misc, pair)
+            }
+            .object()?;
+            let path = pair.get("levelId")?;
+            path.require(safe(path.string()?), relative)?;
+            let scene = pair
+                .get("sceneId")?
+                .nullable_string()?
+                .filter(|s| !s.is_empty());
+            pair.ignore(Unused::Battle, &["hookedMapPreviewId"]);
+            pair.close();
+            (path, scene.unwrap_or(key))
+        } else {
+            (level, key)
+        };
         let level_id = level.string()?.to_lowercase();
-        let name = |s: &str| !matches!(s, "" | "." | "..") && !s.contains('\\');
-        level.require(
-            level_id.split('/').all(name),
-            Data("require a relative level path beneath levels/"),
-        )?;
-        level.require(
-            !self.scenes.contains(&level_id),
-            Scope("require a level without a scene redirect"),
-        )?;
         let path = self.root.join("levels").join(format!("{level_id}.json"));
         if matches!(path.try_exists(), Ok(false)) {
             let rule = "require an existing level file at levels/<levelId in lower case>.json";
             return Err(level.reject(Data(rule)));
         }
         let value = log.json(&path)?;
-        Ok((path, value, level_id))
+        Ok((path, value, scene.to_lowercase()))
     }
 }
 

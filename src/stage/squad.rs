@@ -998,7 +998,7 @@ impl Run {
         opening: BattleInput<'_>,
     ) -> Result<Self> {
         let input = opening.player;
-        let (file, value, level_id) = data.read_level(log, id)?;
+        let (file, value, scene) = data.read_level(log, id)?;
         let mut stage = Stage::parse(log, data, id, prefabs, &file, &value, &opening);
         let mut npc_keys = std::collections::BTreeSet::new();
         let mut actors = BTreeMap::new();
@@ -1226,7 +1226,7 @@ impl Run {
         let needed = fighters.squad.iter().flatten().any(|d| {
             d.deployment.buildable & 2 != 0 || d.deployment.manual_type.is_some_and(|t| t & 2 != 0)
         });
-        let highland = highland(log, data, &level_id, needed)?;
+        let highland = highland(log, data, &scene, needed)?;
         let enemies: Result<_> = fighters.enemies.into_iter().collect();
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;

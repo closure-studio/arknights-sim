@@ -296,6 +296,25 @@ fn an_aura_without_a_range_has_its_colliders() {
     assert_eq!(text.matches("Circle {").count(), 1, "{text}");
 }
 
+#[test]
+fn dufrbl_import_metadata_does_not_admit_an_unknown_script() {
+    let mut rows = record("enemy_1177_dufrbl");
+    within(rows.clone(), read).unwrap();
+    let import = rows
+        .iter_mut()
+        .find(|r| r[1] == "Torappu.Fx.EffectImportData")
+        .unwrap();
+    let mut unknown = record("enemy_1579_nstmom")
+        .into_iter()
+        .find(|r| r[1] == "md4:00000000000000000000000000000000")
+        .unwrap();
+    unknown[0] = import[0].clone();
+    unknown[2][0] = import[2][0].clone();
+    *import = unknown;
+    let error = within(rows, read).err().unwrap().to_string();
+    assert!(error.contains("no reader of this component"), "{error}");
+}
+
 /// What nobody reads is refused wherever it is.
 #[test]
 fn what_no_table_has_is_refused_at_the_root_too() {
