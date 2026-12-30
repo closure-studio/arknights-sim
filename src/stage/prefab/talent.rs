@@ -12,24 +12,26 @@ pub(in crate::stage) struct TalentPrefab {
     pub class: Arc<dyn crate::entity::TalentClass>,
 }
 
-pub(in crate::stage) enum ModulePart {
-    Trait,
-    Talent(Box<(Talent, TalentPrefab)>),
+pub(in crate::stage) struct ModulePart {
+    pub has_trait: bool,
+    pub talent: Option<(Talent, TalentPrefab)>,
 }
 
 impl ModulePart {
     pub(super) fn read(h: &Hierarchy<'_>) -> Result<Judged<Self>> {
-        if let Some(talent) = lone_talent(h)? {
-            let prefab = Faults::read(|f| TalentPrefab::read(f, h, &talent));
-            return Ok(prefab.map(|p| Self::Talent(Box::new((talent, p)))));
-        }
-        let root = h
-            .components
-            .values()
-            .find(|c| c.owner == 0 && is_ability(c));
+        // 29FDF30–FC4 looks up the root Ability even when the object also carries a Talent.
+        let has_trait = h.components.values().any(|c| c.owner == 0 && is_ability(c));
+        let talent = lone_talent(h)?;
         Ok(Faults::read(|f| {
-            root.ok_or_else(|| f.reject("root", Data("require an ability or talent")))?;
-            Ok(Self::Trait)
+            let talent = match talent {
+                Some(t) => {
+                    let prefab = TalentPrefab::read(f, h, &t)?;
+                    Some((t, prefab))
+                }
+                None if has_trait => None,
+                None => return Err(f.reject("root", Data("require an ability or talent"))),
+            };
+            Ok(Self { has_trait, talent })
         }))
     }
 }
