@@ -141,6 +141,32 @@ fn a_tile_cast_interrupts_its_shot_and_waits_for_time_not_animation() {
 }
 
 #[test]
+fn a_shot_tracks_the_flying_hit_transform_separately_from_the_baked_socket() {
+    use crate::stage::map::MotionMode;
+    let shot = arrow("slow", 0.01, 5.);
+    let (mut b, _, _) = field(shot.clone());
+    let owner = b.operators().next().unwrap().0;
+    let a = install(&mut b, owner, spec(slow(shot)));
+    b.change_block_mode(owner, Some(MotionMode::Fly));
+    assert!(b.cast_on(&a, Some(owner), None, false));
+    run_for(&mut b, 20);
+    let id = flying(&b, "slow")[0];
+    let me = PartRef {
+        projectile: id,
+        index: b.shot(id).movement.unwrap(),
+    };
+    let at = |b: &BattleController| b.shot_part::<Motion>(me).target;
+    let baked = b.mount_point(owner, MountKind::HIT);
+    let raised = at(&b);
+    assert!(raised[1] > baked[1]);
+    b.change_block_mode(owner, None);
+    run_for(&mut b, 1);
+    assert_eq!(at(&b), raised); // Movement ran before the animator's late tick.
+    run_for(&mut b, 1);
+    assert_eq!(at(&b), baked);
+}
+
+#[test]
 fn a_projectile_goes_where_its_ability_sends_it() {
     let shot = arrow("slow", 0.01, 5.);
     for (to, traced) in [

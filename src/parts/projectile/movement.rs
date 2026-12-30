@@ -255,7 +255,7 @@ impl<K: Moving> ProjectilePart for Movement<K> {
         };
         let own = b.shot_part_mut::<Bounce>(me);
         (own.first, own.waits) = (true, true);
-        let mount = b.aim_at(target, MountKind::HIT);
+        let mount = b.hit_mount(target);
         b.trace_target(me.projectile, &mount);
         let uid = b.next_unique_id();
         let shot = b.shot_mut(me.projectile);
@@ -281,7 +281,7 @@ impl<K: Moving> ProjectilePart for Movement<K> {
 
 fn face(b: &BattleController, aim: &Aim) -> (f32, f32) {
     match *aim {
-        Aim::Unit(ptr) | Aim::Mount(ptr, _) => {
+        Aim::Unit(ptr) | Aim::Mount(ptr, _) | Aim::FaceHit(ptr, _) => {
             ptr.lock(b).map_or((0., 0.), |id| b.unit(id).face_to)
         }
         Aim::Directed(_, face) => face,
@@ -439,10 +439,11 @@ impl Call<'_> {
         let origin = b.aim_point(start)?.unwrap_or_default();
         let at = b.aim_point(target)?;
         self.own_mut(b).origin = origin;
-        self.own_mut(b).start = matches!(start, Aim::Mount(..)).then_some(*start);
+        self.own_mut(b).start =
+            matches!(start, Aim::Mount(..) | Aim::FaceHit(..)).then_some(*start);
         let direction = self.heading(b, start, target, at.unwrap_or_default());
         let place = match (target, self.flight.keeps_place) {
-            (Aim::Unit(ptr) | Aim::Mount(ptr, _), true) => {
+            (Aim::Unit(ptr) | Aim::Mount(ptr, _) | Aim::FaceHit(ptr, _), true) => {
                 let operator = ptr.lock(b).is_some_and(|id| !b.is_enemy(id));
                 at.filter(|_| operator)
             }
@@ -457,7 +458,10 @@ impl Call<'_> {
                 own.direction = [x, y, 0.];
             }
         }
-        let moves = matches!(target, Aim::Mount(..) | Aim::Unit(_) | Aim::Shot(_));
+        let moves = matches!(
+            target,
+            Aim::Mount(..) | Aim::FaceHit(..) | Aim::Unit(_) | Aim::Shot(_)
+        );
         own.mount = moves.then_some(*target);
         Ok(at)
     }
@@ -829,7 +833,7 @@ impl Advanced {
         let source = b.shot_source(c.me.projectile);
         match source {
             Some(source) => {
-                let mount = b.aim_at(source, MountKind::HIT);
+                let mount = b.hit_mount(source);
                 c.own_mut(b).mount = Some(mount);
             }
             None => c.stop(b),
@@ -1082,7 +1086,7 @@ impl Paracurve {
         Self::own(b, c.me).back = true;
         match b.shot_source(c.me.projectile) {
             Some(source) => {
-                let mount = b.aim_at(source, MountKind::HIT);
+                let mount = b.hit_mount(source);
                 c.own_mut(b).mount = Some(mount);
             }
             None => c.stop(b),
