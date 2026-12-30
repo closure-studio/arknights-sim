@@ -1002,6 +1002,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveAbilityWrapper", Ability(ability::wrapper)),
     ("ActiveBuffAbility", Buff(ability::active)),
+    ("TriggerTileAbility", Ability(ability::trigger_tile)),
     (
         "AnimatedActionCastOnTileAbility",
         Ability(ability::tile_actions),

@@ -176,6 +176,7 @@ fn shipped_component_readers() {
             -3350176013360532189,
         ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
+        ("TriggerTileAbility", "sktok_creep", 7259081508745631842),
         (
             "AnimatedActionCastOnTileAbility",
             "enemy_1573_pyczog",
@@ -622,6 +623,7 @@ fn shipped_component_readers() {
                         name,
                         "AttachListenerToTileAbility"
                             | "TimedTileLeaseAbility"
+                            | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileAbility"
                             | "SpawnTokenOnTileAbility"
