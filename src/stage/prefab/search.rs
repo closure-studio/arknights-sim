@@ -357,7 +357,12 @@ pub(super) fn touched(
         }
         // DoSetData (306FEC8–FF98) collects before the selector creates boxes on Attach
         // (268AE94, 2B1520C). The aura's rigidbody still hears their contacts.
-        if same_body && matches!(short(child.name), "AutoLoadBoxRange" | "ConstBoxRange") {
+        if same_body
+            && matches!(
+                short(child.name),
+                "AutoLoadBoxRange" | "ConstBoxRange" | "Act38sideCustomBoxRange"
+            )
+        {
             let another = common::subtree(h, owner).any(|c| {
                 c.id != *path
                     && modes::is_range(c.name)
@@ -516,6 +521,38 @@ pub(super) fn fixture_placement(h: &Hierarchy<'_>, node: usize) -> (bool, Option
         (frame, z)
     });
     (turns, Some(Arc::new(frames)))
+}
+
+#[test]
+fn r4_b1_carnival_boxes_need_the_live_environment() {
+    use crate::stage::{GameData, Stage};
+    let data = GameData::open(Path::new("data")).unwrap();
+    let p = &*shipped::LEVEL_INPUTS;
+    let stage = Stage::load(&data, "act38side_01", p).unwrap();
+    let env = stage
+        .effects
+        .env
+        .iter()
+        .find(|e| e.key == "env_020_act38side")
+        .unwrap()
+        .clone();
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let own = shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
+        let c = h
+            .components
+            .values()
+            .find(|c| short(c.name) == "Act38sideCustomBoxRange")
+            .unwrap();
+        Faults::read(|f| range(f, h, c.owner)).unwrap().1
+    });
+    let class = own.class.clone();
+    let r = b.make_free_range(own);
+    class.initialized(&mut b, &r, id);
+    assert!(b.range_shapes(&r).is_empty());
+    b.create_env(env, None);
+    class.initialized(&mut b, &r, id);
+    assert_eq!(b.range_shapes(&r).len(), 2);
+    assert_eq!(b.find_tiles_in_range(&r, (4., 3.)).len(), 5);
 }
 
 #[test]
