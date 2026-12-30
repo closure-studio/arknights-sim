@@ -564,17 +564,19 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
     let mut s = animated();
     s.cap = 1.;
     s.keys = ["A".into(), "".into(), "Up".into()];
+    s.ends[0] = "A".into();
+    s.base.event = true;
     let clips = Arc::make_mut(&mut b.unit_mut(id).clips);
-    for (name, duration) in [("A", 1.), ("Up", 3.)] {
+    for (name, duration, speed) in [("A", 2., 2.), ("Up", 4.5, 1.5)] {
         let t = Arc::new(Timeline {
-            name: Default::default(),
+            name: name.into(),
             duration,
-            markers: Arc::default(),
+            markers: vec![(0.75, crate::entity::Marker::Attack)].into(),
         });
         clips.0.insert(
             name.into(),
             Arc::new(Animation {
-                speed: 1.,
+                speed,
                 looping: false,
                 faces: [Some(t.clone()), Some(t), None],
                 mounts: Default::default(),
@@ -586,7 +588,13 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
     let a = install(&mut b, id, spec(s));
     assert!(b.cast_direct(&a, None, false));
     assert_eq!(b.ability(&a).cast.duration, Fp::from(1));
-    assert_eq!(b.unit(id).playback.as_ref().unwrap().face.duration, 3.);
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().face.duration, 4.5);
+    b.tick_animation(id, 0.25);
+    assert_eq!(b.ability(&a).cast.attack_events, 0);
+    b.tick_animation(id, 1. / 30.);
+    assert_eq!(b.ability(&a).cast.attack_events, 1);
+    assert!(b.finish_cast(&a, FinishReason::Normal, true));
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().speed, 2.);
     let time = Fp::from_float(0.02);
     assert!(!ResetAt::Half.due(time, Fp::from(1)));
     assert!(ResetAt::Frame.due(time, Fp::from(1)));
