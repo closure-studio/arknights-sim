@@ -39,7 +39,7 @@ fn a4_peacok_rolls_once_and_returns_the_selected_action_result() {
 }
 
 fn deploy(character: &str, skill: i32) -> (Battle, InstanceId, Spawn) {
-    use crate::stage::{GameData, Input, Member, PrefabData, Run, prefab::shipped::Shipped};
+    use crate::stage::{GameData, Input, Member, Run};
     let input = Input {
         squad: vec![Member {
             card: 0x8000_0003,
@@ -55,14 +55,7 @@ fn deploy(character: &str, skill: i32) -> (Battle, InstanceId, Spawn) {
         ..Input::default()
     };
     let data = GameData::open(Path::new("data")).unwrap();
-    let mut prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
-    // Isolate the nodes from the missing death-effect bundle.
-    prefabs.action_effects = Some(Shipped::open().effects(&[
-        "token_bstalk_die_02",
-        "common_heal_hit_01",
-        "hdbell_skill_trail_01_end",
-    ]));
-    let run = Run::load(&data, "main_01-01", &prefabs, &input).unwrap();
+    let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
     let mut b = Battle::new(0);
     b.start_game(run.into());
     let how = Spawn {
@@ -211,6 +204,7 @@ fn a4_hdbell_born_copies_values_and_stop_checks_the_board_direction() {
     use crate::entity::{Aim, ProjectileEvent};
     use crate::stage::prefab::shipped::Shipped;
     let key = "projectile_chr_hdbell_s2_logic";
+    // A one-draw effect makes success observable separately from the node result.
     let mut shipped = Shipped::open();
     shipped.effects(&["hdbell_skill_trail_01_end"]);
     let data = shipped.projectile(key).unwrap();
@@ -261,9 +255,7 @@ fn a4_hdbell_sweeps_before_arrival_and_updates_scale_on_stop() {
     use crate::engine::projectile::{Launch, Origin};
     use crate::entity::Aim;
     use crate::stage::prefab::shipped::Shipped;
-    let mut shipped = Shipped::open();
-    shipped.effects(&["hdbell_skill_trail_01_end"]);
-    let data = shipped
+    let data = Shipped::open()
         .projectile("projectile_chr_hdbell_s2_logic")
         .unwrap();
     let (base, owner, _) = edited_neighbours(|_| {});

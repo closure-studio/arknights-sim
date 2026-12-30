@@ -1151,7 +1151,6 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
     ];
-    silence(&mut own, "projectile_chr_hdbell_s2_logic");
     // Isolate the missing hit behaviour from the ray's unsupported camera-facing box.
     let ray = "projectile_enemy_sfsui_s3_ray";
     let why = own.projectile(ray).unwrap_err();
