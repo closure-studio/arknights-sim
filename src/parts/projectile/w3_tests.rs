@@ -9,6 +9,33 @@ use crate::stage::{AssetKind, prefab::shipped::Shipped};
 use serde_json::json;
 
 #[test]
+fn a5_custom_hit_count_uses_the_shipped_limit_not_infinity() {
+    let mut shipped = Shipped::open();
+    let (b, owner, _) = edited_neighbours(|_| {});
+    for key in [
+        "projectile_chr_bdhkgt_s2_logic",
+        "projectile_chr_christ_s2_logic",
+    ] {
+        let limit = |shipped: &Shipped| {
+            let mut b = b.clone();
+            let shot = b
+                .launch(Launch {
+                    data: &shipped.projectile(key).unwrap(),
+                    from: Origin::Ability(b.unit(owner).modes[0].attack.clone().unwrap()),
+                    start: Aim::Fixed([1., 1., 0.]),
+                    target: Aim::Fixed([4., 1., 0.]),
+                })
+                .unwrap();
+            b.shot(shot).limit
+        };
+        assert_eq!(limit(&shipped), 512);
+        let field = ("SimpleProjectile", "_hitNumType");
+        shipped.set(AssetKind::Projectile, key, field, json!(2));
+        assert_eq!(limit(&shipped), 128);
+    }
+}
+
+#[test]
 fn dmage_arrives_after_the_step_and_its_first_hit_keeps_the_link() {
     let mut shipped = Shipped::open();
     let key = "projectile_dmage";

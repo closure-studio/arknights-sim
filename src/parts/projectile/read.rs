@@ -97,8 +97,10 @@ impl Row<'_> {
             0 => LifeType::Immediately,
             1 => LifeType::Limited,
             2 => LifeType::Infinity,
-            // CUSTOM, for which a class has a method of its own.
-            _ => return Err(self.reject(name, Projectiles("require no CUSTOM: P6"))),
+            // SimpleProjectile 29F03A0/29EFFDC, GetLifeValue<int> 6839D3C: CUSTOM uses the authored cap.
+            3 if name == "_hitNumType" => LifeType::Limited,
+            3 => return Err(self.reject(name, Projectiles("require no CUSTOM: P6"))),
+            _ => return Err(self.reject(name, Data("require a LifeType"))),
         })
     }
 

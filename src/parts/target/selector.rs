@@ -2,8 +2,8 @@
 use super::options::selector_options;
 use super::sort::hp_ratio;
 use crate::engine::{
-    BattleController, Blackboard, By, Fp, Given, InstanceId, ObjectPtr, OptionsData, Reference,
-    Selector, SelectorClass, SelectorRef, Sort,
+    BattleController, Blackboard, By, Fp, Given, InstanceId, ObjectPtr, OptionsData, Selector,
+    SelectorClass, SelectorRef, Sort,
 };
 use crate::entity::{AbilityEvent, AbilityRef, FLAGS};
 use crate::math::{EPS, Vec2};
@@ -1105,31 +1105,34 @@ pub(in crate::parts) fn secondary_filter(f: &mut dyn Fields) -> Result<Arc<dyn S
 }
 fn read_preference(f: &mut dyn Fields) -> Result<Preferring> {
     let base = Advanced::read(f);
-    let (tag, key) = (f.word("_filterTag"), f.word("_buffKey"));
-    let (sourced, without) = (f.truth("_filterBuffSource"), f.truth("_withoutThisBuff"));
     let tile = f.word("_excludeEnemyInRootTileAtFirst")?;
     if tile.is_some_and(|key| !key.is_empty()) {
         let rule =
             Scope("require an empty string: this check of the enemies on a tile comes with P6");
         return Err(f.reject("_excludeEnemyInRootTileAtFirst", rule));
     }
+    Ok(Preferring {
+        base: base?,
+        first: preference(f)?,
+    })
+}
+fn preference(f: &mut dyn Fields) -> Result<Preference> {
     let number = f.whole("_secondaryFilter")?;
     let (_, read) = crate::parts::registry::SECONDARY
         .iter()
         .find(|row| row.0 == number)
         .ok_or_else(|| f.reject("_secondaryFilter", Scope("not registered")))?;
-    let first = read(
-        tag?.unwrap_or_default(),
-        key?.unwrap_or_default(),
-        sourced?,
-        without?,
-    );
-    Ok(Preferring { base: base?, first })
+    Ok(read(
+        f.word("_filterTag")?.unwrap_or_default(),
+        f.word("_buffKey")?.unwrap_or_default(),
+        f.truth("_filterBuffSource")?,
+        f.truth("_withoutThisBuff")?,
+    ))
 }
 
 impl Preference {
-    /// _CheckSecondFilter 2B19B58.
-    fn takes(&self, battle: &BattleController, owner: &Reference, id: InstanceId) -> bool {
+    /// _CheckSecondFilter 2B19B58 / 2B1A81C.
+    fn takes(&self, battle: &BattleController, owner: Option<InstanceId>, id: InstanceId) -> bool {
         match self {
             Self::Flyer => !battle.on_ground(id),
             Self::Way(way) => battle.all_apply_way(id) & way != 0,
@@ -1139,7 +1142,7 @@ impl Preference {
                 sourced,
                 without,
             } => {
-                let by = match (sourced, owner.id) {
+                let by = match (sourced, owner) {
                     (false, _) => By::Anyone,
                     (true, Some(owner)) => By::Only(Some(owner)),
                     // Nobody has one from a unit that is gone.
@@ -1181,7 +1184,7 @@ impl SelectorClass for Preferring {
         battle.rank(found, self.base.sort, &owner, MOST as usize);
         let mut passed = 0;
         for index in 0..found.len() {
-            if self.first.takes(battle, &owner, found[index]) {
+            if self.first.takes(battle, owner.id, found[index]) {
                 found.swap(passed, index);
                 passed += 1;
             }
@@ -1565,6 +1568,7 @@ struct Group {
     limit: Option<(String, i32)>,
     selectable: bool,
     distinct: bool,
+    first: Option<Preference>,
 }
 #[derive(Debug)]
 struct Parallel {
@@ -1717,8 +1721,17 @@ fn group_given(limit: &Option<(String, i32)>, board: &Blackboard) -> Given {
         ratios: (None, None),
     }
 }
+pub(in crate::parts) fn secondary_group(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let first = preference(f)?;
+    f.ignore(crate::read::Unused::Native, &["_buffKeyPairs"]);
+    read_group(f, Some(first))
+}
 pub(in crate::parts) fn group(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_group(f, None)
+}
+fn read_group(f: &mut dyn Fields, first: Option<Preference>) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Group {
+        first,
         limit: group_limit(f)?,
         selectable: f.truth("_selectable")?,
         distinct: f.truth("_distinctTargets")?,
@@ -1752,7 +1765,13 @@ impl SelectorClass for Group {
         Some(found)
     }
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
-        found.truncate(b.selector(s).given.most);
+        let selector = b.selector(s);
+        if let Some(first) = &self.first {
+            // 2B1A694–814: stable on both sides, before GroupSelector caps the merged list.
+            let owner = selector.owner.lock(b);
+            found.sort_by_key(|&id| !first.takes(b, owner, id));
+        }
+        found.truncate(selector.given.most);
     }
     fn verify_target(
         &self,

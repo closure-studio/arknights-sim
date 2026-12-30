@@ -98,6 +98,58 @@ fn a1_kafka_rejects_sleep_immunity_not_sleep() {
 }
 
 #[test]
+fn a5_yukari_prioritizes_unmarked_targets_before_the_group_limit() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_yukari_2", -3827349351850627530);
+    let class = b.selector(&s).class.clone();
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a, c];
+        assert!(class.verify_target(b, &s, &mut found));
+        found
+    };
+    assert_eq!(pick(&mut b), [a]);
+    mark(&mut b, a, "yukari_s_2");
+    assert_eq!(pick(&mut b), [c]);
+    mark(&mut b, c, "yukari_s_2");
+    assert_eq!(pick(&mut b), [a]);
+
+    let unmarked = b.enemies().next().unwrap().0;
+    let mut board = crate::engine::Blackboard::default();
+    board.put("max_target", crate::engine::BlackboardValue::Number(3.));
+    b.read_selector_board(&s, &board);
+    let mut found = vec![a, c, unmarked];
+    class.post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [unmarked, a, c]);
+}
+
+#[test]
+fn a5_bdhkgt_counts_the_origin_and_falls_back_to_the_farthest_in_line() {
+    use crate::stage::GridPosition;
+    let (mut b, a, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_bdhkgt_2", -3564501022459145873);
+    let class = b.selector(&s).class.clone();
+    class.bound(&mut b, &s);
+    b.unit_mut(a).direction = 1;
+    let GridPosition { row, col } = b.grid(a);
+    let at = |n| GridPosition { row, col: col + n };
+    let pick = |b: &mut BattleController, mut tiles: Vec<GridPosition>| {
+        let before = b.random_imp().drawn;
+        class.post_filter_tiles(b, &s, &mut tiles);
+        assert_eq!(b.random_imp().drawn, before);
+        tiles
+    };
+    let diagonal = GridPosition {
+        row: row + 1,
+        col: col + 2,
+    };
+    let mut tiles = vec![at(1), at(4), at(2), at(3), at(-1), diagonal];
+    assert_eq!(pick(&mut b, tiles.clone()), [at(4)]);
+    tiles.push(at(0));
+    assert_eq!(pick(&mut b, tiles), [at(3)]);
+    assert_eq!(pick(&mut b, vec![at(0), at(2)]), [at(2)]);
+}
+
+#[test]
 fn r4_a1_chestnut_prefers_low_ep_but_treats_recovery_as_full() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "skill/skchr_chnut_1", 5150379605545327938);
