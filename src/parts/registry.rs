@@ -369,6 +369,7 @@ nodes! {
     ("CreateEffectOnProjectile",effect::projectile),
     ("CreateLineEffect",effect::line),
     ("ShakeCamera", effect::shake),
+    ("CreateEffectToSurroundingTiles",effect::surrounding),
     ("CreateTileEffect",effect::tile),
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
     ("RewriteTileOptions",live::rewrite),

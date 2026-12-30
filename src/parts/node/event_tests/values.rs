@@ -52,6 +52,20 @@ fn dhtl_restores_hp_from_dynamic_only_for_a_nonzero_change() {
 }
 
 #[test]
+fn stmpq_board_effect_overrides_even_a_nonempty_default() {
+    let list = node(
+        "stmpq_tile_effect",
+        "CreateEffectToSurroundingTiles",
+        "_targetType",
+    );
+    let (mut b, _, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "effect", V::String(String::new()));
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+}
+
+#[test]
 fn dhtbgj_hit_rotation_draws_once_only_with_a_target() {
     for key in ["enemy_dhtbgj_damage", "enemy_dhtbgj_damage_2"] {
         let list = node(key, "CreateEffect", "_targetType");
