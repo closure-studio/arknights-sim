@@ -201,7 +201,10 @@ pub(in crate::parts) fn vacant(
     tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
 }
 
-/// 2B33C50–DC4, 2BFEF30: retain the origin, but not diagonals on the forward side.
+#[derive(Clone, Copy, Debug)]
+struct FixedDistance(usize);
+
+/// 2B33C50–DC4 / 2B33DE0–F54, 2BFEF30: retain the origin, but not diagonals on the forward side.
 pub(in crate::parts) fn forward(
     b: &mut BattleController,
     s: &SelectorRef,
@@ -230,6 +233,10 @@ pub(in crate::parts) fn forward(
         u * u + v * v
     };
     tiles.sort_by(|&a, &c| distance(c).total_cmp(&distance(a)));
+    // 2B33F58–88: count from the near end, falling back to the farthest available.
+    if let Some(fixed) = selector.own.find::<FixedDistance>() {
+        tiles.drain(..tiles.len().saturating_sub(fixed.0 + 1));
+    }
     tiles.truncate(selector.given.most);
 }
 
@@ -540,6 +547,7 @@ struct Tiles {
     targets: Arc<OptionsData>,
     check_hit: bool,
     characters: Option<Arc<CharacterFilter>>,
+    fixed: Option<FixedDistance>,
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
     excludes_own: bool,
@@ -697,10 +705,22 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             exclude_camouflaged,
         })
     });
+    let fixed = if filter.number == 18 {
+        let distance = f.whole("_fixedDistance")?;
+        if !(0..i32::MAX).contains(&distance) {
+            return Err(f.reject(
+                "_fixedDistance",
+                Scope("require a nonnegative distance plus one within Int32"),
+            ));
+        }
+        Some(FixedDistance(distance as usize))
+    } else {
+        f.ignore(Unused::Native, &["_fixedDistance"]);
+        None
+    };
     f.ignore(
         Unused::Native,
         &[
-            "_fixedDistance",
             "_blackboardKey",
             "_chrBuffKey",
             "_enemyBuffKey",
@@ -748,6 +768,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         most: if limited? { most } else { MOST },
         filter,
         characters,
+        fixed,
         blacklist: blacklist?,
         excludes_own: excludes_own?,
         shuffles: shuffles?,
@@ -921,6 +942,12 @@ impl SelectorClass for Tiles {
                 current: most,
                 reset: most,
             });
+        }
+        if let Some(fixed) = self
+            .fixed
+            .filter(|_| selector.own.find::<FixedDistance>().is_none())
+        {
+            selector.own.add(fixed);
         }
         if let Some(filter) = &self.characters {
             let state = &mut b.selector_mut(s).own;

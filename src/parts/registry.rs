@@ -939,6 +939,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("FilterAttackRangeCoverTileSelector", tile::coverage),
     ("ParallelGroupSelector", selector::parallel),
     ("GroupSelector", selector::group),
+    ("SecondaryFilterGroupSelector", selector::secondary_group),
     ("InputTargetOnlySelector", selector::input_only),
     ("LatestDeployedAllyAttackRangeSelector", selector::latest),
     ("NearestRangeSelector", selector::nearest),
@@ -964,7 +965,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "EmpgrdTalentSelector", "EnemyOnlyBlockedSelector", "Kalts2Selector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector", "NecromancerQueueTileSelector",
     "NecromancerUpgradeTokenSelector", "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
-    "SecondaryFilterExAdvancedSelector", "SecondaryFilterGroupSelector", "SequenceGroupSelector",
+    "SecondaryFilterExAdvancedSelector", "SequenceGroupSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
     "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector", "WangTileSelector",
 ]}
@@ -1431,6 +1432,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 17,
         shorten: tile::around_input,
+    },
+    TileFilter {
+        number: 18,
+        shorten: tile::forward,
     },
     TileFilter {
         number: 26,
