@@ -59,6 +59,7 @@ enum Condition {
     AnyFlag(Target, Vec<i32>),
     Immune(Target, Flag, bool),
     Audio(Target, bool),
+    Bgm(bool),
     Death(Target, Option<Reason>),
     PlayerSide {
         who: Target,
@@ -217,6 +218,10 @@ pub(in crate::parts) fn immune(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         flag(o)?,
         o.bool("_isUnset")?,
     )))
+}
+
+pub(in crate::parts) fn bgm(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Bgm(o.bool("_needSourceStateRunning")?)))
 }
 
 pub(in crate::parts) fn audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1149,6 +1154,11 @@ impl ActionNode for Condition {
                 .is_some_and(|id| b.unit(id).attributes.flags.immune(*flag) != *unset),
             // 3333128: camera culling inside PlayAudioAtPos (26E3B50) cannot change success.
             Self::Audio(who, signal) => b.action_target(s, *who).is_some() && *signal,
+            // 33334C8, 27AF094: only the branch result matters to the simulation.
+            Self::Bgm(running) => {
+                s.source.is_some_and(|id| !running || b.alive_or_reborn(id))
+                    && b.board(board).text("bgm").is_some()
+            }
             // 32F50D4.
             Self::Death(who, reason) => b
                 .action_target(s, *who)
