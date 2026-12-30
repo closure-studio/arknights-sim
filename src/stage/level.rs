@@ -369,7 +369,7 @@ impl GameData {
     }
 
     /// 2683E34 reads the stage row only in the absence of an explicit battle input.
-    pub(super) fn opening<'a>(
+    pub(crate) fn opening<'a>(
         &self,
         log: &Log,
         id: &str,
