@@ -50,21 +50,24 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 # 补导随机组及链接特效；组的六个子键自动加入。
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
   trap_sglink_00 trap_sglink_01
+# 补导弹道拖尾、背面切换和光环范围特效；背面子键已在索引中。
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
+  archet_skill_03_trail archet_skill_01_start_02 enemy_lrmm_center_01 enemy_lrmm_range_01
 python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/actions <新目录>/prefab_data/actions
 ```
 
-现有索引用 `--all` 导出：收集预制体导出和 `data/`（buff 表、`battle/`、`levels/`）里所有是特效键的字符串，连同子特效一起导出。只指定键时，遇到不能核对的特效就整批报错；`--all` 跳过它，在标准输出按原因列出，影响最多的在前。已有的行仍须原样重现，否则报错。单进程约 80 分钟，内存约 0.7 GB。
+现有索引是在首次 `--all` 的结果上按键补导的。用扩展后的规则重跑 `--all` 可能收录更多键。`--all` 收集预制体导出和 `data/`（buff 表、`battle/`、`levels/`）里所有是特效键的字符串，连同子特效一起导出。只指定键时，遇到不能核对的特效就整批报错；`--all` 跳过它，在标准输出按原因列出，影响最多的在前。已有的行仍须原样重现，否则报错。单进程约 80 分钟，内存约 0.7 GB。
 
 ```sh
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --all data
 ```
 
-只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或没有随机角度和延迟的 `ProjectileEffect`；根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、即时的 `OnPlayEmitter`、结束时发出全部子特效的 `OnFinishEmitter`、`RandomEmitter`、`LineEffectEmitterDynamic`、即时粒子根上的单个 `EmitterRandomGroup`（按原顺序保留候选，所有子键必须无战斗随机步骤）和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
+只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或 `ProjectileEffect`（随机转角取自 `UnityEngine.Random`，33B7FD8）。根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、`SyncEffectScaleWithAuraRangeRadius`（只读光环半径，缩放特效）、`SwitchableBackEffect`（检查 `_backEffect` 子键）、即时的 `OnPlayEmitter`、结束时发出全部子特效的 `OnFinishEmitter`、`RandomEmitter`、`LineEffectEmitterDynamic`、即时粒子根上的单个 `EmitterRandomGroup`（按原顺序保留候选，所有子键必须无战斗随机步骤）和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、弹道特效、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
 
 补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
-版本 `26-12-23-16-37-55-81331393`：首次 `--all` 导出 14,311 键，跳过 554 键；补导上述 8 键后共 14,319 键。影响最多的组件是 `SwitchableBackEffect`（180）、`SwitchableRightEffect`（37）、`PauseEffectWithAnimation`（32）、`CameraEffect`（23）和 `FollowTileHeight`（22）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
+版本 `26-12-23-16-37-55-81331393`：首次 `--all` 导出 14,311 键，跳过 554 键；补导上述 12 键后共 14,323 键。首次导出时拒绝最多的组件是 `SwitchableBackEffect`（180）、`SwitchableRightEffect`（37）、`PauseEffectWithAnimation`（32）、`CameraEffect`（23）和 `FollowTileHeight`（22）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
 ## 补导骨架混合时长
 
