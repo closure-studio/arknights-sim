@@ -14,6 +14,41 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn b3_lrwzrd_excludes_diagonal_even_with_greater_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let owner = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1429_lrwzrd",
+        -4045937719937793984,
+    );
+    b.reset_selector(
+        &s,
+        &Targeting {
+            ability: None,
+            board: Default::default(),
+            purpose: 1,
+            range: RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+        },
+        None,
+    );
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    let (x, y) = b.ability_position(a);
+    assert_eq!(x, b.ability_position(c).0);
+    for (dx, expected) in [(0., c), (1., a)] {
+        b.set_position(owner, (x + dx, y));
+        assert_eq!(b.find_targets(&s).unwrap(), [expected]);
+    }
+}
+
+#[test]
 fn a1_ctrail_prefers_only_its_own_blockee() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;

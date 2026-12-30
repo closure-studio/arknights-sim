@@ -158,18 +158,71 @@ fn bleeding_dragon_fire_extends_the_timer_without_resetting_the_damage() {
 }
 
 #[test]
+fn b6_fear_cage_scales_before_ramping_and_skips_damage_listeners() {
+    let key = "enemy_wlfmster_fearcage";
+    let board = enemy_data("enemy_1535_wlfmster")
+        .skills
+        .into_iter()
+        .find(|s| s.prefab_key == "FearCage")
+        .unwrap()
+        .board
+        .unwrap()
+        .blackboard;
+    let ratio = Fp::from_float(board.number("hp_ratio").unwrap());
+    let ramp = Fp::from(1) / Fp::from_float(board.number("duration_bleed").unwrap());
+    for skip in [true, false] {
+        let loaded = read(key, Event::BuffTrigger, &[], |l| {
+            assert_eq!(l[0]["_skipModifierEvent"], true);
+            if !skip {
+                l[0]["_skipModifierEvent"] = json!(false);
+            }
+        })
+        .unwrap();
+        let (mut b, target, source) = pair(loaded);
+        let mut data = BuffData::from(Buff {
+            key: key.into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![crate::engine::Flag::Invincible],
+        });
+        data.template = Some(key.into());
+        data.trigger = Some(crate::entity::Trigger {
+            count: -1,
+            interval: Fp::from(1),
+            first: Fp::from(-1),
+            waits: true,
+        });
+        b.create_buff(
+            (target, Some(source)),
+            &Arc::new(data),
+            board.clone(),
+            None,
+            None,
+        )
+        .unwrap();
+        let hp = b.unit(target).hp;
+        assert!(b.trigger_buffs(target, &[key.into()], None, (false, false)));
+        let damage = ratio * b.unit(target).max_hp() * ramp;
+        assert_eq!(
+            hp - b.unit(target).hp,
+            if skip { damage } else { Fp::default() }
+        );
+    }
+}
+
+#[test]
 fn bleeding_dragon_fire_rejects_other_damage_rules() {
     let key = "dragon_fire[damage]";
     for (field, invalid) in [
         ("_damageType", json!("MAGICAL")),
-        ("_attackType", json!("NORMAL")),
+        ("_attackType", json!("SPLASH")),
         ("_elementDamageType", json!("FIRE")),
-        ("_isRatioToMaxHp", json!(true)),
+        ("_isRatioToMaxHp", json!(1)),
         ("_isIncreasingToCap", json!(false)),
         ("_isEnvDamage", json!(true)),
-        ("_skipModifierEvent", json!(true)),
+        ("_skipModifierEvent", json!(1)),
         ("_ignoreForSp", json!("true")),
-        ("_baseDamageKey", json!(null)),
+        ("_baseDamageKey", json!(1)),
         ("_damageKey", json!("")),
         ("_durationToIncreaseKey", json!("")),
     ] {

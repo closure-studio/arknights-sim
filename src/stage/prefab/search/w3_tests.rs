@@ -259,6 +259,91 @@ fn an_aura_has_the_radius_that_its_selector_gives_to_the_child_circle() {
 }
 
 #[test]
+fn b6_backstab_reads_the_candidates_rear_tile_before_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = enemy(&b);
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1185_nmekgt",
+        -1259328252436158567,
+        &[],
+    );
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    for id in [a, c] {
+        b.unit_mut(id).direction = 1;
+    }
+    let rear = |mut at: crate::stage::GridPosition| {
+        at.col -= 1;
+        at
+    };
+    b.advanced_mask(rear(b.grid(a)), 8, true, false);
+    assert_eq!(pick(&mut b, &s, &[a, c]), [a]);
+    b.advanced_mask(rear(b.grid(c)), 8, true, false);
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c, a]);
+    b.unit_mut(c).direction = 3;
+    assert_eq!(pick(&mut b, &s, &[a, c]), [a]);
+}
+
+#[test]
+fn b6_bonore_includes_the_same_line_but_only_within_the_offset() {
+    let (mut b, owner, target) = edited_neighbours(|_| {});
+    let v = validator("token/trap_125_bonore", -3875644230963153799);
+    b.unit_mut(owner).direction = 1;
+    assert!(takes(&mut b, &v, owner, target));
+    b.unit_mut(owner).direction = 2;
+    assert!(!takes(&mut b, &v, owner, target));
+    let id = enemy(&b);
+    b.unit_mut(id).side = b.unit(owner).side;
+    let (x, y) = b.ability_position(owner);
+    b.set_position(id, (x + 1., y - 1.));
+    assert!(takes(&mut b, &v, owner, id));
+    b.set_position(id, (x + 2., y - 1.));
+    assert!(!takes(&mut b, &v, owner, id));
+}
+
+#[test]
+fn b6_mousek_ranks_max_hp_before_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = enemy(&b);
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1509_mousek",
+        5534424931305284921,
+        &[],
+    );
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    b.unit_mut(c).hp = Fp::from(1);
+    let max = b.unit(a).max_hp();
+    b.unit_mut(c).overwrite(Attribute::MaxHp, max + Fp::from(1));
+    assert_eq!(pick(&mut b, &s, &[a, c]), [a]);
+    b.unit_mut(c).overwrite(Attribute::MaxHp, max);
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c]);
+}
+
+#[test]
+fn b6_dsmant_prefers_more_sanity_not_the_minimum_gauge() {
+    use crate::entity::Element;
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = enemy(&b);
+    let s = selector(
+        &mut b,
+        owner,
+        "projectile/projectile_enemy_dsmant_s",
+        -6165344945515587632,
+        &[],
+    );
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    b.unit_mut(a).ep.set(Element::Fire, Fp::from(1));
+    b.unit_mut(a).ep.set(Element::Sanity, Fp::from(100));
+    b.unit_mut(c).ep.set(Element::Sanity, Fp::from(99));
+    assert_eq!(pick(&mut b, &s, &[a, c]), [a]);
+    b.unit_mut(c).ep.set(Element::Sanity, Fp::from(100));
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c]);
+}
+
+#[test]
 fn w3_sorts_use_capacity_and_exclude_stuns() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let owner = enemy(&b);

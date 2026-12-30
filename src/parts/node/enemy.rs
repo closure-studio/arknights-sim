@@ -46,6 +46,7 @@ enum Action {
     Friction(Option<f32>),
     Volume(i32, bool),
     Transport(ActionTargetType, bool),
+    RouteToTarget(ActionTargetType),
     Nearest {
         start: bool,
         independent: bool,
@@ -264,6 +265,12 @@ pub(in crate::parts) fn transport(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         Action::Transport(target(v, "_sourceType")?, v.bool("_isBidirectional")?),
     )))
 }
+pub(in crate::parts) fn route_to_target(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::RouteToTarget(target(v, "_enemy")?),
+    )))
+}
 pub(in crate::parts) fn nearest(v: &mut Object<'_>, start: bool) -> Node {
     Ok(Box::new(Command(
         target(v, "_target")?,
@@ -281,7 +288,7 @@ pub(in crate::parts) fn preview(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
 }
 impl ActionNode for Command {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self.1, Action::Nearest { .. }) {
+        if matches!(self.1, Action::Nearest { .. } | Action::RouteToTarget(_)) {
             crate::engine::action::BUFF
         } else {
             ALL
@@ -314,6 +321,16 @@ impl ActionNode for Command {
                     _ => return false,
                 };
                 b.change_motion(id, mode);
+            }
+            // 32584A4 / 2B83780: reconstruct the main route, discarding checkpoints.
+            Action::RouteToTarget(who) => {
+                let Some(enemy) = b.action_target(s, *who).filter(|&e| b.is_enemy(e)) else {
+                    return false;
+                };
+                let Some(end) = b.any_unit(id).and_then(|_| b.root_tile(id)) else {
+                    return false;
+                };
+                b.reconstruct_route(enemy, end, Vec::new());
             }
             _ if !b.is_enemy(id) => return false,
             // 32DFD00: slot 227, including the trace ability override (2B7DA1C).

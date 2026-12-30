@@ -141,6 +141,14 @@ pub(in crate::parts) fn hp_asc(b: &mut BattleController, id: InstanceId, _: &Ref
 pub(in crate::parts) fn max_hp_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(b, id, -b.unit(id).max_hp())
 }
+/// 2B06864: current HP doesn't affect the priority.
+pub(in crate::parts) fn max_hp_asc(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, b.unit(id).max_hp())
+}
+/// 2B06114, 2B061D8: epArray[1], even during recovery.
+pub(in crate::parts) fn sanity_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).ep.left(crate::entity::Element::Sanity))
+}
 pub(in crate::parts) fn hp_ratio_des(
     b: &mut BattleController,
     id: InstanceId,
@@ -164,6 +172,19 @@ pub(in crate::parts) fn on_axis(
         distance -= (10 + b.unit(id).taunt()) * 1000;
     }
     by_hatred(b, id, Fp::from(distance))
+}
+
+/// CROSS_ONLY_WITH_HATRED_DES 2B09AF0; 2B0219C uses the default gap.
+pub(in crate::parts) fn cross_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let (a, c) = (b.grid(source.id?), b.grid(id));
+    if a.row != c.row && a.col != c.col {
+        return None;
+    }
+    hatred_des(b, id, source)
 }
 
 /// HATRED_DES 2B04A04.
