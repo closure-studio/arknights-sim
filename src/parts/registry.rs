@@ -447,6 +447,7 @@ nodes! {
     ("ApplyCacheAtkDamageByBuffBlackBoardCnt", super::node::modifier::counted_damage),
     ("ApplyCacheAtkDamageFromBuff", super::node::modifier::cached_damage),
     ("CheckTriggerable", super::node::buff::triggerable),
+    ("CheckTriggerableBuffsByKeys", super::node::buff::triggerable_keys),
     ("FilterByShieldValue", super::node::modifier::shield),
     ("CheckAbnormalFlag",super::node::condition::abnormal),
     ("CheckAbnormalFlags",super::node::condition::flags),
@@ -1007,6 +1008,15 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
+    ("CammouTrait", Ability(ability::cammou)),
+    (
+        "FunnelNormalAttack",
+        Scaled(ability::single_funnel, "atk_scale"),
+    ),
+    (
+        "FunnelRemoteAttack",
+        Scaled(ability::single_remote, "atk_scale"),
+    ),
     ("GlobalAuraAbility", Ability(ability::global)),
     ("Heal", Scaled(ability::heals, "heal_scale")),
     (
@@ -1255,6 +1265,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("EffectBehaviour", Shown),
     ("HarpoonRenderer", Shown),
     ("HitBehaviour", Shaped(projectile::hit)),
+    ("FunnelHitbehaviour", Acts(projectile::single_funnel)),
     ("MultiFunnelHitBehaviour", Acts(projectile::funnel)),
     ("MultiHitBehaviour", Shaped(projectile::multi)),
     ("ParacurveMovement", Acts(projectile::paracurve)),
