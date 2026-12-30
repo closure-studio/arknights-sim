@@ -15,11 +15,16 @@ enum Kin {
     Host,
 }
 #[derive(Debug)]
+enum Filter {
+    Profession(Option<i32>, i32),
+    Tag(String),
+}
+#[derive(Debug)]
 struct Add {
     target: Target,
     /// The card is that of its host, for a token, or else that of its token.
     linked: Option<Kin>,
-    filter: Option<(Option<i32>, i32)>,
+    filter: Option<Filter>,
     inherit: bool,
     ratio: bool,
     hand: bool,
@@ -27,7 +32,7 @@ struct Add {
     limit: bool,
     life: i32,
 }
-fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<(Option<i32>, i32)>) -> Node {
+fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<Filter>) -> Node {
     let (to, inherit) = if linked.is_some() || filter.is_some() {
         (Target::BuffOwner, true)
     } else {
@@ -74,13 +79,18 @@ pub(in crate::parts) fn filtered(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     let mask = v.mask("_rarity", RARITIES)?;
     // 31CBD38 ORs the flags, including composite entries such as TOKEN, TRAP.
     let group = v.get("_profession")?.masks(PROFESSIONS)?;
-    read(v, None, Some((Some(mask), group)))
+    read(v, None, Some(Filter::Profession(Some(mask), group)))
+}
+/// 31CF824, 2BEC93C: the deck card's data, not a deployed unit or its filter tags.
+pub(in crate::parts) fn tag(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let tag = v.string("_tag")?.into();
+    read(v, None, Some(Filter::Tag(tag)))
 }
 /// 31CA368 uses a single profession mask and never asks for rarity.
 pub(in crate::parts) fn profession(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     use crate::read::Fields;
     let group = v.mask("_profession", crate::parts::target::options::PROFESSIONS)?;
-    read(v, None, Some((None, group)))
+    read(v, None, Some(Filter::Profession(None, group)))
 }
 pub(in crate::parts) fn token(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     read(v, Some(Kin::Token), None)
@@ -105,7 +115,7 @@ impl ActionNode for Add {
         let Some(source) = s.buff else {
             return false;
         };
-        if let Some((mask, group)) = self.filter {
+        if let Some(filter) = &self.filter {
             let side = if b.is_character(source.target) {
                 b.unit(source.target).player_side
             } else {
@@ -115,8 +125,13 @@ impl ActionNode for Add {
                 .hand(side)
                 .filter(|&c| {
                     let data = b.card_data(c);
-                    mask.is_none_or(|m| m & (1 << data.rarity) != 0)
-                        && data.profession & !group == 0
+                    match filter {
+                        Filter::Profession(mask, group) => {
+                            mask.is_none_or(|m| m & (1 << data.rarity) != 0)
+                                && data.profession & !group == 0
+                        }
+                        Filter::Tag(tag) => data.tags.contains(tag),
+                    }
                 })
                 .collect();
             for c in cards {
