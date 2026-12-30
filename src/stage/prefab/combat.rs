@@ -49,6 +49,8 @@ pub(super) struct FighterData {
     /// Scene animation need not supply a HIT transform until the first lookup (27B21DC).
     scene_animator: bool,
     pub(super) animations: Animations,
+    // MultiSpineAnimator.Init 26AEBD0 starts at zero, SwitchSpine 26AE844 selects one row.
+    spine_index: usize,
     skeletons: Vec<Skeleton>,
     /// Down key -> (attack path, key used for its clock, required projectile mounts).
     down_attacks: BTreeMap<String, (i64, String, Vec<MountKind>)>,
@@ -328,10 +330,11 @@ pub(in crate::stage) struct Beside {
     pub data: Assignment,
 }
 
-const ANIMATORS: [&str; 3] = [
+const ANIMATORS: [&str; 4] = [
     "Torappu.Battle.SingleSpineAnimator",
     "Torappu.Battle.CharacterAnimator",
     "Torappu.Battle.ThreeFaceAnimator",
+    "Torappu.Battle.MultiSpineAnimator",
 ];
 
 /// How the animator of a unit faces.
@@ -808,7 +811,7 @@ impl FighterData {
         let read = Faults::read(|f| {
             let rule = Abilities("require an animator whose holder turns only about x");
             let holder = holder.ok_or_else(|| f.reject("_animator", rule))?;
-            animator::spine(f, h, own, holder)
+            animator::spine(f, h, own, holder, self.spine_index)
         });
         match read {
             Ok(spine) => {
@@ -910,7 +913,8 @@ impl FighterData {
     fn animators(&mut self, f: &Faults<'_>, h: &Hierarchy<'_>, skin: bool) {
         let one = |c: &Component<'_>, field| c.data.bits(field).ok() == Some(1f32.to_bits());
         let animator = turning(h);
-        let faces = animator.map(|c| Faults::read(|f| animator::faces(f, h, c)));
+        let multi = animator.is_some_and(|c| c.name == ANIMATORS[3]);
+        let faces = animator.map(|c| Faults::read(|f| animator::faces(f, h, c, self.spine_index)));
         let faces = faces.and_then(|faces| faces.ok()).unwrap_or_default();
         let mut skeletons = Vec::new();
         for (&idx, c) in &h.components {
@@ -979,7 +983,24 @@ impl FighterData {
                         reset,
                     }));
                 }
-                let rows = self.animations.animator(&c.data);
+                let rows = if multi {
+                    c.data.ignore(Unused::Native, &["nextSpineIndex"]);
+                    c.data.unset(
+                        f,
+                        Abilities,
+                        &["_animations", "_mixSettings", "_spineSkins"],
+                    );
+                    c.data.get("_faces").and_then(|list| {
+                        for (i, row) in list.elements()?.enumerate() {
+                            if i == self.spine_index {
+                                self.animations.rows(&row, "animations")?;
+                            }
+                        }
+                        Ok(())
+                    })
+                } else {
+                    self.animations.animator(&c.data)
+                };
                 f.check(rows.is_ok(), "_animations", Data("require an array"));
                 c.data.close(&f.below(&format!("{}.", short(c.name))));
             }
@@ -997,6 +1018,14 @@ impl FighterData {
                 c.data.flags(own, Abilities, flags);
                 c.data.close(own);
             }
+        }
+        if multi {
+            skeletons.retain(|(i, _)| faces.iter().any(|(k, _)| k == i));
+            f.check(
+                skeletons.len() == 1,
+                "_faces",
+                Data("require a selected SkeletonAnimation"),
+            );
         }
         skeletons.sort_by_key(|(i, _)| faces.iter().position(|(k, _)| k == i));
         if let (Some(c), true) = (animator, skin && !self.down_attacks.is_empty()) {
@@ -1852,6 +1881,38 @@ fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
             .to_string()
             .contains("new.duration")
     );
+}
+
+#[test]
+fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
+    let key = "trap_186_cnvfwks";
+    let p = &*shipped::LEVEL_INPUTS;
+    let unit = p.fighter(key);
+    assert!(
+        unit.invalid
+            .iter()
+            .all(|(field, _)| field.ends_with(" m_LocalRotation")),
+        "{:?}",
+        unit.invalid
+    );
+    assert_eq!(unit.animations.duration("Idle"), Some(1.));
+    assert_eq!(unit.skeletons.len(), 1);
+    assert_eq!(unit.skeletons[0].asset, 2888383763309173890);
+    let mut next = FighterData {
+        spine_index: 1,
+        ..Default::default()
+    };
+    shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
+        next.graphic(h, false, p, None);
+    });
+    assert!(
+        next.invalid
+            .iter()
+            .all(|(field, _)| field.ends_with(" m_LocalRotation")),
+        "{:?}",
+        next.invalid
+    );
+    assert_eq!(next.skeletons[0].asset, -1202900908785459464);
 }
 
 #[test]

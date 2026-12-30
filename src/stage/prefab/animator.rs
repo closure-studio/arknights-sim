@@ -159,7 +159,12 @@ const POINTS: [(u8, &str, &str); 27] = [
 /// The skeleton of a face, by its component, and the nodes of [`POINTS`].
 pub(super) type Face = (usize, [Option<usize>; POINTS.len()]);
 
-pub(super) fn faces(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Vec<Face>> {
+pub(super) fn faces(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    c: &Component<'_>,
+    index: usize,
+) -> Checked<Vec<Face>> {
     let read = |d: &Slot<'_, '_>, field: &'static str| {
         let own = d.get(field).and_then(|own| own.target(&h.ids));
         own.map_err(|_| f.reject(field, Data("require a node or null")))
@@ -168,15 +173,40 @@ pub(super) fn faces(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Che
         let rule = Data("require one of this prefab");
         let own = read(d, skeleton)?.ok_or_else(|| f.reject(skeleton, rule))?;
         let mut points = [None; POINTS.len()];
-        let count = if single { 19 } else { POINTS.len() };
+        // 26AE444/26AE018: the multi animator exposes SPECIAL_0 through SPECIAL_15.
+        let multi = d.declares("muzzleTransform");
+        let count = if single || multi { 19 } else { POINTS.len() };
         for (point, (_, own, each)) in points.iter_mut().zip(POINTS).take(count) {
-            let node = read(d, if single { own } else { each })?;
+            let field = if single {
+                own
+            } else if multi && each == "muzzlaTransform" {
+                "muzzleTransform"
+            } else {
+                each
+            };
+            let node = read(d, field)?;
             *point = node.and_then(|k| h.components.get(&k)).map(|c| c.owner);
         }
         Ok((own, points))
     };
     let sides: &[&'static str] = match short(c.name) {
         "SingleSpineAnimator" => return Ok(vec![face(&c.data, "_skeleton", true)?]),
+        "MultiSpineAnimator" => {
+            let missing = || {
+                f.reject(
+                    "_faces",
+                    Data("require a linked face at the selected index"),
+                )
+            };
+            let list = c.data.get("_faces").map_err(|_| missing())?;
+            let row = list
+                .elements()
+                .map_err(|_| missing())?
+                .nth(index)
+                .ok_or_else(missing)?;
+            row.ignore(Unused::Battle, &["shadowTransform"]);
+            return Ok(vec![face(&row, "skeleton", false)?]);
+        }
         "CharacterAnimator" => &["_front", "_back"],
         "ThreeFaceAnimator" => &["_front", "_back", "_down"],
         _ => return Err(f.reject("_animator", Abilities("no reader of this animator"))),
@@ -195,9 +225,10 @@ pub(super) fn spine(
     h: &Hierarchy<'_>,
     c: &Component<'_>,
     holder: ([f32; 3], [f32; 2]),
+    index: usize,
 ) -> Checked<Spine> {
-    let faces = faces(f, h, c)?;
-    let single = faces.len() == 1;
+    let faces = faces(f, h, c, index)?;
+    let single = short(c.name) == "SingleSpineAnimator";
     let enemy = super::combat::root_enemy(h);
     let switcher = named(f, h, c, "_faceSwitcher")?;
     if enemy && switcher.is_none() {
