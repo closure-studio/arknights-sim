@@ -207,6 +207,17 @@ fn nodes_ask_and_change_the_water_under_a_unit() {
 }
 
 #[test]
+fn b4_dam_finds_the_manager_before_its_tiles_are_initialized() {
+    let (mut b, id, _) = polluted(|_| {});
+    let rebuild = node("trap_dhtl_s", "Act31SideTriggerRebuildAreas", &[]).unwrap();
+    b.remove_env(POLLUTED);
+    assert!(!run(&mut b, id, &rebuild, &[]).0);
+    let (env, _) = managers(POLLUTED, &[]).unwrap();
+    b.create_env(Arc::new(env), None);
+    assert!(run(&mut b, id, &rebuild, &[]).0);
+}
+
+#[test]
 fn b4_dhsb_checks_the_tile_behind_before_comparing() {
     let (mut b, id, _) = polluted(|_| {});
     let water = node("trap_dhsb_t_1", "Act31SideCheckTileInWaterArea", &[]).unwrap();

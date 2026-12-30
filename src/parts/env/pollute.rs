@@ -241,9 +241,6 @@ impl B {
     fn pollution(&self) -> Option<&Pollution> {
         self.env(POLLUTED)?.find()
     }
-    pub(crate) fn has_pollution(&self) -> bool {
-        self.pollution().is_some()
-    }
     pub(crate) fn is_water(&self, at: Grid) -> bool {
         self.water_value(at, false).is_some()
     }

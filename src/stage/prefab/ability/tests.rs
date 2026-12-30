@@ -319,6 +319,11 @@ fn shipped_component_readers() {
             "char_302_glaze",
             -450731498933231037,
         ),
+        (
+            "DsdevrMarkTileAuraAbility",
+            "enemy_1529_dsdevr",
+            6864276286994159140,
+        ),
         ("DurbusAbility", "enemy_1346_ynshp", 4308144818083633095),
         (
             "EnemyTraceTargetByPriorityAbility",
