@@ -100,6 +100,8 @@ steps! {
         max_es() -> Fp = |_: &BattleController, _| Fp::from(0);
         /// maxEp 27B39F4: the most that there can be of each element.
         max_ep() -> Fp = |battle: &BattleController, id| battle.unit(id).get(Attribute::MaxEp);
+        /// Character.alwaysBlockFree (slot 230).
+        always_block_free() -> bool = |_: &BattleController, _| false;
         /// blockRadiusSquare (2B5CAD8, 2B8E9EC).
         block_radius_square() -> f32 = BattleController::common_block_radius_square;
         /// minBlockDistToTarget 2B5CD88: how near to it an enemy stands that it blocks.
