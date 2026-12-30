@@ -1522,6 +1522,8 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("EnvTileMarkInRangeBehaviour", Acts(projectile::area_mark)),
     ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
+    ("GroupedMovement", ShotPart::Group),
+    ("MovementSwitchControllerBasedOnTime", ShotPart::TimeSwitch),
     ("FarthestPointMovement", Acts(projectile::farthest)),
     ("SectorFarthestPointMovement", Acts(projectile::sector)),
     ("ConditionalGridStopMovement", Acts(projectile::grid_stop)),
@@ -1565,6 +1567,11 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("SourceRangeSnapshotBehaviour", Acts(projectile::snapshot)),
     ("BounceHitBehaviour", Acts(projectile::bounces)),
     ("BouncedAdvancedMovement", Bounces(projectile::bounced)),
+    (
+        "BouncedWithParacurveMovement",
+        Bounces(projectile::bounced_curve),
+    ),
+    ("BrigidS2ParacurveMovement", Acts(projectile::brigid)),
     ("EffectBehaviour", Shown),
     (
         "RandomHitEffectBehaviour",
