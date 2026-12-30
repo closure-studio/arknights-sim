@@ -378,6 +378,7 @@ nodes! {
     ("SandboxCheckHasResource",live::resource),
     ("SandboxIsPlacedItem",live::placed),
     ("CreateEffect",effect::create),
+    ("CreateEffectHookProjectileEffect",effect::hook_projectile),
     ("CreateEffectOnProjectile",effect::projectile),
     ("CreateLineEffect",effect::line),
     ("ShakeCamera", effect::shake),
@@ -679,6 +680,7 @@ nodes! {
     ("CompareCharSkillAvailableCnt", super::node::condition::available),
     ("ModifyDynamicVar", super::node::values::decay),
     ("AssignAttributeAsDynamicVarToBB", super::node::values::dynamic),
+    ("AssignRandomValueToBB", super::node::values::random_value),
     ("RandomSetter", super::node::values::random),
     ("EnsureBlackboardDefaultValue", super::node::values::defaults),
     ("AddAbilityBlackboard", super::node::ability_board::read),
@@ -1144,7 +1146,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
     ("InstantActionToOwnerAbility", Ability(ability::instant)),
     ("GloballUniqueBuffAbility", Ability(ability::unique)),
-    ("GlobalUniqueBuffToTargetsBySelectorAbility", Ability(ability::unique_set)),
+    (
+        "GlobalUniqueBuffToTargetsBySelectorAbility",
+        Ability(ability::unique_set),
+    ),
     (
         "RangedAttackWithConditionalActions",
         Scaled(ability::conditional::conditional, "atk_scale"),
@@ -1365,6 +1370,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("MultiHitBehaviour", Shaped(projectile::multi)),
     ("ParacurveMovement", Acts(projectile::paracurve)),
     ("PositionBasedLineRenderer", Shown),
+    ("CacheAtkToBBBehaviour", Acts(projectile::cache_atk)),
     ("ProjectileActionBehaviour", Acts(projectile::adds)),
     ("PullHitTargetBehaviour", Acts(projectile::pulls)),
     #[cfg(test)]
@@ -1440,6 +1446,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 27,
         shorten: tile::nearest_vacant,
+    },
+    TileFilter {
+        number: 29,
+        shorten: tile::front_first,
     },
 ];
 

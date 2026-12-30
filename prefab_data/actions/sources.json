@@ -109,6 +109,10 @@
       648389,
       "65c5f9e75e34843bc72ba4ebc1b2c9e25d14321478947d99f7536fe8cc85dad4"
     ],
+    "battle/prefabs/effects/hbound.d7f084.ab": [
+      174270,
+      "5bcbb062140836fc5563cb68a4fe9720a7731237f1ca490e7621e9d2cba55ccc"
+    ],
     "battle/prefabs/effects/hdbell.a695e7.ab": [
       442139,
       "abe083bcef5c9e1d973c5a6dec1f22f25483f1f09825ed55c756d4ce7c7661be"
@@ -349,6 +353,10 @@
       91528,
       "4631c6960a0f9dc93d53e8e735942af5fa679dc58e49b36b357f13af23aed05f"
     ],
+    "battle/prefabs/effects/thorn2.e914e9.ab": [
+      1346897,
+      "4ed7283d4d4ca7357804992e2d0035a7d9196d4169c1b851d70449d37097b701"
+    ],
     "battle/prefabs/effects/thumpy.df6a95.ab": [
       980004,
       "95a241dbb87e05afc153414dedfed375d4e9d9efe3d5cb240a07ef7c9f1156b3"
@@ -356,6 +364,10 @@
     "battle/prefabs/effects/tile.5eca8b.ab": [
       902963,
       "e39293172ad48082bdf3a9b68af9e44cfc462eaa2c8cd63c3f9462b02f2b1f5d"
+    ],
+    "battle/prefabs/effects/tinman.3199f0.ab": [
+      524073,
+      "f96e55c992e4153d7536e3290a849f64ac8d506a9dcb364f51d51e42b3cbbb67"
     ],
     "battle/prefabs/effects/titi.bc7279.ab": [
       505556,
@@ -3009,6 +3021,20 @@
       ],
       "children": []
     },
+    "hbound_skill1_hit_01": {
+      "bundle": "battle/prefabs/effects/hbound.d7f084.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "hbound_skill2_hit_01": {
+      "bundle": "battle/prefabs/effects/hbound.d7f084.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "hdbell_skill_trail_01_end": {
       "bundle": "battle/prefabs/effects/hdbell.a695e7.ab",
       "scripts": [
@@ -4293,6 +4319,13 @@
       ],
       "children": []
     },
+    "thorn2_skill_hit": {
+      "bundle": "battle/prefabs/effects/thorn2.e914e9.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "thumpy_skill_03_range_01_end": {
       "bundle": "battle/prefabs/effects/thumpy.df6a95.ab",
       "scripts": [
@@ -4336,6 +4369,20 @@
       "scripts": [
         "ParticleEffect",
         "FxUVTweener"
+      ],
+      "children": []
+    },
+    "tinman_skill_01_hit_01": {
+      "bundle": "battle/prefabs/effects/tinman.3199f0.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tinman_skill_02_hit_01": {
+      "bundle": "battle/prefabs/effects/tinman.3199f0.ab",
+      "scripts": [
+        "ParticleEffect"
       ],
       "children": []
     },

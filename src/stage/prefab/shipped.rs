@@ -983,6 +983,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
 ];
 /// What each entry of the two tables becomes.
 const BUILT: &[(&str, &str)] = &[
+    ("CacheAtkToBBBehaviour", "CacheAtk"),
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -1029,8 +1030,7 @@ const BUILT: &[(&str, &str)] = &[
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 7] = [
-    ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
+const LATER: [(&str, &[&str]); 6] = [
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
@@ -1213,6 +1213,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_logic",
         "projectile_amiya_s2_logic",
         "projectile_bombd",
+        "projectile_chr_dminon_dead",
         "projectile_chr_cetsyr_talent",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
@@ -1310,7 +1311,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
             let class = object[1].as_str().unwrap();
             let name = short(class);
             let is_part = class.starts_with("Torappu.Battle.Projectiles.")
-                || name == "ProjectileTileMarkBehaviour";
+                || name == "ProjectileTileMarkBehaviour"
+                || name == "CacheAtkToBBBehaviour";
             if is_part || name.ends_with("Projectile") {
                 let entry = BUILT.iter().find(|(own, _)| *own == name);
                 let (_, becomes) = entry.unwrap_or_else(|| panic!("{key}: {name}"));
