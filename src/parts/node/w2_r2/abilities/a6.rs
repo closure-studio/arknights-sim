@@ -2,6 +2,40 @@ use super::*;
 use crate::parts::node::event_tests::{node, owner};
 
 #[test]
+fn necras_merges_before_the_selector_check_even_on_failure() {
+    let list = node(
+        "necras_s_3[delay_upgrade]",
+        "TriggerAbilityUseSelectorMergeBB",
+        "_checkAbilityIsReady",
+    );
+    let (mut base, host, _, mut s) = owner();
+    let ability = mounted(
+        &mut base,
+        host,
+        AssetKind::Character,
+        "char_450_necras",
+        "EmptyAbility",
+        Blackboard::default(),
+    );
+    let target = base.ability(&ability).board.clone();
+    let source = base.boards.insert(Blackboard::default());
+    base.write(
+        Some(&source),
+        "ability_name",
+        V::String("NecrasTokenSelector".into()),
+    );
+    base.write(Some(&source), "max_cnt", V::Number(3.));
+    for present in [true, false] {
+        let mut b = base.clone();
+        if !present {
+            b.ability_mut(&ability).selector = None;
+        }
+        assert_eq!(b.run_actions(&list, Some(&source), BUFF, &mut s), present);
+        assert_eq!(b.board(Some(&target)).number("max_cnt"), Some(3.));
+    }
+}
+
+#[test]
 fn queue_consumes_one_tile_per_search_and_resets_only_the_owner() {
     for (key, buff) in [
         ("char_4164_tecno", "tecno_t_1"),

@@ -12,6 +12,7 @@ use crate::read::{Fields, Object, Result, Unused};
 #[derive(Debug)]
 struct TriggerBuffsByKeys {
     target: ActionTargetType,
+    host_of_enemy: Option<bool>,
     keys: Vec<String>,
     /// Whether the one that runs the node stays out: `_excludeThisBuff`, or `_excludeInTriggerAll`.
     spares: bool,
@@ -39,10 +40,26 @@ pub(in crate::parts) fn trigger_buffs(
     };
     Ok(Box::new(TriggerBuffsByKeys {
         target: target?,
+        host_of_enemy: None,
         keys: keys?,
         spares: spares?,
         all: all?,
         force: force?,
+    }))
+}
+
+/// TriggerHostsBuffsByKeys 31BD594, TriggerBuffByKeys 31BD7C8.
+pub(in crate::parts) fn trigger_host_buffs(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(TriggerBuffsByKeys {
+        target: target(node, "_targetType")?,
+        host_of_enemy: Some(node.bool("_isEnemy")?),
+        keys: node.words("_buffKeys")?,
+        spares: false,
+        all: false,
+        force: false,
     }))
 }
 
@@ -58,7 +75,16 @@ impl ActionNode for TriggerBuffsByKeys {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let target = battle.action_target(snapshot, self.target);
+        if self.host_of_enemy.is_some() && self.keys.is_empty() {
+            return false;
+        }
+        let mut target = battle.action_target(snapshot, self.target);
+        if let Some(enemy) = self.host_of_enemy {
+            // Character.FetchHost also checks that the character is a token.
+            target = target
+                .filter(|&id| battle.is_enemy(id) == enemy)
+                .and_then(|id| battle.host_of(id));
+        }
         let except = snapshot.buff.filter(|_| self.spares);
         let how = (self.all, self.force);
         target.is_some_and(|target| battle.trigger_buffs(target, &self.keys, except, how))
