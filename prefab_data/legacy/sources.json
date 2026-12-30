@@ -13,6 +13,22 @@
       75672,
       "c8af893cb833c0e017c1305e1f91e912f0eae1a34c944182f329d990490f784c"
     ],
+    "arts/maps/common/trap/s_17side_sd/s_sdtrap.e210da.ab": [
+      33315,
+      "b9cf744e240d2a60c787e5361f85d0694c90790b515d6b4c333a235c514e1b3d"
+    ],
+    "arts/maps/common/trap/trap_21.4987ca.ab": [
+      1564784,
+      "1ded16efe80b274656ca4d8dca2eda5213cfd6984d99c78c632f3acaf3e048ef"
+    ],
+    "arts/maps/common/trap/trap_34.903a2f.ab": [
+      1826669,
+      "f46e161edcde64dc2a2f0f25fc6b6b67fcfd0d59172353adfe3fac5df63eb6c9"
+    ],
+    "arts/maps/common/trap/trap_35.f3237a.ab": [
+      482004,
+      "a146be27f7f4810d69f4ec0d2458a31d1971f87a23c1669457cc94d832d016b1"
+    ],
     "battle/prefabs/skins/trap.358983.ab": [
       696080,
       "d38ca1db75ed9591a5c8924e5bcda8daa1b6df94a9bed8bf6802214431c484f4"
@@ -33,10 +49,14 @@
   "bundles": {
     "archive:/CAB-2d4135ca7df10854a48b3bb26e67004f/CAB-2d4135ca7df10854a48b3bb26e67004f": "arts/maps/common/meshes/s_common_emp_01.ed6701.ab",
     "archive:/CAB-3a01486d8a8547c7932c7b0313982dc2/CAB-3a01486d8a8547c7932c7b0313982dc2": "arts/maps/common/trap/s_043_dupilr/trap_043_dupilr.7a8d75.ab",
+    "archive:/CAB-4a828d437c8b42ea16ea40ce01aee3c0/CAB-4a828d437c8b42ea16ea40ce01aee3c0": "arts/maps/common/trap/trap_21.4987ca.ab",
+    "archive:/CAB-80ca0044d1974d1bc7da0bdc17850ee9/CAB-80ca0044d1974d1bc7da0bdc17850ee9": "arts/maps/common/trap/s_17side_sd/s_sdtrap.e210da.ab",
     "archive:/CAB-848d7ec333c703f014094913acbf63a8/CAB-848d7ec333c703f014094913acbf63a8": "arts/maps/common/meshes/s_boat_trap.9c3941.ab",
+    "archive:/CAB-bf0753a2a1bd98199d7bce68faf275e8/CAB-bf0753a2a1bd98199d7bce68faf275e8": "arts/maps/common/trap/trap_35.f3237a.ab",
+    "archive:/CAB-d5c9c2d9d033200af0b583712bb9e188/CAB-d5c9c2d9d033200af0b583712bb9e188": "arts/maps/common/trap/trap_34.903a2f.ab",
     "battle/prefabs/skins/trap.358983.ab": "battle/prefabs/skins/trap.358983.ab",
     "pkgrps/btl_pfb_tokens_1.f31710.ab": "pkgrps/btl_pfb_tokens_1.f31710.ab",
     "pkgrps/btl_pfb_tokens_6.440845.ab": "pkgrps/btl_pfb_tokens_6.440845.ab"
   },
-  "fnv1a64": "3a45385650b6ee56"
+  "fnv1a64": "334e36953f5a023b"
 }
