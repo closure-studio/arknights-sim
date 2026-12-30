@@ -71,6 +71,12 @@ pub(crate) trait AbilityRow: Fields {
     /// The ActionArray in the field `name`.
     fn actions(&mut self, name: &'static str) -> Result<ActionList>;
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
+    fn each_item(
+        &mut self,
+        name: &'static str,
+        validator_field: &'static str,
+        read: &mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Result<()>,
+    ) -> Result<()>;
     /// The projectile `key`, which the field `name` has.
     fn projectile(&mut self, name: &'static str, key: &str) -> Result<Arc<ProjectileData>>;
     fn trigger(&mut self, name: &'static str) -> Result<Option<TriggerId>>;
@@ -1585,6 +1591,11 @@ pub(in crate::parts) fn steal(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.animated()?))
 }
+pub(in crate::parts) fn reload_animated(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(super::reload::ReloadAnimated {
+        base: r.animated()?,
+    }))
+}
 pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
     let attack = attack::MultiAttack {
         refresh_target: refresh_target(r, false)?,
@@ -1840,6 +1851,34 @@ fn scale_from(r: &mut Row<'_>, talent: Option<String>) -> Result<Behaviour> {
         talent,
         default: r.real("_defaultValue")?,
         overwrite: r.truth("_overwrite")?,
+    }))
+}
+pub(in crate::parts) fn source_scale(r: &mut Row<'_>) -> Result<Behaviour> {
+    let mut configs = Vec::new();
+    r.each_item("_atkScaleConfig", "ownerValidator", &mut |o, validator| {
+        let source = match o.member(
+            "source",
+            &[("TALENT", 0), ("TRAIT", 1), ("SPELL_CNT", 2)],
+            Data("require an AtkScaleSource"),
+        )? {
+            0 => scale::ScaleSource::Talent,
+            1 => scale::ScaleSource::Trait,
+            _ => scale::ScaleSource::SpellCnt,
+        };
+        configs.push(scale::SourceConfig {
+            source,
+            talent_key: o.word("talentKey")?.unwrap_or_default(),
+            default: o.real("defaultValue")?,
+            key: o.word("atkScaleKey")?.unwrap_or_default(),
+            spell_cnt: o.whole("spellCnt")?,
+            validator,
+        });
+        Ok(())
+    })?;
+    Ok(Arc::new(scale::SourceScale {
+        configs,
+        overwrite: r.truth("_overwrite")?,
+        each: r.truth("_createNewNodeEachTime")?,
     }))
 }
 /// GlazeTalentAbilityTrigger

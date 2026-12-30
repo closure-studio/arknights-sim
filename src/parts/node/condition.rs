@@ -87,6 +87,7 @@ enum Condition {
     SpRatio(Target, Comparison, f32),
     EpRatio(Target, Comparison, f32),
     EpFull(Target, Option<Element>),
+    StayStill(Target),
     Resistable(Target),
     Zero(String),
     Text {
@@ -112,6 +113,9 @@ enum Threshold {
     Board(String, f32),
 }
 
+pub(in crate::parts) fn stay_still(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::StayStill(target(o, "_target")?)))
+}
 pub(in crate::parts) fn ep_full(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let element = one_of(
         o,
@@ -1229,6 +1233,27 @@ impl ActionNode for Condition {
             Self::Resistable(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| crate::parts::target::sort::has_resistable(b, id)),
+            // 32F26D4, 27BA584, 2B8AE5C, 2BC2F44: Trap -> true; Enemy -> (!Move || hanging) && !Blink && !Unbalance && !Born && !Reborn.
+            Self::StayStill(who) => b.action_target(s, *who).is_some_and(|id| {
+                if b.unit(id).class.token_data().is_some_and(|t| t.trap) {
+                    return true;
+                }
+                if !b.is_enemy(id) {
+                    return false;
+                }
+                let e = b.enemy(id);
+                let state = e.state();
+                (!matches!(state, Some(EnemyState::Move)) || e.move_hanging())
+                    && !matches!(
+                        state,
+                        Some(
+                            EnemyState::Blink
+                                | EnemyState::Unbalance
+                                | EnemyState::Born
+                                | EnemyState::Reborn
+                        )
+                    )
+            }),
             // 32D17F0, 27AF360: CheckTargetEpIsFull::Execute and Entity::get_epIsFull.
             Self::EpFull(who, element) => b.action_target(s, *who).is_some_and(|id| {
                 let max = b.max_ep(id);

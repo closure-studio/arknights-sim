@@ -736,6 +736,7 @@ nodes! {
     ("CalculateTraitAbilityBlackboard", super::node::calculation::calculate_trait),
     ("CheckTraitAbilityBlackboard", super::node::calculation::check_trait),
     ("CheckTargetEpIsFull", super::node::condition::ep_full),
+    ("CheckEnemyIsStayStill", super::node::condition::stay_still),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
     ("ModifyBlackboard", |o, _| super::node::calculation::modify(o, false)),
     ("ModifyBlackboardFromTrait", |o, _| super::node::calculation::modify(o, true)),
@@ -1065,6 +1066,7 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
         "BoomberangAttackTrigger",
         (Owner, Some(trigger::boomberang)),
     ),
+    ("HunterBulletTrigger", (Owner, Some(trigger::hunter_bullet))),
     ("SelectorTrigger", (Owner, Some(trigger::selects))),
     ("TileTrigger", (NoSelector, Some(trigger::tiles))),
     ("BuffTrigger", (NoSelector, None)),
@@ -1153,6 +1155,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
+    ("ReloadAnimatedAbility", Ability(ability::reload_animated)),
     (
         "SummonEnemyToTileAbility",
         Ability(ability::summon_enemy_to_tile::read),
@@ -1328,6 +1331,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("UberAnimationEffectEmitter", ability::uber_animation),
     ("UpdateAtkScaleByTalentData", ability::talent_scale),
     ("UpdateAtkScaleByTraitData", ability::trait_scale),
+    ("UpdateAtkScaleFromSourceData", ability::source_scale),
     ("UpdateHealScaleByTraitData", ability::trait_heal),
     (
         "ExCludeCastTargetsWhenSucceeded",

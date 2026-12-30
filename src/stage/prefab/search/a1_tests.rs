@@ -36,3 +36,16 @@ fn botany_ep_break_recovery_validator_through_loader() {
     b.unit_mut(target).ep.element = Some(Element::Fire);
     assert!(!takes(&mut b, &v, owner, target));
 }
+
+#[test]
+fn snhunt_skill1_loads_hunter_bullet_trigger_through_skill_loader() {
+    let trigger = Shipped::sample("skill/skchr_snhunt_1", &[], |_, _, h| {
+        let c = h
+            .components
+            .values()
+            .find(|c| c.name.ends_with("HunterBulletTrigger"))
+            .expect("skchr_snhunt_1 has HunterBulletTrigger");
+        Faults::read(|f| super::any_trigger(f, h, c.id)).unwrap()
+    });
+    assert!(trigger.selector.is_some());
+}
