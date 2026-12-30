@@ -603,6 +603,59 @@ fn grants(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Vec<Grant>> {
 }
 
 #[derive(Debug)]
+struct OnRoot {
+    source: Target,
+    anchor: Target,
+    all: bool,
+    grants: Vec<Grant>,
+}
+
+pub(in crate::parts) fn on_root(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnRoot {
+        source: target(n, "_source")?,
+        anchor: target(n, "_target")?,
+        all: n.bool("_applyToAllCharactersOnRootTile")?,
+        grants: grants(n, site)?,
+    }))
+}
+
+impl ActionNode for OnRoot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31C6B84, 31C7120: success depends on finding a character, not on AddBuff.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let source = b.action_target(s, self.source);
+        let Some(at) = b
+            .action_target(s, self.anchor)
+            .and_then(|id| b.root_tile(id))
+        else {
+            return false;
+        };
+        let targets: Vec<_> = if self.all {
+            b.occupants(at).collect()
+        } else {
+            b.bottom(at).into_iter().collect()
+        };
+        for &id in &targets {
+            for grant in &self.grants {
+                let copy = grant.data.join(b.board(board));
+                let ability = s.buff.and_then(|parent| b.buff_ability(parent));
+                grant.give(b, id, source, copy, ability.as_ref(), s.buff);
+            }
+        }
+        !targets.is_empty()
+    }
+}
+
+#[derive(Debug)]
 struct Circle {
     source: Target,
     anchor: Target,
