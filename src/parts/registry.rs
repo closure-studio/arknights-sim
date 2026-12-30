@@ -528,6 +528,7 @@ nodes! {
     ("HpRatioTrigger",super::node::condition::hp_trigger),
     ("CheckEnemyCountWhenAttackDoCast", super::node::condition::attack_count),
     ("CheckEnemyDirection",super::node::spatial::enemy_direction),
+    ("EnemyDurcarChangeDirection",super::node::durcar::turn),
     ("EnemyDurcarCheckOverlapWithHighland",super::node::durcar::overlap),
     ("CheckEnemyId",super::node::condition::enemy_id),
     ("FilterId", super::node::condition::filter_id),
