@@ -1800,6 +1800,24 @@ pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
 pub(in crate::parts) fn extra_passive(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(hook::ExtraPassive(r.buffs("_passiveBuffs")?)))
 }
+/// DefaultBlackboardBehaviour 3118028.
+pub(in crate::parts) fn default_board(r: &mut Row<'_>) -> Result<Behaviour> {
+    use crate::engine::BlackboardValue;
+    let mut pairs = Vec::new();
+    r.each("_defaultPairs", &mut |entry| {
+        let key = entry.word("key")?.unwrap_or_default();
+        let text = entry.word("valueStr")?;
+        let number = entry.real("value")?;
+        let value = text
+            .filter(|s| !s.is_empty())
+            .map_or(BlackboardValue::Number(number), BlackboardValue::String);
+        pairs.push((key, value));
+        Ok(())
+    })?;
+    Ok(Arc::new(crate::parts::behaviour::extra::DefaultBlackboard(
+        pairs,
+    )))
+}
 pub(in crate::parts) fn during(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(hook::During {
         start: r.event("_startEvent")?,

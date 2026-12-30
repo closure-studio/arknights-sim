@@ -301,6 +301,7 @@ talents! {
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
+    ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
     ("FootBallHudPluginTalent", super::unit::bar),
@@ -561,6 +562,7 @@ nodes! {
     ("CheckBlockEnemysLevelType", super::node::condition::blocked_enemy_level),
     ("CheckEnemyLevelMaskInRange", super::node::condition::enemy_level_in_range),
     ("CheckSourceProjectileKey", super::node::condition::source_projectile_key),
+    ("IsTargetGiantBoss", super::node::condition::giant_boss),
     ("CheckEnemyInBornState", super::node::condition::born),
     ("CheckHeightTypeOfRootTile", super::node::condition::root_height),
     ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
@@ -694,6 +696,7 @@ nodes! {
     ("CreateBuffToCastedTargets", super::node::give::casted),
     ("CreateBuffToUnitInCurrentMapLayer", super::node::give::layer),
     ("AttachAsDerivedBuffById",super::node::buff::attach_derived),
+    ("AttachAsDerivedBuff", super::node::buff::attach_as_derived),
     ("CreateBuffUseTargetAsSource",super::node::grants::from_target),
     ("CreateBuffToHost",super::node::grants::host),
     ("CreateBuffToCertainProfession", super::node::grants::to_profession),
@@ -1293,6 +1296,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),
     ("ExtraPassiveBuff", ability::extra_passive),
+    ("DefaultBlackboardBehaviour", ability::default_board),
     ("BuffDuringCasting", ability::casting),
     ("BuffDuringCastingFixed", ability::casting_fixed),
     ("BuffToOwner", ability::owner_buffs),

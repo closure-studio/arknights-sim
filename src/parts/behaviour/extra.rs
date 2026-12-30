@@ -1,8 +1,22 @@
 //! ExtraAbilities: other abilities that have the data of this one and are attached as long as it is.
-use crate::engine::BattleController;
 use crate::engine::ability::BehaviourClass;
+use crate::engine::{BattleController, BlackboardValue};
 use crate::entity::{AbilityEvent, AbilityRef, Assignment};
 use std::sync::Arc;
+
+/// DefaultBlackboardBehaviour 3118028: inserts missing DataPairs in order on SetData.
+#[derive(Debug)]
+pub(crate) struct DefaultBlackboard(pub(crate) Vec<(String, BlackboardValue)>);
+impl BehaviourClass for DefaultBlackboard {
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, _: usize) {
+        let board = b.ability(a).board.clone();
+        for (key, value) in &self.0 {
+            if !b.board(Some(&board)).has(key) {
+                b.write(Some(&board), key, value.clone());
+            }
+        }
+    }
+}
 
 /// The abilities are the children of the one beside it, which has no others.
 #[derive(Debug)]

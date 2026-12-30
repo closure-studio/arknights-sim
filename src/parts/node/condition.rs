@@ -44,6 +44,7 @@ enum Condition {
         use_bb: bool,
     },
     SourceProjectileKey(Option<String>),
+    GiantBoss(Target),
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
     RootHeight(Target, bool),
@@ -358,6 +359,11 @@ pub(in crate::parts) fn source_projectile_key(o: &mut Object<'_>, _: &mut Site<'
         o,
         "_projectileKey",
     )?)))
+}
+
+/// IsTargetGiantBoss 32E16F0.
+pub(in crate::parts) fn giant_boss(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::GiantBoss(target(o, "_target")?)))
 }
 
 pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1023,6 +1029,10 @@ impl ActionNode for Condition {
                 };
                 s.projectile.is_some_and(|id| &*b.shot(id).data.key == key)
             }
+            // 32E16F0 / 2B7B324 / 2BA2524.
+            Self::GiantBoss(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && b.is_giant_boss(id)),
             // 32F222C / 2B7B184: the committed state, not the requested one.
             Self::Born(who) => b
                 .action_target(s, *who)
