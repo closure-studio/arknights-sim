@@ -248,8 +248,12 @@ pub(super) fn spine(
         );
     }
     let own = joint(h, c.owner, Hinge::Still);
-    // What an enemy holds adds x and y.
-    let offset = if enemy { [0., 0., own.at[2]] } else { own.at };
+    // 2BC505C: for enemies the animator itself is the holder. Its x/y are applied at runtime.
+    let (holder, offset) = if enemy {
+        (([0., 0., own.at[2]], holder.1), [0.; 3])
+    } else {
+        (holder, own.at)
+    };
     let frame = |down: usize| {
         let mut below: Vec<_> = h.chain(down).take_while(|&n| n != c.owner).collect();
         below.reverse();

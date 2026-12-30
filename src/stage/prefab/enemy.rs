@@ -235,6 +235,7 @@ fn stand(
     let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]), 0)?.graphic;
     let soles = [false, true].map(|left| {
         let pose = Pose {
+            holder: None,
             left,
             back: false,
             turn: None,
