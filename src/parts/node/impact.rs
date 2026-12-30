@@ -24,6 +24,7 @@ enum Impact {
     },
     Recovering(Target, Option<Element>),
     ElementDamage(Option<Element>),
+    ElementHeal,
     ZeroScale,
     AttackType(Option<DamageType>),
     Deadly(Target, DamageType),
@@ -116,6 +117,9 @@ pub(in crate::parts) fn filtered(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 }
 pub(in crate::parts) fn damage(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::ElementDamage(None)))
+}
+pub(in crate::parts) fn heal(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::ElementHeal))
 }
 pub(in crate::parts) fn zero_scale(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::ZeroScale))
@@ -256,6 +260,8 @@ impl ActionNode for Impact {
             Self::ElementDamage(kind) => {
                 m.is_element_damage() && (kind.is_none() || m.element == *kind)
             }
+            // 3276364: check the direction, even for an amount of zero.
+            Self::ElementHeal => m.is_element_heal(),
             // 32DC1B8: disabling the check does not switch it to the modifier.
             // 322940C: no minimum damage or other steps of the regular damage calculation.
             Self::Deadly(who, kind) => {

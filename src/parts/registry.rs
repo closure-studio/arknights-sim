@@ -554,6 +554,7 @@ nodes! {
     ("FilterElementDamageModifer", super::node::impact::filtered),
     ("IsAtkScaleZero", super::node::impact::zero_scale),
     ("IsElementDamage", super::node::impact::damage),
+    ("IsElementHeal", super::node::impact::heal),
     ("FilterByTargetHpRatio",super::node::condition::hp),
     ("FilterDeathReason",super::node::condition::death),
     ("PlayAudio",super::node::condition::audio),

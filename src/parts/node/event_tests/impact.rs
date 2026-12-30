@@ -274,6 +274,24 @@ fn weak_block_filters_cancelled_values_but_muwiz_can_read_zero() {
 }
 
 #[test]
+fn r4_a1_chestnut_recognizes_only_ep_add_even_at_zero() {
+    let check = load(json!([row("chnut_t_1", "IsElementHeal")])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let target = ObjectPtr::new(&b, id);
+    let one = Fp::from(1);
+    s.modifier = Modifier::element_heal(Fp::from(0), None, target);
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
+    s.modifier.set_value(one);
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
+    assert!(s.modifier.cancel(CancelReason::Interrupt));
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+    s.modifier = Modifier::element_damage(one, Element::Fire, None, target);
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+    s.modifier = Modifier::heal(one, None, target);
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+}
+
+#[test]
 fn phatm2_and_resistance_distinguish_element_from_direction() {
     let typed = node(
         "phatm2_s_3[sanity]",
