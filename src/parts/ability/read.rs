@@ -594,7 +594,11 @@ pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
     tiles(r, token.base.base.force_face, token)
 }
 pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(scale::HostAttack))
+    Ok(Arc::new(scale::HostAttack::<false>))
+}
+pub(in crate::parts) fn host_on_cast(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.check_fp_override("atk_scale")?;
+    Ok(Arc::new(scale::HostAttack::<true>))
 }
 pub(in crate::parts) fn melee(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(melee_attack(r)?))

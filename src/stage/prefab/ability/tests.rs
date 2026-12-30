@@ -272,6 +272,11 @@ fn shipped_component_readers() {
             -5354781700799494042,
         ),
         (
+            "SetAtkScaleAsHostBased",
+            "sktok_motter_2",
+            -7183103180124967959,
+        ),
+        (
             "SetAtkScaleAsHostBasedFixed",
             "sktok_beewax",
             6927881506065636496,

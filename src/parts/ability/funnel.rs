@@ -33,6 +33,7 @@ struct Streak {
     first: f32,
     delta: f32,
     most: f32,
+    multiplier: f32,
     stacks: i32,
     normal: Combo,
     leader: Option<AbilityRef>,
@@ -75,6 +76,7 @@ impl AbilityClass for FunnelTrait {
             first: number("init_atk_scale", self.first),
             delta: number("delta_atk_scale", self.delta),
             most: number("max_atk_scale", self.most),
+            multiplier: 1.,
             stacks: board.int("max_stack_cnt").unwrap_or(self.stacks),
             volley: matches!(self.drones, Drones::Multi { volley: true, .. }),
             ..Streak::default()
@@ -111,8 +113,19 @@ impl Combo {
 }
 impl Streak {
     fn at(&self, count: i32) -> f32 {
-        (self.first + self.delta * count as f32).min(self.most)
+        (self.first + self.delta * count as f32).min(self.most * self.multiplier)
     }
+}
+
+/// 30F71C4 / 30F5D58: the new ceiling applies to both streaks at their next hit.
+pub(in crate::parts) fn update_max(b: &mut BattleController, a: &AbilityRef, scale: f32) {
+    let own = b.ability_mut(a).own.get_mut::<Streak>();
+    own.multiplier = scale;
+    let count = Fp::from_float((own.most * scale - own.first) / own.delta);
+    // MathUtil.CeilToInt 99E9C30 converts to FP before rounding up.
+    own.stacks = count
+        .as_int()
+        .wrapping_add(i32::from(count.raw_value() as u32 != 0));
 }
 
 pub(in crate::parts) fn cammou(b: &BattleController, source: InstanceId) -> Option<AbilityRef> {

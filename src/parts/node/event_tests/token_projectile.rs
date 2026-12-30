@@ -61,7 +61,7 @@ fn a4_peacok_rolls_once_and_returns_the_selected_action_result() {
     }
 }
 
-fn deploy(character: &str, skill: i32) -> (Battle, InstanceId, Spawn) {
+pub(super) fn deploy(character: &str, skill: i32) -> (Battle, InstanceId, Spawn) {
     use crate::stage::{GameData, Input, Member, Run};
     let input = Input {
         squad: vec![Member {
