@@ -388,6 +388,7 @@ nodes! {
     ("SwitchDynamicBuffTileModeInRange",super::node::tile_range::switch),
     ("CreateTileEffectInRange",super::node::tile_range::effect),
     ("RewriteTileOptionsInRange",super::node::tile_range::rewrite),
+    ("CheckDynamicBuffTileModeInEnum",live::tile_mode),
     ("SwitchDynamicBuffTileMode",live::switch),
     ("TriggerTileInRange",live::trigger),
     ("AddGlobalBlackboard",super::node::level::add),

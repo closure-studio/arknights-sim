@@ -4,6 +4,39 @@ use crate::parts::tile::{Night, TileClass};
 use std::sync::Arc;
 
 #[test]
+fn b2x_dsjarc_uses_the_snapshot_tiles_live_mode_before_exclusion() {
+    let mut raw = row(
+        "enemy_dsjarc[trench_filter]",
+        "CheckDynamicBuffTileModeInEnum",
+    );
+    let include = checked_node(raw.clone(), "_modes");
+    raw["_exclude"] = json!(true);
+    let exclude = load(json!([raw])).unwrap();
+    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let run =
+        crate::stage::Run::load(&data, "act22side_02", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let g = b
+        .all_tiles()
+        .find(|&g| &*b.tile(g).key == "tile_reedf")
+        .unwrap();
+    let mut s = b.snapshot();
+    assert!(!b.run_actions(&exclude, None, BUFF, &mut s));
+    s.tile = b.all_tiles().find(|&g| b.tile_mode(g).is_none());
+    assert!(s.tile.is_some());
+    assert!(!b.run_actions(&exclude, None, BUFF, &mut s));
+    s.tile = Some(g);
+    for mode in [0, 2] {
+        if mode != 0 {
+            assert!(b.switch_tile(g, mode));
+        }
+        assert_eq!(b.run_actions(&include, None, BUFF, &mut s), mode == 0);
+        assert_eq!(b.run_actions(&exclude, None, BUFF, &mut s), mode != 0);
+    }
+}
+
+#[test]
 fn night_map_verifies_the_owner_from_a_fixed_side() {
     let list = node(
         "night_map_default_buff",

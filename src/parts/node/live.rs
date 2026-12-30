@@ -31,6 +31,7 @@ enum Live {
         kill: bool,
         edit: Option<Edit>,
     },
+    TileMode(Vec<i32>, bool),
     Switch {
         owner: bool,
         reed: bool,
@@ -187,6 +188,12 @@ pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         kill: o.bool("_killLocatedIfNotBuildable")?,
         edit,
     }))
+}
+pub(in crate::parts) fn tile_mode(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::TileMode(
+        o.numbers("_modes")?,
+        o.bool("_exclude")?,
+    )))
 }
 pub(in crate::parts) fn switch(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let op = match o.string("_operation")? {
@@ -404,6 +411,11 @@ impl ActionNode for Live {
                 }
                 ok
             }
+            // 32B9130–9214: exclusion inverts membership, not the dynamic-tile check.
+            Self::TileMode(modes, exclude) => s
+                .tile
+                .and_then(|g| b.tile_mode(g))
+                .is_some_and(|mode| modes.contains(&(mode as i32)) != *exclude),
             Self::Switch {
                 owner,
                 reed,
