@@ -710,6 +710,7 @@ nodes! {
     ("Transport",super::node::enemy::transport),
     ("BlinkNode",super::node::enemy::blink),
     ("TriggerEnemySkill",super::node::enemy::skill),
+    ("IsPropLikeEnemy",super::node::enemy::prop_like),
     ("ReInitEnemySkillCoolDown",super::node::enemy::reset_skill),
     ("CreatePreviewCursor",super::node::enemy::preview),
     ("EnemyChangeRouteToTarget",super::node::enemy::route_to_target),
