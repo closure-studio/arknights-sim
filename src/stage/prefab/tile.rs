@@ -4,6 +4,7 @@ use super::*;
 use crate::engine::OptionsData;
 use crate::parts::tile::{
     BEHAVIOURS, TileClass,
+    ice::{CORNER, Ice},
     trigger::{BUTTON, CAST},
 };
 #[cfg(test)]
@@ -116,11 +117,22 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         };
         let own = &f.below(&format!(" {}.", short(base.name)));
         let extra = trigger::range(own, h, base)?;
+        // 299129C reads the referenced child transform, not its name or the tile key.
+        let orbit = if base.name == CORNER {
+            let key = "_orbitCenter";
+            let c = ability::reference(own, h, &base.data, key)?
+                .and_then(|i| h.components.get(&i))
+                .filter(|c| c.name == "Transform" && h.nodes[c.owner].parent == Some(base.owner))
+                .ok_or_else(|| own.reject(key, Levels("require a child Transform of the tile")))?;
+            Some(c.owner)
+        } else {
+            None
+        };
         if base.name != "ReedTile"
             && h.nodes.iter().enumerate().any(|(i, node)| {
                 i != base.owner
                     && Some(i) != extra.as_ref().map(|(owner, _)| *owner)
-                    && (node.name != "EffectHolder"
+                    && ((node.name != "EffectHolder" && Some(i) != orbit)
                         || h.components
                             .values()
                             .any(|c| c.owner == i && c.name != "Transform"))
@@ -220,7 +232,13 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
                     .declares("_targetOptions")
                     .then(|| grants(own, base))
                     .transpose()?;
-                (class(&mut Raw(own, &base.data))?, grants)
+                let class: Arc<dyn TileClass> = if let Some(child) = orbit {
+                    let (frame, _) = h.frame(child, base.owner, |_| None);
+                    Arc::new(Ice(Some(frame.origin)))
+                } else {
+                    class(&mut Raw(own, &base.data))?
+                };
+                (class, grants)
             }
         };
         base.data.close(own);

@@ -1,8 +1,10 @@
 use super::*;
-use crate::engine::{Blackboard, BlackboardValue::Number, Buff, edited_neighbours};
+use crate::engine::{
+    Blackboard, BlackboardValue::Number, Buff, EnemyState, Flag, Fp, edited_neighbours,
+};
+use crate::entity::Provider;
 use crate::stage::{
     GameData, GridPosition as Grid,
-    effects::Effects,
     map::MotionMode,
     prefab::shipped::{LEVEL_INPUTS, Shipped},
 };
@@ -62,19 +64,14 @@ fn stairs_add_the_height_offset_only_once() {
     }
 }
 
-#[test]
-fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
-    let g = Grid { row: 0, col: 0 };
-    let key = "tile_woodrd";
-    let def = sample(key, &[]).unwrap();
-    let data = GameData::open(Path::new("data")).unwrap();
+fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str, def: Definition) {
     let terrain = Log::load(|log| {
-        Effects::default().terrain(
-            &data,
+        Arc::make_mut(&mut run.stage.effects).terrain(
+            data,
             &LEVEL_INPUTS,
             crate::parts::node::User {
                 log,
-                file: Path::new("prefab_data/tile/tile_woodrd.json"),
+                file: Path::new(&format!("prefab_data/tile/{key}.json")),
                 path: key,
             },
             def.grants.as_ref().unwrap(),
@@ -82,11 +79,20 @@ fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
         )
     })
     .unwrap();
+    let tile = run.stage.map.tile_mut(g);
+    tile.class = def.class;
+    tile.behaviours = def.behaviours;
+    tile.terrain = Some(terrain);
+}
+
+#[test]
+fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
+    let g = Grid { row: 0, col: 0 };
+    let key = "tile_woodrd";
+    let data = GameData::open(Path::new("data")).unwrap();
     let (mut b, _, _) = edited_neighbours(|run| {
-        let tile = run.stage.map.tile_mut(g);
-        tile.class = def.class;
-        tile.terrain = Some(terrain);
-        tile.board.put("dynamic", Number(0.));
+        place(run, &data, g, key, sample(key, &[]).unwrap());
+        run.stage.map.tile_mut(g).board.put("dynamic", Number(0.));
     });
     assert_eq!((b.tile(g).conditions, b.tile(g).cost), (32, 1000));
     let id = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;
@@ -119,4 +125,97 @@ fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
     .unwrap();
     b.update_current_tile(id, true);
     assert!(!b.alive(id));
+}
+
+#[test]
+fn ice_rechecks_on_friction_and_unsubscribes_on_leave() {
+    let g = Grid { row: 0, col: 0 };
+    let data = GameData::open(Path::new("data")).unwrap();
+    let (mut b, _, _) = edited_neighbours(|run| {
+        let key = "tile_icestr";
+        // Supply Frozen directly instead of waiting for two cold buffs.
+        place(
+            run,
+            &data,
+            g,
+            key,
+            sample(key, &[("_buffs", json!([]))]).unwrap(),
+        );
+    });
+    let id = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;
+    let old = b.grid(id);
+    b.set_position(id, g.center());
+    b.give_flags(id, Provider::EpBreak, &[Flag::Frozen], true);
+    let mut flying = b.clone();
+    flying.set_motion(id, MotionMode::Fly);
+    flying.update_current_tile(id, true);
+    assert_eq!(flying.enemy(id).forced.friction, 1.);
+    b.update_current_tile(id, true);
+    assert_eq!(b.enemy(id).forced.friction, 0.5);
+    for (on, expected) in [(false, 1.), (true, 0.5)] {
+        b.give_flags(id, Provider::EpBreak, &[Flag::Frozen], on);
+        b.slow_down(id, Fp::from(0));
+        assert_eq!(b.enemy(id).forced.friction, expected);
+    }
+    let mut left = b.clone();
+    left.set_position(id, old.center());
+    left.update_current_tile(id, true);
+    left.slow_down(id, Fp::from(0));
+    assert_eq!(left.enemy(id).forced.friction, 1.);
+    assert_eq!(b.enemy(id).forced.friction, 0.5);
+}
+
+#[test]
+fn ice_corners_reflect_at_the_exit_and_pull_only_in_the_middle_band() {
+    let corners = [
+        ("tile_icetur_lb", 1., 1.),
+        ("tile_icetur_lt", 1., -1.),
+        ("tile_icetur_rb", -1., 1.),
+        ("tile_icetur_rt", -1., -1.),
+    ];
+    let data = GameData::open(Path::new("data")).unwrap();
+    let grid = |col| Grid {
+        row: 0,
+        col: col as i32,
+    };
+    let (mut b, _, _) = edited_neighbours(|run| {
+        for (i, (key, _, _)) in corners.iter().enumerate() {
+            place(
+                run,
+                &data,
+                grid(i),
+                key,
+                sample(key, &[("_buffs", json!([]))]).unwrap(),
+            );
+        }
+    });
+    let id = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;
+    b.request_state(id, EnemyState::Unbalance as i32);
+    for (i, (key, x, y)) in corners.into_iter().enumerate() {
+        let mut b = b.clone();
+        let (u, v) = grid(i).center();
+        b.set_position(id, (u - 0.4 * x, v - 0.4 * y));
+        b.enemy_mut(id).forced.velocity = (-2. * x, 3. * y);
+        b.update_current_tile(id, true);
+        assert_eq!(b.enemy(id).forced.velocity, (2. * x, 3. * y), "{key}");
+        assert_eq!(b.enemy(id).forced.force, (0., 0.));
+        b.enemy_mut(id).forced.velocity = (0., 2.);
+        b.set_position(id, (u + 0.25 * x, v + 0.5 * y));
+        b.slow_down(id, Fp::from(0));
+        assert_eq!(b.enemy(id).forced.force, (0., 0.));
+        b.set_position(id, (u, v + 0.5 * y));
+        b.slow_down(id, Fp::from(0));
+        assert_eq!(
+            b.enemy(id).forced.force,
+            (x * 5. * b.enemy(id).body.mass, 0.),
+            "{key}"
+        );
+        b.set_position(id, (u, v));
+        b.slow_down(id, Fp::from(0));
+        assert!(b.enemy(id).forced.velocity.0 * x * y < 0., "{key}");
+    }
+    let bad = sample("tile_icetur_lb", &[("_orbitCenter", json!([0, 0]))])
+        .err()
+        .unwrap();
+    assert!(bad.iter().any(|(path, _)| path.ends_with("_orbitCenter")));
 }

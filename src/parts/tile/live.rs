@@ -8,7 +8,7 @@ use crate::stage::{GridPosition as Grid, map::MotionMode};
 use std::sync::Arc;
 
 #[derive(Debug)]
-struct Fixed;
+pub(super) struct Fixed;
 impl TileClass for Fixed {
     fn accepts_switch(&self, b: &B, g: Grid, id: InstanceId) -> bool {
         let d = b.tile(g).terrain.as_ref().unwrap();
@@ -276,13 +276,17 @@ pub(crate) const BEHAVIOURS: &[(&str, New)] = &[
         Ok(Arc::new(Height(r.real("_heightOffset")?)))
     }),
 ];
-// Their range references are resolved by stage::prefab::tile with the full hierarchy.
-fn needs_range(r: &mut dyn Fields) -> Result<Arc<dyn TileClass>> {
-    Err(r.reject("range", Data("require the tile hierarchy")))
+// Local references are resolved by stage::prefab::tile with the full hierarchy.
+fn needs_hierarchy(r: &mut dyn Fields) -> Result<Arc<dyn TileClass>> {
+    Err(r.reject("component", Data("require the tile hierarchy")))
 }
 pub(crate) const TILES: &[(&str, New)] = &[
-    (super::trigger::CAST, needs_range),
-    (super::trigger::BUTTON, needs_range),
+    (super::trigger::CAST, needs_hierarchy),
+    (super::trigger::BUTTON, needs_hierarchy),
+    (super::ice::CORNER, needs_hierarchy),
+    ("Torappu.Battle.IceTile", |_| {
+        Ok(Arc::new(super::ice::Ice(None)))
+    }),
     ("Torappu.Battle.Tile", |_| Ok(Arc::new(Plain))),
     ("Torappu.Battle.HoleTile", |_| Ok(Arc::new(Hole))),
     ("Torappu.Battle.BuffTile", |_| Ok(Arc::new(Plain))),
