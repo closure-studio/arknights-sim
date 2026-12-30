@@ -1786,6 +1786,13 @@ fn tile_options(changed: Value) -> Value {
 pub(super) fn tiles(options: Value, changed: Value) -> Finder {
     let mut fields = json!({
         "_options": tile_options(options),
+        "_needProfessionMask": false,
+        "_checkUnitType": false,
+        "_unitTypeMask": "ALL",
+        "_targetSide": 2,
+        "_targetMotion": 3,
+        "_targetCategory": 1,
+        "_checkTileHitRange": false,
         "_limitTargetNum": false,
         "_maxNum": 1,
         "_filterType": 0,
@@ -1823,7 +1830,7 @@ fn filter_seven_refills_only_the_unclaimed_suffix() {
     let make = |k| {
         tiles(
             json!({}),
-            json!({"_filterType":7,"_limitTargetNum":true,"_maxNum":k,"_needProfessionMask":false,"_checkUnitType":false,"_unitTypeMask":"ALL","_targetSide":2,"_targetMotion":3,"_targetCategory":1,"_checkTileHitRange":false}),
+            json!({"_filterType":7,"_limitTargetNum":true,"_maxNum":k}),
         )
     };
     let filter = crate::parts::tile_filters(7).unwrap();
