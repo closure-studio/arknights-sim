@@ -49,6 +49,26 @@ fn bouncy_collision_requires_rigidbody_speed_strictly_over_threshold() {
     }
 }
 
+/// 2994B48: the shell raises the live tile but not the height read by isHighland.
+#[test]
+fn a_raised_trap_still_blocks_on_original_ground() {
+    use crate::stage::{GameData, GridPosition, Input, Run};
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "act34side_04", &LEVEL_INPUTS, &Input::default()).unwrap();
+    let at = GridPosition { row: 3, col: 3 };
+    assert!(!run.stage.map.tile(at).highland);
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let enemy = moving_enemy(&mut b);
+    let shell = b.bottom(at).unwrap();
+    assert_eq!(b.unit_key(shell), "trap_156_dsshell");
+    assert!(b.tile(at).highland);
+    b.set_position(enemy, at.center());
+    b.update_current_tile(enemy, true);
+    b.search_blockee_at_once(shell);
+    assert_eq!(b.blocker(enemy), Some(shell));
+}
+
 #[test]
 fn dsshel_uses_the_shipped_tile_options_and_blacklist_before_spawning() {
     use crate::engine::BuffEvent;

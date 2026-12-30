@@ -60,6 +60,227 @@ fn b1_ray_grants_only_for_a_marked_live_trace() {
 }
 
 #[test]
+fn b1_aigis_spread_follows_the_cast_face_not_the_body() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_aigis_s2_1_logic")
+        .unwrap();
+    let (b, source, _, _) = owner();
+    let step = |direction, face| {
+        let mut b = b.clone();
+        let u = b.unit_mut(source);
+        u.direction = direction;
+        u.left = true;
+        u.face_to = face;
+        let [x, y, z] = b.root_position(source);
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([x, y, z]),
+                target: Aim::Fixed([x - 3., y, z]),
+            })
+            .unwrap();
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        b.shot(shot).position
+    };
+    assert_eq!(step(0, (-1., 0.)), step(3, (-1., 0.)));
+    assert_ne!(step(0, (-1., 0.)), step(0, (0., 1.)));
+}
+
+#[test]
+fn b1_aigis_group_switches_before_the_step_on_proximity_or_timer() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::{AssetKind, prefab::shipped::Shipped};
+    let key = "projectile_chr_aigis_s2_1_logic";
+    let controller = "MovementSwitchControllerBasedOnTime";
+    let mut own = Shipped::open();
+    let (b, source, _, _) = owner();
+    // The first movement has inertia and a launch spread. The second flies straight.
+    let step = |own: &mut Shipped| {
+        let data = own.projectile(key).unwrap();
+        let mut b = b.clone();
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([1., 3., 0.]),
+                target: Aim::Fixed([2., 3., 0.]),
+            })
+            .unwrap();
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        b.shot(shot).position
+    };
+    let straight = step(&mut own);
+    assert_eq!(straight[1], 3.);
+    own.set(
+        AssetKind::Projectile,
+        key,
+        (controller, "_switchWhenNearTarget"),
+        json!(0),
+    );
+    assert_ne!(step(&mut own)[1], 3.);
+    own.set(
+        AssetKind::Projectile,
+        key,
+        (controller, "_periodTimeSlots"),
+        json!(["3c23d70a"]),
+    );
+    assert_eq!(step(&mut own), straight);
+    own.set(
+        AssetKind::Projectile,
+        key,
+        ("GroupedMovement", "_movements"),
+        json!([]),
+    );
+    assert!(
+        own.projectile(key)
+            .unwrap_err()
+            .to_string()
+            .contains("_movements")
+    );
+}
+
+#[test]
+fn b1_brigid_holds_a_valid_target_but_returns_when_it_disappears() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_brigid_s2_logic")
+        .unwrap();
+    let (mut b, source, _, _) = owner();
+    let enemy = moving_enemy(&mut b);
+    let at = b.root_position(enemy);
+    let shot = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+            start: Aim::Fixed([at[0] - 0.4, at[1], at[2]]),
+            target: Aim::Unit(ObjectPtr::new(&b, enemy)),
+        })
+        .unwrap();
+    let dt = b.delta_play_time_fp();
+    b.common_tick_shot(shot, dt);
+    assert!(b.shot(shot).reached);
+    assert_eq!(b.shot_target(shot), None);
+    assert!(b.shot(shot).time > Fp::from(0));
+    for lost in [false, true] {
+        let mut b = b.clone();
+        b.unit_mut(enemy).disappeared = lost;
+        b.common_tick_shot(shot, dt);
+        assert_eq!(b.shot(shot).time == Fp::from(0), lost);
+    }
+}
+
+#[test]
+fn b1_brigid_fixed_bounce_takes_only_the_curve_step() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::{AssetKind, prefab::shipped::Shipped};
+    let key = "projectile_chr_brigid_s1_logic";
+    let mut own = Shipped::open();
+    let (b, source, _, _) = owner();
+    for (fixed, distance) in [(true, 0.5), (false, 1.)] {
+        if !fixed {
+            own.set(
+                AssetKind::Projectile,
+                key,
+                ("BouncedWithParacurveMovement", "_fixBaseOnTick"),
+                json!(0),
+            );
+        }
+        let data = own.projectile(key).unwrap();
+        let mut b = b.clone();
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([1., 3., 0.]),
+                target: Aim::Fixed([5., 3., 0.]),
+            })
+            .unwrap();
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        assert_eq!(b.shot(shot).position[0], 1. + distance);
+    }
+}
+
+#[test]
+fn b1_brigid_returns_at_launch_speed_scaled_even_after_a_bounce() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_brigid_s1_logic")
+        .unwrap();
+    let (b, source, other, _) = owner();
+    let [x, y, z] = b.aim_point(&b.hit_mount(source)).unwrap().unwrap();
+    for bounced in [false, true] {
+        let mut b = b.clone();
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([x + 2.5, y, z]),
+                target: Aim::Fixed([x, y, z]),
+            })
+            .unwrap();
+        b.on_tick(|b, event| {
+            use crate::engine::{Phase, TickEvent};
+            if event == TickEvent::Phase(Phase::BattleSystems) {
+                if bounced {
+                    b.bounce_to(shot, Some(other));
+                }
+                b.bounce_to(shot, None);
+            }
+        });
+        let before = b.shot(shot).position[0];
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        assert_eq!(b.shot(shot).position[0], before - 0.125, "bounce={bounced}");
+    }
+}
+
+#[test]
+fn b1_brigid_end_bounce_waits_only_for_a_returning_movement() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::{AssetKind, prefab::shipped::Shipped};
+    let key = "projectile_chr_brigid_s1_logic";
+    let mut own = Shipped::open();
+    let (b, source, _, _) = owner();
+    for returns in [true, false] {
+        if !returns {
+            own.set(
+                AssetKind::Projectile,
+                key,
+                ("BouncedWithParacurveMovement", "_comeBack"),
+                json!(0),
+            );
+        }
+        let data = own.projectile(key).unwrap();
+        let mut b = b.clone();
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([1., 3., 0.]),
+                target: Aim::Fixed([1.3, 3., 0.]),
+            })
+            .unwrap();
+        let handle = ObjectPtr::new(&b, shot);
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        assert_eq!(handle.lock(&b).is_some(), returns);
+        if returns {
+            assert!(b.shot(shot).reached);
+            assert_eq!(b.shot(shot).life - b.shot(shot).time, Fp::from_float(0.01));
+        }
+    }
+}
+
+#[test]
 fn b1_oxi_delayed_graphic_requires_a_draw_free_main_effect() {
     use crate::stage::{AssetKind, prefab::shipped::Shipped};
     let mut own = Shipped::open();

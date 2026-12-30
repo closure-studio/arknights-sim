@@ -379,9 +379,9 @@ impl BattleController {
         }
     }
     pub(crate) fn skill_cast_check(&mut self, id: InstanceId) -> bool {
-        if !self.alive(id) || !self.skill_available(id) {
-            return false;
-        }
+        self.alive(id) && self.skill_available(id) && self.skill_trigger_allows(id)
+    }
+    pub(crate) fn skill_trigger_allows(&mut self, id: InstanceId) -> bool {
         if self
             .skill_trigger(id)
             .is_some_and(|t| !self.search_trigger(&t, false))
@@ -639,7 +639,7 @@ impl BattleController {
         &mut self,
         id: InstanceId,
         state: bool,
-        cost_flags: Option<u32>,
+        cost_flags: Option<&dyn Fn(i32) -> u32>,
     ) -> bool {
         if !self.alive(id) || !self.enough(id) {
             return false;
@@ -674,8 +674,12 @@ impl BattleController {
                 return false;
             }
             // 2A658DC: a cost of nothing is paid as well.
-            let cost = self.skill(id).board.int("cost").unwrap_or(0).max(0);
-            self.modify_cost_with(Some(id), -cost, flags);
+            let cost = self
+                .skill(id)
+                .state
+                .required_cost
+                .expect("initialized cost skill");
+            self.modify_cost_with(Some(id), cost.wrapping_neg(), flags(cost));
         }
         let once = self.skill_once(id, state);
         let cast = if let Some(target) = target {

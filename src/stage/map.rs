@@ -92,10 +92,6 @@ impl Tile {
         self.rise + self.height + self.overlap_height.unwrap_or(0.)
     }
 
-    /// isMeleeBlockable 2994AA8.
-    pub(crate) fn melee_blockable(&self) -> bool {
-        self.blockable.unwrap_or(!self.highland)
-    }
     /// The kind of one that `tileTypeDict` does not name.
     pub(super) const DEFAULT: i32 = 1;
 

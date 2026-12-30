@@ -129,10 +129,13 @@ impl Bounce {
         }
         None
     }
-    /// _DoEndBounce 2E9C3E8 of a movement that does not come back, _StopProjectile 2E9C4B4.
+    /// _DoEndBounce 2E9C3E8, _StopProjectile 2E9C4B4.
     fn end(&self, b: &mut BattleController, me: PartRef) {
         let id = me.projectile;
         b.bounce_to(id, None);
+        if super::movement::returns_after_bounce(b, id) {
+            return;
+        }
         let own = b.shot_part::<Bouncing>(me);
         let wait = own.interval * own.all as f32;
         if wait <= EPS {

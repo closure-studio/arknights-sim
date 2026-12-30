@@ -395,8 +395,10 @@ fn a_tile_can_say_that_nobody_is_blocked_on_it() {
     b.release_block(id);
     let blocks = |highland, blockable| {
         let mut b = b.clone();
-        let own = b.running_game().stage.map.tile_mut(tile);
-        (own.highland, own.blockable) = (highland, blockable);
+        let run = Arc::make_mut(&mut b.running_game().run);
+        run.stage.map.tile_mut(tile).highland = highland;
+        let own = b.tile_mut(tile);
+        (own.highland, own.blockable) = (!highland, blockable);
         b.search_blockee_at_once(spot);
         b.blocker(id) == Some(spot)
     };

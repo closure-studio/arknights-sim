@@ -118,6 +118,7 @@ pub(in crate::engine::battle) type Message = (Toucher, u32, Option<ObjectPtr>, C
 struct Leaf {
     proxy: Option<Proxy>,
     solid: Option<InstanceId>,
+    non_trigger: bool,
     fat: Option<Bounds>,
     edges: Vec<usize>,
     listeners: Vec<(Toucher, u32)>,
@@ -189,6 +190,7 @@ impl Order {
     }
     pub fn wall(&mut self, i: usize, key: ObstacleKey, shape: Shape) {
         self.map.insert(key, i);
+        self.non_trigger(i);
         self.put(
             i,
             Proxy {
@@ -208,10 +210,14 @@ impl Order {
             },
         );
     }
-    pub fn solid(&mut self, i: usize, id: InstanceId, enemy: &crate::entity::Enemy) {
+    pub fn non_trigger(&mut self, i: usize) {
         if i >= self.leaves.len() {
             self.leaves.resize_with(i + 1, Leaf::default);
         }
+        self.leaves[i].non_trigger = true;
+    }
+    pub fn solid(&mut self, i: usize, id: InstanceId, enemy: &crate::entity::Enemy) {
+        self.non_trigger(i);
         self.leaves[i].solid = Some(id);
         for (obstacle, touching, late) in enemy.forced.contacts.manifolds() {
             if let Some(&j) = self.map.get(&obstacle) {
@@ -457,7 +463,7 @@ impl Order {
         if self
             .leaves
             .get(i)
-            .is_none_or(|l| l.proxy.is_none() && l.solid.is_none())
+            .is_none_or(|l| l.proxy.is_none() && l.solid.is_none() && !l.non_trigger)
         {
             return;
         }
@@ -520,9 +526,13 @@ impl Order {
         }
         found.sort_unstable();
         for key in found {
-            // AddPair 58DA94: a sensor on a static body wakes its partner.
+            // 58DA94–BC: for a sensor contact the sensor itself must be on the static body.
             let [a, b] = self.bodies(key);
-            if self.stationary(a) || self.stationary(b) {
+            let [solid_a, solid_b] = key.map(|i| self.leaves[i].non_trigger);
+            if (solid_a && solid_b)
+                || (!solid_a && self.stationary(a))
+                || (!solid_b && self.stationary(b))
+            {
                 self.wake(a);
                 self.wake(b);
             }
@@ -648,7 +658,10 @@ impl Order {
         world.sort_unstable_by_key(|&i| std::cmp::Reverse(self.contacts[i].serial));
         for i in world {
             let key = self.contacts[i].key;
-            if self.leaves[key[1]].solid.is_none() && self.awake(key) {
+            if self.leaves[key[1]].solid.is_none()
+                && key.iter().any(|&i| !self.leaves[i].non_trigger)
+                && self.awake(key)
+            {
                 self.update(i);
             }
         }
@@ -1044,6 +1057,18 @@ fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
         world.finish(crate::engine::FIXED_DELTA_TIME_FP.as_float());
     }
     world.created();
+    // 58DA94: a trigger on the moving body does not wake against a solid wall.
+    let mut wall = world.clone();
+    wall.wall(0, ObstacleKey::Wall(0), root.shape);
+    wall.put(1, Proxy { layer: 19, ..root });
+    wall.collide();
+    assert!(!wall.contacts[0].touching);
+    let sensor = wall.leaves[0].proxy.unwrap();
+    wall.remove(0, false);
+    wall.put(0, sensor);
+    wall.created();
+    wall.collide();
+    assert!(wall.contacts[0].touching);
     step(&mut world, root);
     assert!(!world.contacts[0].touching);
     assert!(world.pairs.is_empty());
