@@ -233,6 +233,31 @@ impl BattleController {
     pub(in crate::engine::battle) fn contact_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.places.stack.order().messages)
     }
+    fn put_range(&self, order: &mut super::order::Order, id: InstanceId, body: &Body, r: &Range) {
+        if r.shapes.is_empty() {
+            return;
+        }
+        let pose = self.range_pose(id, r);
+        let shapes = r.projected(self.range_direction(r));
+        for ((p, child, layer, _), shape) in body.fixtures(r.path()).zip(shapes) {
+            order.put(
+                p.index,
+                Proxy {
+                    body: Some((id, child)),
+                    layer,
+                    pose,
+                    shape,
+                    target: None,
+                },
+            );
+        }
+    }
+    // 307027C → Unity 56FA0C/58CCEC: create the proxy before the next tick can move its body.
+    pub(in crate::engine::battle) fn activate_range(&self, id: InstanceId, r: &Range) {
+        if let Some(body) = self.places.bodies.get(&id) {
+            self.put_range(&mut self.places.stack.order.lock().unwrap(), id, body, r);
+        }
+    }
     pub(in crate::engine) fn prepare_colliders(&mut self) {
         self.sync_colliders();
         let mut order = std::mem::take(self.places.stack.order());
@@ -257,24 +282,7 @@ impl BattleController {
                 );
             }
             for r in &unit.ranges {
-                let r = self.ranges.get(r);
-                if r.shapes.is_empty() {
-                    continue;
-                }
-                let pose = self.range_pose(id, r);
-                let shapes = r.projected(self.range_direction(r));
-                for ((p, child, layer, _), shape) in body.fixtures(r.path()).zip(shapes) {
-                    order.put(
-                        p.index,
-                        Proxy {
-                            body: Some((id, child)),
-                            layer,
-                            pose,
-                            shape,
-                            target: None,
-                        },
-                    );
-                }
+                self.put_range(&mut order, id, body, self.ranges.get(r));
             }
             // A live fixture need not belong to a registered range (e.g. an unused selector).
             for object in body.objects() {

@@ -15,6 +15,9 @@ impl BattleController {
         collect: bool,
     ) {
         self.set_aura_colliders(id, self.ranges.get(range).path(), on, collect);
+        if on && !collect {
+            self.activate_range(id, self.ranges.get(range));
+        }
     }
     pub(crate) fn set_aura_colliders(
         &mut self,

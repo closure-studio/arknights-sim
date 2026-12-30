@@ -107,6 +107,48 @@ fn a_box_root_is_found_touched_and_reactivated_as_a_box() {
 }
 
 #[test]
+fn a_new_aura_keeps_its_activation_bounds_until_motion_escapes_them() {
+    use crate::trace::Event;
+    let mut b = start(load("main_17-11", &[]));
+    let key = "enemy_10205_mufly";
+    advance_until(&mut b, |b| find(b, key).is_some());
+    let owner = find(&b, key).unwrap();
+    let (left, right) = {
+        let mut targets = b
+            .enemies()
+            .filter(|(_, e)| e.prefab_key() == "enemy_10208_mucow")
+            .map(|(id, _)| id);
+        (targets.next().unwrap(), targets.next().unwrap())
+    };
+    b.set_position(owner, (5., 1.));
+    b.set_position(left, (4.48, 1.));
+    b.set_position(right, (5.58, 1.));
+    b.enter_contacts();
+    assert!(b.switch_ability_mode(owner, 1, false, false, false));
+    // Only the left root is in the initial fat bounds; after a refit only the right is.
+    let order = |dx: f32| {
+        let mut b = b.clone();
+        b.set_position(owner, (5. + dx, 1.));
+        b.enter_contacts();
+        let from = b.trace().unwrap().len();
+        for id in [left, right] {
+            b.set_position(id, (5., 1.));
+        }
+        b.enter_contacts();
+        b.trace().unwrap()[from..]
+            .iter()
+            .filter_map(|row| match row.event {
+                Event::Touch { uid, target, .. } if uid == b.instance_uid(owner) => Some(target),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (l, r) = (b.instance_uid(left), b.instance_uid(right));
+    assert_eq!(order(0.12), [r, l]);
+    assert_eq!(order(0.06), [l, r]);
+}
+
+#[test]
 fn a_push_can_end_two_aura_contacts_in_the_same_step() {
     assert_eq!(
         pushed_contacts("char_277_sqrrel", 70, 0, 3624, true),
