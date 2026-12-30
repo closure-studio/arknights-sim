@@ -914,6 +914,33 @@ member 2147483817 char_129_bluep 2 80 0 5 0 7
 }
 
 #[test]
+fn a_refused_mode_does_not_contribute_its_delayed_shot_or_effects() {
+    let (data, prefabs) = &*DATA;
+    let load = |other: &str| {
+        let text = format!(
+            "trace 4 test\nstage main_00-01\nrun seed=78182649\nmember 2147483813 char_4027_heyak 2 60 100 0 2 10\n{other}"
+        );
+        let h = crate::trace::Trace::parse(&text).unwrap().header;
+        Run::load(data, &h.stage_id, prefabs, &h.input)
+    };
+    let run = load("").unwrap();
+    let why = &run.squad[0].combat.modes[2].refusal.as_ref().unwrap().0;
+    assert!(why.to_string().contains("projectile_chr_heyak_s3"), "{why}");
+    let why = load("member 2147483814 char_102_texas 2 80 0 5 1 7\n")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(why.contains("heyak_skill_02_trail_01"), "{why}");
+    assert!(!why.contains("heyak_skill_03_trail_01_end"), "{why}");
+    let why = load("member 2147483814 char_4133_logos 2 60 100 0 0 10 uniequip_002_logos 3\n")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(why.contains("projectile_chr_logos_t"), "{why}");
+    assert!(!why.contains("heyak_skill_02_trail_01"), "{why}");
+}
+
+#[test]
 fn a_gem_spawn_draws_before_the_sword_rain_delay() {
     use crate::trace::{Event, Trace};
     let (data, prefabs) = &*DATA;
