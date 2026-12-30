@@ -32,6 +32,7 @@ enum Action {
     Motion(Option<i32>),
     UpdateTile(bool),
     CheckTracing,
+    CheckAbility(String),
     StopTrace,
     ForceTrace(enemy_force_trace_position::Trace),
     Release,
@@ -154,6 +155,12 @@ pub(in crate::parts) fn block(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
     Ok(Box::new(Command(
         target(v, "_enemy")?,
         Action::Block(condition),
+    )))
+}
+pub(in crate::parts) fn check_ability(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::CheckAbility(v.string("_abilityName")?.into()),
     )))
 }
 pub(in crate::parts) fn check_tracing(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -360,6 +367,12 @@ impl ActionNode for Command {
                     .is_some_and(|a| crate::parts::ability::read::durbus::release_all(b, &a));
             }
             _ if !b.is_enemy(id) => return false,
+            // 32CCB34: the BB only gates the check; 32CCCF4 reloads the serialized name.
+            Action::CheckAbility(name) => {
+                return !bb().text("ability_name").unwrap_or(name).is_empty()
+                    && b.last_attack_or_combat(id)
+                        .is_some_and(|a| b.ability(a).meta.name.as_ref() == name);
+            }
             // 32DFD00: slot 227, including the trace ability override (2B7DA1C).
             Action::CheckTracing => return b.uses_trace_cursor(id),
             // 3364A44: a missing cursor is still success.
