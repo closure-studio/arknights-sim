@@ -608,6 +608,8 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     let back = |b: &BattleController| b.unit(id).back;
     // Deployed upwards, it shows its back, and a switch leaves that.
     assert!(back(&battle) && battle.switch_mode(id, 1).unwrap() && back(&battle));
+    // The added mode has the parts of the first, whose object is on only in that one.
+    assert!(battle.switch_mode(id, 0).unwrap());
 
     // A cast at a target beside it turns it left or right only.
     let sideways = |b: &BattleController| {
@@ -617,7 +619,7 @@ fn a_switch_shows_the_front_of_an_operator_that_last_looked_sideways() {
     advance_until(&mut battle, sideways);
     assert!(back(&battle));
     let left = battle.unit(id).left;
-    assert!(battle.switch_mode(id, 0).unwrap());
+    assert!(battle.switch_mode(id, 1).unwrap());
     assert!(!back(&battle) && battle.unit(id).left == left);
 
     // IDLE turns it back up.

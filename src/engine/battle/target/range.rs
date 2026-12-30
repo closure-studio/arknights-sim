@@ -813,7 +813,8 @@ impl BattleController {
     pub(crate) fn overlap(&mut self, own: &Range, at: Vec2, ask: &Ask<'_>) -> Vec<InstanceId> {
         self.sync_search(own, at);
         let direction = self.range_direction(own);
-        self.overlap_by(own.projected(direction), ask, |battle, shape, id| {
+        let shapes = self.asked(own, direction);
+        self.overlap_by(shapes.into_iter(), ask, |battle, shape, id| {
             battle.touches(shape, at, direction, id)
         })
     }
