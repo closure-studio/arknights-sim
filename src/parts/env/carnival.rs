@@ -381,6 +381,23 @@ mod tests {
         }
     }
     #[test]
+    fn r4_b1_kill_credit_keeps_the_last_strict_lead() {
+        let class = "Act38SideLogKilled";
+        let ally = node("trap_cnvfwks[route]", class, &[]).unwrap();
+        let boss = node(
+            "trap_cnvfwks[route]",
+            class,
+            &[("_isKilledByBoss", true.into())],
+        )
+        .unwrap();
+        let (mut b, id, _) = neighbours(managers(KEY, &[]).unwrap(), |_| {});
+        for (credit, leader) in [(&boss, true), (&ally, true), (&ally, false), (&boss, false)] {
+            assert!(run(&mut b, id, credit, &[]).0);
+            assert_eq!(b.manager_state::<State>(KEY).unwrap().boss_leads, leader);
+        }
+        assert_eq!(b.manager_state::<State>(KEY).unwrap().kills, [2, 2]);
+    }
+    #[test]
     fn r4_b1_carnival_uses_the_shipped_pattern_and_board_override() {
         for (board, expected) in [
             (vec![], 2),

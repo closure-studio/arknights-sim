@@ -13,6 +13,7 @@ enum Action {
     Type(i32),
     Level(i32),
     Present,
+    Killed(bool),
 }
 fn read(o: &mut Object<'_>, action: Action) -> Node {
     Ok(Box::new(Carnival {
@@ -47,6 +48,11 @@ pub(in crate::parts) fn filter(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     };
     read(o, action)
 }
+// 31675C8/CC calls the manager only after both common gates.
+pub(in crate::parts) fn killed(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let boss = o.bool("_isKilledByBoss")?;
+    read(o, Action::Killed(boss))
+}
 impl ActionNode for Carnival {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -69,6 +75,7 @@ impl ActionNode for Carnival {
             Action::Type(v) => return manager.side == v,
             Action::Level(v) => return manager.level == v,
             Action::Present => {}
+            Action::Killed(boss) => manager.killed(boss),
             // 31677DC/7834/784C and 283BA90/C0: not a predicate; both paths succeed.
             Action::CheckLoss => {
                 if manager.fun {
