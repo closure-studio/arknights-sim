@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn r4_b4_tree_counts_only_unoccupied_tiles_when_requested() {
+    let key = "trap_fttree_passive";
+    let class = "CheckTileCntInAttackRange";
+    let list = node(key, class, "_ignoreContainsCharacter");
+    let (mut b, id, mut s) = deployed("char_4013_kjera", 0, 4);
+    let sel = b.mode_selector(id).unwrap();
+    let tiles = b.find_tiles(&sel);
+    assert!(tiles.contains(&b.character(id).tile));
+    let bb = b.boards.insert(Blackboard::default());
+    b.write(Some(&bb), "cnt", V::Number((tiles.len() - 1) as f32));
+    assert!(b.run_actions(&list, Some(&bb), BUFF, &mut s));
+    let mut all = row(key, class);
+    all["_ignoreContainsCharacter"] = json!(false);
+    let all = load(json!([all])).unwrap();
+    assert!(!b.run_actions(&all, Some(&bb), BUFF, &mut s));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn r4_b4_door_switch_needs_a_shadow_even_when_disabling_it() {
+    use crate::stage::prefab::colliders::enemy_tree;
+    let list = node(
+        "enemy_ftprg[door_switch]",
+        "EnableShadowController",
+        "_enabled",
+    );
+    let (mut b, id, _, mut s) = owner();
+    for (key, ok) in [("enemy_10071_ftprg", true), ("enemy_10009_sggem", false)] {
+        std::sync::Arc::make_mut(&mut b.unit_mut(id).combat).tree = enemy_tree(key);
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), ok);
+    }
+}
+
+#[test]
 fn kjera_counts_current_low_tiles_before_comparing_with_cnt() {
     let list = node(
         "kjera_t_1",

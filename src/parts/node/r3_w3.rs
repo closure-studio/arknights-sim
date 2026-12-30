@@ -15,8 +15,14 @@ pub(in crate::parts) mod state;
 type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
+enum TileFilter {
+    Height(bool),
+    Count { ignore_occupied: bool },
+}
+
+#[derive(Debug)]
 enum Action {
-    Tiles(bool, Comparison),
+    Tiles(TileFilter, Comparison),
     Front(Target, Target, bool),
     Extend {
         owner: Target,
@@ -29,12 +35,21 @@ enum Action {
 
 pub(in crate::parts) fn tiles(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Action::Tiles(
-        one_of(
+        TileFilter::Height(one_of(
             o,
             "_targetTileType",
             &[("LOWLAND", false), ("HIGHLAND", true)],
             Data("require a tile height"),
-        )?,
+        )?),
+        Comparison::read(o, "_condType")?,
+    )))
+}
+
+pub(in crate::parts) fn tile_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::Tiles(
+        TileFilter::Count {
+            ignore_occupied: o.bool("_ignoreContainsCharacter")?,
+        },
         Comparison::read(o, "_condType")?,
     )))
 }
@@ -70,8 +85,8 @@ impl ActionNode for Action {
         s: &mut Snapshot,
     ) -> bool {
         match self {
-            // 32ED204 / 32ED5B4: the non-serialized source is always BUFF_OWNER.
-            Self::Tiles(high, cmp) => {
+            // 32ED204 / 32ED5B4 and 32EC6A8 / 32ECB6C: both sources are BUFF_OWNER.
+            Self::Tiles(filter, cmp) => {
                 let (Some(board), Some(id)) = (
                     board,
                     b.action_target(s, Target::BuffOwner)
@@ -85,7 +100,12 @@ impl ActionNode for Action {
                 let count = b
                     .find_tiles(&selector)
                     .into_iter()
-                    .filter(|&at| b.tile(at).highland == *high)
+                    .filter(|&at| match filter {
+                        TileFilter::Height(high) => b.tile(at).highland == *high,
+                        TileFilter::Count { ignore_occupied } => {
+                            !ignore_occupied || b.bottom(at).is_none()
+                        }
+                    })
                     .count();
                 cmp.test(
                     Fp::from(count as i32),

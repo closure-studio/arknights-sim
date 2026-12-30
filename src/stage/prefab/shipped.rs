@@ -635,6 +635,35 @@ fn tile_spawn_checks_the_ground_and_gives_the_spawned_token_its_side_and_buff() 
 }
 
 #[test]
+fn r4_b4_display_and_attack_share_the_shipped_tree_selector() {
+    for key in ["token/trap_218_fttree", "token/trap_219_fttreant"] {
+        Shipped::sample(key, &[], |_, _, h| {
+            let mode = h
+                .components
+                .values()
+                .find(|c| short(c.name) == "UnitMode")
+                .unwrap();
+            let trigger = mode
+                .data
+                .get("_attackTrigger")
+                .unwrap()
+                .trigger(h)
+                .unwrap()
+                .unwrap();
+            let display = mode.data.get("_rangeToShow").unwrap().pointer().unwrap().1;
+            let mut searches = Searches::default();
+            Faults::read(|f| {
+                let t = search::any_trigger(f, h, trigger.path_id)?.set_up(&mut searches);
+                let s = search::selector(f, h, Some(display), false)?.set_up(&mut searches);
+                assert_eq!(searches.triggers[t.0].selector, Some(s));
+                Ok(())
+            })
+            .unwrap();
+        });
+    }
+}
+
+#[test]
 fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     let mut own = Shipped::open();
     let check = |p: &PrefabData, key, character| {

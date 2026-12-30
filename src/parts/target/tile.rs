@@ -537,7 +537,7 @@ struct Tiles {
     /// `_maxNum`, if `_limitTargetNum`, or 256.
     most: i32,
     filter: &'static TileFilter,
-    targets: Option<Arc<OptionsData>>,
+    targets: Arc<OptionsData>,
     check_hit: bool,
     characters: Option<Arc<CharacterFilter>>,
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
@@ -713,53 +713,36 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
         ],
     );
-    let (targets, check_hit) =
-        if matches!(filter.number, 6 | 7 | 11 | 16 | 17) || characters.is_some() && !all {
-            if f.truth("_needProfessionMask")? {
-                return Err(f.reject(
-                    "_needProfessionMask",
-                    Scope("require a selector with no external profession mask"),
-                ));
-            }
-            let check = f.truth("_checkUnitType")?;
-            let data = OptionsData {
-                side: f.mask("_targetSide", SIDES)? as u8,
-                any_side: false,
-                motion: motion(f, "_targetMotion")?,
-                category: f.mask("_targetCategory", CATEGORIES)?,
-                advanced: true,
-                excluded_buffs: vec![],
-                unit_types: check.then_some(f.mask("_unitTypeMask", UNIT_TYPES)?),
-                ignore_target_free: false,
-                only_some: false,
-                spared: crate::entity::Spared::NONE,
-                ignore_motion: false,
-                ignore_ally_free: false,
-                ignore_heal_free: false,
-                excluded_flag: None,
-                contained_flag: None,
-                professions: 0,
-                purpose: 0,
-            };
-            (Some(Arc::new(data)), f.truth("_checkTileHitRange")?)
-        } else {
-            f.ignore(
-                Unused::Native,
-                &[
-                    "_targetSide",
-                    "_targetMotion",
-                    "_targetCategory",
-                    "_needProfessionMask",
-                    "_checkUnitType",
-                    "_unitTypeMask",
-                    "_checkTileHitRange",
-                ],
-            );
-            (None, false)
-        };
+    // 2B154BC: Reset binds the unit query even when the tile filter needs no units.
+    if f.truth("_needProfessionMask")? {
+        return Err(f.reject(
+            "_needProfessionMask",
+            Scope("require a selector with no external profession mask"),
+        ));
+    }
+    let check = f.truth("_checkUnitType")?;
+    let targets = Arc::new(OptionsData {
+        side: f.mask("_targetSide", SIDES)? as u8,
+        any_side: false,
+        motion: motion(f, "_targetMotion")?,
+        category: f.mask("_targetCategory", CATEGORIES)?,
+        advanced: true,
+        excluded_buffs: vec![],
+        unit_types: check.then_some(f.mask("_unitTypeMask", UNIT_TYPES)?),
+        ignore_target_free: false,
+        only_some: false,
+        spared: crate::entity::Spared::NONE,
+        ignore_motion: false,
+        ignore_ally_free: false,
+        ignore_heal_free: false,
+        excluded_flag: None,
+        contained_flag: None,
+        professions: 0,
+        purpose: 0,
+    });
     Ok(Tiles {
         targets,
-        check_hit,
+        check_hit: f.truth("_checkTileHitRange")?,
         cover,
         options: options.expect("it has been read"),
         most: if limited? { most } else { MOST },
@@ -885,11 +868,22 @@ impl SelectorClass for Tiles {
     fn checks_tile_hit_range(&self) -> bool {
         self.check_hit
     }
+    fn finds_units(&self) -> bool {
+        true
+    }
+    // 2B3B3A0: SelectorTrigger uses the entity overload, not the tile filter or its limit.
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        if let Some(owner) = b.selector_owner(b.selector(s)) {
+            b.rank(found, crate::parts::sorts(4).unwrap(), &owner, 128);
+        } else {
+            found.clear();
+        }
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         let most = board.int("max_cnt").unwrap_or(self.most);
         Given {
             most: most.max(0) as usize,
-            options: self.targets.clone(),
+            options: Some(self.targets.clone()),
             ratios: (
                 self.cover
                     .map(|(_, d)| Fp::from_float(board.number("dist").unwrap_or(d))),

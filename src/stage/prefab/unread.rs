@@ -110,7 +110,6 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
             "_hideShadowOnRecycle",
             "_hudPluginReplacePairs",
             "_overrideGraphicBound", // Nothing but the interface asks for it (2BC4980).
-            "_shadow",
             "_showDebugName",
             "_startEffect",
             "_uiMountPoint",
