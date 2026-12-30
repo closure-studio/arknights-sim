@@ -210,8 +210,8 @@ impl AnimationPlan {
         let clips = &p.fighter(key).animations;
         p.judge(log, key, "animations.", |f| {
             let mut used = BTreeSet::new();
-            let check = |from: &str, to: &str, mounts: &[MountKind]| {
-                clips.check_timing(f, to, mounts, self.required.contains(from));
+            let check = |from: &str, to: &str, mounts: &[MountKind], pose: bool| {
+                clips.check_timing(f, to, mounts, self.required.contains(from), pose);
             };
             for (index, mode) in combat.modes.iter().enumerate() {
                 if mode.refusal.is_some() {
@@ -227,7 +227,7 @@ impl AnimationPlan {
                     if let Some(to) = hook.map_or(Some(name), |h| h.key(name)) {
                         used.insert(to);
                         if self.emitted.contains(name) {
-                            check(name, to, &self.mounts[name]);
+                            check(name, to, &self.mounts[name], false);
                         }
                     }
                 }
@@ -243,7 +243,9 @@ impl AnimationPlan {
                         let mounts = self.mounts.get(from.as_str());
                         // 26B2A14-50: a key that is mapped to itself plays as without a pair, even if it has no clip.
                         if from != to || mounts.is_some() {
-                            check(from, to, mounts.map_or(&[][..], Vec::as_slice));
+                            // 2B8B0D8: unbalance plays Default without using its duration.
+                            let pose = from == "Default" && mounts.is_none();
+                            check(from, to, mounts.map_or(&[][..], Vec::as_slice), pose);
                         }
                         used.insert(to.as_str());
                     }
@@ -256,7 +258,7 @@ impl AnimationPlan {
                                 continue;
                             }
                             if let Some(mounts) = self.mounts.get(from.as_str()) {
-                                check(from, from, mounts);
+                                check(from, from, mounts, false);
                             }
                             used.insert(from.as_str());
                         }
@@ -1568,10 +1570,10 @@ impl PrefabData {
                         let mounts = shot_mounts(&c.data);
                         for hook in mode.animations.iter().filter(|h| h.when.is_some()) {
                             if let Some(to) = hook.key(key) {
-                                clips.check_timing(f, to, &mounts, required);
+                                clips.check_timing(f, to, &mounts, required, false);
                             }
                         }
-                        clips.check_timing(f, &name, &mounts, required);
+                        clips.check_timing(f, &name, &mounts, required, false);
                     }
                 }
             }
@@ -2075,6 +2077,32 @@ fn the_hit_point_of_a_stable_mesh_is_its_animator() {
     assert_eq!(points[&MountKind::HIT], [0.; 3]);
     assert_eq!(points[&MountKind(2)], points[&MountKind(3)]);
     assert_ne!(points[&MountKind(2)], [0.; 3]);
+}
+
+#[test]
+fn b4_parrot_default_replacement_is_a_pose_not_an_ability_clock() {
+    use crate::entity::{AnimationChange, AnimationHook};
+    let (b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let mut combat = (*b.unit(id).combat).clone();
+    combat.modes[0].animations = vec![AnimationHook::default()].into();
+    let key = "enemy_10045_parrot";
+    let p = &*shipped::LEVEL_INPUTS;
+    assert_eq!(p.fighter(key).animations.duration("Default_B"), Some(0.));
+    let check = |plan: &AnimationPlan| Log::load(|log| plan.check(log, p, key, &combat));
+    let mut plan = AnimationPlan::default();
+    plan.changes.push(AnimationChange {
+        mode: Some(0),
+        pairs: vec![["Default".into(), "Default_B".into()]],
+        overwrite: true,
+    });
+    check(&plan).unwrap();
+    plan.mounts.insert("Default".into(), vec![]);
+    assert!(
+        check(&plan)
+            .unwrap_err()
+            .to_string()
+            .contains("Default_B.duration")
+    );
 }
 
 #[test]

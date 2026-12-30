@@ -522,13 +522,23 @@ impl Animations {
         key: &str,
         mounts: &[MountKind],
         required: bool,
+        allow_pose: bool,
     ) {
         // 26B26D8 / 26B9040 / 26B89E0: an absent Spine key has zero time and leaves the track alone.
         if required || !self.read_keys || self.mesh.is_some() || self.rows.contains_key(key) {
-            self.check(f, key, mounts);
+            self.check_clip(f, key, mounts, allow_pose);
         }
     }
     pub(super) fn check(&self, f: &Faults<'_>, key: &str, mounts: &[MountKind]) {
+        self.check_clip(f, key, mounts, false);
+    }
+    fn check_clip(
+        &self,
+        f: &Faults<'_>,
+        key: &str,
+        mounts: &[MountKind],
+        allow_pose: bool,
+    ) {
         if let Some(mesh) = &self.mesh {
             f.check(
                 mesh.timing(key).is_some(),
@@ -558,8 +568,18 @@ impl Animations {
                 continue;
             };
             found = true;
+            // 26B250C/2510, 26B8C7C: a silent fixed pose plays and returns zero time.
+            let pose = allow_pose
+                && self.face_count() == 1
+                && !row.looping
+                && face.events.is_empty()
+                && !face.mounts.is_empty()
+                && face
+                    .mounts
+                    .values()
+                    .all(|track| track.as_ref().and_then(|t| t.constant()).is_some());
             f.check(
-                duration > 0.,
+                duration > 0. || pose,
                 "duration",
                 Data("require a single positive finite duration per face"),
             );
