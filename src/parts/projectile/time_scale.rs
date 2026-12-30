@@ -73,10 +73,17 @@ impl TimeScale {
         if a.right.is_infinite() || b.left.is_infinite() {
             return a.value;
         }
-        let span = b.time - a.time;
-        let (dy, l, r) = (b.value - a.value, a.right * span, b.left * span);
-        let t = (t - a.time) / span;
-        (((l + r - 2. * dy) * t + (3. * dy - 2. * l - r)) * t + l) * t + a.value
+        // libunity 6FC190–6FC290, 6FD704–6FD740: normalizing x changes the last bits.
+        let dx = (b.time - a.time).max(0.0001);
+        let inv = 1. / dx;
+        let inv2 = inv * inv;
+        let dy = b.value - a.value;
+        let d1 = dx * a.right;
+        let d2 = dx * b.left;
+        let c0 = (d1 + d2 - dy - dy) * inv2 * inv;
+        let c1 = (dy + dy + dy - d1 - d1 - d2) * inv2;
+        let x = t - a.time;
+        ((x * c0 + c1) * x + a.right) * x + a.value
     }
 }
 
@@ -95,6 +102,71 @@ impl ProjectilePart for TimeScale {
         let list = shot.payload.actions[ProjectileEvent::HitObject as usize].clone();
         for hit in list.nodes().filter_map(|node| node.damage_hit()) {
             b.hit_states.get_mut(hit).scale = scale; // 29D7878
+        }
+    }
+}
+
+#[test]
+fn shipped_time_scale_at_flight_ticks() {
+    use crate::engine::{
+        BlackboardValue::Number,
+        FIXED_DELTA_TIME_FP, edited_neighbours,
+        projectile::{Launch, Origin},
+    };
+    use crate::entity::Aim;
+    use crate::stage::{AssetKind::Projectile, prefab::shipped::Shipped};
+
+    let mut shipped = Shipped::open();
+    let heyak = "projectile_chr_heyak_s3";
+    // Isolate the shipped curve and lifetime from two unsupported flight delays.
+    for field in [
+        ("SimpleProjectile", "_randomDelayToBorn"),
+        ("FarthestPointMovement", "_delayToReachAfterHit"),
+    ] {
+        shipped.set(Projectile, heyak, field, serde_json::json!("00000000"));
+    }
+    let (b, _, owner) = edited_neighbours(|_| {});
+    let target = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let a = b.unit(owner).modes[0].attack.clone().unwrap();
+    let damage = b.damage_node(&a).unwrap();
+    // Both sampled segments have c0 = c1 = 0 in f32: x * 0x40108831 or x * 0xbfd55555 + 1.
+    let samples = [
+        (1, 0x3c9a_2ad5),
+        (29, 0x3f0b_b6d1),
+        (44, 0x3f53_fae5),
+        (60, 0x3f80_0000),  // infinite outgoing tangent
+        (121, 0x3f80_0000), // clamped end
+    ];
+    for (key, min, max, ticks) in [
+        (heyak, "min_atk_scale", "max_atk_scale", &samples[..]),
+        (
+            "projectile_chr_melnte_s2",
+            "scale",
+            "atk_scale",
+            &[(10, 0x3ce3_9100)],
+        ),
+    ] {
+        let mut b = b.clone();
+        let id = b
+            .launch(Launch {
+                data: &shipped.projectile(key).unwrap(),
+                from: Origin::Ability(a.clone()),
+                start: Aim::Fixed([3., 3., 0.]),
+                target: Aim::Fixed([5., 3., 0.]),
+            })
+            .unwrap();
+        let board = b.shot(id).payload.board.clone();
+        b.write(Some(&board), min, Number(0.));
+        b.write(Some(&board), max, Number(1.));
+        for &(tick, bits) in ticks {
+            let mut trial = b.clone();
+            trial.shot_mut(id).time = FIXED_DELTA_TIME_FP * Fp::from(tick);
+            assert!(trial.hit_with(id, target, true));
+            assert_eq!(
+                trial.hit_state(&damage).scale.as_float().to_bits(),
+                bits,
+                "{key} tick {tick}"
+            );
         }
     }
 }
