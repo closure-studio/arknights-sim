@@ -612,8 +612,26 @@ fn a_slot_does_not_determine_the_class_of_its_ability() {
         level: 0,
     };
     let unit = MIRROR.assemble(&data, unit).unwrap();
+    let mode = &unit.modes[0];
+    assert!(mode.unsupported.is_none(), "{:?}", mode.unsupported);
+    assert_eq!(ability(&mode.definition.attack), Some((1, "RangedHeal")));
+    // As the heal that it is, it requests Skill, not Attack. Only a declared Skill needs a bake.
+    let animator = crate::skills::component(&mut r, "Torappu.Battle.SingleSpineAnimator");
+    field(animator, "_animations")
+        .as_array_mut()
+        .unwrap()
+        .push(json!(["Skill", "Skill", 0, "3f800000", 0]));
+    let (_root, data) = edited(&YOKAI_ENEMIES, "enemy", YOKAI, &r);
+    let unit = MIRROR
+        .assemble(
+            &data,
+            UnitRef::Enemy {
+                key: YOKAI,
+                level: 0,
+            },
+        )
+        .unwrap();
     let error = unit.modes[0].unsupported.as_ref().unwrap().to_string();
-    // As the heal that it is, it plays a clip that a yokai does not have.
     let expected = "enemy_1005_yokai.Skill.duration: require this clip";
     assert!(error.contains(expected), "{error}");
 

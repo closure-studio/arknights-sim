@@ -516,6 +516,18 @@ impl Animations {
                 tracks.peek().is_some() && tracks.all(Option::is_some)
             })
     }
+    pub(super) fn check_timing(
+        &self,
+        f: &Faults<'_>,
+        key: &str,
+        mounts: &[MountKind],
+        required: bool,
+    ) {
+        // 26B26D8 / 26B9040 / 26B89E0: an absent Spine key has zero time and leaves the track alone.
+        if required || !self.read_keys || self.mesh.is_some() || self.rows.contains_key(key) {
+            self.check(f, key, mounts);
+        }
+    }
     pub(super) fn check(&self, f: &Faults<'_>, key: &str, mounts: &[MountKind]) {
         if let Some(mesh) = &self.mesh {
             f.check(
@@ -526,9 +538,7 @@ impl Animations {
             return;
         }
         let Some(row) = self.rows.get(key) else {
-            // 26B26D8 / 26B9040 / 26B912C: a miss in the animator dictionary has zero time.
-            f.check(
-                self.read_keys,
+            f.reject(
                 &format!("{key}.duration"),
                 Data("require this clip in the skeleton"),
             );

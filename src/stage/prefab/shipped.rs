@@ -778,6 +778,14 @@ fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
     let modes = check(&LEVEL_INPUTS);
     assert_eq!(modes.len(), 2);
     assert!(modes.iter().all(Option::is_none), "{modes:?}");
+    let unbaked = with_unbaked_key(key, "Attack");
+    for mode in check(&unbaked) {
+        let why = mode.unwrap().to_string();
+        assert!(why.contains("Attack.duration"), "{why}");
+    }
+}
+
+pub(super) fn with_unbaked_key(key: &str, clip: &str) -> PrefabData {
     let mut own = Shipped::open();
     own.change(AssetKind::Enemy, key, |own, rows| {
         let class = "Torappu.Battle.SingleSpineAnimator";
@@ -787,13 +795,10 @@ fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
         row[2][i]
             .as_array_mut()
             .unwrap()
-            .push(json!(["Attack", "Attack", 0, "3f800000", 1]));
+            .push(json!([clip, clip, 0, "3f800000", 1]));
     });
     decode_unit(&mut own.prefabs, key);
-    for mode in check(&own.prefabs) {
-        let why = mode.unwrap().to_string();
-        assert!(why.contains("Attack.duration"), "{why}");
-    }
+    own.prefabs
 }
 
 #[test]
