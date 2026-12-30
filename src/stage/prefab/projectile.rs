@@ -367,18 +367,21 @@ impl<'a> Row<'_, 'a, '_> {
                 Projectiles("require effect_index.json"),
             )
         };
-        let index = self
-            .prefabs
-            .action_effects
-            .as_ref()
-            .filter(|_| main.is_none())
-            .ok_or_else(missing)?;
+        if self.prefabs.action_effects.is_none()
+            || main.is_some_and(|key| !self.prefabs.visual_action(key))
+        {
+            return Err(missing());
+        }
         for c in self
             .h
             .components
             .values()
             .filter(|c| c.mono && c.id != self.c.id)
         {
+            // ParacurveMovement handles its own random height and direction, not effect creation.
+            if c.name == "Torappu.Battle.Projectiles.ParacurveMovement" {
+                continue;
+            }
             if c.name != "Torappu.Battle.Projectiles.EffectBehaviour" {
                 return Err(missing());
             }
@@ -391,7 +394,7 @@ impl<'a> Row<'_, 'a, '_> {
                     .then_some("_repalceEffectsWhenHit"),
             ) {
                 for key in row.words(field)? {
-                    if !key.is_empty() && !index.visual_on_any_unit(&key) {
+                    if !key.is_empty() && !self.prefabs.visual_action(&key) {
                         return Err(self.f.reject(
                             &format!("EffectBehaviour.{field}.{key}"),
                             Projectiles(

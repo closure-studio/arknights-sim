@@ -78,8 +78,8 @@ pub(crate) trait AbilityRow: Fields {
     fn selector(&mut self, name: &'static str, tiles: bool) -> Result<Option<SelectorId>>;
     fn checker(&mut self, name: &'static str) -> Result<Arc<dyn Checker>>;
     fn listeners(&mut self) -> Result<Vec<Arc<dyn Part>>>;
-    /// That there is an effect `key`, which the field `name` has.
-    fn check_effect(&self, name: &str, key: &str) -> Result<()>;
+    /// Keep a shared tile effect for playback, or clear a verified visual without a global index.
+    fn shared_effect(&self, name: &str, key: &mut String) -> Result<()>;
     /// A named unit effect, including those from the limited actions index.
     fn unit_effect(&self, name: &str, key: &str) -> Result<Arc<crate::parts::effect::Index>>;
     /// Reads all fields of the component that `name` refers to.
@@ -438,10 +438,10 @@ fn attach(r: &mut Row<'_>) -> Result<Attach> {
         settings.push(setting);
         Ok(())
     })?;
-    for s in &settings {
-        for key in [&s.key, &s.start, &s.end] {
+    for s in &mut settings {
+        for key in [&mut s.key, &mut s.start, &mut s.end] {
             if !key.is_empty() {
-                r.check_effect("_effectSettings", key)?;
+                r.shared_effect("_effectSettings", key)?;
             }
         }
     }
@@ -474,9 +474,9 @@ pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn lease(r: &mut Row<'_>) -> Result<Class> {
     let base = attach(r)?;
-    let effect = r.text("_effectKey")?;
+    let mut effect = r.text("_effectKey")?;
     if !effect.is_empty() {
-        r.check_effect("_effectKey", &effect)?;
+        r.shared_effect("_effectKey", &mut effect)?;
         // Natively the leases and the settings each hold an effect for themselves, and two keys can become the same one.
         r.check(
             base.settings.iter().all(|setting| setting.key.is_empty()),

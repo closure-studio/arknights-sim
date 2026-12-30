@@ -4,6 +4,17 @@ use crate::parts::tile::{Night, TileClass};
 use std::sync::Arc;
 
 #[test]
+fn a_draw_free_literal_tile_effect_needs_no_global_index() {
+    let mut raw = row("enemy_stmkgt_s[range_effect]", "CreateTileEffect");
+    load(json!([raw])).unwrap();
+    for key in ["marcil_skill_03_range_01", "not_indexed", ""] {
+        raw["_effectKey"] = json!(key);
+        let why = load(json!([raw])).unwrap_err().to_string();
+        assert!(why.contains(key) && why.contains("_effectKey"), "{why}");
+    }
+}
+
+#[test]
 fn b2x_dsjarc_uses_the_snapshot_tiles_live_mode_before_exclusion() {
     let mut raw = row(
         "enemy_dsjarc[trench_filter]",

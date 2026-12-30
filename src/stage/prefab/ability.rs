@@ -959,19 +959,17 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(parts)
     }
-    fn check_effect(&self, name: &str, key: &str) -> Checked<()> {
-        if self
-            .sources
-            .prefabs
-            .effects
-            .as_ref()
-            .is_some_and(|index| index.knows(key))
-        {
-            Ok(())
-        } else {
-            Err(self
+    fn shared_effect(&self, name: &str, key: &mut String) -> Checked<()> {
+        let prefabs = self.sources.prefabs;
+        match &prefabs.effects {
+            Some(index) if index.knows(key) => Ok(()),
+            None if prefabs.visual_action(key) => {
+                key.clear();
+                Ok(())
+            }
+            _ => Err(self
                 .f
-                .reject(&format!("{name}.{key}"), Data("require effect_index.json")))
+                .reject(&format!("{name}.{key}"), Data("require effect_index.json"))),
         }
     }
     fn unit_effect(&self, name: &str, key: &str) -> Checked<Arc<crate::parts::effect::Index>> {
