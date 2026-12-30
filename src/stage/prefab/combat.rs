@@ -70,11 +70,10 @@ struct Skeleton {
 struct Hook(Vec<crate::entity::AnimationHook>);
 impl Hook {
     fn read(f: &Faults<'_>, h: &Hierarchy<'_>, mode: &Slot<'_, '_>) -> Option<Self> {
-        let id = mode.value("_animatorHooker")?[1].as_i64()?;
-        if id == 0 {
+        let Some(link) = mode.get("_animatorHooker").ok()?.target(&h.ids).ok()? else {
             return Some(Self::default());
-        }
-        let c = h.components.get(h.ids.get(&id)?)?;
+        };
+        let c = h.components.get(&link)?;
         let simple = |c: &Component<'_>, when| {
             if c.name != "Torappu.Battle.SimpleUnitAnimatorHooker" {
                 return None;
@@ -113,6 +112,7 @@ impl Hook {
         if c.name != "Torappu.Battle.ToggleableAnimatorHooker" {
             return Some(Self(vec![simple(c, None)?]));
         }
+        // 26F0A28–AB8: first live checker wins, even if its hook has no replacement.
         let mut hooks = Vec::new();
         for p in c.data.get("_checkerHookerPairs").ok()?.elements().ok()? {
             let linked = |name| h.components.get(&p.get(name).ok()?.target(&h.ids).ok()??);
@@ -126,7 +126,10 @@ impl Hook {
                 r.whole("_level").ok()?,
             );
             condition.data.close(f);
-            hooks.push(simple(linked("hooker")?, Some(Arc::new(when)))?);
+            let mut hook = simple(linked("hooker")?, Some(Arc::new(when)))?;
+            // ToggleableAnimatorHooker always allows the transition (26F0B68).
+            hook.disabled.clear();
+            hooks.push(hook);
         }
         c.data.close(f);
         Some(Self(hooks))
@@ -1379,9 +1382,20 @@ impl PrefabData {
                 }
             }
             let used = &mut parts.played;
-            used.extend(animation::STATES.into_iter().filter_map(play));
-            for names in parts.animations.values() {
-                used.extend(names.iter().filter_map(|(key, _)| play(key)));
+            for key in animation::STATES.into_iter().chain(
+                parts
+                    .animations
+                    .values()
+                    .flatten()
+                    .map(|(key, _)| key.as_ref()),
+            ) {
+                used.extend(play(key));
+                used.extend(
+                    mode.animations
+                        .iter()
+                        .filter(|h| h.when.is_some())
+                        .filter_map(|h| h.key(key).map(str::to_owned)),
+                );
             }
             let mut pending: Vec<_> = mode.attack.into_iter().chain(mode.combat).collect();
             let mut seen = BTreeSet::new();
@@ -1398,7 +1412,13 @@ impl PrefabData {
                 for (key, timed) in keys {
                     let Some(name) = play(key) else { continue };
                     if *timed {
-                        clips.check(f, &name, &shot_mounts(&c.data));
+                        let mounts = shot_mounts(&c.data);
+                        for hook in mode.animations.iter().filter(|h| h.when.is_some()) {
+                            if let Some(to) = hook.key(key) {
+                                clips.check(f, to, &mounts);
+                            }
+                        }
+                        clips.check(f, &name, &mounts);
                     }
                 }
             }
@@ -1896,6 +1916,58 @@ fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
             .to_string()
             .contains("new.duration")
     );
+}
+
+#[test]
+fn r4_b1_toggleable_reads_both_modes_and_evaluates_level_at_playback() {
+    use crate::engine::{
+        BattleController,
+        env::{Component, Manager, Part},
+    };
+    struct Level(i32);
+    impl Component for Level {}
+    impl Manager for Level {
+        fn firework_level(&self, _: &BattleController, _: Part) -> Option<i32> {
+            Some(self.0)
+        }
+    }
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let key = "env_020_act38side";
+    shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
+        let modes = h
+            .components
+            .values()
+            .filter(|c| short(c.name) == "TrapMode");
+        assert_eq!(modes.clone().count(), 2);
+        for m in modes {
+            let Hook(hooks) = Faults::read(|f| Ok(Hook::read(f, h, &m.data).unwrap())).unwrap();
+            b.unit_mut(id).modes[0].animations = hooks.into();
+            for (level, attack, idle) in [
+                (0, "Attack_1", "Idle"),
+                (1, "Attack_2", "Idle_2"),
+                (2, "Attack_3", "Idle_3"),
+            ] {
+                b.create_env(
+                    Arc::new(crate::parts::env::Env {
+                        key: key.into(),
+                        side: crate::entity::BattleSide::Neutral,
+                        defaults: Default::default(),
+                        input: Default::default(),
+                        managers: vec![Arc::new(Level(level))],
+                        executors: vec![],
+                        release: None,
+                    }),
+                    None,
+                );
+                assert_eq!(
+                    Clips::resolve_key("Attack_1", b.unit(id), &b, None),
+                    Some(attack)
+                );
+                assert_eq!(Clips::resolve_key("Idle", b.unit(id), &b, None), Some(idle));
+                b.remove_env(key);
+            }
+        }
+    });
 }
 
 #[test]
