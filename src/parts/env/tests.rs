@@ -126,6 +126,25 @@ pub(super) fn run(b: &mut B, id: Id, list: &ActionList, board: &[(&str, V)]) -> 
 }
 /// 31C4F40: nobody is the source, and only a derived one ends with the buff whose script gave it.
 #[test]
+fn only_the_shipped_scene_cover_is_visual_not_its_manager() {
+    let (_, scripts) = Log::load(|log| {
+        LEVEL_INPUTS.scripts(
+            log,
+            crate::stage::AssetKind::EnvSystem,
+            "env_v066_mainline16_ctrl",
+        )
+    })
+    .unwrap();
+    let visual: Vec<_> = scripts
+        .iter()
+        .map(|s| s.name.as_str())
+        .filter(|name| VISUAL_ENV.contains(name))
+        .collect();
+    assert_eq!(visual, ["EnvSceneEffectCoverTiles"]);
+    assert!(scripts.iter().any(|s| s.name == "Mainline16Manager"));
+}
+
+#[test]
 fn a_script_of_an_environment_gives_a_buff_without_a_source() {
     let key = "env_act46side[no_skill]";
     for derived in [false, true] {

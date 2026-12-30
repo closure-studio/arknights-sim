@@ -69,6 +69,7 @@ pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
 pub(crate) const VISUAL_ENV: &[&str] = &[
     "UnitHudPluginManager",
     "EnvFeverDuckingMusic",
+    // 280825C / 2808380: scene meshes only, released on destroy.
     "EnvSceneEffectCoverTiles",
     "EnvAudioSignalToTile",
     "EnvLineCoverTiles",
@@ -426,6 +427,7 @@ nodes! {
     ("Act44SideGainGrade",super::node::level::grade),
     ("AlwaysExecuteNodeList", super::node::flow::always_execute),
     ("AlwaysNext", always_next),
+    ("Empty", super::node::flow::empty),
     ("ModifyDamageType", super::node::impact::weak::modify),
     ("WeakDamage", super::node::impact::weak::weak),
     ("ApplyElementHeal", element_heal),
@@ -520,6 +522,7 @@ nodes! {
     ("CheckCharacterDefaultDirection", super::node::spatial::default_direction),
     ("CheckDirection", super::node::spatial::direction),
     ("CheckEntityInAttackRange", super::node::spatial::attack_range),
+    ("CheckUnitRootTileInTargetAttackRange", super::node::spatial::root_in_attack_range),
     ("CheckSourceInHitRange", super::node::spatial::hit_range),
     ("CheckIfSourceGridPosFaceTargetGridPos", super::node::spatial::facing),
     ("CheckDistance", super::node::spatial::distance),
@@ -542,6 +545,7 @@ nodes! {
     ("CheckAbilityDamageDeadly", super::node::impact::deadly),
     ("CheckCharSkillAffecting", super::node::condition::affecting),
     ("CheckHasCharacterInRange", super::node::query::character_in_range),
+    ("CheckHasUnitInRange", super::node::query::unit_in_range),
     ("CheckHasEnemyInRange",super::node::query::in_range),
     ("FilterByTargetSpRatio",super::node::condition::sp_ratio),
     ("AssignCurSpToBB",super::node::calculation::sp),

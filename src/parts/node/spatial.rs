@@ -28,6 +28,7 @@ enum Face {
 #[derive(Debug)]
 enum Spatial {
     AttackRange,
+    RootInAttackRange(Target, Target),
     HitRange(Target),
     FaceTo(Target, Target, bool),
     FaceDefault(Target, bool),
@@ -133,6 +134,13 @@ pub(in crate::parts) fn turn(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         include_face,
         force: o.bool("_force")?,
     }))
+}
+
+pub(in crate::parts) fn root_in_attack_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::RootInAttackRange(
+        target(o, "_ownerType")?,
+        target(o, "_targetType")?,
+    )))
 }
 
 pub(in crate::parts) fn attack_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -393,6 +401,18 @@ impl ActionNode for Spatial {
                         from,
                         s,
                     )
+            }
+            // 32FAF3C / 2BC6FDC: current display tiles, not a selector or collider check.
+            Self::RootInAttackRange(owner, target) => {
+                let unit = |who| {
+                    b.action_target(s, who)
+                        .filter(|&id| b.any_unit(id).is_some())
+                };
+                let (Some(owner), Some(target)) = (unit(*owner), unit(*target)) else {
+                    return false;
+                };
+                let tiles = b.attack_range_tiles(target, false);
+                b.root_tile(owner).is_some_and(|tile| tiles.contains(&tile))
             }
             // 32E7A80 / 32E8240: use the mode's geometry and options, not the selector's validator or count.
             Self::AttackRange => {
