@@ -227,14 +227,15 @@ impl Hops {
         let targets = Selects::find(b, me, at);
         let mut scale = Fp::from(1);
         let mut free = 0;
-        for (i, target) in targets.into_iter().enumerate() {
+        for (i, &target) in targets.iter().enumerate() {
             if Hops::takes(b, me, boost, target) {
                 scale = merge_scale(scale, b.shot_part::<Hops>(me).boost);
             }
             if i != 0 {
+                // 2E9EFEC / 2E9F04C: decay checks the target we jumped from.
                 if free > 0 {
                     free -= 1;
-                } else if !Hops::takes(b, me, jump, target) {
+                } else if !Hops::takes(b, me, jump, targets[i - 1]) {
                     scale = merge_scale(scale, b.shot_part::<Hops>(me).factor);
                 }
             }

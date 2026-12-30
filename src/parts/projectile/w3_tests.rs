@@ -200,10 +200,7 @@ fn turdus_chain_budget_and_hit_scales_follow_separate_marks() {
         run(1., Some((first, "turdus[free_jump]"))),
         base * Fp::from(2)
     );
-    assert_eq!(
-        run(2., Some((next, "turdus[free_jump]"))),
-        base * Fp::from(2)
-    );
+    assert_eq!(run(2., Some((next, "turdus[free_jump]"))), base);
     assert_eq!(
         run(2., Some((next, "turdus[atk_scale_up]"))),
         base * Fp::from(2)
