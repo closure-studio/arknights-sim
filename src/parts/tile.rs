@@ -36,6 +36,9 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn is_hole(&self) -> bool {
         false
     }
+    fn is_fixed_dynamic(&self) -> bool {
+        false
+    }
     fn init(&self, _: &mut BattleController, _: GridPosition) {}
     fn preprocess(&self, _: &mut crate::stage::Tile) {}
     fn before_locate(&self, _: &mut BattleController, _: GridPosition, _: InstanceId, _: bool) {}

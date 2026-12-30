@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::RangeData;
+use crate::engine::{RangeData, action::ActionList};
 use crate::parts::{
     effect::Index,
     tile::trigger::{self, Button, Cast},
@@ -77,6 +77,31 @@ fn actions(f: &Faults<'_>, d: &Slot<'_, '_>, key: &'static str) -> Checked<Value
         .map_err(|_| bad())?;
     serde_json::from_str(raw).map_err(|_| bad())
 }
+fn list(f: &Faults<'_>, base: &Component<'_>, key: &'static str) -> Checked<ActionList> {
+    let list = actions(f, &base.data, key)?;
+    Log::load(|log| trigger::action_list(Field::root(log, base.data.field.file, &list), key))
+        .map_err(|err| {
+            let own = f.below(&format!("{key}.SerializedState"));
+            for failure in err.failures() {
+                match failure {
+                    Failure::Refused { path, rule, .. } => {
+                        own.reject(path, *rule);
+                    }
+                    Failure::Unread { path, .. } => {
+                        own.unread(path);
+                    }
+                    _ => {}
+                }
+            }
+            own.reject("", Levels("require a supported tile action list"))
+        })
+}
+pub(super) fn run_actions(f: &Faults<'_>, base: &Component<'_>) -> Checked<Arc<dyn TileClass>> {
+    Ok(Arc::new(trigger::RunActionsForTile {
+        start: list(f, base, "_actionsOnGameStart")?,
+        over: list(f, base, "_actionsOnGameOver")?,
+    }))
+}
 pub(super) fn cast(
     f: &Faults<'_>,
     base: &Component<'_>,
@@ -101,24 +126,7 @@ pub(super) fn cast(
             return Err(f.reject(key, Levels("require no additional tile actions")));
         }
     }
-    let list = actions(f, &base.data, "_actions")?;
-    let actions =
-        Log::load(|log| trigger::damage_list(Field::root(log, base.data.field.file, &list)))
-            .map_err(|err| {
-                let own = f.below("_actions.SerializedState");
-                for failure in err.failures() {
-                    match failure {
-                        Failure::Refused { path, rule, .. } => {
-                            own.reject(path, *rule);
-                        }
-                        Failure::Unread { path, .. } => {
-                            own.unread(path);
-                        }
-                        _ => {}
-                    }
-                }
-                own.reject("", Levels("require a NoSourceDamage action list"))
-            })?;
+    let actions = list(f, base, "_actions")?;
     let index = effects(f, base)?;
     Ok(Arc::new(Cast {
         options: Arc::new(options.unwrap()),

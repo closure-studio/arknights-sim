@@ -737,6 +737,7 @@ nodes! {
     ("RallyPointReborn", card_node::reborn),
     ("CheckFirstRallyPointMode", card_node::first),
     ("LogExtraBattleInfo", super::node::log::extra),
+    ("LogExtraBattleInfoForTile", |n, _| super::node::log::tile(n)),
     ("LogExtraBattleInfoWithNoTarget", super::node::log::global),
     ("ModifyCost", modify_cost),
     ("ModifyLifePoint", modify_life_point),
