@@ -1561,7 +1561,7 @@ pub(crate) fn tile_filters(number: i32) -> Option<&'static TileFilter> {
 }
 
 static SORTS: &[Sort] = &[
-    kind(0, sort::all),
+    kind(0, sort::oldest),
     kind(2, sort::hp_ratio_asc),
     kind(3, sort::hp_ratio_not_full_asc),
     kind(4, sort::hatred_des),

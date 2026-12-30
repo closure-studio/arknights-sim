@@ -9,12 +9,7 @@ fn plain(weight: Fp) -> Own {
     Some(Weights { prior, weight })
 }
 
-/// ALL 2B03DA8: by the time of creation, which the UIDs follow (2B03E54).
-pub(in crate::parts) fn all(_: &mut BattleController, _: InstanceId, _: &Reference) -> Own {
-    plain(Fp::from(0))
-}
-
-/// CREATED_TIME_ASC 2B083D8: the positive FP time; rank breaks ties by UID.
+/// ALL 2B03E54 and CREATED_TIME_ASC 2B08484 use creation time; rank breaks ties by UID.
 pub(in crate::parts) fn oldest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     plain(b.unit(id).created)
 }
