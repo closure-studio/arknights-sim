@@ -36,6 +36,10 @@ pub(crate) trait ActionNode: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn shield_mask(&self) -> Option<u32> {
         None
     }
+    /// An ApplyDamage already bound in the event list (29D7828–7878).
+    fn damage_hit(&self) -> Option<&crate::entity::HitRef> {
+        None
+    }
     /// Bind an instance-local projectile node; immutable nodes stay in the shared list.
     fn bind_hit(
         &self,

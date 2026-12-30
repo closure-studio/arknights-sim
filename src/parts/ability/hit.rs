@@ -187,16 +187,8 @@ impl AbilityClass for BasicAttack {
         *b.ability_mut(a).own.get_mut() = BasicState(Some(list), ep);
     }
     fn damage_node(&self, b: &BattleController, a: &AbilityRef) -> Option<HitRef> {
-        Some(
-            b.ability(a)
-                .own
-                .get::<BasicState>()
-                .0
-                .as_ref()?
-                .main
-                .state
-                .clone(),
-        )
+        let list = b.ability(a).own.get::<BasicState>().0.as_ref()?;
+        list.main.damage_hit().cloned()
     }
     /// 30194E0: one draw before any start callbacks, shared by every target and segment.
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
