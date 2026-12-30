@@ -231,6 +231,19 @@ fn a_line_requires_an_indexed_dynamic_emitter_not_just_an_effect() {
     let mut s = b.snapshot();
     s.buff = Some(attach(&mut b, gem, source));
     assert!(!b.run_actions(&line, None, BUFF, &mut s));
+
+    // 32145A8: Unit.FetchHost (slot 167) resolves summoned enemy hosts too (2B7FE50).
+    let loaded = templates(&["entlec_effect"], &Blackboard::default()).unwrap();
+    let entlec = loaded["entlec_effect"].lists[&crate::engine::BuffEvent::BuffStart].clone();
+    let (mut b, caster, host) = edited_neighbours(|run| run.templates.extend(loaded));
+    let child = moving_enemy(&mut b);
+    b.enemy_mut(child).host_uid = b.instance_uid(host);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, child, caster));
+    for summoned in [false, true] {
+        b.enemy_mut(child).options.summon = summoned;
+        assert_eq!(b.run_actions(&entlec, None, BUFF, &mut s), summoned);
+    }
 }
 
 #[test]
