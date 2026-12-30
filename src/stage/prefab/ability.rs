@@ -765,7 +765,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         let trigger = super::search::any_trigger(self.f, h, component.id)?;
         Ok(Some(trigger.set_up(self.sources.searches)))
     }
-    fn tiles(&mut self, name: &'static str) -> Checked<Option<SelectorId>> {
+    fn selector(&mut self, name: &'static str, tiles: bool) -> Checked<Option<SelectorId>> {
         let h = self.sources.hierarchy;
         let Some(index) = reference(self.f, h, &self.c.data, name)? else {
             return Ok(None);
@@ -774,7 +774,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         let component =
             component.ok_or_else(|| self.f.reject(name, Data("require a selector component")))?;
         let f = &self.f.below(&format!("{name}."));
-        let selector = super::search::selector(f, h, Some(component.id), true)?;
+        let selector = super::search::selector(f, h, Some(component.id), tiles)?;
         Ok(Some(selector.set_up(self.sources.searches)))
     }
     fn listeners(&mut self) -> Checked<Vec<Arc<dyn Part>>> {

@@ -1173,6 +1173,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("DurbusAbility", Ability(ability::durbus::read)),
     ("SimpleTraceTargetAbility", Ability(ability::simple_trace)),
+    (
+        "EnemyTraceTargetByPriorityAbility",
+        Ability(ability::priority_trace),
+    ),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (
         "TriggerWhenTakenDamageAbility",
