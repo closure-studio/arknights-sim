@@ -63,23 +63,24 @@ impl BattleController {
         let Some(p) = &mut unit.playback else {
             return;
         };
-        // _TryGotoMixTarget 26B177C: a turn skips the rest of the transition.
         unit.stopped_bake = None;
-        if p.queued.is_some() || p.handoff_from.is_some() {
-            p.start_queued(index, 0.);
-            p.spine.apply(index, &p.clip, 0.);
-            unit.mount_sample = Some(p.mount_sample());
-            return;
-        }
-        let Some(face) = p.clip.faces[index].clone() else {
-            // 26B42CC → 26B4450 skips the forced zero-delta update.
-            if !p.resume_face(&unit.clips, index) {
+        // 26B42CC tests the playing intro before looking at its queued target, even at handoff.
+        let face = p.spine_clip().faces[index].clone();
+        if face.is_none() || p.queued.is_some() || p.handoff_from.is_some() {
+            let hit = face.is_some();
+            if !p.rebind_face(&unit.clips, index, hit) {
                 unit.playback = None;
+            } else if hit {
+                // 26B17A0 → 26B4448: apply and sample at zero delta, without a seek.
+                p.spine.apply(index, &p.clip, 0.);
+                unit.mount_sample = Some(p.mount_sample());
+                self.check_animation_markers(id);
             } else if unit.clips.refresh_on_set(&p.face.name) {
                 unit.mount_sample = Some(p.mount_sample());
             }
             return;
-        };
+        }
+        let face = face.unwrap();
         if !std::sync::Arc::ptr_eq(&face, &p.face) {
             // 26B4364–4424 reads the unwrapped Spine track (+0x88), not the baked point clock.
             let time = (p.face.duration > 0.)

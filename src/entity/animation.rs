@@ -225,12 +225,18 @@ pub(crate) struct SkeletonTrack {
     // SetAnimation rolls an unapplied request back to its predecessor (93FAEB4–AF34).
     applied: Option<(Arc<Animation>, f32)>,
     current: Option<Arc<Animation>>,
+    // 26BBAF8: the cached request can name the target while the intro is playing.
+    requested: Option<Arc<str>>,
     pub time: f32,
     pub last: f32,
     next_last: f32,
     pub from: Option<Mixing>,
 }
 impl SkeletonTrack {
+    fn matches(&self, face: &Timeline, looping: bool) -> bool {
+        self.requested.as_ref() == Some(&face.name)
+            && self.current.as_ref().is_some_and(|c| c.looping == looping)
+    }
     fn start(&mut self, clips: &Clips, index: usize, target: &Timeline, time: f32) {
         self.time = time;
         self.last = -1.;
@@ -288,24 +294,26 @@ pub(crate) struct Playback {
     /// Until the first clip with both faces, turning would need an unexported track.
     pub front_only: Option<Refusal>,
     /// During the bake handoff the skeleton still shows the intro (93F734C).
-    pub handoff_from: Option<Arc<str>>,
+    pub handoff_from: Option<Arc<Animation>>,
 }
 impl Playback {
+    pub fn spine_clip(&self) -> &Animation {
+        self.handoff_from.as_deref().unwrap_or(&self.clip)
+    }
     pub fn spine_name(&self) -> &str {
-        self.handoff_from.as_deref().unwrap_or(&self.face.name)
+        &self.spine_clip().faces[self.spine.index]
+            .as_ref()
+            .expect("playing skeleton has a track")
+            .name
     }
     /// AnimationName 9432AE4 leaves a matching loop alone; only a turn seeks it (26B4424).
     pub fn start(&mut self, clips: &Clips, index: usize, sync: Option<f32>) {
         let last = self.spine.track().last;
         self.spine.index = index;
         let track = self.spine.track();
-        let continuing = self.clip.looping
-            && track.current.as_ref().is_some_and(|clip| {
-                clip.looping
-                    && clip.faces[index]
-                        .as_ref()
-                        .is_some_and(|face| face.name == self.face.name)
-            });
+        let continuing = self.clip.looping && track.matches(&self.face, true);
+        let requested = self.queued.as_ref().unwrap_or(&self.clip);
+        track.requested = requested.faces[index].as_ref().map(|f| f.name.clone());
         track.current = Some(self.clip.clone());
         if !continuing {
             track.start(clips, index, &self.face, sync.unwrap_or_default());
@@ -333,12 +341,26 @@ impl Playback {
             past
         };
     }
-    /// 26B4474: OnSetAnimation reads the destination's track, not the one being hidden.
-    pub fn resume_face(&mut self, clips: &Clips, index: usize) -> bool {
-        let track = &self.spine.tracks[index];
-        // Both skeletons start with Default (26A5B24/5B6C, 26B4B98).
-        let Some(clip) = track.current.as_ref().or_else(|| clips.0.get("Default")) else {
-            return false;
+    /// 26B4474 rebinds without a setter; 26B17A0 assigns the queued name without forcing it.
+    pub fn rebind_face(&mut self, clips: &Clips, index: usize, goto_target: bool) -> bool {
+        let track = &mut self.spine.tracks[index];
+        let target = self.queued.take();
+        self.handoff_from = None;
+        let clip = if goto_target {
+            let clip = target.unwrap_or_else(|| self.clip.clone());
+            let face = clip.faces[index].as_ref().expect("validated mix target");
+            if !track.matches(face, clip.looping) {
+                track.start(clips, index, face, 0.);
+                track.current = Some(clip.clone());
+                track.requested = Some(face.name.clone());
+            }
+            clip
+        } else {
+            // Both skeletons start with Default (26A5B24/5B6C, 26B4B98).
+            let Some(clip) = track.current.as_ref().or_else(|| clips.0.get("Default")) else {
+                return false;
+            };
+            clip.clone()
         };
         let Some(face) = &clip.faces[index] else {
             return false;
@@ -392,23 +414,12 @@ impl Playback {
         }
     }
     pub fn start_queued(&mut self, index: usize, elapsed: f32) {
-        let Some(clip) = self
-            .queued
-            .as_ref()
-            .or_else(|| self.handoff_from.as_ref().map(|_| &self.clip))
-        else {
+        let Some(clip) = self.queued.take() else {
             return;
         };
-        let Some(face) = &clip.faces[index] else {
-            return;
-        };
+        let face = clip.faces[index].as_ref().expect("validated mix target");
         self.face = face.clone();
-        self.clip = clip.clone();
-        if self.clip.faces[1].is_some() {
-            self.front_only = None;
-        }
-        self.queued = None;
-        self.handoff_from = None;
+        self.handoff_from = Some(std::mem::replace(&mut self.clip, clip));
         self.spine.index = index;
         let track = self.spine.track();
         track.current = Some(self.clip.clone());

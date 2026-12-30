@@ -607,23 +607,37 @@ fn an_attack_event_launches_from_the_fresh_muzzle_and_default_refreshes_at_once(
 }
 
 #[test]
-fn a_front_intro_delays_the_attack_and_only_guards_the_missing_back() {
+fn a_front_intro_delays_the_attack_but_a_turn_resumes_the_back_track() {
     use super::modifier_tests::brought;
     use crate::engine::UnitEvent;
-    for key in ["char_225_haak", "char_4219_yukari", "char_2012_typhon"] {
+    for key in [
+        "char_225_haak",
+        "char_4219_yukari",
+        "char_2012_typhon",
+        "char_4125_rdoc",
+    ] {
         let (mut b, id) = super::ability_component_tests::owner();
         b.unit_mut(id).clips = Shipped::clips(key);
-        let events = brought(&mut b, id, &[UnitEvent::Attack]);
+        b.unit_mut(id).playback = None;
+        b.face_to(id, (0., 1.), true, false);
         b.play_at_speed(id, "Idle", 1.).unwrap();
+        b.tick_animation(id, 0.125);
+        b.face_front(id, true);
+        let events = brought(&mut b, id, &[UnitEvent::Attack]);
         let target = "Attack_Down_Loop";
         let length = b.clip_time(id, target).unwrap().0;
         assert_eq!(b.play_at_speed(id, target, 1.), Some(length));
         let play = b.unit(id).playback.as_ref().unwrap();
         assert_eq!(&*play.face.name, "Attack_Down_Begin", "{key}");
         let intro = play.face.duration;
-        let mut turn = b.clone();
-        turn.face_to(id, (0., 1.), true, false);
-        assert!(turn.game().unwrap().checked_result().is_err());
+        let check_turn = |mut turn: BattleController| {
+            turn.face_to(id, (0., 1.), true, false);
+            assert!(turn.game().unwrap().checked_result().is_ok());
+            let play = turn.unit(id).playback.as_ref().unwrap();
+            assert_eq!((play.spine_name(), play.elapsed), ("Idle", 0.125), "{key}");
+            assert!(play.queued.is_none() && play.handoff_from.is_none());
+        };
+        check_turn(b.clone());
         b.tick_animation(id, intro);
         let play = b.unit(id).playback.as_ref().unwrap();
         assert_eq!(&*play.face.name, target);
@@ -634,11 +648,34 @@ fn a_front_intro_delays_the_attack_and_only_guards_the_missing_back() {
         b.play_at_speed(id, "Idle", 1.).unwrap();
         let play = b.unit(id).playback.as_ref().unwrap();
         assert_eq!(&*play.face.name, "Attack_Down_End");
+        check_turn(b.clone());
         b.tick_animation(id, play.face.duration);
-        b.face_to(id, (0., 1.), true, false);
-        assert!(b.unit(id).pose().back);
-        assert!(b.game().unwrap().checked_result().is_ok());
+        check_turn(b);
     }
+}
+
+#[test]
+fn a_turn_to_a_cached_queued_attack_does_not_repeat_its_marker() {
+    use super::modifier_tests::brought;
+    use crate::engine::UnitEvent;
+    let (mut b, id) = super::ability_component_tests::owner();
+    b.unit_mut(id).clips = Shipped::clips("char_4219_yukari");
+    b.unit_mut(id).playback = None;
+    b.face_to(id, (0., 1.), true, false);
+    b.play_at_speed(id, "Attack_Loop", 1.).unwrap();
+    b.tick_animation(id, 0.125);
+    b.face_front(id, true);
+    b.play_at_speed(id, "Default", 1.).unwrap();
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    b.play_at_speed(id, "Attack_Loop", 1.).unwrap();
+    assert_eq!(
+        b.unit(id).playback.as_ref().unwrap().spine_name(),
+        "Attack_Begin"
+    );
+    let events = brought(&mut b, id, &[UnitEvent::Attack]);
+    b.face_to(id, (0., 1.), true, false);
+    b.tick_animation(id, 0.125);
+    assert!(events.lock().unwrap().is_empty());
 }
 
 #[test]
