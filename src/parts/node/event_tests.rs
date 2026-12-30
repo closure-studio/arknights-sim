@@ -24,6 +24,7 @@ mod grants;
 mod impact;
 mod next;
 mod spatial;
+mod token_projectile;
 mod values;
 mod w3_r3;
 
