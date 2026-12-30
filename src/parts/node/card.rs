@@ -318,6 +318,7 @@ fn overlap_actions_and_empty_withdraw_use_the_resolved_target() {
         list.node(0).execute(b, Some(&board), BUFF, &mut snapshot)
     };
     assert!(!run(&mut b, Action::WithdrawTokens(false, false, None)));
+    assert!(!run(&mut b, Action::KillTokens(None, None)));
     assert!(!run(
         &mut b,
         Action::Recharge("cnt".into(), false, false, false)
@@ -451,13 +452,14 @@ impl ActionNode for Command {
                 ch.refund = ratio;
                 ch.raise_refund_cap = *unlimited;
             }
-            // 31D8754 ignores the virtual result. KillTokens and WithdrawTokens take a snapshot first.
+            // 31D8754 ignores the virtual result. KillTokens and WithdrawTokens take a snapshot first, and
+            // return whether it had any token (32C7D8C).
             Action::Withdraw(dead, force) => {
                 b.withdraw(id, *dead, *force, false);
             }
             Action::KillTokens(_, buff) | Action::WithdrawTokens(_, _, buff) => {
                 let list: Vec<Id> = b.token_or_host(id).take(128).collect();
-                if list.is_empty() && matches!(self.action, Action::WithdrawTokens(..)) {
+                if list.is_empty() {
                     return false;
                 }
                 for token in list {
