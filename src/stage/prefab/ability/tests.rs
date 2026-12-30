@@ -290,6 +290,11 @@ fn shipped_component_readers() {
         ),
         ("DurbusAbility", "enemy_1346_ynshp", 4308144818083633095),
         (
+            "EnemyTraceTargetByPriorityAbility",
+            "enemy_10253_dsjxb",
+            -9008956974803024886,
+        ),
+        (
             "SimpleTraceTargetAbility",
             "enemy_9017_achunt",
             7340292368333402276,
