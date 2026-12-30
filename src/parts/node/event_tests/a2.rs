@@ -121,6 +121,82 @@ fn melanite_replaces_the_prior_miss_mask_instead_of_extending_it() {
 }
 
 #[test]
+fn mayer_module_grants_only_the_first_slot_and_counts_other_live_instances_on_finish() {
+    use crate::engine::{PlayerSide, Reason, Spawn};
+    use crate::stage::{GameData, Input, Member, Module, Run};
+    let input = Input {
+        squad: vec![Member {
+            card: 0x8000_0003,
+            character: "char_242_otter".into(),
+            phase: 2,
+            level: 50,
+            favor: 100,
+            potential: 0,
+            skill: 0,
+            skill_level: 7,
+            module: Some(Module {
+                id: "uniequip_002_otter".into(),
+                level: 1,
+            }),
+        }],
+        ..Input::default()
+    };
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let spawn = |b: &mut Battle, card, row, col| {
+        let how = Spawn {
+            free: true,
+            force: true,
+            ..Default::default()
+        };
+        let SpawnResult::Succeeded(Some(id)) =
+            b.spawn_card(card, GridPosition { row, col }, 2, how)
+        else {
+            panic!("failed to deploy");
+        };
+        for _ in 0..30 {
+            b.on_tick(|_, _| {});
+        }
+        id
+    };
+    let card = b
+        .find_card(PlayerSide::Default, input.squad[0].card)
+        .unwrap();
+    let host = spawn(&mut b, card, 4, 5);
+    let token = b.token_card(host).unwrap();
+    let free = |b: &Battle| {
+        b.enabled_buffs(host, "otter_equip_1_1_p1[card]", By::Anyone)
+            .next()
+            .is_some()
+    };
+    assert!(free(&b));
+    let first = spawn(&mut b, token, 3, 4);
+    assert!(!free(&b));
+    let buff = b
+        .enabled_buffs(first, "otter_equip_1_1_p1[token]", By::Anyone)
+        .next()
+        .unwrap();
+    let board = b.unit(first).buffs.board(buff.uid).unwrap().clone();
+    let mut s = b.snapshot();
+    s.buff = Some(buff);
+    let list = node(
+        "free_summon[token]",
+        "CheckTheLeftSameDeployedToken",
+        "_minCnt",
+    );
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    let second = spawn(&mut b, token, 3, 5);
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    b.finish_me(second, Reason::Withdraw);
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert!(!free(&b));
+    b.finish_me(first, Reason::Withdraw);
+    assert!(free(&b));
+}
+
+#[test]
 fn mayer_blast_samples_the_host_at_cast_start_but_not_with_zero_token_atk() {
     let (mut b, host, how) = token_projectile::deploy("char_242_otter", 1);
     let card = b.token_card(host).unwrap();

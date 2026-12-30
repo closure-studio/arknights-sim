@@ -344,6 +344,58 @@ impl ActionNode for Blockees {
     }
 }
 
+/// CreateBuffToCurTarget 31BB8CC, GatherBuffs 31BBE2C.
+#[derive(Debug)]
+struct Current(Target, Grant);
+
+pub(in crate::parts) fn current(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    // 31BBBD8 dereferences snapshot.buff for the ability.
+    if site.names.is_empty() {
+        return Err(n.reject("$type", Abilities("require a parent buff")));
+    }
+    Ok(Box::new(Current(
+        target(n, "_buffSource")?,
+        Grant::read(n, site)?,
+    )))
+}
+
+impl ActionNode for Current {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.action_target(s, self.0) else {
+            return false;
+        };
+        let selector =
+            super::damage::current_attack(b, source).and_then(|a| b.ability_selector(&a));
+        let Some(selector) = selector else {
+            return true;
+        };
+        let found = b.find_targets(&selector).unwrap_or_default();
+        let copy = b.board(board).clone();
+        for id in found {
+            let ability = s.buff.and_then(|parent| b.buff_ability(parent));
+            self.1.give(
+                b,
+                id,
+                source,
+                self.1.data.join(&copy),
+                ability.as_ref(),
+                s.buff,
+            );
+        }
+        true
+    }
+}
+
 /// CreateBuffUseAbilitySelector.Execute 31C142C.
 #[derive(Debug)]
 struct Selected {
@@ -600,6 +652,59 @@ fn grants(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Vec<Grant>> {
             ends,
         })
     }))
+}
+
+#[derive(Debug)]
+struct OnRoot {
+    source: Target,
+    anchor: Target,
+    all: bool,
+    grants: Vec<Grant>,
+}
+
+pub(in crate::parts) fn on_root(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnRoot {
+        source: target(n, "_source")?,
+        anchor: target(n, "_target")?,
+        all: n.bool("_applyToAllCharactersOnRootTile")?,
+        grants: grants(n, site)?,
+    }))
+}
+
+impl ActionNode for OnRoot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31C6B84, 31C7120: success depends on finding a character, not on AddBuff.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let source = b.action_target(s, self.source);
+        let Some(at) = b
+            .action_target(s, self.anchor)
+            .and_then(|id| b.root_tile(id))
+        else {
+            return false;
+        };
+        let targets: Vec<_> = if self.all {
+            b.occupants(at).collect()
+        } else {
+            b.bottom(at).into_iter().collect()
+        };
+        for &id in &targets {
+            for grant in &self.grants {
+                let copy = grant.data.join(b.board(board));
+                let ability = s.buff.and_then(|parent| b.buff_ability(parent));
+                grant.give(b, id, source, copy, ability.as_ref(), s.buff);
+            }
+        }
+        !targets.is_empty()
+    }
 }
 
 #[derive(Debug)]

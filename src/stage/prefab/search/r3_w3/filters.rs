@@ -780,7 +780,7 @@ fn unsupported_filter_settings_name_the_shipped_field() {
             "skill/skchr_nearl2_3",
             2187672139474909758,
             "_alwaysSort",
-            json!(1),
+            json!(2),
         ),
         (
             "enemy/enemy_10047_shrknt",

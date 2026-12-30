@@ -526,6 +526,10 @@ impl BattleController {
     pub(crate) fn play_animation(&mut self, id: InstanceId, key: &str, force: bool) -> bool {
         self.play_clip(id, None, key, ClipRate::Multiplier(1.), force)
     }
+    pub(crate) fn play_scaled_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
+        let id = self.ability_owner(a);
+        self.play_clip(id, Some(a.clone()), key, ClipRate::Multiplier(speed), true);
+    }
     pub(crate) fn play_ability_clip(&mut self, a: &AbilityRef, key: &str, speed: f32) {
         let id = self.ability_owner(a);
         self.play_clip(id, Some(a.clone()), key, ClipRate::Effective(speed), true);
