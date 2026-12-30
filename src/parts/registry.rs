@@ -362,6 +362,7 @@ nodes! {
     ("SummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,false)),
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
+    ("TrapGarageSummonEnemy", super::node::durcar::garage),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
     ("SummonEnemiesWithRuntimeNearestEndPointRoute", summon::nearest_end),
     ("SummonEnemyToTilesByMainline17", super::node::envs::mainline17),
@@ -388,6 +389,7 @@ nodes! {
     ("SandboxCollectPackedRes",live::collect),
     ("SandboxCheckHasResource",live::resource),
     ("SandboxIsPlacedItem",live::placed),
+    ("CreateRandomEffect",effect::random),
     ("CreateEffect",effect::create),
     ("CreateEffectHookProjectileEffect",effect::hook_projectile),
     ("CreateEffectOnProjectile",effect::projectile),
@@ -598,6 +600,7 @@ nodes! {
     ("SetBodyDirection", super::node::spatial::turn),
     ("FaceToTarget", super::node::spatial::face_to),
     ("ForceCharacterFaceDefaultDirection", super::node::spatial::face_default),
+    ("SwitchDirection", super::node::spatial::switch_direction),
     ("SwitchSourceDirection", super::node::spatial::switch),
     ("ModifyAnimatorHookerReplacePair", super::node::effect::replace_pairs),
     ("SetSpineSkin", super::node::effect::skin),
@@ -1552,6 +1555,14 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 12,
         shorten: tile::forward,
+    },
+    TileFilter {
+        number: 14,
+        shorten: |b, s, tiles| tile::crowd(b, s, tiles, true),
+    },
+    TileFilter {
+        number: 15,
+        shorten: |b, s, tiles| tile::crowd(b, s, tiles, false),
     },
     TileFilter {
         number: 16,

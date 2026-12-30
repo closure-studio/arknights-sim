@@ -121,6 +121,48 @@ pub(in crate::parts) fn around_rally(
     tiles.truncate(most);
 }
 
+/// _DoFilter 2B304C4 / 2B2F1C0, weights 2B3D9A0 / 2B3DD18.
+pub(in crate::parts) fn crowd(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+    most: bool,
+) {
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b) else {
+        return;
+    };
+    let mut ranked = Vec::new();
+    tiles.retain(|&at| {
+        let Some(id) = character(b, selector, at) else {
+            return false;
+        };
+        if b.is_camouflaged_to(b.unit(owner).side, id) {
+            return false;
+        }
+        // 2B3CD20: neighbours use only _CheckCharacter, not the extra camouflage check.
+        let center = b.grid(id);
+        let mut count = 1;
+        for (row, col) in crate::stage::map::EIGHT {
+            let near = GridPosition {
+                row: center.row + row,
+                col: center.col + col,
+            };
+            if b.on_map(near) && character(b, selector, near).is_some() {
+                count += 1;
+            }
+        }
+        ranked.push((at, if most { -count } else { count }, -b.hatred(id)));
+        true
+    });
+    if ranked.is_empty() {
+        tiles.extend(b.root_tile(owner));
+    } else {
+        rank_tiles(b, tiles, ranked);
+    }
+    tiles.truncate(selector.given.most);
+}
+
 /// _DoFilter 2B2F794: rank the living characters, then swap the blocker's tile to the front.
 pub(in crate::parts) fn blocker_then_hatred(
     b: &mut BattleController,
@@ -135,7 +177,7 @@ pub(in crate::parts) fn blocker_then_hatred(
         };
         if b.alive(id) {
             // 2B3D808: weight rejection does not remove the tile.
-            ranked.push((at, -b.hatred(id)));
+            ranked.push((at, 0, -b.hatred(id)));
         }
         true
     });
@@ -377,12 +419,14 @@ pub(in crate::parts) fn around_input(
 fn rank_tiles(
     b: &BattleController,
     tiles: &mut [GridPosition],
-    mut ranked: Vec<(GridPosition, Fp)>,
+    mut ranked: Vec<(GridPosition, i32, Fp)>,
 ) {
-    ranked.sort_by(|&(a, x), &(c, y)| {
-        Weights::compare(x, y, Fp::EN3).then_with(|| b.tile_uid(a).cmp(&b.tile_uid(c)))
+    ranked.sort_by(|&(a, p, x), &(c, q, y)| {
+        p.cmp(&q)
+            .then_with(|| Weights::compare(x, y, Fp::EN3))
+            .then_with(|| b.tile_uid(a).cmp(&b.tile_uid(c)))
     });
-    for (i, (at, _)) in ranked.into_iter().enumerate() {
+    for (i, (at, _, _)) in ranked.into_iter().enumerate() {
         let j = tiles.iter().position(|&t| t == at).unwrap();
         tiles.swap(i, j);
     }
@@ -414,7 +458,7 @@ fn around(b: &BattleController, s: &Selector, tiles: &mut Vec<GridPosition>, inp
             // 2B3D3FC weighs every entity, not just the one admitting the tile.
             let weight = units.into_iter().map(|id| -b.hatred(id)).max().unwrap();
             tiles.swap(i, ranked.len());
-            ranked.push((at, weight));
+            ranked.push((at, 0, weight));
         }
     }
     let count = ranked.len();
@@ -782,13 +826,13 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             false
         }
     };
-    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 9 | 26) {
+    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 9 | 14 | 15 | 26) {
         f.truth("_excludeCamouflagCharacter")?
     } else {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 2 | 8 | 9 | 26 | 27 | 42).then(|| {
+    let characters = matches!(filter.number, 2 | 8 | 9 | 14 | 15 | 26 | 27 | 42).then(|| {
         Arc::new(CharacterFilter {
             all,
             keys,
