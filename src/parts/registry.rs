@@ -504,6 +504,9 @@ nodes! {
     ("AssignDirectionToBB", super::node::spatial::assign_direction),
     ("AssignRelativeDirectionToBB", super::node::spatial::relative_direction),
     ("TryResetCharacterFaceIdleDirection", super::node::spatial::face_idle),
+    ("HasTileAlongDirection", super::node::ristar::adjacent),
+    ("RistarInVerticalMovement", super::node::ristar::vertical),
+    ("RistarMove", super::node::ristar::move_to),
     ("RistarRecordDirection", super::node::spatial::ristar),
     ("ApplyCacheAtkDamageByBuffBlackBoardCnt", super::node::modifier::counted_damage),
     ("ApplyCacheAtkDamageFromBuff", super::node::modifier::cached_damage),
@@ -1332,6 +1335,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     (
         "RangedAttackWithProjectilesRotatingAround",
         Scaled(ability::rotating::rotating, "atk_scale"),
+    ),
+    (
+        "CrossRangedAttack",
+        Scaled(ability::cross_ranged, "atk_scale"),
     ),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     (

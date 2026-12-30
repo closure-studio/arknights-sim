@@ -557,6 +557,11 @@ fn shipped_component_readers() {
             "enemy_1141_merbow",
             -974275331335665197,
         ),
+        (
+            "CrossRangedAttack",
+            "enemy_1331_cbsisy",
+            -8915949423972979539,
+        ),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
             "NoTargetRangedAttack",
