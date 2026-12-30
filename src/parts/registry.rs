@@ -1204,6 +1204,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("Svash2DeckAuraBehaviour", card::managed::aura),
     ("SharedCharacterRangeBehaviour", ability::shared_range),
     ("AbilityEventCounter", ability::counter),
+    ("BehaviourLink", ability::behaviour_link),
     ("BuffTriggerEventCounter", ability::buff_counter),
     ("ActionToOwner", ability::owner_actions),
     ("AnimationEmitBehaviour", ability::emit_animation),
@@ -1341,6 +1342,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         Shaped(projectile::cooldown_hit),
     ),
     ("HarpoonMovement", Acts(projectile::harpoon)),
+    ("SnsantChangeForceBehaviour", Acts(projectile::change_force)),
     (
         "ChangeStateWithHighlandBehaviour",
         Acts(projectile::highland),

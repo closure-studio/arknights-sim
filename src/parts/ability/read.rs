@@ -85,6 +85,8 @@ pub(crate) trait AbilityRow: Fields {
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
+    /// Host path of the unique counter addressed by `_linkedBehaviour`.
+    fn linked_counter(&self) -> Result<Option<i64>>;
     /// The charge reactor's slot in the trait group; None for a direct charge trait.
     fn charge_slot(&mut self) -> Result<Option<usize>>;
     fn children(&self) -> usize;
@@ -1280,6 +1282,9 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
         once: r.truth("_onlyRunOnce")?,
         buffs: r.buffs("_buffs")?,
     }))
+}
+pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(counter::Link(r.linked_counter()?)))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(event_counter(r)?))

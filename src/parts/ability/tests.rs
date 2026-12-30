@@ -72,6 +72,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "oxi_t_2_trail",
         "palico_t_1[check]",
         "projectile_on_killed",
+        "skybx_s_2[counter]",
         "steal_attr_target",
         "switch_mode_restart_fsm",
         "tmslot_s_2[mark]",
@@ -164,6 +165,25 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
 }
 
 #[test]
+fn a1_skybx_children_forward_only_counted_events_to_one_group_counter() {
+    use crate::parts::behaviour::counter::Count;
+    let (mut b, id, _) = two();
+    let from = (Character, "char_4213_skybx", "BurstAttackGroup");
+    let group = attach(&mut b, id, from, &[("trigger_time", 4.)]);
+    b.unit_mut(id).parts.push(group.clone());
+    let i = b.behaviour_index::<Count>(&group).unwrap();
+    let children = b.ability(&group).children.clone();
+    assert_eq!(children.len(), 2);
+    for (n, (child, _)) in children.iter().enumerate() {
+        b.ability_event(child, AbilityEvent::SpellEnd);
+        assert_eq!(b.behaviour::<Count>(&group, i).used, n as i32);
+        b.ability_event(child, AbilityEvent::SpellOn);
+        assert_eq!(b.behaviour::<Count>(&group, i).used, n as i32 + 1);
+        b.ability_event(child, AbilityEvent::CastEnd);
+    }
+}
+
+#[test]
 fn a1_bobb_projects_the_first_enemy_onto_the_facing_axis() {
     let (mut b, id, _) = both();
     let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
@@ -176,7 +196,8 @@ fn a1_bobb_projects_the_first_enemy_onto_the_facing_axis() {
     let own = b.grid(id);
     let (x, y) = own.center();
     b.set_position(enemy, (x + 1., y + 1.));
-    b.unit_mut(enemy).overwrite(Attribute::TauntLevel, Fp::from(1));
+    b.unit_mut(enemy)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
     let child = b.selector(&s).children[0].clone();
     assert_eq!(b.find_targets(&child).unwrap(), [enemy]);
     let mut vertical = own;
