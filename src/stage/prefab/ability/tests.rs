@@ -262,6 +262,11 @@ fn shipped_component_readers() {
         ),
         ("ActiveBuffAbility", "char_4016_kazema", 459317470513039462),
         (
+            "ActiveOneOfBuffAbility",
+            "skchr_buildr_2",
+            8683009067381623145,
+        ),
+        (
             "AnimatedActionToOwnerAbility",
             "char_4016_kazema",
             -2305547045859915674,

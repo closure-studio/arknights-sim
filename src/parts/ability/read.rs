@@ -58,6 +58,7 @@ pub(crate) trait AbilityRow: Fields {
         timed: bool,
     );
     fn buffs(&mut self, name: &'static str) -> Result<BuffList>;
+    fn extra_buffs(&mut self) -> Result<Vec<BuffList>>;
     /// The one BuffData in the field `name`, for its owner or for others.
     fn buff(&mut self, name: &'static str, own: bool) -> Result<Arc<BuffData>>;
     /// The entry `key` of buff_table.json, which the class itself asks for because of the field `name`.
@@ -770,10 +771,21 @@ fn repeated(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<attack
     })
 }
 
+pub(in crate::parts) fn active_one_of(r: &mut Row<'_>) -> Result<Class> {
+    let base = read_active(r)?;
+    let extra = r.extra_buffs()?;
+    if extra.is_empty() {
+        return Err(r.reject("_extraBuffs", Data("require a list for subsequent spells")));
+    }
+    Ok(Arc::new(buff::OneOf { base, extra }))
+}
 pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(read_active(r)?))
+}
+fn read_active(r: &mut Row<'_>) -> Result<buff::ActiveBuff> {
     let buffs = r.buffs("_passiveBuffs")?;
     r.passive(buffs);
-    Ok(Arc::new(buff::ActiveBuff {
+    Ok(buff::ActiveBuff {
         base: r.easy()?,
         buffs: r.buffs("_buffs")?,
         casting: r.truth("_waitForCasting")?,
@@ -783,7 +795,7 @@ pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
         duration: r.truth("_enableUpdateCooldown")?,
         pre: Fp::from_float(r.real("_preDelay")?),
         escape: Fp::from_float(r.real("_escapeTime")?),
-    }))
+    })
 }
 pub(in crate::parts) fn wrapper(r: &mut Row<'_>) -> Result<Class> {
     r.add_children("_wrappedAbilities")?;

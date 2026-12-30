@@ -903,12 +903,19 @@ struct Blocked {
 }
 #[derive(Debug)]
 struct Rest {
+    sort_blocked: bool,
     tag: Option<String>,
     buff: Option<String>,
     flag: Option<crate::engine::Flag>,
 }
 
+pub(in crate::parts) fn blocked_and_rest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_rest(f, true)
+}
 pub(in crate::parts) fn rest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    read_rest(f, false)
+}
+fn read_rest(f: &mut dyn Fields, sort_blocked: bool) -> Result<Arc<dyn SelectorClass>> {
     let flag = if f.truth("_hasPriorAbnormalFlag")? {
         Some(
             super::options::flag(f, "_priorAbnormalFlag")?
@@ -919,6 +926,7 @@ pub(in crate::parts) fn rest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass
         None
     };
     let rest = Rest {
+        sort_blocked,
         tag: f.word("_postSortTag")?,
         buff: f.word("_excludeBuffKey")?,
         flag,
@@ -987,14 +995,21 @@ impl SelectorClass for Blocked {
         } else {
             most
         };
+        let sort_blocked = self.rest.as_ref().is_some_and(|r| r.sort_blocked);
         let blocked = battle.alive(owner).then(|| battle.blocked_by(owner));
         for id in blocked.unwrap_or_default() {
-            if battle.selector(own).taken.len() >= limit {
+            if !sort_blocked && battle.selector(own).taken.len() >= limit {
                 break;
             }
             if self.validates(battle, own, id) {
                 battle.selector_mut(own).taken.push(id);
             }
+        }
+        // 2AC78C4/2AC80B8: rank all valid blockees before the cap; a singleton bypasses this pass.
+        if sort_blocked && battle.selector(own).taken.len() > 1 {
+            let mut held = std::mem::take(&mut battle.selector_mut(own).taken);
+            self.post_filter(battle, own, &mut held);
+            battle.selector_mut(own).taken = held;
         }
         if self.sleeping == Some(true) && battle.is_character(owner) {
             let mut nearby = battle
@@ -1035,7 +1050,7 @@ impl SelectorClass for Blocked {
         taken.truncate(most);
         Some(taken)
     }
-    /// 2AC8AEC: these stable passes apply only to the non-blocked tail.
+    /// 2AC8AEC: these stable passes apply separately to each list.
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
         let Some(rest) = &self.rest else {
             return;
