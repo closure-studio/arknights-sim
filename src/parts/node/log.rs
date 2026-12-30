@@ -107,7 +107,7 @@ fn fp_text(value: Fp) -> String {
     text
 }
 
-fn add(b: &mut BattleController, name: String, addition: i32) {
+pub(in crate::parts) fn add(b: &mut BattleController, name: String, addition: i32) {
     if b.mode_state.find::<ExtraStats>().is_none() {
         b.mode_state.add(ExtraStats::default());
     }

@@ -6,6 +6,8 @@ use crate::parts::tile::{
     BEHAVIOURS, TileClass,
     trigger::{BUTTON, CAST},
 };
+#[cfg(test)]
+mod tiles_r4;
 mod trigger;
 #[cfg(test)]
 mod w2_r3;
@@ -71,11 +73,13 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
                 "_updateEffectOnCharacterLeave",
             ],
         );
-        base.data.flags(
-            f,
-            Levels,
-            &[("_isObstacleLike", 0), ("_pathCostCategory", 0)],
-        );
+        if base.name != crate::parts::tile::EXTRA {
+            base.data.flags(
+                f,
+                Levels,
+                &[("_isObstacleLike", 0), ("_pathCostCategory", 0)],
+            );
+        }
     }
     if base.name == "ReedTile" && groups.len() != 4 {
         return Err(f.reject("_dynamicBuffs", Data("require three reed modes")));

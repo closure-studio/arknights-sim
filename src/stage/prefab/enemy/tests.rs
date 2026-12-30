@@ -275,6 +275,24 @@ fn an_aura_without_a_range_has_its_colliders() {
     assert_eq!(text.matches("Circle {").count(), 1, "{text}");
 }
 
+#[test]
+fn tiles_r4_smtree_fixed_mount_snapshot_is_not_played_at_runtime() {
+    let mut tree = record("enemy_2047_smtree");
+    let original = within(tree.clone(), read).unwrap();
+    set_field(
+        &PREFABS.schema,
+        &mut tree,
+        Some("FixedMountPoint"),
+        "_snapshotTime",
+        json!("3f800000"),
+    );
+    let changed = within(tree, read).unwrap();
+    assert_eq!(
+        (original.holder, original.soles),
+        (changed.holder, changed.soles)
+    );
+}
+
 /// What nobody reads is refused wherever it is.
 #[test]
 fn what_no_table_has_is_refused_at_the_root_too() {

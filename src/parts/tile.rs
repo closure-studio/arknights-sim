@@ -138,7 +138,7 @@ mod live;
 pub(crate) mod trigger;
 #[cfg(test)]
 mod w2_r3;
-pub(crate) use live::{BEHAVIOURS, New, TILES};
+pub(crate) use live::{BEHAVIOURS, EXTRA, New, TILES};
 
 pub(crate) type Condition = Arc<dyn BuildCondition>;
 pub(crate) trait BuildCondition:
