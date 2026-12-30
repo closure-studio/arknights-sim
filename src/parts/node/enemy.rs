@@ -106,14 +106,14 @@ pub(in crate::parts) fn passengers(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     super::require(
         v,
         Data,
-        super::wants! {
-            "_releaseLastOnly": "false",
-            "_releaseMarkedOnly": "false",
-            "_releaseOnProjectileTracePos": "false",
-            "_releaseOnProjectileCurrentPos": "false",
-        },
+        super::wants! { "_releaseOnProjectileCurrentPos": "false" },
     );
-    bus_action(v, PassengerAction::Release)
+    let action = PassengerAction::Release {
+        last: v.bool("_releaseLastOnly")?,
+        marked: v.bool("_releaseMarkedOnly")?,
+        trace: v.bool("_releaseOnProjectileTracePos")?,
+    };
+    bus_action(v, action)
 }
 
 fn bus_action(v: &mut Object<'_>, action: PassengerAction) -> Node {
@@ -475,7 +475,7 @@ impl ActionNode for Command {
                 let ability = name
                     .filter(|n| !n.is_empty() && b.any_unit(id).is_some())
                     .and_then(|n| b.named_ability(id, n));
-                return ability.is_some_and(|a| action.run(b, &a));
+                return ability.is_some_and(|a| action.run(b, &a, s.projectile));
             }
             _ if !b.is_enemy(id) => return false,
             // 32CCB34: the BB only gates the check; 32CCCF4 reloads the serialized name.
