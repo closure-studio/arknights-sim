@@ -34,6 +34,7 @@ pub(in crate::parts) mod dsdevr_mark_tile_aura;
 pub(in crate::parts) mod duo;
 pub(in crate::parts) mod durbus;
 pub(in crate::parts) mod emitters;
+pub(in crate::parts) mod lrwzrd;
 pub(in crate::parts) mod rotating;
 pub(in crate::parts) mod summon_enemy_to_tile;
 

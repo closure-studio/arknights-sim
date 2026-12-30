@@ -1360,6 +1360,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "CrossRangedAttack",
         Scaled(ability::cross_ranged, "atk_scale"),
     ),
+    (
+        "LrwzrdRangedAttack",
+        Scaled(ability::lrwzrd::read, "atk_scale"),
+    ),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     (
         "RangedAttackWithControllProjectile",
@@ -1596,6 +1600,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("HitBehaviour", Shaped(projectile::hit)),
     ("FunnelHitbehaviour", Acts(projectile::single_funnel)),
     ("MultiFunnelHitBehaviour", Acts(projectile::funnel)),
+    ("LaserHitBehaviour", Shaped(projectile::laser)),
     ("MultiHitBehaviour", Shaped(projectile::multi)),
     ("ParacurveMovement", Acts(projectile::paracurve)),
     ("PositionBasedLineRenderer", Shown),

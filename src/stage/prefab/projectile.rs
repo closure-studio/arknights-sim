@@ -367,6 +367,23 @@ impl<'a> Row<'_, 'a, '_> {
     }
     /// The object that has the colliders of the part `c`.
     fn shaped(&self, c: &Component<'a>) -> Checked<usize> {
+        if c.name == "Torappu.Battle.Projectiles.LaserHitBehaviour" {
+            let mut colliders = self
+                .h
+                .components
+                .values()
+                .filter(|part| part.name.ends_with("Collider2D"));
+            let single = colliders
+                .next()
+                .is_some_and(|part| part.name == "BoxCollider2D" && part.owner == c.owner)
+                && colliders.next().is_none();
+            self.f.check(
+                single && self.body == c.owner && c.owner == 0,
+                "BoxCollider2D",
+                Projectiles("require one box on the projectile root and body"),
+            );
+            return Ok(c.owner);
+        }
         if c.name == "Torappu.Battle.Projectiles.CoolDownAfterHitBehaviour" {
             return Ok(c.owner);
         }
@@ -600,7 +617,10 @@ impl ShotRow for Row<'_, '_, '_> {
             let off = |place: &(f32, f32)| place.0.abs() > EPS || place.1.abs() > EPS;
             let beside = |place: (f32, f32)| place.0.abs() > EPS;
             let own: Vec<_> = own.iter().map(place).filter(off).collect();
-            let wide = below.any(tiles) || own.iter().copied().any(beside);
+            let laser = h.components.values().any(|c| {
+                c.owner == object && c.name == "Torappu.Battle.Projectiles.LaserHitBehaviour"
+            });
+            let wide = below.any(tiles) || !laser && own.iter().copied().any(beside);
             if own.is_empty() && !wide {
                 continue;
             }

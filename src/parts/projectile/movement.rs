@@ -551,8 +551,18 @@ impl Call<'_> {
             Turn::Rising => ((0., 1.), 1.),
             Turn::Camera => ((0., 1.), 0.),
         };
+        // 2BFEB20 / 2BFE978: local X is the normalized cross of flight and camera forward.
+        let across = if turn == Turn::Camera {
+            let (s, c) = crate::entity::Graphic::CAMERA_X;
+            let (fy, fz) = (-2. * s * c, 1. - 2. * s * s);
+            let [u, v, _] =
+                normalized([y * tilt * fz - z / long * fy, -x * tilt * fz, x * tilt * fy]).0;
+            (u * u + v * v).sqrt()
+        } else {
+            1.
+        };
         let shot = b.shot_mut(self.me.projectile);
-        (shot.facing, shot.tilt) = ((y, -x), tilt);
+        (shot.facing, shot.tilt, shot.across) = ((y, -x), tilt, across);
         b.moved_colliders(self.me.projectile);
     }
 

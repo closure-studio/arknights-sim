@@ -61,6 +61,7 @@ struct Fixture {
     source: i64,
     enabled: bool,
     trigger: bool,
+    shape: Option<crate::engine::Shape>,
     /// The auras that switch it: it is in their m_colliders.
     held: Vec<i64>,
     place: Option<Place>,
@@ -113,6 +114,7 @@ impl Object {
                         source,
                         enabled,
                         trigger,
+                        shape: None,
                         held: Vec::new(),
                         place: None,
                     })
@@ -227,6 +229,7 @@ impl Object {
                 source: path,
                 enabled: true,
                 trigger: true, // 2A94550
+                shape: None,
                 held: Vec::new(),
                 place: None,
             };

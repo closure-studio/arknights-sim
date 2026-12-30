@@ -575,6 +575,11 @@ fn shipped_component_readers() {
             -974275331335665197,
         ),
         (
+            "LrwzrdRangedAttack",
+            "enemy_1429_lrwzrd",
+            -534714623900450752,
+        ),
+        (
             "CrossRangedAttack",
             "enemy_1331_cbsisy",
             -8915949423972979539,

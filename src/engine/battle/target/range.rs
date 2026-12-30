@@ -79,22 +79,22 @@ impl Shape {
             },
         }
     }
-    /// It on a body whose y axis rises out of the plane, of which this part is left in it.
-    pub(crate) fn tilted(self, part: f32) -> Self {
+    /// Project the body's local axes onto the physics plane.
+    pub(crate) fn tilted(self, (across, along): Vec2) -> Self {
         match self {
             Self::Circle {
                 center: (x, y),
                 radius,
             } => Self::Circle {
-                center: (x, y * part),
+                center: (x * across, y * along),
                 radius,
             },
             Self::Box {
                 center: (x, y),
                 size: (width, height),
             } => Self::Box {
-                center: (x, y * part),
-                size: (width, height * part),
+                center: (x * across, y * along),
+                size: (width * across, height * along),
             },
         }
     }
