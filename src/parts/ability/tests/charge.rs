@@ -2,11 +2,14 @@ use super::casts::strike;
 use super::*;
 use crate::entity::ComponentKey;
 
-// Isolate the shipped logic components: the presentation sibling is a separate, unregistered part.
-fn caster(key: &str, root: &str, emitters: usize) -> (BattleController, AbilityRef, InstanceId) {
+fn caster(
+    key: &str,
+    root: &str,
+    remove_emitter: bool,
+) -> (BattleController, AbilityRef, InstanceId) {
     let mut shipped = Shipped::open();
     let main = "MultiChargeRangedAttack";
-    for _ in 0..emitters {
+    if remove_emitter {
         shipped.drop(Character, key, "MultiChargeUberEffectEmitter");
     }
     let mut specs = shipped.ability(Character, key, root).unwrap().specs;
@@ -37,11 +40,12 @@ fn caster(key: &str, root: &str, emitters: usize) -> (BattleController, AbilityR
 // 302C150, 302C4E4, 3022300. Only reaching the spell earns a shot, not starting the cast.
 #[test]
 fn charge_spell_and_release_use_the_trait_and_its_reactor() {
-    for (key, root, emitters) in [
-        ("char_469_indigo", "AbilityChargeableGroup", 10),
-        ("char_338_iris", "ChargeRangedAttack", 3),
+    for (key, root, remove_emitter) in [
+        ("char_469_indigo", "AbilityChargeableGroup", false),
+        ("char_469_indigo", "AbilityChargeableGroup", true),
+        ("char_338_iris", "ChargeRangedAttack", false),
     ] {
-        let (mut b, a, target) = caster(key, root, emitters);
+        let (mut b, a, target) = caster(key, root, remove_emitter);
         let id = b.ability_owner(&a);
         let store = b.own_trait_ability(id).unwrap();
         let child = b

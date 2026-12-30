@@ -10,6 +10,7 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+pub(super) mod grid;
 pub(in crate::parts) mod orbit;
 mod start;
 pub(super) use orbit::Orbit;
@@ -120,6 +121,11 @@ pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'sta
     }
     fn tick(&self, b: &mut BattleController, c: Call<'_>, _: Fp) {
         c.turn(b);
+    }
+    // 2ED2060: AdvancedMovement._TryCommitPosition.
+    fn commit(&self, b: &mut BattleController, c: Call<'_>, next: Vec3) -> bool {
+        c.place(b, next);
+        true
     }
     /// v20 DoCheckReached. ParacurveMovement has one of its own beside it, so this one does nothing there.
     fn check(&self, _: &mut BattleController, _: Call<'_>) {}
@@ -891,7 +897,10 @@ impl Moving for Advanced {
         let Some(next) = self.next(b, c, step) else {
             return;
         };
-        c.place(b, next);
+        // 2ED0C68: a failed commit skips smoothing, turning and the arrival check.
+        if !c.top.commit(b, c, next) {
+            return;
+        }
         if !self.sharp {
             let own = c.own_mut(b);
             own.direction = smooth(before, own.direction, dt, false);
