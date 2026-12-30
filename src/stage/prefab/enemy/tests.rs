@@ -216,6 +216,7 @@ fn a_point_goes_through_the_nodes_of_its_animator() {
         within(record, read).unwrap()
     };
     let facing = |left| Pose {
+        holder: None,
         left,
         back: false,
         turn: None,

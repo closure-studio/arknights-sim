@@ -1,6 +1,6 @@
 //! Where units, their mount points and whatever a projectile flies to are.
 use super::{BattleController, BattleError};
-use crate::engine::{InstanceId, ObjectPtr};
+use crate::engine::{Fp, InstanceId, ObjectPtr, Tween};
 use crate::entity::{Aim, Graphic, MountKind, MountSample, MountTrack, Pose};
 
 impl BattleController {
@@ -15,6 +15,38 @@ impl BattleController {
             [x, y, -c.height]
         }
     }
+    /// Unit.SetGraphicHolderHeightOffset 2BD1ED0. New offsets are absolute from the prefab,
+    /// but a replacement tween starts at the last position written to the transform.
+    pub(crate) fn set_graphic_holder_height(&mut self, id: InstanceId, offset: Fp, duration: Fp) {
+        let unit = self.unit(id);
+        let Some(Graphic::Animator {
+            holder: (origin, _),
+            ..
+        }) = unit.body.as_ref().and_then(|body| body.graphic.as_ref())
+        else {
+            return;
+        };
+        let [x, y, z] = unit.holder_position.unwrap_or(*origin);
+        let end = Fp::from_float(-origin[2]) + offset;
+        if let Some(old) = unit.holder_tween {
+            self.stop_tween(old);
+        }
+        // 2BD2658–275C, 2BD2890: keep local x/y and store the deterministic transform.
+        let apply = move |b: &mut Self, height: Fp| {
+            b.unit_mut(id).holder_position =
+                Some([x, y, -height.as_float()].map(crate::math::round4));
+        };
+        if duration.above(Fp::from(0)) {
+            let tween = Tween::new(Fp::from_float(-z), end, duration, apply)
+                .ease_out_quad()
+                .on_stop(move |b| b.unit_mut(id).holder_tween = None);
+            let handle = self.start_tween(tween);
+            self.unit_mut(id).holder_tween = Some(handle);
+        } else {
+            apply(self, end);
+        }
+    }
+
     // MountPoint.mapPositionV3 (29D32A8 → 296F394) goes through world space.
     fn mount(&self, id: InstanceId, kind: MountKind, [mut dx, mut dy, dz]: [f32; 3]) -> [f32; 3] {
         let [x, y, z] = self.root_position(id);
