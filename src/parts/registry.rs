@@ -592,6 +592,7 @@ nodes! {
     ("FilterAbilitySpellCnt", super::node::condition::spell_count),
     ("FilterAbilityValidCastTargetCnt", super::node::condition::valid_targets),
     ("AssignTargetsCountToBB", super::node::condition::assign_targets),
+    ("CheckEnemyAbilityName", super::node::enemy::check_ability),
     ("FilterAbilityName", super::node::condition::ability_name),
     ("FilterByTargetSPType", super::node::condition::sp_type),
     ("FilterSkillTriggerdCnt", super::node::condition::trigger_count),
