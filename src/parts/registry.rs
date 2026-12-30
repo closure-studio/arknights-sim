@@ -723,6 +723,7 @@ nodes! {
     ("FetchHpToBlackboard",super::node::damage::fetch_hp),
     ("RecalculateDamage",super::node::damage::recalculate),
     ("EmitProjectile", emit),
+    ("EmitProjectileUseAbilitySelector", super::node::projectile::selector_emit),
     ("EmitDirectionalMapEdgeProjectileVolley",super::node::projectile::volley),
     ("EmitProjectileOnSourceRootTile",super::node::projectile::root),
     ("EmitProjectileFromManagedProjectiles", from_managed),
