@@ -33,6 +33,7 @@ pub(crate) struct SkillPart {
     pub(in crate::stage) tiles: Vec<(usize, search::SelectorPrefab)>,
     pub behaviours: Vec<(Arc<dyn SkillBehaviour>, Range<usize>)>,
     pub requests: Vec<Request>,
+    pub effects: Vec<(String, String)>,
     pub(super) by_field: BTreeMap<(i64, &'static str), Range<usize>>,
     pub discard: Range<usize>,
     pub preview_buff: Option<usize>,
@@ -366,11 +367,28 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let mut preview_buff = None;
     let mut by_field = BTreeMap::new();
     let mut discard = 0..0;
+    // BasicSkill 2A4F5F8, AppearSkill 2A4F42C, ChantBeforeSkill 2E2AC8C.
+    let mut effects = Vec::new();
+    let mut add = |field: &str, key: &str| effects.push((field.to_owned(), key.to_owned()));
+    d.each_effect(
+        &["_beginEffect", "_overrideStartEffect", "_endEffect"],
+        &mut add,
+    );
     for c in h.components.values() {
         let start = requests.len();
         let class_name = short(c.name);
         if let Some(reader) = find(SKILL_BEHAVIOURS, class_name).filter(|_| c.owner == 0) {
             let part = behaviour(f, h, c, reader, &mut requests)?;
+            c.data.each_effect(
+                &[
+                    "_effects",
+                    "_mainChantEffects",
+                    "_extraChantEffects",
+                    "_chantSuccessEffects",
+                    "_beforeEndEffects",
+                ],
+                &mut add,
+            );
             if part.chant().is_some_and(|chant| chant.shot.is_some()) {
                 let tile = c
                     .data
@@ -432,6 +450,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         tiles,
         behaviours,
         requests,
+        effects,
         by_field,
         discard,
         preview_buff,

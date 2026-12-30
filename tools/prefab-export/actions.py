@@ -95,6 +95,16 @@ def inspect(bundle, path, key):
                     field = f'_{limit}RotateAngleAlong{axis}Axis'
                     step[field] = tree[field]
             steps.append(step)
+        elif root and name == 'Torappu.Battle.Effects.EmitterRandomGroup':
+            # 338C5A8: optional self dice, then Uniform in the original order, including duplicates.
+            picks = tree['_effectPickFrom']
+            if not isinstance(picks, list) or not picks or not all(isinstance(k, str) and k for k in picks):
+                raise ValueError(f'{key}: require named random group children')
+            children.extend(picks)
+            step = {'$type': scripts[-1], '_effectPickFrom': picks}
+            for field in ('_selfExcluded', '_dontCheckOwner', '_useMainEffectPos', '_finishEffectWhenSelfFinish'):
+                step[field] = bool(tree[field])
+            steps.append(step)
         elif root and name in ('Torappu.Battle.Effects.OnPlayEmitter', 'Torappu.Battle.Effects.OnFinishEmitter'):
             # OnFinish 33981B4/824C/82D8/8310 only varies placement, not selection or battle RNG.
             # GatherEffects 33983BC takes every child; closure rejects children with battle steps.
@@ -123,8 +133,9 @@ def inspect(bundle, path, key):
         raise ValueError(f'{key}: require one enabled root effect')
     row = dict(bundle=bundle.name, scripts=scripts, children=children)
     if steps:
-        if not particle or particle['_delayToPlay'] or particle['_randomPlayDelay'] or children:
-            raise ValueError(f'{key}: require immediate particle rotation without children')
+        group = len(steps) == 1 and steps[0].get('_effectPickFrom') == children
+        if not particle or particle['_delayToPlay'] or particle['_randomPlayDelay'] or (children and not group):
+            raise ValueError(f'{key}: require immediate particle rotation or one random group')
         row['steps'] = steps
     return row
 

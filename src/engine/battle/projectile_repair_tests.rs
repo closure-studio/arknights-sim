@@ -884,6 +884,131 @@ fn a_key_that_nobody_has_read_launches_nothing() {
     }
 }
 
+#[test]
+fn a_delayed_shot_needs_the_earlier_effect_draws_of_the_whole_battle() {
+    let (data, prefabs) = &*DATA;
+    let load = |stage, squad| {
+        let trace = format!("trace 4 test\nstage {stage}\nrun seed=78182649\n{squad}");
+        let header = crate::trace::Trace::parse(&trace).unwrap().header;
+        Run::load(data, stage, prefabs, &header.input)
+    };
+    load(
+        "main_04-02",
+        "member 2147483813 char_102_texas 2 80 0 5 1 7
+member 2147483814 char_476_blkngt 2 80 0 5 0 7
+member 2147483815 char_148_nearl 2 80 0 5 0 7
+member 2147483816 char_108_silent 2 80 50 5 1 7 uniequip_002_silent 3
+member 2147483817 char_129_bluep 2 80 0 5 0 7
+",
+    )
+    .unwrap();
+    let early = "member 2147483814 char_4121_zuole 2 80 0 5 0 7\n";
+    load("main_04-02", early).unwrap();
+    let mixed = format!("{early}member 2147483813 char_102_texas 2 80 0 5 1 7\n");
+    let why = load("main_04-02", &mixed)
+        .err()
+        .expect("an indexed rotation still draws")
+        .to_string();
+    assert!(why.contains("zuole_skill_01_hit_01"), "{why}");
+    load("act35side_07", "").unwrap();
+}
+
+#[test]
+fn a_gem_spawn_draws_before_the_sword_rain_delay() {
+    use crate::trace::{Event, Trace};
+    let (data, prefabs) = &*DATA;
+    let h = Trace::parse(
+        "trace 4 test
+stage act35side_07
+run seed=78182649
+member 2147483813 char_1028_texas2 2 90 0 5 2 7
+op 40c22216 0 2147483813 5 10 0
+",
+    )
+    .unwrap()
+    .header;
+    let run = Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
+    // The same battle with the index from before the gem export must still fail closed.
+    let mut missing = crate::stage::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
+    let file = std::path::Path::new("prefab_data/actions/effect_index.json");
+    let index = crate::read::Log::load(|log| {
+        let mut v = log.json(file)?;
+        v["effects"]
+            .as_object_mut()
+            .unwrap()
+            .remove("trap_sglink_00");
+        crate::parts::effect::Index::read(crate::read::Field::root(log, file, &v))
+    })
+    .unwrap();
+    missing.action_effects = Some(Arc::new(index));
+    let why = Run::load(data, &h.stage_id, &missing, &h.input)
+        .err()
+        .unwrap()
+        .to_string();
+    for field in [".json", "overrideEffectKey", "trap_sglink_00"] {
+        assert!(why.contains(field), "{why}");
+    }
+    Run::load(data, &h.stage_id, &missing, &input(&[])).unwrap();
+    let mut b = BattleController::new(h.seed);
+    b.record_trace();
+    b.start_replay(Arc::new(run), true);
+    super::skill_tests::run_to(&mut b, 235);
+    let records = b.trace().unwrap();
+    let first: Vec<_> = records
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::Launch { uid, key, .. } if key == "projectile_chr_texas2_s3_sword_rain" => {
+                Some(*uid)
+            }
+            _ => None,
+        })
+        .take(3)
+        .map(|shot| {
+            records.iter().find_map(|r| match r.event {
+                Event::Fly { uid, .. } if uid == shot => Some(r.frame),
+                _ => None,
+            })
+        })
+        .collect();
+    assert_eq!(first, [Some(231), Some(228), Some(234)]);
+}
+
+#[test]
+fn a_delayed_shot_with_only_visual_effects_draws_once_from_the_replay_stream() {
+    let mut own = Shipped::open();
+    let key = "projectile_sword_rain";
+    for name in [
+        key,
+        "projectile_chr_texas2_s3",
+        "projectile_chr_texas2_s3_sword_rain",
+    ] {
+        let shot = own.projectile(name).unwrap();
+        let (mut b, a, [one, ..]) = field(shot.clone());
+        let before = (b.random_imp().drawn, b.random_trivial().drawn);
+        let id = fire(&mut b, &a, &shot, one);
+        assert!(!b.borned(id));
+        assert_eq!(b.random_imp().drawn, before.0);
+        assert_eq!(b.random_trivial().drawn, before.1 + 1);
+        advance_until(&mut b, |b| b.borned(id));
+        assert_eq!(b.random_trivial().drawn, before.1 + 1);
+    }
+    let field = "_effectsToTargetWhenStart";
+    for effect in ["unindexed", "enemy_dhtb_attack_1_hit_1"] {
+        own.set(SHOT, key, ("EffectBehaviour", field), json!([effect]));
+        let why = own.projectile(key).unwrap_err().to_string();
+        assert!(why.contains(field) && why.contains(effect), "{why}");
+    }
+    own.set(SHOT, key, ("EffectBehaviour", field), json!([]));
+    own.set(
+        SHOT,
+        key,
+        ("SimpleProjectile", "_mainEffect"),
+        json!("common_empty"),
+    );
+    let why = own.projectile(key).unwrap_err().to_string();
+    assert!(why.contains("common_empty"), "{why}");
+}
+
 /// 29E6084: a limit below zero is zero, and a zero draws nothing (29E49C4).
 #[test]
 fn only_a_delay_above_zero_draws() {

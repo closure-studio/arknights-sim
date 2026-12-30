@@ -131,6 +131,10 @@ impl Index {
             index.effects.insert(key.into(), Some(steps));
         }
         root.close();
+        f.require(
+            index.whitelist.is_empty() || index.effects.contains_key("common_empty"),
+            Data("require indexed common_empty"),
+        )?;
         let mut done = BTreeSet::new();
         let mut redirected: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (from, to) in index.replace.values().flatten() {
@@ -155,10 +159,6 @@ impl Index {
                 Data("require indexed replacement effect"),
             )?;
         }
-        f.require(
-            index.whitelist.is_empty() || index.effects.contains_key("common_empty"),
-            Data("require indexed common_empty"),
-        )?;
         Ok(index)
     }
     fn check<'a>(
@@ -201,6 +201,15 @@ impl Index {
         self.effects
             .get(key)
             .is_some_and(|steps| steps.as_ref().is_none_or(Vec::is_empty))
+    }
+    pub(crate) fn visual_on_any_unit(&self, key: &str) -> bool {
+        self.visual_only(key)
+            && (self.whitelist.is_empty() || self.visual_only("common_empty"))
+            && self
+                .replace
+                .values()
+                .filter_map(|m| m.get(key))
+                .all(|k| k.is_empty() || self.visual_only(k))
     }
     pub fn replaced<'a>(&'a self, b: &B, key: &'a str, source: Option<Id>) -> &'a str {
         source

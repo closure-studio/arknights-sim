@@ -75,6 +75,16 @@ fn part(c: &Component<'_>) -> Option<(&'static str, ShotPart)> {
     named(PROJECTILE_PARTS, name)
 }
 const PARTS: &str = "Torappu.Battle.Projectiles.";
+// 2EA6844: gathered independently of the projectile's own _mainEffect.
+const EFFECTS: &[&str] = &[
+    "_effectsWhenStart",
+    "_effectsWhenReached",
+    "_effectsWhenHit",
+    "_effectsToTargetWhenStart",
+    "_effectsToTileWhenStart",
+    "_effectsWhenStop",
+    "_effectOnTrigger",
+];
 /// Whether the part that refers to it reads it, or nothing that decides the battle does.
 fn read_elsewhere(name: &str) -> bool {
     let validates = |name: &str| !name.contains('.') && name.ends_with("Validator");
@@ -176,6 +186,51 @@ fn read(
             continue;
         }
         let path = f.below(&format!("{}[{}].", short(c.name), c.id));
+        if let Some(t) = by.templates.as_deref_mut() {
+            let user = User {
+                file: c.data.field.file,
+                path: key,
+                ..by.user
+            };
+            match part_name {
+                "EffectBehaviour" | "SequenceEffectBehaviour" => {
+                    c.data.visual_keys(user, t, EFFECTS);
+                    if c.data.is("_replaceHitEffectAfterFirstHit", 1) {
+                        c.data.visual_keys(user, t, &["_repalceEffectsWhenHit"]);
+                    }
+                    if c.data.is("_replaceMainEffectWhenReach", 1) {
+                        c.data.visual_keys(user, t, &["_mainEffectToReplace"]);
+                    }
+                    for group in ["_effectGroups", "_overloadGroups"] {
+                        let Ok(groups) = c.data.get(group) else {
+                            continue;
+                        };
+                        if let Ok(items) = groups.elements() {
+                            for item in items {
+                                item.visual_keys(user, t, &["effectsWhenHit"]);
+                            }
+                        }
+                    }
+                }
+                "ChainLightningEffectBehaviour" => {
+                    c.data
+                        .visual_keys(user, t, &["_mainEffect", "_specialHitEffect"])
+                }
+                _ => c.data.visual_keys(
+                    user,
+                    t,
+                    &[
+                        "_effectsWhenSelect",
+                        "_coolDownEffect",
+                        "_hitEffectOnProjectilePos",
+                        "_coolDownReadyEffectOnProjectilePos",
+                        "_overwritedMainEffectAfterFirstHit",
+                        "_tileEffectKeyOnBorn",
+                        "_tileEffectKeyOnStop",
+                    ],
+                ),
+            }
+        }
         let mut row = Row {
             ranges: &ranges,
             f: &path,
@@ -299,6 +354,52 @@ impl<'a> Row<'_, 'a, '_> {
             _ => Err(self.f.reject(name, Data("require an OuterAdjustable"))),
         }
     }
+    // 2EA4CC8: without a global index, prove every effect of a delayed shot is draw-free.
+    fn check_delay_effects(&self, main: Option<&str>) -> Checked<()> {
+        let missing = || {
+            let key = main.unwrap_or("EffectBehaviour");
+            self.f.reject(
+                &format!("_randomDelayToBorn {key}"),
+                Projectiles("require effect_index.json"),
+            )
+        };
+        let index = self
+            .prefabs
+            .action_effects
+            .as_ref()
+            .filter(|_| main.is_none())
+            .ok_or_else(missing)?;
+        for c in self
+            .h
+            .components
+            .values()
+            .filter(|c| c.mono && c.id != self.c.id)
+        {
+            if c.name != "Torappu.Battle.Projectiles.EffectBehaviour" {
+                return Err(missing());
+            }
+            let mut row = Raw(self.f, &c.data);
+            if row.truth("_replaceMainEffectWhenReach")? {
+                return Err(missing());
+            }
+            for field in EFFECTS.iter().copied().chain(
+                row.truth("_replaceHitEffectAfterFirstHit")?
+                    .then_some("_repalceEffectsWhenHit"),
+            ) {
+                for key in row.words(field)? {
+                    if !key.is_empty() && !index.visual_on_any_unit(&key) {
+                        return Err(self.f.reject(
+                            &format!("EffectBehaviour.{field}.{key}"),
+                            Projectiles(
+                                "require a purely visual effect in actions/effect_index.json",
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     fn base(&mut self) -> Checked<BaseFields> {
         let (delay, delay_key) = (
             self.raw().real("_randomDelayToBorn"),
@@ -306,13 +407,20 @@ impl<'a> Row<'_, 'a, '_> {
         );
         let effect = self.raw().word("_mainEffect")?;
         let (delay, delay_key) = (delay?, delay_key?);
+        if let Some(t) = self.by.templates.as_deref_mut() {
+            t.delays.delayed |= delay > EPS || delay_key.is_some();
+            if self.prefabs.effects.is_none() {
+                let user = User {
+                    file: self.c.data.field.file,
+                    path: self.key,
+                    ..self.by.user
+                };
+                self.c.data.visual_keys(user, t, &["_mainEffect"]);
+            }
+        }
         match &self.prefabs.effects {
             None if delay > 0. || delay_key.is_some() => {
-                let key = effect.as_deref().unwrap_or("EffectBehaviour");
-                return Err(self.f.reject(
-                    &format!("_randomDelayToBorn {key}"),
-                    Projectiles("require effect_index.json"),
-                ));
+                self.check_delay_effects(effect.as_deref())?
             }
             Some(index) => {
                 if let Some(key) = effect.as_ref().filter(|key| !index.knows(key)) {

@@ -215,7 +215,7 @@ pub(super) fn resolved(
     let data = every(requests.iter().map(|request| {
         let data = t.buffs.resolve(user, request)?;
         crate::parts::buff::check(f, &data, &data.join(board))?;
-        if let Some(name) = data.template.as_deref() {
+        if let Some(name) = t.buff_template(&data, user) {
             t.read(&[(name, Subject { own })], &data.join(board), user)?;
         }
         Ok(data)
@@ -282,6 +282,70 @@ pub(super) fn validator(
     let own = f.below(&format!("{key}."));
     read_validator(&own, h, v, Some(user), &mut Vec::new()).map(Some)
 }
+impl Slot<'_, '_> {
+    // 3137BC8, 312C538: the groups contain the same options as the base emitter.
+    fn effect_options(&self, user: User<'_>, t: &mut Templates<'_>) {
+        // Inspecting a visual subtree must not turn it into a partially read gameplay record.
+        let seen = Seen::default();
+        let options = Slot {
+            seen: &seen,
+            ..self.clone()
+        };
+        options.visual_keys(user, t, &["_effects", "_hookEffectAfterFirstAttack"]);
+        for field in [
+            "_hitEffects",
+            "_castEffects",
+            "_attachEffects",
+            "_inputTargetEffects",
+            "_castTargetEffects",
+            "_hitGroups",
+            "_castGroups",
+            "_timesBasedHitEffects",
+            "_chargeEffectGroups",
+            "_chargeCastGroups",
+            "effects",
+            "castEffects",
+            "_replaceGroup",
+            "effectOptions",
+            "hitEffectOptions",
+        ] {
+            let Ok(group) = options.get(field) else {
+                continue;
+            };
+            if let Ok(items) = group.elements() {
+                for item in items {
+                    item.effect_options(user, t);
+                }
+            }
+        }
+    }
+
+    pub(super) fn visual_keys(
+        &self,
+        user: User<'_>,
+        t: &mut Templates<'_>,
+        fields: &[&'static str],
+    ) {
+        self.each_effect(fields, |field, key| t.skipped_effect(user, field, key));
+    }
+
+    pub(super) fn each_effect(&self, fields: &[&'static str], mut add: impl FnMut(&str, &str)) {
+        for &field in fields {
+            let Ok(slot) = self.get(field) else { continue };
+            let mut visit = |key: &str| {
+                if !key.is_empty() {
+                    add(&slot.field.path.to_string(), key);
+                }
+            };
+            match slot.field.value {
+                Value::String(key) => visit(key),
+                Value::Array(keys) => keys.iter().filter_map(Value::as_str).for_each(visit),
+                _ => {}
+            }
+        }
+    }
+}
+
 impl Components {
     // 2BCADEC: a common ability and its children can play before any mode switch.
     pub(super) fn unit(h: &Hierarchy<'_>, graph: &Graph) -> Self {
@@ -348,6 +412,23 @@ impl Components {
             .and_then(|key| crate::parts::registry::named(ABILITIES, key))
             .ok_or_else(|| missing(c, s.user))?;
         super::combat::awakes(f, h, c.owner);
+        if let Some(t) = s.templates.as_deref_mut() {
+            c.data.visual_keys(
+                s.user,
+                t,
+                &[
+                    "_effects",
+                    "_startEffect",
+                    "_extraStartEffects",
+                    "_tileEffect",
+                    "_tileHoldEffect",
+                    "_summonTileEffect",
+                    "_lineEffect",
+                    "_tileEffectKey",
+                    "_immuneEffectKey",
+                ],
+            );
+        }
         let mut row = Row {
             c,
             f,
@@ -415,6 +496,50 @@ impl Components {
             let Some(name) = class(part) else {
                 continue;
             };
+            if let Some(t) = row.sources.templates.as_deref_mut() {
+                let user = row.sources.user;
+                match name {
+                    "UberEffectEmitter"
+                    | "MultiHitUberEffectEmitter"
+                    | "MultiChargeUberEffectEmitter"
+                    | "UberAnimationEffectEmitter" => part.data.effect_options(user, t),
+                    "ChannelingEffectEmitter" => {
+                        part.data.visual_keys(user, t, &["_effect", "_hitEffect"])
+                    }
+                    "FunnelEffectEmitter" => part.data.visual_keys(
+                        user,
+                        t,
+                        &[
+                            "_idleEffect",
+                            "_idleBackEffect",
+                            "_disappearEffect",
+                            "_appearEffect",
+                            "_overloadIdleEffect",
+                        ],
+                    ),
+                    "ProjectileProbElimateBehaviour" => {
+                        part.data.visual_keys(user, t, &["_effectOnEliminatePos"])
+                    }
+                    "SimpleEffectEmitter" => part.data.visual_keys(user, t, &["_effects"]),
+                    "UberEffectEmitterInCertainMode" if row.sources.prefabs.effects.is_none() => {
+                        part.data.effect_options(user, t)
+                    }
+                    "RangeEffectEmitter" if row.sources.prefabs.effects.is_none() => {
+                        part.data.visual_keys(user, t, &["_castEffects"])
+                    }
+                    "ChannelingEffectGroupEmitter" if row.sources.prefabs.effects.is_none() => {
+                        part.data.visual_keys(user, t, &["_effect", "_hitEffect"]);
+                        if let Ok(group) = part.data.get("_extraEventGroup") {
+                            if let Ok(items) = group.elements() {
+                                for item in items {
+                                    item.visual_keys(user, t, &["effect"]);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // 3128270/84A4/8DA8/9B78: the charge emitter only reads the counter and manages effects.
             if matches!(
                 name,
@@ -841,10 +966,9 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
     }
     fn unit_effect(&self, name: &str, key: &str) -> Checked<Arc<crate::parts::effect::Index>> {
-        let p = self.sources.prefabs;
-        p.effects
-            .as_ref()
-            .or(p.action_effects.as_ref())
+        self.sources
+            .prefabs
+            .unit_effects()
             .filter(|index| index.knows(key))
             .cloned()
             .ok_or_else(|| {

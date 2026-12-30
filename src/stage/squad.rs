@@ -156,6 +156,7 @@ pub(crate) struct OpLog {
 #[derive(Clone)]
 pub struct Run {
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
+    pub(crate) buff_effects: Option<Arc<crate::parts::effect::Index>>,
     pub(crate) inputs: Arc<crate::parts::mode::Inputs>,
     pub(crate) prd: Arc<[f32]>,
     pub(crate) stage: Stage,
@@ -448,6 +449,7 @@ impl Loader<'_> {
 /// templates of every buff that they can give, the buffs of the breaks that they can bring about, and the ranges.
 #[derive(Default)]
 pub(super) struct Fighters {
+    delays: crate::parts::node::DelayChecks,
     card_counter: u32,
     environments: std::collections::BTreeSet<String>,
     pub squad: Vec<Result<CharacterData>>,
@@ -909,6 +911,7 @@ pub(super) fn fighters(
         loader.templates.merge(nested.templates);
     }
     let Templates {
+        delays,
         environments,
         read,
         breaks,
@@ -916,6 +919,7 @@ pub(super) fn fighters(
         ..
     } = loader.templates;
     Ok(Fighters {
+        delays,
         card_counter: counter,
         environments,
         squad,
@@ -1256,6 +1260,18 @@ impl Run {
         {
             effects.require_environment(log, data, prefabs, &key)?;
         }
+        fighters.delays.merge(std::mem::take(&mut effects.delays));
+        if fighters.delays.delayed {
+            for (file, field) in fighters.delays.unverified {
+                log.refuse(
+                    &file,
+                    field,
+                    crate::read::Rule::Projectiles(
+                        "_randomDelayToBorn requires a draw-free effect in effect_index.json",
+                    ),
+                );
+            }
+        }
         stage.check_manager_enemies(log, &file)?;
         fighters.templates.extend(stage.effects.templates.clone());
         fighters.shots.extend(stage.effects.shots.clone());
@@ -1274,6 +1290,7 @@ impl Run {
         });
         Ok(Self {
             effects: prefabs.effects.clone(),
+            buff_effects: prefabs.unit_effects().cloned(),
             inputs: Arc::new(inputs),
             prd: data.prd.clone(),
             highland,

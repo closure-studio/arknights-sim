@@ -281,6 +281,7 @@ impl BattleController {
         let delay = if most <= EPS {
             0.
         } else {
+            // 29E4948: normal replay uses trivial; ArkHook redirects manual mode's imp here too.
             self.random_trivial().range_float(0., most)
         };
         if delay <= EPS {

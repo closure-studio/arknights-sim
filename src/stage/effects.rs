@@ -58,6 +58,7 @@ pub(crate) struct Effects {
     pub globals: Vec<Arc<Global>>,
     pub templates: BTreeMap<String, BuffTemplate>,
     pub breaks: BTreeMap<String, Arc<BuffData>>,
+    pub delays: crate::parts::node::DelayChecks,
     pub shots: BTreeMap<String, Arc<ProjectileData>>,
 }
 #[derive(Default)]
@@ -119,6 +120,14 @@ impl Input {
     }
 }
 impl Effects {
+    fn include(&mut self, t: Templates<'_>) {
+        self.required.extend(t.environments);
+        self.templates.extend(t.read);
+        self.breaks.extend(t.breaks);
+        self.shots.extend(t.shots);
+        self.delays.merge(t.delays);
+    }
+
     pub(super) fn terrain(
         &mut self,
         data: &GameData,
@@ -139,16 +148,13 @@ impl Effects {
         let groups = every(g.groups.iter().map(|requests| {
             every(requests.iter().map(|request| {
                 let grant = t.buffs.resolve(user, request)?;
-                if let Some(name) = grant.template.as_deref() {
+                if let Some(name) = t.buff_template(&grant, user) {
                     t.read(&[(name, Subject { own: false })], &grant.join(bb), user)?;
                 }
                 Ok(grant)
             }))
         }))?;
-        self.required.extend(t.environments);
-        self.templates.extend(t.read);
-        self.breaks.extend(t.breaks);
-        self.shots.extend(t.shots);
+        self.include(t);
         Ok(Arc::new(Terrain {
             options: g.options.clone(),
             side: g.side,
@@ -324,10 +330,7 @@ impl Effects {
         )?;
         let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
         let actions = t.ability_actions(f.clone(), bb, user)?;
-        self.required.extend(t.environments);
-        self.templates.extend(t.read);
-        self.breaks.extend(t.breaks);
-        self.shots.extend(t.shots);
+        self.include(t);
         Ok(actions)
     }
     pub(crate) fn projectiles(
@@ -350,10 +353,7 @@ impl Effects {
         for &key in keys {
             t.projectile(key, bb, user)?;
         }
-        self.required.extend(t.environments);
-        self.templates.extend(t.read);
-        self.breaks.extend(t.breaks);
-        self.shots.extend(t.shots);
+        self.include(t);
         Ok(())
     }
     pub(crate) fn compile(
@@ -378,15 +378,12 @@ impl Effects {
             let grant = t.buffs.resolve(user, request)?;
             let joined = grant.join(bb);
             o.judge(|f| buff::check(f, &grant, &joined))?;
-            if let Some(name) = grant.template.as_deref() {
+            if let Some(name) = t.buff_template(&grant, user) {
                 t.read(&[(name, Subject { own: false })], &joined, user)?;
             }
             Ok(grant)
         }))?;
-        self.required.extend(t.environments);
-        self.templates.extend(t.read);
-        self.breaks.extend(t.breaks);
-        self.shots.extend(t.shots);
+        self.include(t);
         Ok(buffs)
     }
 }

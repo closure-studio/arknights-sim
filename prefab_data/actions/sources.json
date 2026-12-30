@@ -110148,6 +110148,124 @@
       ],
       "children": []
     },
+    "trap_sglink_00": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "EmitterRandomGroup"
+      ],
+      "children": [
+        "trap_sglink_02",
+        "trap_sglink_03",
+        "trap_sglink_04",
+        "trap_sglink_05",
+        "trap_sglink_06",
+        "trap_sglink_07"
+      ],
+      "steps": [
+        {
+          "$type": "EmitterRandomGroup",
+          "_effectPickFrom": [
+            "trap_sglink_02",
+            "trap_sglink_03",
+            "trap_sglink_04",
+            "trap_sglink_05",
+            "trap_sglink_06",
+            "trap_sglink_07"
+          ],
+          "_selfExcluded": true,
+          "_dontCheckOwner": true,
+          "_useMainEffectPos": false,
+          "_finishEffectWhenSelfFinish": true
+        }
+      ]
+    },
+    "trap_sglink_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnFinishAnime"
+      ],
+      "children": []
+    },
+    "trap_sglink_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "ChangeEffectColor",
+        "OnFinishAnime",
+        "PauseEffectIf"
+      ],
+      "children": [
+        "trap_sglink_loop_02"
+      ]
+    },
+    "trap_sglink_03": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "ChangeEffectColor",
+        "OnFinishAnime",
+        "PauseEffectIf"
+      ],
+      "children": [
+        "trap_sglink_loop_03"
+      ]
+    },
+    "trap_sglink_04": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "ChangeEffectColor",
+        "OnFinishAnime",
+        "PauseEffectIf"
+      ],
+      "children": [
+        "trap_sglink_loop_04"
+      ]
+    },
+    "trap_sglink_05": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "ChangeEffectColor",
+        "OnFinishAnime",
+        "PauseEffectIf"
+      ],
+      "children": [
+        "trap_sglink_loop_05"
+      ]
+    },
+    "trap_sglink_06": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "ChangeEffectColor",
+        "OnFinishAnime",
+        "PauseEffectIf"
+      ],
+      "children": [
+        "trap_sglink_loop_06"
+      ]
+    },
+    "trap_sglink_07": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "ChangeEffectColor",
+        "OnFinishAnime",
+        "PauseEffectIf"
+      ],
+      "children": [
+        "trap_sglink_loop_07"
+      ]
+    },
     "trap_sglink_connect": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [

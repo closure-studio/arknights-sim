@@ -116,6 +116,7 @@ pub struct BuffData {
     pub(crate) key: String,
     /// `templateKey`, by which the run has its nodes. A buff of `add_buff` has none.
     pub(crate) template: Option<String>,
+    pub(crate) override_effect: Option<Arc<str>>,
     pub(crate) life: LifeType,
     pub(crate) lifetime: Fp,
     /// `durationKey`, if it is another one than `duration`.
@@ -319,6 +320,7 @@ impl From<Buff> for BuffData {
         };
         Self {
             template: None,
+            override_effect: None,
             life: match buff.lifetime {
                 Some(_) => LifeType::Limited,
                 None => LifeType::Infinity,
