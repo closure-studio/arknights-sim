@@ -624,6 +624,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                 name,
                 "_passiveBuffs"
                     | "_unmanagedBuffsWhenToggleOn"
+                    | "_buffsWhenCarryPassenger"
                     | "_buffsWhenToggleOff"
                     | "_buffBeforeBurstAttackToOwner"
                     | "_buffsWhenCastOnSameTarget"
@@ -760,6 +761,18 @@ impl AbilityRow for Row<'_, '_, '_> {
                 .f
                 .reject(&format!("{name}.{key}"), Data("require effect_index.json")))
         }
+    }
+    fn unit_effect(&self, name: &str, key: &str) -> Checked<Arc<crate::parts::effect::Index>> {
+        let p = self.sources.prefabs;
+        p.effects
+            .as_ref()
+            .or(p.action_effects.as_ref())
+            .filter(|index| index.knows(key))
+            .cloned()
+            .ok_or_else(|| {
+                self.f
+                    .reject(&format!("{name}.{key}"), Data("require effect_index.json"))
+            })
     }
     fn checker(&mut self, name: &'static str) -> Checked<Arc<dyn Checker>> {
         let h = self.sources.hierarchy;

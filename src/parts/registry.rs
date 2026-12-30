@@ -1103,6 +1103,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "ToggleablePassiveWrapperAbility",
         Ability(ability::toggle_wrapper),
     ),
+    ("DurbusAbility", Ability(ability::durbus::read)),
     ("SimpleTraceTargetAbility", Ability(ability::simple_trace)),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (

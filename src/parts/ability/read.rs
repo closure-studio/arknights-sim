@@ -30,6 +30,7 @@ use std::sync::Arc;
 
 pub(in crate::parts) mod around;
 pub(in crate::parts) mod conditional;
+pub(in crate::parts) mod durbus;
 pub(in crate::parts) mod emitters;
 
 type Class = Arc<dyn AbilityClass>;
@@ -73,6 +74,8 @@ pub(crate) trait AbilityRow: Fields {
     fn listeners(&mut self) -> Result<Vec<Arc<dyn Part>>>;
     /// That there is an effect `key`, which the field `name` has.
     fn check_effect(&self, name: &str, key: &str) -> Result<()>;
+    /// A named unit effect, including those from the limited actions index.
+    fn unit_effect(&self, name: &str, key: &str) -> Result<Arc<crate::parts::effect::Index>>;
     /// Reads all fields of the component that `name` refers to.
     fn refers(&mut self, name: &'static str, read: Reader<'_>) -> Result<()>;
     /// Gives it the buffs that it has while it is attached.

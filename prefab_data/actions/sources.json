@@ -1322,6 +1322,13 @@
       ],
       "children": []
     },
+    "enemy_ddlamb_birth_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "enemy_dhdcr_awake": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
       "scripts": [
@@ -2870,6 +2877,14 @@
     "enemy_ymmons_skill_01_move": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
       "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_ynshp_assemble_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
+      "scripts": [
+        "FxDelay",
         "ParticleEffect"
       ],
       "children": []
