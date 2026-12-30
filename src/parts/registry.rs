@@ -536,6 +536,7 @@ nodes! {
     ("CheckHeightTypeInRange", super::node::query::highlands),
     ("CheckDamageType", super::node::impact::check_damage),
     ("CheckAbilityDamageDeadly", super::node::impact::deadly),
+    ("CheckCharacterNextAttackOrCombatSkill", super::node::condition::next_attack),
     ("CheckCharSkillAffecting", super::node::condition::affecting),
     ("CheckHasCharacterInRange", super::node::query::character_in_range),
     ("CheckHasEnemyInRange",super::node::query::in_range),
