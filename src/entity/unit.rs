@@ -830,7 +830,9 @@ pub(crate) struct Character {
     pub stock: i32,
     pub hit_tiles: Vec<crate::stage::GridPosition>,
     pub sp_group: Option<usize>,
+    /// Original volume; the card can waive it without changing it (2B5C134).
     pub volume: i32,
+    pub dont_occupy: bool,
     pub manual: bool,
     pub free: bool,
     pub predefined: bool,

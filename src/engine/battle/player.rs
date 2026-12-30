@@ -196,6 +196,10 @@ impl BattleController {
     /// RegisterUnit / UnregisterUnit (2BD4668 / 2BD48BC) read the volume independently.
     pub(in crate::engine) fn change_occupied(&mut self, id: InstanceId, sign: i32) {
         let c = self.character(id);
+        // 2B5BF0C / 2B5BF9C: the exemption cannot override prefab or predefined status.
+        if c.predefined || c.dont_occupy || self.character_data(id).deployment.occupy == 0 {
+            return;
+        }
         let (side, volume) = (c.unit.player_side, c.volume);
         self.running_game().player_mut(side).occupied += sign * volume;
     }

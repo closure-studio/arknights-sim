@@ -783,7 +783,7 @@ fn skill_preview_runs_once_and_can_change_placement() {
             }
         }
     }
-    let b = super::super::skill_tests::alone("char_209_ardign", &[], |run| {
+    let mut b = super::super::skill_tests::alone("char_209_ardign", &[], |run| {
         run.squad[0]
             .skill
             .as_mut()
@@ -800,7 +800,18 @@ fn skill_preview_runs_once_and_can_change_placement() {
             .count(),
         1
     );
-    assert_eq!(b.character(super::super::skill_tests::only(&b)).volume, 0);
+    let id = super::super::skill_tests::only(&b);
+    assert_eq!(b.game().unwrap().player(LOCAL).occupied, 0);
+    assert_eq!(b.character(id).volume, 1);
+    // Registration and unregistration each sample the flag, not the earlier debit.
+    b.character_mut(id).dont_occupy = false;
+    assert_eq!(b.game().unwrap().player(LOCAL).occupied, 0);
+    b.unregister_unit(id);
+    assert_eq!(b.game().unwrap().player(LOCAL).occupied, -1);
+    b.register_unit(id);
+    b.character_mut(id).dont_occupy = true;
+    b.unregister_unit(id);
+    assert_eq!(b.game().unwrap().player(LOCAL).occupied, 0);
 }
 
 #[test]
