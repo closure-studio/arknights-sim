@@ -106770,6 +106770,28 @@
       ],
       "children": []
     },
+    "token_necras_skeltn2_skill_start_01": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableEffectByBuffStackCnt"
+      ],
+      "children": [
+        "token_necras_skeltn2_skill_start_02"
+      ]
+    },
+    "token_necras_skeltn2_skill_start_01_down": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableEffectByBuffStackCnt"
+      ],
+      "children": [
+        "token_necras_skeltn2_skill_start_02_down"
+      ]
+    },
     "token_necras_skeltn2_skill_start_01_up": {
       "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
       "scripts": [
@@ -106779,6 +106801,32 @@
       ],
       "children": [
         "token_necras_skeltn2_skill_start_02_up"
+      ]
+    },
+    "token_necras_skeltn2_skill_start_02": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableEffectByBuffStackCnt",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "token_necras_skeltn2_skill_start_03"
+      ]
+    },
+    "token_necras_skeltn2_skill_start_02_down": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableEffectByBuffStackCnt",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "token_necras_skeltn2_skill_start_03_down"
       ]
     },
     "token_necras_skeltn2_skill_start_02_up": {
@@ -106793,6 +106841,26 @@
       "children": [
         "token_necras_skeltn2_skill_start_03_up"
       ]
+    },
+    "token_necras_skeltn2_skill_start_03": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
+    "token_necras_skeltn2_skill_start_03_down": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
     },
     "token_necras_skeltn2_skill_start_03_up": {
       "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
