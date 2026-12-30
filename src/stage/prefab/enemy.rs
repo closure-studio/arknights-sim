@@ -232,7 +232,7 @@ fn stand(
         return Err(shape());
     };
     let own = &f.below(&format!("{}.", short(animator.name)));
-    let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]))?.graphic;
+    let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]), 0)?.graphic;
     let soles = [false, true].map(|left| {
         let pose = Pose {
             left,

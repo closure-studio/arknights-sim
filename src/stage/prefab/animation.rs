@@ -583,7 +583,11 @@ impl Animations {
         if !self.mixes.is_empty() {
             self.mix_file = animator.field.file.into();
         }
-        for row in animator.get("_animations")?.elements()? {
+        self.rows(animator, "_animations")
+    }
+    // 26B05F4: use the active skeleton's own key table.
+    pub(super) fn rows(&mut self, animator: &Slot<'_, '_>, field: &'static str) -> Result<()> {
+        for row in animator.get(field)?.elements()? {
             let text = |name| -> Result<String> {
                 Ok(row.get(name)?.typed("string")?.string()?.to_owned())
             };
