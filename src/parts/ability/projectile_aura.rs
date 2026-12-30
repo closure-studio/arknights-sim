@@ -1,9 +1,9 @@
 //! Abilities whose targets are projectiles: ProjectileAuraAbility (cs 795371) with its behaviours, and
 //! EliminateProjectileAbility (cs 473522).
 use super::passive::Passive;
-use crate::engine::ability::{AbilityClass, Animated, BehaviourClass};
+use crate::engine::ability::{AbilityClass, Animated, BehaviourClass, BuffList};
 use crate::engine::action::ActionList;
-use crate::engine::{BattleController, Fp, InstanceId, ObjectPtr};
+use crate::engine::{BattleController, BuffId, Fp, InstanceId, ObjectPtr};
 use crate::entity::{
     AbilityEvent, AbilityRef, Assignment, Effects, PartState, States, TargetSource,
 };
@@ -96,6 +96,12 @@ impl AbilityClass for ProjectileAura {
         let mut shots = std::mem::take(&mut within(b, a).shots);
         shots.retain(|ptr| ptr.lock(b).is_some());
         within(b, a).shots = shots;
+        b.behaviours(a, |battle, _, index| {
+            let state = &battle.ability(a).behaviours[index].own;
+            if state.as_ref().read().is::<AuraGrants>() {
+                AuraGrants::tick(battle, a, index);
+            }
+        });
     }
     /// 308B110.
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
@@ -104,6 +110,50 @@ impl AbilityClass for ProjectileAura {
             if let Some(id) = ptr.lock(b) {
                 Self::tell(b, a, id, false);
             }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct AuraBuff(pub BuffList);
+
+#[derive(Clone)]
+struct AuraGrants {
+    buffs: BuffList,
+    ids: Vec<BuffId>,
+}
+
+impl BehaviourClass for AuraBuff {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(AuraGrants {
+            buffs: self.0.clone(),
+            ids: Vec::new(),
+        })
+    }
+}
+
+impl AuraGrants {
+    /// 308B7F4 invokes 313CB04 (slot 16), not the earlier standard tick (slot 13).
+    fn tick(battle: &mut BattleController, ability: &AbilityRef, index: usize) {
+        let grants = battle.behaviour::<Self>(ability, index);
+        if !battle.ability(ability).own.get::<Within>().shots.is_empty() && grants.ids.is_empty() {
+            let Some(owner) = battle.ability(ability).owner.lock(battle) else {
+                return;
+            };
+            for data in grants.buffs.clone().iter() {
+                if let Some(id) = battle.give_ability_buff(ability, owner, data) {
+                    battle.behaviour_mut::<Self>(ability, index).ids.push(id);
+                }
+            }
+        }
+        if within(battle, ability).shots.is_empty()
+            && battle.ability(ability).owner.lock(battle).is_some()
+        {
+            for slot in 0..battle.behaviour::<Self>(ability, index).ids.len() {
+                let id = battle.behaviour::<Self>(ability, index).ids[slot];
+                battle.remove_buff(id);
+            }
+            battle.behaviour_mut::<Self>(ability, index).ids.clear();
         }
     }
 }

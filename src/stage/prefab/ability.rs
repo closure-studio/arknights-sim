@@ -574,6 +574,13 @@ impl Components {
                 }
             }
             let path = f.below(&format!("{name}[{}].", part.id));
+            if name == "AddBuffViaProjectileAuraBehaviour" {
+                path.check(
+                    class(c) == Some("ProjectileAuraAbility"),
+                    "m_GameObject",
+                    Abilities("require a ProjectileAuraAbility on the same object"),
+                );
+            }
             let mut neighbour = Row {
                 c: part,
                 f: &path,

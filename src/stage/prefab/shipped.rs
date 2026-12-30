@@ -1506,7 +1506,6 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
     // Neighbours and a range that come with P6.
     let (logos, yu) = (AssetKind::Character, AssetKind::Skill);
     let thorn = "thorn2_equip_1_1_p1";
-    own.drop(logos, thorn, "AddBuffViaProjectileAuraBehaviour");
     // Its buff still requires FilterAbilityFamily and InterruptAbility.
     own.drop(logos, "char_4133_logos", "BuffDuringCastingFixed");
     own.change(yu, "skchr_yu_3", |_, record| {
@@ -1562,6 +1561,12 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             "behaviours: [ProbEliminate { on_enter: true }]",
         ),
         // Its ProjectileValidator asks for an ALCHEMY_UNIT.
+        (
+            logos,
+            thorn,
+            "ProjectileAuraAbility",
+            "behaviours: [AuraBuff(",
+        ),
         (
             logos,
             thorn,
