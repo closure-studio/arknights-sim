@@ -335,6 +335,20 @@ fn a_node_shortens_a_recovery_and_the_buffs_of_its_break() {
     assert!(!b.unit(id).ep.recovering);
 }
 
+#[test]
+fn element_heal_depends_on_ep_and_add_not_the_amount() {
+    let target = ObjectPtr::NULL;
+    let mut heal = Modifier::element_heal(Fp::from(0), None, target);
+    assert!(heal.is_cancelled());
+    assert!(heal.is_element_heal());
+    heal.set_value(Fp::from(1));
+    assert!(heal.is_element_heal());
+    assert!(heal.cancel(CancelReason::Interrupt));
+    assert!(!heal.is_element_heal());
+    assert!(!Modifier::element_damage(Fp::from(1), Element::Fire, None, target).is_element_heal());
+    assert!(!Modifier::heal(Fp::from(1), None, target).is_element_heal());
+}
+
 /// E1, 27C26A8-2704: a heal is one of every element, each up to its maximum, and what they gain adds up.
 #[test]
 fn a_heal_is_for_every_element() {
