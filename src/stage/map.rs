@@ -196,8 +196,8 @@ impl TileMap {
         self.contains(p) && self.tiles[self.index(p)].passable & mode.bit() != 0
     }
 
-    /// Tile.IsPassableGoTo (297F998), which only the routes ask, in the direction `to` of [`FOUR`].
-    pub(super) fn goes(&self, p: GridPosition, mode: MotionMode, to: usize) -> bool {
+    /// Tile.IsPassableGoTo (297F998), in the direction `to` of [`FOUR`].
+    pub(crate) fn goes(&self, p: GridPosition, mode: MotionMode, to: usize) -> bool {
         self.passable(p, mode) && self.tile(p).goes[mode as usize] & (1 << to) != 0
     }
 

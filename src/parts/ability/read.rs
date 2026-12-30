@@ -68,8 +68,8 @@ pub(crate) trait AbilityRow: Fields {
     /// The projectile `key`, which the field `name` has.
     fn projectile(&mut self, name: &'static str, key: &str) -> Result<Arc<ProjectileData>>;
     fn trigger(&mut self, name: &'static str) -> Result<Option<TriggerId>>;
-    /// The selector of tiles that `name` refers to.
-    fn tiles(&mut self, name: &'static str) -> Result<Option<SelectorId>>;
+    /// A separate selector referred to by `name`, of tiles or units.
+    fn selector(&mut self, name: &'static str, tiles: bool) -> Result<Option<SelectorId>>;
     fn checker(&mut self, name: &'static str) -> Result<Arc<dyn Checker>>;
     fn listeners(&mut self) -> Result<Vec<Arc<dyn Part>>>;
     /// That there is an effect `key`, which the field `name` has.
@@ -827,6 +827,29 @@ pub(in crate::parts) fn simple_trace(r: &mut Row<'_>) -> Result<Class> {
         still: r.truth("_dontUpdateTargetOnTick")?,
     }))
 }
+pub(in crate::parts) fn priority_trace(r: &mut Row<'_>) -> Result<Class> {
+    let priority = r
+        .selector("_traceTargetSelectors", false)?
+        .ok_or_else(|| r.reject("_traceTargetSelectors", Data("require a priority selector")))?;
+    let key = r.word("_defaultCooldownKey")?.unwrap_or_default();
+    r.check_fp_override("cooldown")?;
+    r.check_fp_override(&key)?;
+    r.ignore(Unused::Native, &["_enableForceTraceTile"]);
+    Ok(Arc::new(trace::Priority {
+        priority,
+        fallback: r.selector("_defaultTileSelector", true)?,
+        key,
+        period: Fp::from_float(r.fp_number("_searchCoolDown")?),
+        default_period: Fp::from_float(r.fp_number("_defaultSearchCoolDown")?),
+        targets: r.truth("_enableTraceTarget")?,
+        random: trace_offset(r)?,
+        forced: r.truth("_forceTraceTarget")?,
+        clear_target: r.truth("_removeTraceTargetWhenReached")?,
+        clear_tile: r.truth("_removeTraceTileWhenReached")?,
+        skip_mark: r.truth("_dontMarkReachedByInAttackRange")?,
+        drop_unmatched: r.truth("_removeTraceTargetWhenUnmatched")?,
+    }))
+}
 pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
     let prior = r.number(
         "_priorTraceHeightType",
@@ -839,7 +862,7 @@ pub(in crate::parts) fn trace_target(r: &mut Row<'_>) -> Result<Class> {
         random: trace_offset(r)?,
         forced: r.truth("_forceTraceTarget")?,
         prior: [Some(false), Some(true), None][prior as usize],
-        places: r.tiles("_traceTileSelector")?,
+        places: r.selector("_traceTileSelector", true)?,
         by_host: r.truth("_useHostTarget")?,
         least_target: r.real("_minTargetSeletorRange")?,
         least_tile: r.real("_minTileSeletorRange")?,
@@ -2245,7 +2268,7 @@ pub(in crate::parts) fn has_flag(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
 }
 pub(in crate::parts) fn range_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     let field = "_selector";
-    let selector = r.tiles(field)?;
+    let selector = r.selector(field, true)?;
     Ok(Arc::new(checker::RangeTiles {
         selector: selector.ok_or_else(|| r.reject(field, Abilities("require a selector")))?,
         range: r.target_range("_rangeToLoad")?,

@@ -16,6 +16,9 @@ use crate::stage::GridPosition;
 use crate::stage::map::FOUR;
 use std::sync::Arc;
 
+mod priority;
+pub(super) use priority::Priority;
+
 #[derive(Clone, Debug)]
 pub(crate) struct TraceTarget {
     /// `_searchCoolDown`: it does not search by itself unless this is above 0.
@@ -230,27 +233,27 @@ impl TraceTarget {
         }
         own(b, a).target.is_some()
     }
-    /// IsTraceTileReachable 3105B44.
-    fn tile_leads(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
-        let owner = b.ability_owner(a);
-        if !b.uses_trace_cursor(owner) {
-            return false;
-        }
-        let at = cursor(b, a);
-        let Some(tile) = own(b, a).tile else {
-            return false;
-        };
-        let own = b.cursor(at);
-        own.data.mode == b.enemy(owner).motion()
-            && b.route_leads(&own.route, tile)
-            && b.trace_leads(at)
+}
+/// IsTraceTileReachable 3105B44, 30EE3D0.
+fn tile_leads(b: &mut BattleController, a: &AbilityRef) -> bool {
+    let owner = b.ability_owner(a);
+    if !b.uses_trace_cursor(owner) {
+        return false;
     }
+    let at = cursor(b, a);
+    let Some(tile) = own(b, a).tile else {
+        return false;
+    };
+    let own = b.cursor(at);
+    own.data.mode == b.enemy(owner).motion() && b.route_leads(&own.route, tile) && b.trace_leads(at)
+}
+impl TraceTarget {
     /// CheckCurrentTraceTarget 3105D70.
     fn still_fits(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
         let Some(id) = target(b, a) else {
             return false;
         };
-        if !self.can_trace(b, a, id) || !self.tile_leads(b, a) {
+        if !self.can_trace(b, a, id) || !tile_leads(b, a) {
             return false;
         }
         let owner = b.ability_owner(a);
@@ -296,7 +299,7 @@ impl TraceTarget {
     }
     /// UpdateTraceTarget 3103BE4.
     fn update(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
-        if takes_tiles(b, a) && !self.tile_leads(b, a) {
+        if takes_tiles(b, a) && !tile_leads(b, a) {
             own_mut(b, a).tile = None;
             return false;
         }
@@ -360,6 +363,16 @@ impl TraceTarget {
         } else if target(b, a) == Some(id) && !self.can_trace(b, a, id) {
             self.register(b, a, None);
         }
+    }
+}
+
+fn detach_tracer(b: &mut BattleController, a: &AbilityRef) {
+    Passive.detached(b, a);
+    if let Some(owner) = b.ability(a).owner.lock(b) {
+        b.enemy_mut(owner).tracer = None;
+    }
+    for (event, listener) in std::mem::take(&mut own_mut(b, a).listeners) {
+        b.events.forget(event, &listener);
     }
 }
 
@@ -458,13 +471,7 @@ impl AbilityClass for TraceTarget {
     }
     /// 31034F8.
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
-        Passive.detached(b, a);
-        if let Some(owner) = b.ability(a).owner.lock(b) {
-            b.enemy_mut(owner).tracer = None;
-        }
-        for (event, listener) in std::mem::take(&mut own_mut(b, a).listeners) {
-            b.events.forget(event, &listener);
-        }
+        detach_tracer(b, a);
     }
 
     /// 3103DF0.
