@@ -212,7 +212,9 @@ impl Tree {
                     }
                     tree.paths.insert(c.id, c.owner);
                     match name {
-                        "AutoLoadBoxRange" | "ConstBoxRange" => tree.boxes.push(c.id),
+                        "AutoLoadBoxRange" | "ConstBoxRange" | "Act38sideCustomBoxRange" => {
+                            tree.boxes.push(c.id)
+                        }
                         "LiteCircleRange" => tree.lite.push(c.id),
                         _ => {}
                     }

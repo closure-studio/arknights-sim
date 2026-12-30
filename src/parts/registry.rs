@@ -869,6 +869,7 @@ category! {RANGES, RangeReader, is_range, [
     ("DminonS3Range", range::dminon),
     ("AphrisRange", range::aphris),
     ("DemetrGridPositionRange", range::demetr),
+    ("Act38sideCustomBoxRange", range::carnival),
     ("AutoLoadBoxRange", range::boxes),
     ("CircleRange", range::circle),
     ("ConstBoxRange", range::const_boxes),

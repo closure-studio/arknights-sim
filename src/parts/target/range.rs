@@ -277,6 +277,56 @@ impl RangeClass for Boxes {
     }
 }
 
+#[derive(Debug)]
+struct CarnivalBoxes {
+    env: String,
+    extendable: bool,
+}
+
+pub(in crate::parts) fn carnival(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
+    let env = f.word("_envSystemKey")?.ok_or_else(|| {
+        f.reject(
+            "_envSystemKey",
+            crate::read::Rule::Data("require the carnival environment"),
+        )
+    })?;
+    Ok(Arc::new(CarnivalBoxes {
+        env,
+        extendable: f.truth("_extendable")?,
+    }))
+}
+impl RangeClass for CarnivalBoxes {
+    // 2A93B9C/BC8, 2A93FAC–941A0: the manager's named range takes precedence over its pattern.
+    fn initialized(&self, b: &mut BattleController, r: &crate::engine::RangeRef, _: InstanceId) {
+        let Some(s) = b
+            .env(&self.env)
+            .and_then(|e| e.find::<crate::parts::env::carnival::State>())
+        else {
+            return;
+        };
+        let id = s.range.as_deref().unwrap_or("");
+        let row = if id.is_empty() {
+            Some(&s.pattern)
+        } else {
+            b.game().unwrap().run.ranges.get(id)
+        };
+        let shapes = row.map_or_else(Vec::new, |r| r.boxes.to_vec());
+        // 2A93FD0/94094: even the anonymous pattern installs generated box fixtures.
+        let options = RangeOptions {
+            id: Some(id.into()),
+            radius: -1.,
+        };
+        let own = b.range_mut(r);
+        own.loaded = options.id.clone();
+        own.origin = Some(shapes.clone());
+        own.shapes = shapes;
+        b.update_range_options(r, &options);
+    }
+    fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {
+        self.extendable.then(|| extended(shapes, extend))
+    }
+}
+
 /// CircleRange, whose first collider has the radius of the ability.
 #[derive(Debug)]
 struct Circle {
