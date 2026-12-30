@@ -578,10 +578,8 @@ fn shared_effects_wait_for_the_map_and_restart_only_for_one_holder() {
     b.release_tile_effect(G, "turn", &second);
     b.share_tile_effect(G, "turn", &first, true);
     check(&mut b, true);
-    b.tile_mut(G).conditions = 16;
-    b.refresh_shared(G);
-    b.tile_mut(G).conditions = 1;
-    b.refresh_shared(G);
+    b.refresh_options_only(G, 16, None);
+    b.refresh_options_only(G, 1, None);
     check(&mut b, true);
 }
 #[test]
