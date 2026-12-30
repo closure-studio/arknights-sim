@@ -274,6 +274,28 @@ fn shadow_record_time_alone_enables_the_level_deadline() {
 
 /// 31C4F40: nobody is the source, and only a derived one ends with the buff whose script gave it.
 #[test]
+fn r4_b6_sleep_checks_the_live_effect_only_on_boss_boards() {
+    let at = Grid { row: 1, col: 2 };
+    let key = "env_act42side_level_ctrl";
+    for boss in [false, true] {
+        let board = [
+            ("level", V::Number(if boss { 1. } else { 0. })),
+            ("rect_1", V::String("(2,8),(7,12)|(1,2),(5,2)".into())),
+        ];
+        let (mut b, _, _) = neighbours(managers(key, &board).unwrap(), |run| {
+            let tile = run.stage.map.tile_mut(at);
+            tile.key = "tile_sleep_road".into();
+            tile.passable = 3;
+        });
+        assert_eq!(b.tile(at).conditions == 16, boss);
+        assert_eq!(b.tile(at).passable == 0, boss);
+        assert!(b.extra_buildable(at, None));
+        b.hold_tile_effect(at, "tile_end_special".into(), "tile_end_special".into());
+        assert_eq!(b.extra_buildable(at, None), !boss);
+    }
+}
+
+#[test]
 fn a_script_of_an_environment_gives_a_buff_without_a_source() {
     let key = "env_act46side[no_skill]";
     for derived in [false, true] {

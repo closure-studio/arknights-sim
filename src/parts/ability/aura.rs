@@ -158,6 +158,28 @@ impl Aura {
         }
     }
 }
+#[derive(Clone, Default)]
+struct AuraMask(u8);
+
+/// 3071FB8, 2B53E38: exact converted mask, not just membership of one side.
+pub(in crate::parts) fn restart(
+    b: &mut BattleController,
+    a: &AbilityRef,
+    owner: InstanceId,
+    side: u8,
+) {
+    let ability = b.ability(a);
+    if ability.attached
+        && ability
+            .own
+            .find::<AuraMask>()
+            .is_some_and(|mask| mask.0 == side)
+    {
+        let range = ability.collider.clone().expect("an aura has a range");
+        b.aura_colliders(owner, &range, true, false);
+    }
+}
+
 impl AbilityClass for Aura {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&Passive)
@@ -165,6 +187,7 @@ impl AbilityClass for Aura {
     fn init_state(&self, state: &mut States) {
         state.add(Recipients::default());
         state.add(Overlaps::default());
+        state.add(AuraMask::default());
     }
     fn set_data(
         &self,
@@ -175,6 +198,10 @@ impl AbilityClass for Aura {
     ) {
         Passive.set_data(b, a, owner, data);
         b.set_validator(a, &self.grants.check);
+        // 2B4CA70: the validator binds the mask on assignment, not on restart.
+        let options = TargetOptions::bind(self.grants.check.options.clone(), b, owner);
+        b.ability_mut(a).own.get_mut::<AuraMask>().0 =
+            options.sides().fold(0, |mask, s| mask | s.bit());
         let range = b.ability(a).collider.clone().expect("an aura has a range");
         b.reset_range(&range, &data.range, &b.targeting(a).board);
         b.aura_colliders(owner, &range, b.ability(a).attached, true);

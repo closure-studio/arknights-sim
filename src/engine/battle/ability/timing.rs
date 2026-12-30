@@ -688,8 +688,17 @@ impl BattleController {
             return;
         }
         play.advance(dt);
-        // OnTick 27039E8: both the event and the queue handoff see this update's points.
+        // 27039E8–3A0C: sample, emit, then check the queue the listener left behind.
         unit.mount_sample = Some(play.mount_sample());
+        self.check_animation_markers(id);
+        let unit = self.unit_mut(id);
+        let index = unit.animation_face();
+        let Some(play) = &mut unit.playback else {
+            return;
+        };
+        play.handoff_from = None;
+        play.spine
+            .apply(index, &play.clip, dt.as_float() * play.speed);
         // 93FB388 → 2705774/84: AddAnimation subtracts the pair's fade before converting to FP.
         if let Some(target) = play
             .queued
@@ -701,23 +710,11 @@ impl BattleController {
                 .map_or(0., |m| m.duration(&play.face.name, &target.name));
             let delay = Fp::from_float(play.face.duration - fade);
             if Fp::from_float(play.elapsed) >= delay {
-                // 2703A04–0C, 27046BC: only the silent intro sees this tick, then carry the excess.
+                // 27046BC: carry the excess; target markers wait for its first update.
                 let from = play.face.name.clone();
-                play.spine
-                    .apply(index, &play.clip, dt.as_float() * play.speed);
                 play.start_queued(index, play.elapsed - delay.as_float());
                 play.handoff_from = Some(from);
-                return;
             }
-        }
-        self.check_animation_markers(id);
-        // 26B9A20–9A9C: a marker can replace the track before Spine applies the pose.
-        let unit = self.unit_mut(id);
-        let index = unit.animation_face();
-        if let Some(play) = &mut unit.playback {
-            play.handoff_from = None;
-            play.spine
-                .apply(index, &play.clip, dt.as_float() * play.speed);
         }
     }
     pub(in crate::engine::battle) fn check_animation_markers(&mut self, id: InstanceId) {

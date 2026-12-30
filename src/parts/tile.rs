@@ -36,6 +36,10 @@ pub(crate) trait TileClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     fn is_hole(&self) -> bool {
         false
     }
+    // Slot 21 (298EC14, 2990CB4), unlike the HoleTile type check at 335AF80.
+    fn hole_like(&self, _: &BattleController, _: GridPosition) -> bool {
+        self.is_hole()
+    }
     fn is_fixed_dynamic(&self) -> bool {
         false
     }
