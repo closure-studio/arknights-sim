@@ -148,7 +148,7 @@ impl LegacyClip {
                     (self.first..=self.last).contains(&t) && prev.is_none_or(|v| v < t),
                     Data("require increasing key times in the clip range"),
                 )?;
-                prev = Some(t);
+                let first = prev.replace(t).is_none();
                 mode.require(
                     (0..=3).contains(&mode.int()?),
                     Data("require a WeightedMode"),
@@ -160,8 +160,11 @@ impl LegacyClip {
                     }
                     for component in values {
                         // Unity holds a value up to the next key by an infinite slope.
-                        if !matches!(i, 1 | 2) || component.string()? != "7f800000" {
-                            number(&component)?;
+                        // The left slope of the first key is never read.
+                        match (i, component.string()?) {
+                            (1 | 2, "7f800000") => {}
+                            (1, "ff800000") if first => {}
+                            _ => drop(number(&component)?),
                         }
                     }
                 }
@@ -180,7 +183,17 @@ fn legacy_clip_rejects_an_inverted_range_at_load() {
     let load =
         |raw: &serde_json::Value| Log::load(|log| read(Field::root(log, file, raw), &resource));
     load(&raw).unwrap();
-    raw["clips"][0]["last"] = "00000000".into();
+    // Only the first key may have a left slope of negative infinity.
+    let mut bad = raw.clone();
+    let clips = bad["clips"].as_array_mut().unwrap().iter_mut();
+    let mut curves = clips.flat_map(|c| c["curves"].as_array_mut().unwrap());
+    let curve = curves
+        .find(|c| c["keys"][0][2][1] == "ff800000" && c["keys"][1].is_array())
+        .unwrap();
+    curve["keys"][1][2][1] = "ff800000".into();
+    let err = load(&bad).unwrap_err().to_string();
+    assert!(err.contains("require a finite number"), "{err}");
+    raw["clips"][0]["first"] = "7f7fffff".into();
     let err = load(&raw).unwrap_err().to_string();
     assert!(err.contains("clips[0].last"), "{err}");
 }

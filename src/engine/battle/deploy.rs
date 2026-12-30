@@ -974,8 +974,7 @@ impl BattleController {
         };
         let id = self.allocate_character(&b);
         if self.apply_overlap(id, c, at, direction, p) {
-            self.common_recycle(id);
-            self.pool_character(id);
+            self.recycle_unit(id);
             if p.free || self.available_card(c) {
                 self.draw(c, p.free);
             }
@@ -988,14 +987,12 @@ impl BattleController {
             return SpawnResult::Succeeded(None);
         }
         if !self.accepts_build(at, self.card_data(c), p.manual) {
-            self.common_recycle(id);
-            self.pool_character(id);
+            self.recycle_unit(id);
             return SpawnResult::Rejected;
         }
         // CreateCharacter 26DE0A0/3B0 asks the tile before BuildAt, unlike direct creation.
         if !self.will_build(id, at, p.manual) {
-            self.common_recycle(id);
-            self.pool_character(id);
+            self.recycle_unit(id);
             self.post_delta(c, None, 0, true);
             return SpawnResult::Succeeded(None);
         }
@@ -1010,7 +1007,8 @@ impl BattleController {
         self.init_build(id, b);
         // 2787858: the operation has succeeded already, even if LocateCharacter fails now.
         if !self.locate_character(id, p.manual, p.free) {
-            self.release_dummy(id);
+            self.detach_unplaced(id);
+            self.recycle_unit(id);
             self.post_delta(c, None, 0, true);
             return SpawnResult::Succeeded(None);
         }

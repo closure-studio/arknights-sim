@@ -355,6 +355,32 @@ fn an_inclusive_aura_checks_the_category_of_its_rally_point_on_attach() {
 }
 
 #[test]
+fn a_deployment_exemption_changes_only_what_the_next_unregister_reads() {
+    use super::super::{
+        buff_service_tests::alone,
+        node_tests::{act, run},
+    };
+    use serde_json::json;
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    let uid = b.put(id, None, alone("owner"));
+    let flag = |target, unset| {
+        act(
+            "SetCharacterDontOccupyDeployCntFlag",
+            json!({"_targetType":target,"_isUnset":unset}),
+        )
+    };
+    assert!(run(&mut b, id, uid, &[flag("BUFF_OWNER", false)]));
+    let mut restored = b.clone();
+    assert!(run(&mut restored, id, uid, &[flag("TARGET", true)]));
+    for (b, expected) in [(&mut b, 1), (&mut restored, 0)] {
+        assert_eq!(b.game().unwrap().player(LOCAL).occupied, 1);
+        b.unregister_unit(id);
+        assert_eq!(b.game().unwrap().player(LOCAL).occupied, expected);
+    }
+}
+
+#[test]
 fn token_nodes_use_the_first_rally_and_increment_existing_caps() {
     use super::super::{
         buff_service_tests::alone,
@@ -556,7 +582,7 @@ fn a_mesh_birth_without_a_clip_length_still_waits_for_its_normalized_second() {
     for (key, born) in [("trap_218_fttree", true), ("enemy_1236_bouncy", false)] {
         let mut r = two();
         r.squad[0].deployment.real_born = false;
-        r.squad[0].combat.clips = (*Shipped::clips(key)).clone();
+        r.squad[0].combat.clips = (*Shipped::clips_without_legacy(key)).clone();
         let mut b = start(r);
         let id = deploy(&mut b, 1, ROAD);
         assert_eq!(b.clip_time(id, "Born"), None);

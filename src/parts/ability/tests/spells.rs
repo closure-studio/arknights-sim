@@ -28,6 +28,30 @@ pub(super) fn refusal(
 }
 
 #[test]
+fn a5_buildr_uses_the_extra_buffs_only_after_a_successful_spell_since_reset() {
+    let mut b = super::funnels::posted("char_488_buildr", 1, 1, ((3, 5), 3));
+    frames(&mut b, 30);
+    let id = b.operators().next().unwrap().0;
+    let a = b.main_skill(id);
+    let initial = b.cooldown(&a);
+    assert!(b.spell_start(&a));
+    assert_eq!(buffs(&b, id, "buildr_s_2[a]"), 1);
+    assert_eq!(b.ability(&a).cooldown.period, initial);
+    b.stop_affect(&a);
+    frames(&mut b, 1);
+    let mut reset = b.clone();
+    reset.reset(&a);
+    for (battle, repeated) in [(&mut b, true), (&mut reset, false)] {
+        assert!(battle.spell_start(&a));
+        assert_eq!(buffs(battle, id, "buildr_s_2[b]"), usize::from(repeated));
+        assert_eq!(buffs(battle, id, "buildr_s_2[a]"), usize::from(!repeated));
+        assert_eq!(battle.ability(&a).cooldown.period > initial, repeated);
+    }
+    let from = (Skill, "skchr_buildr_2", "ActiveOneOfBuffAbility");
+    refusal(from, from.2, "_extraBuffs", json!([]));
+}
+
+#[test]
 fn r4_a1_chestnut_repeats_the_input_target_until_a_change_or_reset() {
     let from = (Character, "char_4041_chnut", "ContinuouslyRangedHeal");
     let (mut b, owner, other) = two();

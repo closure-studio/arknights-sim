@@ -336,7 +336,16 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
         b.running_game().stage.map.tile_mut(PASS).buildable = 3;
         b.running_game().players.deploy_delta = -4;
         let c = b.find_card(LOCAL, 2).unwrap();
+        let from = b.trace().unwrap().len();
         let result = b.spawn_card(c, PASS, 1, Spawn::default());
+        let rows = &b.trace().unwrap()[from..];
+        let Event::Allocate { uid, .. } = rows[0].event else {
+            panic!("expected a new allocation");
+        };
+        let recycled = rows
+            .iter()
+            .filter(|r| r.event == Event::CharRecycle { uid });
+        assert_eq!(recycled.count(), usize::from(!allowed));
         assert_eq!((b.bottom(PASS).is_some(), open(&b)), (allowed, !allowed));
         assert_eq!(b.tile(PASS).cost, if allowed { 1000 } else { 1 });
         if !allowed {
@@ -484,6 +493,52 @@ fn options_only_reapplies_trap_placement_not_a_mode_switch() {
         b.refresh_options_only(ROAD, mask, b.bottom_trap(ROAD));
         let tile = b.tile(ROAD);
         assert_eq!((tile.conditions, tile.buildable), expected);
+    }
+}
+
+#[test]
+fn a_height_mode_switch_reapplies_the_selected_tokens_whole_placement() {
+    for by_self in [true, false] {
+        let mut r = device(
+            "Token",
+            json!({"_rewriteTileOptions":true,"_rewriteTileHeightTypeOnMode":true,
+                "_rewriteTileHeightTypeOnModeBySelf":by_self,"_ignoreBlockAnyRoutes":true}),
+        );
+        r.squad[0].class = r.squad[1].class.clone();
+        r.squad[0].token = r.squad[1].token.clone();
+        r.squad[0].combat.modes[0].tile = Some(TileEdit {
+            buildable: Some(3),
+            passable: Some(1),
+            ..Default::default()
+        });
+        let modes = &mut r.squad[1].combat.modes;
+        modes[0].tile = Some(TileEdit::default());
+        let mut next = modes[0].empty(1);
+        next.tile = Some(TileEdit {
+            buildable: Some(2),
+            passable: Some(0),
+            obstacle: true,
+            advanced: 8,
+            ..Default::default()
+        });
+        modes.push(next);
+        let mut b = start(r);
+        let place = Direct {
+            force: true,
+            ..Default::default()
+        };
+        let base = b.create_runtime_instance(0, ROAD, 1, LOCAL, place).unwrap();
+        let top = b.create_runtime_instance(1, ROAD, 1, LOCAL, place).unwrap();
+        assert_eq!(b.bottom(ROAD), Some(base));
+        b.tile_mut(ROAD).buildable = 0;
+        b.tile_mut(ROAD).conditions = 256;
+        assert!(b.switch_ability_mode(top, 1, false, false, false));
+        let tile = b.tile(ROAD);
+        assert_eq!(tile.conditions, 256);
+        assert_eq!(
+            (tile.buildable, tile.passable, tile.cost),
+            if by_self { (2, 0, 1000) } else { (3, 1, 1) }
+        );
     }
 }
 

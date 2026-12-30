@@ -760,7 +760,7 @@ fn board_check(
     }))
 }
 
-fn hp_ratio(b: &BattleController, s: &Snapshot, who: Target) -> Option<Fp> {
+pub(super) fn hp_ratio(b: &BattleController, s: &Snapshot, who: Target) -> Option<Fp> {
     let u = b.unit(b.action_target(s, who)?);
     Some((u.hp / u.max_hp()).clamp(Fp::from(0), Fp::from(1)))
 }
