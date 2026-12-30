@@ -1093,10 +1093,11 @@ fn read_mode(
         let mut r = Raw(f, own);
         let keep_pass = r.truth("_keepCurrentPassableMask")?;
         let keep_build = r.truth("_keepCurrentBuildableType")?;
-        let advanced = r.truth("_rewriteTileAdvancedBuildMask")?;
+        let rewrite_advanced = r.truth("_rewriteTileAdvancedBuildMask")?;
         let height = r.truth("_rewriteTileHeightType")?;
         let rewrite_height = r.truth("_rewriteTileHeight")?;
         let mut tile = crate::entity::card::TileEdit {
+            rewrite_advanced,
             rewrite_height: height,
             height: (height && rewrite_height).then_some(r.real("_rewriteHeight")?),
             category_changed: r.truth("_doCategoryChangedOperation")?,
@@ -1113,7 +1114,7 @@ fn read_mode(
             }
             tile.passable = (!keep_pass).then_some(bits as u8);
             tile.obstacle = q.truth("overrideObstacleLikeMoveCost")?;
-            tile.advanced = advanced.then_some(q.whole("advancedBuildMask")?);
+            tile.advanced = q.whole("advancedBuildMask")?;
             let force = q.truth("forceSetHeightType")?;
             tile.highland = (height || force).then_some(q.whole("heightType")? == 1);
             Ok(())
