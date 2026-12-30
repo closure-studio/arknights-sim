@@ -543,6 +543,7 @@ nodes! {
     ("CheckHeightTypeOfRootTile", super::node::condition::root_height),
     ("CheckTargetTokenOrHost", super::node::condition::linked),
     ("FilterModifierTargetType", super::node::condition::modifier_target),
+    ("ChangeCharBlockMode", super::node::unit::change_block_mode),
     ("CheckBlockMode", super::node::unit::block_mode),
     ("CheckMotionMode", super::node::condition::motion),
     ("CheckRouteMotionMode", super::node::condition::route_motion),
@@ -945,6 +946,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
     ("SelfSelectorInCertainCondition", selector::conditional_self),
+    ("BobbTileSelector", tile::bobb),
     ("TargetRootTileSelector", tile::target_root),
     ("TileSelector", tile::tiles),
     ("Tiles.RootTileSelector", tile::root),
@@ -960,7 +962,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "AdvancedSelectorWithTagFilteredWithCreatedTime", "AdvancedSelectorWithTrapSheltr",
     "ArkDexAdvancedSelector", "ArkDexAdvancedSelectorWithEnemyOptions", "AutoChessAdvancedSelector",
     "BlockedAndAdvancedSelector", "BlockedAndAdvancedSelectorWithRestPostSort", "BlockedOrRandomSelector",
-    "BobbTileSelector", "BuffKeyInGlobalRangeOrAdvancedSelector", "CertainSideSelector",
+    "BuffKeyInGlobalRangeOrAdvancedSelector", "CertainSideSelector",
     "ChainedSelectorWithSelectorGroup", "ChainedSelectorWithTargetFreeUnit", "EddSkillSelector",
     "EmpgrdTalentSelector", "EnemyOnlyBlockedSelector", "Kalts2Selector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector", "NecromancerQueueTileSelector",
@@ -1471,6 +1473,7 @@ static SORTS: &[Sort] = &[
     kind(27, sort::mass_des),
     kind(29, sort::sleeping_first),
     kind(30, sort::resistable_first),
+    kind(31, sort::exclude_sleep_immune),
     kind(34, sort::newest),
     kind(37, sort::hp_then_ep),
     kind(38, sort::ep_then_hp),
@@ -1482,8 +1485,10 @@ static SORTS: &[Sort] = &[
     kind(53, sort::elite),
     kind(56, sort::nearest_blocker),
     kind(57, sort::not_recovering),
+    kind(59, sort::blocked_by_owner),
     kind(64, sort::linked_hp),
     kind(65, sort::sp_loss_hp),
+    kind(75, sort::hp_fly_first),
 ];
 
 const fn kind(
