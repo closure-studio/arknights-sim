@@ -1757,6 +1757,9 @@ pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn eliminate(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(projectile_aura::Eliminate(r.animated()?)))
 }
+pub(in crate::parts) fn projectile_aura_buff(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(projectile_aura::AuraBuff(r.buffs("_buffs")?)))
+}
 pub(in crate::parts) fn move_scale(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(projectile_aura::MoveScale(r.real("_moveScale")?)))
 }

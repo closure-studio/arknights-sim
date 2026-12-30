@@ -1340,6 +1340,10 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("NoPreOneshotAnimation", ability::no_pre),
     ("PauseEffectDuringCasting", ability::paused_effect),
     ("BoomberangBehaviour", ability::boomberang_behaviour),
+    (
+        "AddBuffViaProjectileAuraBehaviour",
+        ability::projectile_aura_buff,
+    ),
     ("ProjectileMoveScaleBehaviour", ability::move_scale),
     ("ProjectileProbElimateBehaviour", ability::prob_eliminate),
     ("SetAtkScaleAsHostBased", ability::host_on_cast),
