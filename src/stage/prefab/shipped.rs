@@ -745,7 +745,9 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
         json!(1),
     );
     decode_unit(&mut own.prefabs, enemy).animations.mesh =
-        Shipped::clips("trap_032_mound").mesh().cloned();
+        Shipped::clips_without_legacy("enemy_1236_bouncy")
+            .mesh()
+            .cloned();
     let canoe = "trap_040_canoe";
     let clips = Shipped::clips(canoe);
     let die = &clips.mesh().unwrap().clips["Die"];
@@ -760,6 +762,7 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     check_die(&own.prefabs).unwrap();
     own.prefabs.legacy = Arc::default();
     decode_unit(&mut own.prefabs, canoe);
+    decode_unit(&mut own.prefabs, flame);
     assert!(
         check_die(&own.prefabs)
             .unwrap_err()
@@ -1684,6 +1687,7 @@ fn shipped_card_and_deployment_nodes() {
         ("CheckBuildCnt", "lava2_t_1"),
         ("WithdrawTokens", "kalts_t_withdraw_token"),
         ("CreateCardBuffToMyToken", "free_summon[card]"),
+        ("SetCharacterDontOccupyDeployCntFlag", "morgan_t_2"),
         ("SetWithdrawCostRecoverRatio", "bpipe_e_trait[gaincost]"),
         ("CheckContainsCardBuff", "nearl2_t_1[mark]"),
         ("ModifyAttributeRawDataByEntity", "trap_ftshad_overlapped"),
