@@ -601,6 +601,7 @@ nodes! {
     ("UpdateEnemyCurrentTile",super::node::enemy::update_tile),
     ("ReleaseFromBlocker",super::node::enemy::release),
     ("SetEnemyPathCostProfile",super::node::enemy::profile),
+    ("SetEnemySpecialBlockCondition", super::node::enemy::block),
     ("CheckBlocked", check_blocked),
     ("CheckContainsBuff", check_contains),
     ("CheckHostContainsBuff", super::node::query::host_contains),

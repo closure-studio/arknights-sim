@@ -35,6 +35,36 @@ fn night_map_requires_all_live_root_bits() {
 }
 
 #[test]
+fn highland_sets_matching_marks_only_on_an_enemy_buff_owner() {
+    let list = node(
+        "trap_ymdgct_block_condition",
+        "SetEnemySpecialBlockCondition",
+        "_type",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert!(b.blockable(id, enemy));
+    for target in [enemy, id] {
+        b.add_buff(
+            target,
+            Some(id),
+            crate::engine::Buff {
+                key: "highland_block_mark".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(b.blockable(id, enemy), target == id);
+    }
+}
+
+#[test]
 fn highland_checks_route_not_live_motion_and_limit_before_distance() {
     let mode = node("trap_ymdgct_highland", "CheckRouteMotionMode", "_mode");
     let distance = node(
