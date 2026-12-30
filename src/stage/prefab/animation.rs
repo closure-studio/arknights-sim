@@ -306,7 +306,7 @@ impl Animations {
         }
     }
 
-    /// 26BBA48–26BBAC8: queue a target after a silent one-shot. 93FB388 subtracts
+    /// 26BBA48–26BBAC8: queue a target after a one-shot. 93FB388 subtracts
     /// the pair's Spine crossfade from the delay, not necessarily the bundle default.
     fn transition<'a>(&self, mix: &'a Mix) -> Option<[&'a str; 3]> {
         let [Some(from), Some(to)] = &mix.pair else {
@@ -361,29 +361,25 @@ impl Animations {
         {
             return None;
         }
-        let valid = |f: &Face| {
-            f.duration.is_some() && f.invalid.is_none() && f.mounts.values().all(Option::is_some)
+        // 27044BC–4508 checks only OnAttack on the baked one-shot, including its last tick.
+        let valid = |face: &Face, silent: bool| {
+            face.invalid.is_none()
+                && face.mounts.values().all(Option::is_some)
+                && face.duration.is_some_and(|duration| {
+                    face.events
+                        .iter()
+                        .all(|&(t, marker)| !silent && marker == Marker::Attack && t <= duration)
+                })
         };
-        for face in &intro[..faces] {
-            if !valid(face) || !face.events.is_empty() {
-                return None;
-            }
-        }
         let targets = if front && absent(&target[1]) {
             1
         } else {
             count
         };
-        for face in &target[..targets] {
-            let duration = face.duration?;
-            if !valid(face)
-                || face
-                    .events
-                    .iter()
-                    .any(|&(t, marker)| looping || marker != Marker::Attack || t > duration)
-            {
-                return None;
-            }
+        if !intro[..faces].iter().all(|f| valid(f, self.local_spine))
+            || !target[..targets].iter().all(|f| valid(f, looping))
+        {
+            return None;
         }
         // A turn may skip the intro. A guarded front must still have every target mount.
         if (!looping || front || count == 1)
@@ -451,7 +447,7 @@ impl Animations {
             !mixed,
             "_mixSettings",
             Abilities(
-                "require none between two playable clips unless the intro is silent, with verified faces, mounts, events and nonoverlapping Spine delays",
+                "require none between two playable clips unless faces, mounts and nonoverlapping Spine delays are verified, with only in-range OnAttack events on baked intros and non-looping targets",
             ),
         );
     }
@@ -1161,7 +1157,7 @@ fn a4_crab_silent_aliases_need_identical_baked_transforms() {
 }
 
 #[test]
-fn mode_transition_requires_two_complete_faces_and_a_silent_intro() {
+fn mode_transition_requires_complete_faces_and_valid_attack_markers() {
     let pair = Mix {
         pair: [Some("Idle".into()), Some("Attack".into())],
         between: Some("Begin".into()),
@@ -1215,8 +1211,16 @@ fn mode_transition_requires_two_complete_faces_and_a_silent_intro() {
     data.clips.get_mut("Attack").unwrap()[1].duration = None;
     assert!(!admitted(&data));
     data.clips.get_mut("Attack").unwrap()[1].duration = Some(1.);
+    let intro = data.clips.get_mut("Begin").unwrap();
+    intro[0].events.push((0., Marker::Attack));
+    intro[1].events.push((1., Marker::Attack));
+    assert!(admitted(&data));
+    data.local_spine = true;
+    assert!(!admitted(&data));
+    data.local_spine = false;
     for (key, time, marker) in [
-        ("Begin", 0., Marker::Attack),
+        ("Begin", 1., Marker::End),
+        ("Begin", 1.1, Marker::Attack),
         ("Attack", 0.5, Marker::End),
         ("Attack", 1.1, Marker::Attack),
     ] {

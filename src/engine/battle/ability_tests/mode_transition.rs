@@ -542,6 +542,53 @@ fn a_turn_skips_the_intro_but_an_interruption_discards_its_target() {
 }
 
 #[test]
+fn a_marked_intro_fires_only_past_its_end_before_the_queued_attack() {
+    use crate::engine::UnitEvent;
+    use crate::engine::battle::modifier_tests::brought;
+
+    let (mut b, id) = second_skill("char_4041_chnut", (4, 5), 1);
+    b.play_at_speed(id, "Skill2_Down_Attack", 1.).unwrap();
+    let intro = playing(&b, id);
+    assert_eq!(&*intro.face.name, "Skill2_Down_Start");
+    let end = intro.face.duration;
+    let events = brought(&mut b, id, &[UnitEvent::Attack]);
+    let mut exact = b.clone();
+    exact.tick_animation(id, end);
+    assert_eq!(&*playing(&exact, id).face.name, "Skill2_Down_Attack");
+    assert!(events.lock().unwrap().is_empty());
+    b.tick_animation(id, end + b.delta_play_time());
+    assert_eq!(events.lock().unwrap().len(), 1);
+    assert_eq!(&*playing(&b, id).face.name, "Skill2_Down_Attack");
+    b.tick_animation(id, b.delta_play_time());
+    b.play_at_speed(id, "Idle", 1.).unwrap();
+    assert_eq!(&*playing(&b, id).face.name, "Skill2_Down_End");
+    b.tick_animation(id, b.delta_play_time());
+    b.tick_animation(id, b.delta_play_time());
+    assert_eq!(events.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_marker_listener_can_replace_the_intro_on_the_handoff_tick() {
+    use crate::engine::{Listener, UnitEvent};
+    use std::sync::Arc;
+
+    let (mut b, id) = second_skill("char_4041_chnut", (4, 5), 1);
+    b.play_at_speed(id, "Skill2_Down_Attack", 1.).unwrap();
+    let end = playing(&b, id).face.duration;
+    let replace: Listener = Arc::new(move |b, _| {
+        assert!(b.unit(id).mount_sample.as_ref().unwrap().time > end);
+        assert!(playing(b, id).queued.is_some());
+        assert!(b.play_animation(id, "Die", true));
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::Attack, true, &replace);
+    b.tick_animation(id, end + b.delta_play_time());
+    assert_eq!(&*playing(&b, id).face.name, "Die");
+    assert!(playing(&b, id).queued.is_none());
+}
+
+#[test]
 fn crossing_a_marker_with_excess_time_waits_for_the_next_update() {
     let mut b = captured_battle(337, HALO);
     run_to(&mut b, 2150);
