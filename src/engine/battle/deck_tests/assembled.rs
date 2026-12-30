@@ -797,6 +797,10 @@ fn tile_cast_stops_at_finish_and_cleans_the_list() {
 
 #[test]
 fn skill_preview_runs_once_and_can_change_placement() {
+    use super::super::{
+        buff_service_tests::alone,
+        node_tests::{act, run},
+    };
     use crate::entity::{SkillBehaviour, SkillEvent};
     #[derive(Debug)]
     struct Free;
@@ -829,13 +833,18 @@ fn skill_preview_runs_once_and_can_change_placement() {
     let id = super::super::skill_tests::only(&b);
     assert_eq!(b.game().unwrap().player(LOCAL).occupied, 0);
     assert_eq!(b.character(id).volume, 1);
+    assert!(!b.character(id).dont_occupy);
     // Registration and unregistration each sample the flag, not the earlier debit.
-    b.character_mut(id).dont_occupy = false;
-    assert_eq!(b.game().unwrap().player(LOCAL).occupied, 0);
     b.unregister_unit(id);
     assert_eq!(b.game().unwrap().player(LOCAL).occupied, -1);
     b.register_unit(id);
-    b.character_mut(id).dont_occupy = true;
+    let uid = b.put(id, None, alone("owner"));
+    let exempt = act(
+        "SetCharacterDontOccupyDeployCntFlag",
+        serde_json::json!({"_targetType":"BUFF_OWNER","_isUnset":false}),
+    );
+    assert!(run(&mut b, id, uid, &[exempt]));
+    assert!(b.character(id).dont_occupy);
     b.unregister_unit(id);
     assert_eq!(b.game().unwrap().player(LOCAL).occupied, 0);
 }
