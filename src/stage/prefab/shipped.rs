@@ -745,7 +745,9 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
         json!(1),
     );
     decode_unit(&mut own.prefabs, enemy).animations.mesh =
-        Shipped::clips("enemy_1236_bouncy").mesh().cloned();
+        Shipped::clips_without_legacy("enemy_1236_bouncy")
+            .mesh()
+            .cloned();
     let canoe = "trap_040_canoe";
     let clips = Shipped::clips(canoe);
     let die = &clips.mesh().unwrap().clips["Die"];
@@ -760,6 +762,7 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     check_die(&own.prefabs).unwrap();
     own.prefabs.legacy = Arc::default();
     decode_unit(&mut own.prefabs, canoe);
+    decode_unit(&mut own.prefabs, flame);
     assert!(
         check_die(&own.prefabs)
             .unwrap_err()

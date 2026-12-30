@@ -1925,6 +1925,13 @@ impl shipped::Shipped {
         let (clips, ..) = Log::load(|log| shipped::LEVEL_INPUTS.stand(log, key)).unwrap();
         Arc::new(clips)
     }
+    /// The same as if no legacy clip had been exported.
+    pub(crate) fn clips_without_legacy(key: &str) -> Arc<Clips> {
+        let mut own = PrefabData::open(Path::new("prefab_data")).unwrap();
+        own.legacy = Arc::default();
+        let (clips, ..) = Log::load(|log| own.stand(log, key)).unwrap();
+        Arc::new(clips)
+    }
 }
 
 #[test]

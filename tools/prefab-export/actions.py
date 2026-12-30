@@ -1,9 +1,15 @@
 """Export or extend the verified cosmetic effects for unit actions, not a global index.
 
     actions.py APK PULLED PREFAB_DATA KEY [KEY ...]
+    actions.py APK PULLED PREFAB_DATA --all DATA
+
+With --all: every effect that the prefabs or the tables and levels in DATA name. What cannot be verified is left out, as
+without this export, and listed with its reason, the most frequent first.
 """
 import gc
 import json
+import re
+from collections import Counter
 from graphlib import TopologicalSorter
 from pathlib import Path
 import sys
@@ -13,12 +19,28 @@ from check import Check, COSMETIC, ROOTS
 from export import Bundle, Bundles, KEY, check_environment, dumps, fnv1a64
 
 
-def routing(root, manifest, keys):
+def prefab(key):
+    """Only the resource lookup folds case, not routing or the action key."""
+    return f'dyn/battle/prefabs/effects/{key.lower()}.prefab'
+
+
+def referenced(root, data, holder):
+    """Every string of the battle data that is the key of an effect."""
+    files = [f for f in root.glob('*/*.json') if f.parent.name not in ('actions', 'legacy', 'bake', 'spine')]
+    files += [data / 'buff_table.json', *data.glob('battle/**/*.json'), *data.glob('levels/**/*.json')]
+    words = set()
+    for file in files:
+        words.update(re.findall(rb'"([\w-][\w.\[\]& -]*)"', file.read_bytes()))
+    return {key for key in map(bytes.decode, words) if prefab(key) in holder}
+
+
+def routing(root, manifest):
+    """The effect whitelists, and the effects that a skin replaces."""
     data = (root / 'schema.json').read_bytes()
     if fnv1a64(data) != manifest['schema']:
         raise ValueError('schema digest differs from the manifest')
     fields = {s['type']: [f[1] for f in s['tree'][3]] for s in json.loads(data)}
-    whitelist = {}
+    whitelist, replaced = {}, set()
     for row in manifest['prefabs']:
         kind, key = row['kind'], row['key']
         if kind not in ('skin', 'enemy', 'token', 'character'):
@@ -29,15 +51,14 @@ def routing(root, manifest, keys):
         for _, name, values in json.loads(data):
             if name == 'Torappu.Battle.CharacterSkinHooker':
                 pairs = values[fields[name].index('_replaceEffectPairs')]
-                if any(old in keys and old != new for old, new in pairs):
-                    raise ValueError(f'{key}: selected effect requires skin replacement')
+                replaced.update(old for old, new in pairs if old != new)
             elif name == 'Torappu.Battle.EmptyAnimator':
                 allowed = values[fields[name].index('_effectWhiteList')]
                 if allowed:
                     if kind not in ('enemy', 'token') or key in whitelist or not all(allowed):
                         raise ValueError(f'{key}: ambiguous effect whitelist')
                     whitelist[key] = allowed
-    return whitelist
+    return whitelist, replaced
 
 
 def inspect(bundle, path, key):
@@ -108,18 +129,16 @@ def inspect(bundle, path, key):
     return row
 
 
-def closure(bundles, keys, old):
+def closure(bundles, keys, old, replaced, refused=None):
+    """The rows of these keys and all their children. With `refused`, what fails goes there instead of ending the export."""
     scripts = bundles.scripts()
-    parsed, rows = {}, {}
-    # Only the resource lookup folds case, not routing or the action key.
-    prefab = lambda key: f'dyn/battle/prefabs/effects/{key.lower()}.prefab'
-    pending = sorted(keys | old.keys(), key=lambda key: (bundles.index.holder.get(prefab(key), ''), key))
-    while pending:
-        key = pending.pop()
+    rows, reasons = {}, {}
+
+    def read(key, parsed):
         if not isinstance(key, str) or not KEY.fullmatch(key):
             raise ValueError(f'invalid effect key: {key!r}')
-        if key in rows:
-            continue
+        if key in replaced:
+            raise ValueError(f'{key}: selected effect requires skin replacement')
         path = prefab(key)
         name = bundles.index.holder.get(path)
         if not name:
@@ -139,14 +158,42 @@ def closure(bundles, keys, old):
         if parsed[name] is None:
             if key not in old:
                 raise ValueError(f'{name}: {bundles.missing[name]}')
-            rows[key] = old[key]
-        else:
-            rows[key] = inspect(parsed[name], path, key)
-        pending.extend(rows[key]['children'])
+            return old[key]
+        return inspect(parsed[name], path, key)
+
+    pending = keys | old.keys()
+    parsed = {}
+    while pending:
+        # The children wait for the next pass, so that each pass opens a bundle once.
+        wave, pending = pending, set()
+        for key in sorted(wave, key=lambda key: (bundles.index.holder.get(prefab(key), ''), key)):
+            try:
+                rows[key] = read(key, parsed)
+            except ValueError as error:
+                if refused is None or key in old:
+                    raise
+                reasons[key] = str(error)
+            else:
+                pending.update(rows[key]['children'])
+        pending -= rows.keys() | reasons.keys()
+    while True:
+        bad = {}
+        for key, row in rows.items():
+            for child in row['children']:
+                if child in reasons:
+                    bad[key] = f'{key}: refused child {reasons[child]}'
+                elif 'steps' in rows[child]:
+                    bad[key] = f'{key}: emitter children must have no battle steps'
+        if not bad:
+            break
+        for key, reason in bad.items():
+            if refused is None or key in old:
+                raise ValueError(reason)
+            reasons[key] = reason
+            del rows[key]
     TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
-    for key, row in rows.items():
-        if any('steps' in rows[child] for child in row['children']):
-            raise ValueError(f'{key}: emitter children must have no battle steps')
+    if refused is not None:
+        refused.update(reasons)
     return dict(sorted(rows.items()))
 
 
@@ -157,7 +204,7 @@ def render(resource, pins, rows, whitelist):
     return (json.dumps(sources, indent=2) + '\n').encode(), (dumps(index) + '\n').encode()
 
 
-def export(apk, pulled, root, keys):
+def export(apk, pulled, root, keys, data=None):
     check_environment()
     bundles = Bundles(apk, pulled)
     manifest = json.loads((root / 'manifest.json').read_bytes())
@@ -177,25 +224,39 @@ def export(apk, pulled, root, keys):
         for name, (size, _) in pins.items():
             if bundles.listed[name]['abSize'] != size:
                 raise ValueError(f'{name}: recorded size differs from the listing')
-    rows = closure(bundles, set(keys) | {'common_empty'}, old)  # whitelist fallback, 26E24E8
+    whitelist, replaced = routing(root, manifest)
+    refused = None
+    if data is not None:
+        keys, refused = referenced(root, data, bundles.index.holder), {}
+    rows = closure(bundles, set(keys) | {'common_empty'}, old, replaced, refused)  # whitelist fallback, 26E24E8
     for name, pin in bundles.pins.items():
         if name in pins and list(pin) != pins[name]:
             raise ValueError(f'{name}: digest differs from the recorded pin')
-    whitelist = routing(root, manifest, rows)
     if before is not None:
         previous = {k: row for k, row in rows.items() if k in old}
         if render(bundles.resource, pins, previous, whitelist) != before:
             raise ValueError('actions: existing rows or routing would change')
-    output = render(bundles.resource, pins | bundles.pins, rows, whitelist)
+    # A bundle of which every effect was refused is no source.
+    used = {row['bundle'] for row in rows.values()}
+    pins = {name: pin for name, pin in (pins | bundles.pins).items() if name in used or name.endswith('.idx')}
+    output = render(bundles.resource, pins, rows, whitelist)
     with TemporaryDirectory(dir=root) as tmp:
         for file, data in zip(files, output):
             (Path(tmp) / file.name).write_bytes(data)
         target.mkdir(exist_ok=True)
         for file in files:
             (Path(tmp) / file.name).replace(file)
+    if refused is not None:
+        # The reason without the names of the effects on the way to it.
+        causes = {key: 'missing bundle' if ' bytes' in reason else reason.rsplit(': ', 1)[-1] for key, reason in refused.items()}
+        count = Counter(causes.values())
+        print(f'{len(rows)} effects exported, {len(refused)} refused')
+        for key in sorted(refused, key=lambda key: (-count[causes[key]], causes[key], key)):
+            print(count[causes[key]], causes[key], refused[key], sep='\t')
 
 
 if __name__ == '__main__':
     if len(sys.argv) < 5:
         raise SystemExit(__doc__)
-    export(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:])
+    everything = Path(sys.argv[5]) if sys.argv[4] == '--all' and len(sys.argv) == 6 else None
+    export(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:], everything)
