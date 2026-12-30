@@ -213,9 +213,8 @@ impl TriggerClass for FuzeSkill2 {
         let origin_highland = b.game().is_some_and(|g| g.run.stage.map.highland(p1));
         if !origin_highland
             && !b.tile(p1).highland
-            && !b
-                .bottom_trap(p1)
-                .is_some_and(|id| b.unit_key(id) == "trap_141_sheltr")
+            && b.bottom_trap(p1)
+                .is_none_or(|id| b.unit_key(id) != "trap_141_sheltr")
         {
             return false;
         }
