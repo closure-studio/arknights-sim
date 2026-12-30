@@ -160,6 +160,17 @@ fn coldshot_deploys_reload_cooldown_and_hunter_bullet_trigger() {
     assert!(b.search_trigger(&trigger, true));
     b.write(Some(&trait_bb), "RELOAD_FLAG", V::Number(1.));
     assert!(!b.search_trigger(&trigger, true));
+
+    // 2B47C60: replacing the trait slot only affects a new lookup after Reset.
+    let index = b.unit(id).parts.iter().position(|a| a == &ta).unwrap();
+    let other = b.ability(&reload).board.clone();
+    b.write(Some(&other), "cnt", V::Number(1.));
+    b.write(Some(&other), "max_cnt", V::Number(6.));
+    b.write(Some(&other), "RELOAD_FLAG", V::Number(0.));
+    b.unit_mut(id).parts[index] = reload.clone();
+    assert!(!b.search_trigger(&trigger, true));
+    b.bind_trigger(&trigger, &b.targeting(&reload));
+    assert!(b.search_trigger(&trigger, true));
 }
 
 #[test]
@@ -239,6 +250,15 @@ fn fuze_skill2_trigger_and_ranged_attack() {
         .expect("fuze S2 has FuzeSkill2RangedAttack");
     b.cast_start(&attack);
     let before = b.shots().len();
-    assert!(b.cast_on_targets(&attack, &crate::entity::Effects::default()));
-    assert_eq!(b.shots().len(), before + 1);
+    for i in 0..5 {
+        assert!(b.cast_on_targets(&attack, &crate::entity::Effects::default()));
+        let shots = b.shots();
+        assert_eq!(shots.len(), before + i + 1);
+        let projectile = shots.last().unwrap().lock(&b).unwrap();
+        let index = b.shot(projectile).movement.unwrap();
+        let motion: &crate::parts::projectile::movement::Motion =
+            b.shot_part(crate::entity::PartRef { projectile, index });
+        assert_eq!(motion.origin, [5., 1.5, -0.2]);
+        assert_eq!(motion.target, [4.5 + 0.25 * i as f32, 1., 0.]);
+    }
 }

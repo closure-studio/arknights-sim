@@ -273,6 +273,49 @@ fn b3_cbsisy_ignores_hit_range_but_still_requires_the_counter() {
 }
 
 #[test]
+fn b4_cnnon_limits_enemy_mass_before_sort() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(&mut b, owner, "token/trap_196_cnnon", 4542108042165514724);
+    for (mass, expected) in [(3, vec![id]), (4, vec![])] {
+        b.unit_mut(id)
+            .overwrite(Attribute::MassLevel, Fp::from(mass));
+        let mut found = vec![other, id];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, expected);
+    }
+}
+
+#[test]
+fn b4_cnnon_tile_needs_a_marked_enemy() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(&mut b, owner, "token/trap_196_cnnon", 623339085997044196);
+    let targeting = b.targeting(b.unit(owner).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    let tile = b.root_tile(id).unwrap();
+    let mark = Buff {
+        key: "enemy_crzjdg_2_self_mark".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    let buff = b.add_buff(id, None, mark).unwrap().unwrap();
+    for expected in [vec![tile], vec![]] {
+        let mut found = vec![tile];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut found);
+        assert_eq!(found, expected);
+        b.remove_buff(buff);
+    }
+}
+
+#[test]
 fn b4_shpkg_prefers_lowland_before_hatred() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let owner = b.enemies().next().unwrap().0;

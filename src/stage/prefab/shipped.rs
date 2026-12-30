@@ -1122,6 +1122,7 @@ const BUILT: &[(&str, &str)] = &[
     ("BouncedAdvancedMovement", "Movement/Bounced"),
     ("ChainLightningEffectBehaviour", "Shown"),
     ("EffectBehaviour", "Shown"),
+    ("RandomHitEffectBehaviour", "RandomHit"),
     ("HarpoonRenderer", "Shown"),
     ("HitBehaviour", "Hits/Plain"),
     ("ForcerSkill2HitBehaviour", "Forcer"),
@@ -1134,7 +1135,10 @@ const BUILT: &[(&str, &str)] = &[
     ("ScaleableHitBehaviour", "Hits/Scaled"),
     ("ScatteredProjectileHitBehaviour", "Selected/Scattered"),
     ("SelectorForceHitBehaviour", "Selected/Force"),
+    ("RayS2Behaviour", "Ray"),
     ("SelectorHitBehaviour", "Selected/Plain"),
+    ("ShpkgBurstHitBehaviour", "Selected/Burst"),
+    ("ShpkgRayHitBehaviour", "Selected/Ray"),
     ("SequenceEffectBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
@@ -1345,6 +1349,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
         "projectile_chr_melnte_s2",
+        "projectile_chr_ray_s2_logic",
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
@@ -1363,6 +1368,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_bolicp",
         "projectile_enemy_bolicp_2",
         "projectile_enemy_shchmr_fire",
+        "projectile_enemy_shpkg_2",
+        "projectile_enemy_shpkg_3",
         "projectile_enemy_shchmr_fire_damage",
         "projectile_frstar_s1",
         "projectile_rdrepair",
@@ -1376,6 +1383,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
+        "projectile_enemy_stmkgt_s",
     ];
     // Isolate the missing hit behaviour from the ray's unsupported camera-facing box.
     let ray = "projectile_enemy_sfsui_s3_ray";

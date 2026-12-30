@@ -78,6 +78,64 @@ fn dsshel_uses_the_shipped_tile_options_and_blacklist_before_spawning() {
 }
 
 #[test]
+fn gractrl_uses_adjacent_tiles_moves_once_and_checks_the_second_checkpoint() {
+    use crate::parts::unit::ristar::Hits;
+    use crate::stage::{GridPosition, prefab::shipped::enemy_class};
+    let class = enemy_class("enemy/enemy_1334_ristar");
+    let (mut b, owner, _) = edited_neighbours(|run| {
+        for enemy in &mut run.enemies {
+            enemy.class = class.clone();
+        }
+    });
+    let id = moving_enemy(&mut b);
+    let zero = GridPosition { row: 0, col: 0 };
+    b.leave_character_tiles(owner);
+    b.character_mut(owner).tile = zero;
+    b.common_locate_on_tile(owner, false, true);
+    let start = GridPosition { row: 1, col: 3 };
+    let end = GridPosition { row: 3, col: 3 };
+    for row in 2..=3 {
+        b.tile_mut(GridPosition { row, col: 3 }).key = "tile_ristar_road".into();
+    }
+    let mut route = (*b.cursor(b.main_cursor(id)).data).clone();
+    route.checkpoints.clear();
+    route.move_and_wait(0.);
+    b.reconstruct_route(id, route.end, route.checkpoints);
+    b.set_position(id, start.center());
+    let mut s = b.snapshot();
+    s.target = Some(id);
+    s.buff = Some(mark(&mut b, id, "enemy_ristar_hit_counter", vec![]));
+    let counter_board = buff_board(&b, &s);
+    let adjacent = gate("gractrl_s_ristar", "HasTileAlongDirection", "_tileKeyList");
+    let movement = gate("gractrl_s_ristar", "RistarMove", "_tileKeyList");
+    let vertical = gate(
+        "enemy_ristar_gractrl_slow_start",
+        "RistarInVerticalMovement",
+        "_source",
+    );
+    assert_eq!(b.bottom(zero), Some(owner));
+    b.unit_mut(owner).direction = 1;
+    passes(&mut b, &mut s, &adjacent, false);
+    b.unit_mut(owner).direction = 0;
+    passes(&mut b, &mut s, &adjacent, true);
+    b.write(Some(&counter_board), "hit_count", V::Number(3.));
+    passes(&mut b, &mut s, &movement, true);
+    let data = &b.cursor(b.main_cursor(id)).data;
+    assert_eq!(data.end, zero);
+    assert_eq!(data.checkpoints[0].position, end);
+    assert_eq!(data.checkpoints[1].position, end);
+    assert_eq!(data.checkpoints[1].time, 99999.);
+    assert_eq!(b.board(Some(&counter_board)).int("hit_count"), Some(0));
+    assert_eq!(b.unit(id).own.get::<Hits>().count, 0);
+    b.write(Some(&counter_board), "hit_count", V::Number(3.));
+    passes(&mut b, &mut s, &movement, false);
+    assert_eq!(b.board(Some(&counter_board)).int("hit_count"), Some(3));
+    passes(&mut b, &mut s, &vertical, true);
+    b.set_position(id, end.center());
+    passes(&mut b, &mut s, &vertical, false);
+}
+
+#[test]
 fn dsfull_copies_the_current_string_not_a_number() {
     let copy = row("dsfull_tr_1", "ModifyBlackboardStr");
     let from = copy["_fromBlackboardKeys"].as_str().unwrap().to_owned();

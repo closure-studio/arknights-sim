@@ -6,6 +6,34 @@ use crate::stage::{GameData, PrefabData};
 use serde_json::json;
 use std::path::Path;
 
+#[test]
+fn b6_necras_cast_key_requires_a_draw_free_effect() {
+    use crate::stage::prefab::shipped::Shipped;
+    let key = "token_necras_skeltn2_skill_start_01_up";
+    let mut shipped = Shipped::open();
+    Shipped::sample("token/token_10043_necras_skeltn", &[], |_, _, h| {
+        let check = |own: &Shipped| {
+            own.reads(&[], &Blackboard::default(), |_, user, t| {
+                for c in h
+                    .components
+                    .values()
+                    .filter(|c| c.name == "Torappu.Battle.Abilities.UberEffectEmitter")
+                {
+                    c.data.effect_options(user, t);
+                }
+                Ok(t.delays
+                    .unverified
+                    .iter()
+                    .any(|(_, path)| path.ends_with(key)))
+            })
+            .unwrap()
+        };
+        assert!(!check(&shipped));
+        shipped.effects(&[key]);
+        assert!(check(&shipped));
+    });
+}
+
 /// 2696D54: a zero scale unlocks the Unity coroutine just as a positive one does.
 #[test]
 fn a_locked_highland_attack_needs_no_unity_clock() {
@@ -533,6 +561,11 @@ fn shipped_component_readers() {
             "SummonEnemyToTileAbility",
             "enemy_1141_merbow",
             -974275331335665197,
+        ),
+        (
+            "CrossRangedAttack",
+            "enemy_1331_cbsisy",
+            -8915949423972979539,
         ),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (

@@ -711,7 +711,7 @@ impl ActionNode for Spatial {
                         towards(from)
                     };
                     b.write(board, "hit_count", V::Number(0.));
-                    refresh_count(b, id);
+                    refresh_count(b, id, false);
                     dir
                 } else {
                     b.unit(from).direction

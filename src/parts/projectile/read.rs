@@ -43,8 +43,8 @@ pub(crate) trait ShotRow: Fields {
     /// The selector of units, or of `tiles`.
     fn search(&self, name: &'static str, tiles: bool) -> Result<Option<Search>>;
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
+    fn buffs(&mut self, field: &'static str) -> Result<crate::engine::ability::BuffList>;
     /// Its `_actions`.
-    fn buffs(&mut self) -> Result<crate::engine::ability::BuffList>;
     fn actions(&mut self) -> Result<ActionList>;
     /// The table with the forces of a pull.
     fn pull_forces(&self) -> Result<Forces>;
@@ -823,6 +823,19 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
     Ok(Arc::new(Selected { own, kind }))
 }
 
+/// RayS2Behaviour.GatherBuffs 2EB8A88.
+pub(in crate::parts) fn ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(selector::Ray {
+        buffs: r.buffs("_buffsToToken")?,
+        mark: r.text("_buffkey")?,
+    }))
+}
+pub(in crate::parts) fn shpkg_burst(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.selects(selector::shpkg::Burst, false)
+}
+pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.selects(selector::shpkg::Ray, false)
+}
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
 }
@@ -896,7 +909,7 @@ pub(in crate::parts) fn respawn(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePar
     let direction = r.text("_sharedBlackboardLocatedDirBBKey")?;
     let track = r.truth("_trackSourceByCardUid")?;
     let verify = r.truth("_checkVerifyTargetOnTick")?;
-    let buffs = r.buffs()?;
+    let buffs = r.buffs("_buffs")?;
     Ok(Arc::new(super::aura::Respawn {
         base: read_aura(r)?,
         range,
