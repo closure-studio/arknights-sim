@@ -185,6 +185,16 @@ fn retrigger_charges_before_a_target_miss_and_refreshes_for_the_next_cast() {
     board.put("retrigger_cost", Value::Number(2.));
     board.put("max_retrigger_cnt", Value::Number(-1.));
     board.put("retrigger_interval", Value::Number(0.5));
+    class.init(&mut b, id);
+    let mut outside = b.clone();
+    let available = outside.game().unwrap().cost();
+    let s = outside.skill_mut(id);
+    Arc::make_mut(&mut s.board).put("max_retrigger_cnt", Value::Number(2.));
+    s.state.required_cost = Some(available);
+    assert!(outside.skill_available(id));
+    assert!(!class.retrigger(&mut outside, id));
+    outside.skill_mut(id).state.required_cost = Some(available - 2);
+    assert!(class.retrigger(&mut outside, id));
     let from = b.trace().unwrap().len();
     assert!(b.cast_skill(id, false));
     // The main cast costs nothing, and the source still hears of it.
@@ -426,6 +436,37 @@ fn a_stun_protects_only_an_affecting_suspendable_skill() {
     b.add_buff(id, Some(id), super::buff_tests::stunning())
         .unwrap();
     assert!(class.protected(&b, id));
+}
+
+#[test]
+fn a_passive_can_trigger_only_the_manual_skill_it_was_given() {
+    use crate::stage::SkillType;
+    use crate::stage::prefab::{AssetKind, shipped::Shipped};
+    let (mut b, id) = charged();
+    let part = Shipped::open()
+        .ability(
+            AssetKind::Token,
+            "trap_184_vtarsn",
+            "AutoTriggerSkillAbility",
+        )
+        .unwrap()
+        .specs
+        .pop()
+        .unwrap();
+    Arc::make_mut(&mut b.skill_mut(id).fields).switch = false;
+    b.skill_mut(id).kind = SkillType::Auto;
+    let ignored = install(&mut b, id, part.clone());
+    b.skill_mut(id).kind = SkillType::Manual;
+    let auto = install(&mut b, id, part);
+    let dt = b.delta_play_time_fp();
+    b.tick_ability(&ignored, dt);
+    assert!(b.skill_available(id));
+    b.skill_mut(id).state.manual_only = true;
+    b.tick_ability(&auto, dt);
+    assert!(b.skill_available(id));
+    b.skill_mut(id).state.manual_only = false;
+    b.tick_ability(&auto, dt);
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
 }
 
 #[test]
@@ -928,6 +969,9 @@ fn cost_cast_charges_both_resources_and_shared_bits_are_not_interchangeable() {
     assert!(before >= 2);
     b.skill_mut(id).class = skill_part("skchr_catap2_1", &[]).class;
     Arc::make_mut(&mut b.skill_mut(id).board).put("cost", Value::Number(2.));
+    b.skill(id).class.clone().init(&mut b, id);
+    Arc::make_mut(&mut b.skill_mut(id).board).put("cost", Value::Number((before + 1) as f32));
+    assert!(b.skill_available(id));
     assert!(b.cast_skill(id, false));
     assert_eq!(b.game().unwrap().cost(), before - 2);
     assert_eq!(b.unit(id).sp.value(), Fp::from(0));

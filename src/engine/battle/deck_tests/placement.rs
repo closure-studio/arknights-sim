@@ -28,6 +28,38 @@ fn device(name: &str, changes: serde_json::Value) -> Run {
 }
 
 #[test]
+fn a_trap_can_set_swap_and_restore_its_live_cast_cost() {
+    use crate::stage::prefab::registered_tests::skill_part;
+    let (mut b, id) = super::super::skill_component_tests::charged();
+    let set = shipped_act("trap_vtarsn_s_cost", "SetCastSkillCost");
+    let trap = device("Trap", json!({})).squad[1].class.clone();
+    let operator = std::mem::replace(&mut b.unit_mut(id).class, trap.clone());
+    assert!(!perform(&mut b, id, 0, std::slice::from_ref(&set)));
+    b.unit_mut(id).class = operator;
+    b.skill_mut(id).class = skill_part("skchr_catap2_1", &[]).class;
+    b.skill(id).class.clone().init(&mut b, id);
+    assert!(!perform(&mut b, id, 0, std::slice::from_ref(&set)));
+    b.unit_mut(id).class = trap;
+    let before = b.game().unwrap().cost();
+    let high = set.clone().but("_value", json!(before + 1));
+    assert!(perform(&mut b, id, 0, &[high]));
+    assert!(!b.skill_available(id));
+    let swap = set.clone().but("_assignOldValueKey", json!("value"));
+    let mut other = b.clone();
+    assert!(perform(
+        &mut other,
+        id,
+        0,
+        &[swap.clone().with("value", 2.9), set]
+    ));
+    assert!(!other.skill_available(id));
+    assert!(perform(&mut b, id, 0, &[swap.with("value", 2.9)]));
+    assert!(b.skill_available(id));
+    assert!(b.cast_skill(id, false));
+    assert_eq!(b.game().unwrap().cost(), before - 2);
+}
+
+#[test]
 fn wiring_rogue_token_positions_use_one_important_permutation() {
     use super::super::side_tests::DATA;
     use crate::{

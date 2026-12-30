@@ -722,7 +722,7 @@ impl ActionNode for Volley {
         };
         let forward = distance(&self.forward).unwrap_or(0.);
         let back = distance(&self.back);
-        let z = -(b.game().unwrap().run.highland + self.height);
+        let z = -(b.game().unwrap().run.graphic_highland + self.height);
         // 6832584: fill any shortage on one side from the other, without jumping a gap.
         let (mut first, mut last) = (-width, width);
         if self.shift {

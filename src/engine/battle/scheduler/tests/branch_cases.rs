@@ -202,6 +202,7 @@ fn direct_routes_host_runtime_array_and_npc_have_distinct_membership() {
         .spawn_with_host_route(MAIN, SLIME, route, Some(host), &p, None)
         .unwrap();
     assert_eq!(b.enemy(z).host_uid, b.instance_uid(host));
+    b.tile_mut(start).highland = true;
     let a = b
         .spawn_runtime(
             MAIN,
@@ -212,7 +213,7 @@ fn direct_routes_host_runtime_array_and_npc_have_distinct_membership() {
                 end,
                 mode,
                 wait: 2.,
-                offset: 0.,
+                offset: 0.1,
                 avoid_highland: true,
                 custom: None,
                 grant: None,
@@ -221,6 +222,7 @@ fn direct_routes_host_runtime_array_and_npc_have_distinct_membership() {
         )
         .unwrap();
     let r = b.stage().routes.runtime[&3].clone();
+    assert_ne!(b.stage().routes.get(&r).data.spawn_offset, (0., 0.));
     assert_eq!(b.stage().routes.get(&r).data.checkpoints[1].time, 2.);
     assert_eq!(b.runtime_route(3, RouteData::new(mode, start, end)), r);
     assert!(b.stage().routes.get(&r).data.checkpoints.is_empty());

@@ -82,11 +82,18 @@ pub(super) struct Sources<'a, 't> {
     pub hooks: &'a [AnimationHook],
     pub skill: Option<&'a skill::SkillPart>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClipTiming {
+    Untimed,
+    Playback,
+    Required,
+}
+
 #[derive(Default)]
 pub(super) struct Components {
     pub specs: Vec<AbilitySpec>,
     pub keys: BTreeMap<usize, ComponentKey>,
-    pub animations: BTreeMap<i64, Vec<(Arc<str>, bool)>>,
+    pub animations: BTreeMap<i64, Vec<(Arc<str>, ClipTiming)>>,
     pub in_mode: bool,
     pub played: BTreeSet<String>,
     common_keys: BTreeMap<i64, Arc<str>>,
@@ -99,6 +106,7 @@ struct Row<'r, 'a, 't> {
     graph: &'r mut Components,
     ability: i64,
     children: Vec<(ComponentKey, Option<TriggerId>)>,
+    group_slots: Option<usize>,
     passive: BuffList,
     touches: bool,
 }
@@ -439,6 +447,7 @@ impl Components {
             graph: self,
             ability: c.id,
             children: Vec::new(),
+            group_slots: None,
             passive: Arc::default(),
             touches: false,
         };
@@ -450,14 +459,17 @@ impl Components {
                     let component = h.components.get(&k).ok_or_else(|| {
                         f.reject("_selector", Data("require a selector component"))
                     })?;
-                    super::search::selector(
-                        &f.below("_selector."),
-                        h,
-                        Some(component.id),
-                        // Only the nodes of others ask an EmptyAbility what it finds (336E1F4).
-                        name == "EmptyAbility" && component.name.ends_with("TileSelector")
-                            || built.as_ref().is_ok_and(|class| class.targets_tiles()),
-                    )
+                    // 2B1ADD8/304859C: SelfSelector returns no tiles; the cast adds the input root separately.
+                    let tiles = match name {
+                        "EmptyAbility" => component.name.ends_with("TileSelector"), // 336E1F4
+                        "ProjectileToTileAbility"
+                            if component.name == "Torappu.Battle.SelfSelector" =>
+                        {
+                            false
+                        }
+                        _ => built.as_ref().is_ok_and(|class| class.targets_tiles()),
+                    };
+                    super::search::selector(&f.below("_selector."), h, Some(component.id), tiles)
                 })
                 .transpose()?;
             let range = if row.touches {
@@ -468,7 +480,6 @@ impl Components {
             };
             Ok((selector.map(|s| s.set_up(row.sources.searches)), range))
         });
-        let configured = row.children.len();
         let mut behaviours = Vec::new();
         let mut errors = None;
         for (&key, part) in &h.components {
@@ -589,6 +600,7 @@ impl Components {
                 graph: row.graph,
                 ability: c.id,
                 children: Vec::new(),
+                group_slots: None,
                 passive: Arc::default(),
                 touches: false,
             };
@@ -598,10 +610,9 @@ impl Components {
                 Ok(v) => {
                     part.data.close(&path);
                     behaviours.push(v);
-                    // 30AB134: only _abilityConfigs belong to the selectable group's cast list.
-                    let separate = name == "ExtraAbilities"
-                        && class(c) == Some("AbilitySelectableGroup")
-                        && row.children.len() == configured;
+                    // 314239C: only ExtraAbilities owns the trailing links, not a second behaviour.
+                    let separate =
+                        name == "ExtraAbilities" && row.group_slots == Some(row.children.len());
                     let rule = Abilities("require an ability without children of its own");
                     path.check(
                         children.is_empty() || row.children.is_empty() || separate,
@@ -749,6 +760,17 @@ impl AbilityRow for Row<'_, '_, '_> {
         ends: &[Arc<str>],
         timed: bool,
     ) {
+        let timing = |field: &str| match field {
+            _ if !timed => ClipTiming::Untimed,
+            "_animKey" | "anim" | "toAnimKey" => ClipTiming::Playback,
+            // 3116D4C: a missing one-shot still yields a tick, unlike an empty key.
+            _ => ClipTiming::Required,
+        };
+        let names = keys
+            .iter()
+            .map(|(field, key)| (*key, timing(field)))
+            .chain(ends.iter().map(|key| (key, ClipTiming::Untimed)))
+            .filter(|(key, _)| !key.is_empty());
         if let Some(plan) = self
             .sources
             .templates
@@ -759,13 +781,11 @@ impl AbilityRow for Row<'_, '_, '_> {
             let host = &h.components[&h.ids[&self.ability]];
             let mounts = super::combat::shot_mounts(&host.data);
             let emit = class(self.c) == Some("AnimationEmitBehaviour");
-            for key in keys
-                .iter()
-                .map(|(_, key)| *key)
-                .chain(ends)
-                .filter(|k| !k.is_empty())
-            {
+            for (key, usage) in names.clone() {
                 plan.mounts.entry(key.clone()).or_default().extend(&mounts);
+                if usage == ClipTiming::Required {
+                    plan.required.insert(key.clone());
+                }
                 if emit {
                     plan.emitted.insert(key.clone());
                 }
@@ -775,13 +795,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             return;
         };
         if self.graph.in_mode {
-            let names = keys
-                .iter()
-                .map(|(_, k)| (*k, timed))
-                .chain(ends.iter().map(|k| (k, false)));
-            let names = names
-                .filter(|(k, _)| !k.is_empty())
-                .map(|(key, timed)| (key.clone(), timed));
+            let names = names.map(|(key, usage)| (key.clone(), usage));
             // An emitter's replacement does not remove the ability's original timing or shot mounts.
             self.graph
                 .animations
@@ -978,6 +992,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                     graph: self.graph,
                     ability: self.ability,
                     children: Vec::new(),
+                    group_slots: None,
                     passive: Arc::default(),
                     touches: false,
                 })?
@@ -1029,6 +1044,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             graph: self.graph,
             ability: self.ability,
             children: Vec::new(),
+            group_slots: None,
             passive: Arc::default(),
             touches: false,
         });
@@ -1246,6 +1262,9 @@ impl AbilityRow for Row<'_, '_, '_> {
                 Data("require a reactor of the specified group"),
             )
         })
+    }
+    fn seal_group(&mut self) {
+        self.group_slots = Some(self.children.len());
     }
     fn children(&self) -> usize {
         self.children.len()

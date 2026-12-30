@@ -19,7 +19,7 @@ pub(crate) struct Node {
     pub layer: i32,
     /// A rigidbody below the unit root, including one on a skill or module.
     pub body: Option<i64>,
-    pub colliders: Vec<(i64, Collider, bool)>,
+    pub colliders: Vec<(i64, Collider, bool, bool)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -264,9 +264,12 @@ impl Tree {
                     };
                     tree.shapes.insert(c.id, (turns, shapes));
                 }
-                nodes[c.owner]
-                    .colliders
-                    .push((c.id, shape, c.data.flag("m_Enabled")? != 0));
+                nodes[c.owner].colliders.push((
+                    c.id,
+                    shape,
+                    c.data.flag("m_Enabled")? != 0,
+                    !super::enemy::is_solid(c),
+                ));
             }
         }
         if tree.boxes.is_empty() && nodes.iter().all(|n| n.colliders.is_empty()) {

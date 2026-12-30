@@ -70,33 +70,29 @@ pub(super) fn child_data(data: &Assignment, index: usize) -> Assignment {
         ..data.clone()
     }
 }
-/// 30AB134: ExtraAbilities links follow the group's own configs in the prefab graph.
-#[derive(Clone, Copy)]
-struct ConfigCount(usize);
-fn slot_count(b: &BattleController, a: &AbilityRef) -> usize {
+/// 3063884, 3068D34, 30AB134: the group's array excludes ExtraAbilities.
+fn slots<'a>(
+    b: &'a BattleController,
+    a: &AbilityRef,
+) -> &'a [(AbilityRef, Option<crate::engine::TriggerRef>)] {
     let own = b.ability(a);
-    own.own
-        .find::<ConfigCount>()
-        .map_or(own.children.len(), |n| n.0)
+    let count = own
+        .own
+        .find::<crate::parts::behaviour::extra::ConfigCount>()
+        .map_or(own.children.len(), |n| n.0);
+    &own.children[..count]
 }
 pub(super) fn children(b: &BattleController, a: &AbilityRef) -> Vec<AbilityRef> {
-    b.ability(a).children[..slot_count(b, a)]
-        .iter()
-        .map(|(c, _)| c.clone())
-        .collect()
+    slots(b, a).iter().map(|(c, _)| c.clone()).collect()
 }
 fn active(b: &BattleController, a: &AbilityRef) -> bool {
-    b.ability(a)
-        .children
-        .iter()
-        .any(|(c, _)| b.active_category(c))
+    slots(b, a).iter().any(|(c, _)| b.active_category(c))
 }
 fn affecting(b: &BattleController, a: &AbilityRef) -> bool {
-    b.ability(a).children.iter().any(|(c, _)| b.affecting(c))
+    slots(b, a).iter().any(|(c, _)| b.affecting(c))
 }
 fn period(b: &BattleController, a: &AbilityRef, sum: bool) -> Fp {
-    b.ability(a)
-        .children
+    slots(b, a)
         .iter()
         .filter(|(c, _)| b.active_category(c))
         .map(|(c, _)| b.cooldown(c))
@@ -124,7 +120,6 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
     fn assign_once(&self) -> bool {
         false
     }
-    fn init_state(&self, _: &mut States) {}
     fn assigned(&self, _: &mut BattleController, _: &AbilityRef) {}
     fn reset(&self, _: &mut BattleController, _: &AbilityRef) {}
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool;
@@ -242,7 +237,6 @@ impl<G: Plan> Group<G> {
 impl<G: Plan> AbilityClass for Group<G> {
     fn init_state(&self, own: &mut States) {
         own.add(Jobs::default());
-        self.plan.init_state(own);
     }
     fn active_category(&self, b: &BattleController, a: &AbilityRef) -> bool {
         self.plan.active(b, a)
@@ -289,7 +283,7 @@ impl<G: Plan> AbilityClass for Group<G> {
     ) {
         b.common_set_ability_data(a, id, data);
         *jobs_mut(b, a) = Jobs::default();
-        for i in 0..slot_count(b, a) {
+        for i in 0..slots(b, a).len() {
             let (c, trigger) = b.ability(a).children[i].clone();
             if self.plan.assign_once()
                 && b.ability(a).children[..i].iter().any(|(old, _)| old == &c)
@@ -465,7 +459,7 @@ impl Sequence {
         if !self.always_next && self.stop_if_idle && from != 0 && !b.ability(a).cast.active {
             return false;
         }
-        let children = &b.ability(a).children;
+        let children = slots(b, a);
         let next = (from..children.len()).find(|&i| b.active_category(&children[i].0));
         jobs_mut(b, a).selected = Some(next.unwrap_or(children.len()));
         next.is_some()
@@ -701,11 +695,6 @@ pub(crate) struct Selectable {
     pub escape_index: Option<usize>,
 }
 impl Plan for Selectable {
-    fn init_state(&self, own: &mut States) {
-        own.add(ConfigCount(
-            self.slots.len() + usize::from(self.burst.is_some()),
-        ));
-    }
     fn assigned(&self, b: &mut BattleController, a: &AbilityRef) {
         jobs_mut(b, a).burst = self.burst.as_ref().map(|_| self.slots.len());
     }
@@ -748,10 +737,7 @@ impl Plan for Selectable {
         self.extend
     }
     fn always(&self, b: &BattleController, a: &AbilityRef) -> bool {
-        self.check_always
-            && b.ability(a).children[..slot_count(b, a)]
-                .iter()
-                .any(|(c, _)| b.always_trigger(c))
+        self.check_always && slots(b, a).iter().any(|(c, _)| b.always_trigger(c))
     }
     fn precast(&self, b: &BattleController, a: &AbilityRef) -> bool {
         if let Some(i) = jobs(b, a).selected.filter(|_| self.sub_precast) {
@@ -912,7 +898,7 @@ impl Plan for Random {
     }
     fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
         jobs_mut(b, a).next = 0; // 3065714
-        let count = b.ability(a).children.len();
+        let count = slots(b, a).len();
         let limit = b
             .board(Some(&b.ability(a).board))
             .int("random_range_num")

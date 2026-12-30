@@ -41,7 +41,7 @@ impl Farthest {
         let z = match height {
             1 => b.root_position(source)[2],
             2 => 0.,
-            3 => run.highland, // 2EDD598 → 296C24C reads the positive map setting.
+            3 => run.graphic_highland, // 2EDD598 → 296C24C reads the positive map setting.
             _ => z,
         };
         Some([

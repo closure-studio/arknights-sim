@@ -257,18 +257,53 @@ fn b4_dhele_interrupts_the_current_child_by_membership_not_list_bounds() {
 
 #[test]
 fn b5_bbrain_counts_locked_targets_at_spell_on_and_reuses_the_original_values() {
-    let (mut b, owner, other) = two();
-    let from = (Enemy, "enemy_1531_bbrain", "MeleeAttack");
-    let values = &[("atk_scale", 3.), ("stun", 4.)];
-    let mut shipped = Shipped::open();
-    let attack = attach_of(&shipped, &mut b, owner, from, values);
-    shipped.set(
-        Enemy,
-        from.1,
-        ("DivideValueByCastTargetCount", "_blackboardKey"),
-        json!("stun"),
-    );
-    let stun = attach_of(&shipped, &mut b, other, from, values);
+    let run = Run::load(
+        &GameData::open(Path::new("data")).unwrap(),
+        "act19side_08",
+        &crate::stage::prefab::shipped::LEVEL_INPUTS,
+        &Input::default(),
+    )
+    .unwrap();
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    let route = b
+        .stage()
+        .routes
+        .level
+        .iter()
+        .flatten()
+        .next()
+        .unwrap()
+        .clone();
+    let mut spawn = || {
+        b.spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1531_bbrain",
+            route.clone(),
+            &Default::default(),
+        )
+        .unwrap()
+    };
+    let (owner, other) = (spawn(), spawn());
+    frames(&mut b, 2);
+    let group = b
+        .unit(owner)
+        .parts
+        .iter()
+        .find(|a| &*b.ability(a).meta.object_name == "AoeM2")
+        .unwrap()
+        .clone();
+    let links = b.ability(&group).children.clone();
+    assert_eq!(links.len(), 3);
+    let attack = links[1].0.clone();
+    let stun = links[2].0.clone();
+    assert_eq!(&*b.ability(&stun).meta.object_name, "HighlandStun");
+    b.ability_mut(&group).cooldown.make_ready();
+    for (child, expected) in [(&stun, false), (&attack, true)] {
+        b.ability_mut(child).cast.active = true;
+        assert_eq!(b.affecting(&group), expected);
+        b.ability_mut(child).cast.active = false;
+    }
     let board = b.ability(&stun).board.clone();
     let initial = b.board(Some(&board)).number("stun").unwrap();
     let hit = b.damage_node(&attack).unwrap();
@@ -310,6 +345,26 @@ fn a1_skybx_children_forward_only_counted_events_to_one_group_counter() {
         assert_eq!(b.behaviour::<Count>(&group, i).used, n as i32 + 1);
         b.ability_event(child, AbilityEvent::CastEnd);
     }
+}
+
+#[test]
+fn b4_wintun_self_selector_adds_only_an_explicit_input_tile() {
+    let (mut b, owner, other) = two();
+    let a = attach(
+        &mut b,
+        owner,
+        (Enemy, "enemy_10044_wintun", "ProjectileToTileAbility"),
+        &[],
+    );
+    let selector = b.ability_selector(&a).unwrap();
+    assert_eq!(b.find_targets(&selector).unwrap(), [owner]);
+    assert!(b.find_tiles(&selector).is_empty());
+    b.ability_mut(&a).cast.input = Some(ObjectPtr::new(&b, other));
+    assert!(b.update_targets(&a, false));
+    assert_eq!(b.ability(&a).cast.tiles, [b.root_tile(other).unwrap()]);
+    b.ability_mut(&a).cast.input = None;
+    assert!(b.update_targets(&a, false));
+    assert!(b.ability(&a).cast.tiles.is_empty());
 }
 
 #[test]

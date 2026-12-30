@@ -7,9 +7,13 @@ use serde_json::json;
 use std::path::Path;
 
 #[test]
-fn b6_necras_cast_key_requires_a_draw_free_effect() {
+fn b6_necras_cast_keys_require_draw_free_effects() {
     use crate::stage::prefab::shipped::Shipped;
-    let key = "token_necras_skeltn2_skill_start_01_up";
+    let keys = [
+        "token_necras_skeltn2_skill_start_01_up",
+        "token_necras_skeltn2_skill_start_01",
+        "token_necras_skeltn2_skill_start_01_down",
+    ];
     let mut shipped = Shipped::open();
     Shipped::sample("token/token_10043_necras_skeltn", &[], |_, _, h| {
         let check = |own: &Shipped| {
@@ -21,16 +25,19 @@ fn b6_necras_cast_key_requires_a_draw_free_effect() {
                 {
                     c.data.effect_options(user, t);
                 }
-                Ok(t.delays
-                    .unverified
-                    .iter()
-                    .any(|(_, path)| path.ends_with(key)))
+                Ok(keys.map(|key| {
+                    t.delays
+                        .unverified
+                        .iter()
+                        .filter(|(_, path)| path.ends_with(key))
+                        .count()
+                }))
             })
             .unwrap()
         };
-        assert!(!check(&shipped));
-        shipped.effects(&[key]);
-        assert!(check(&shipped));
+        assert_eq!(check(&shipped), [0, 0, 0]);
+        shipped.effects(&keys);
+        assert_eq!(check(&shipped), [1, 2, 1]);
     });
 }
 
@@ -317,6 +324,11 @@ fn shipped_component_readers() {
             "EmptyActiveAbility",
             "token_10055_phatm2_mndclv",
             -1790119094193458857,
+        ),
+        (
+            "AutoTriggerSkillAbility",
+            "trap_184_vtarsn",
+            -185230067370842495,
         ),
         (
             "ProhibitBuildInRangeAbility",
@@ -801,6 +813,7 @@ fn shipped_component_readers() {
                         graph: &mut graph,
                         children: Vec::new(),
                         passive: Arc::default(),
+                        group_slots: None,
                         touches: false,
                     };
                     if let Some(read) = find(BEHAVIOURS, name) {

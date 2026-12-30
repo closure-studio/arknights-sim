@@ -125,7 +125,7 @@ fn a_volley_shifts_the_window_but_does_not_cross_a_gap() {
         })
     };
     let (x, y) = root.center();
-    let z = -b.game().unwrap().run.highland;
+    let z = -b.game().unwrap().run.graphic_highland;
     assert_eq!(motion(shots[0]).origin, [x - 0.5, y, z]);
     assert_eq!(motion(shots[0]).target, [x + 1.25, y, z]);
     assert_eq!(motion(shots[1]).origin, [x - 0.5, y + 2., z]);

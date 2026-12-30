@@ -693,6 +693,31 @@ fn r4_b4_display_and_attack_share_the_shipped_tree_selector() {
 }
 
 #[test]
+fn a_map_trap_with_a_holder_loads_its_own_still_mesh_skin() {
+    let key = "trap_184_vtarsn";
+    Log::load(|log| LEVEL_INPUTS.check_operator(log, key)).unwrap();
+    let clips = Shipped::clips(key);
+    let mesh = clips.mesh().unwrap();
+    assert!(mesh.clips.is_empty());
+    assert_eq!(mesh.points[&crate::entity::MountKind(5)], [0.; 3]);
+
+    let mut missing = Shipped::open();
+    missing.set(
+        AssetKind::Token,
+        key,
+        ("MapDependentTrap", "_defaultSkin"),
+        json!("missing_trap_skin"),
+    );
+    decode_unit(&mut missing.prefabs, key);
+    let err = Log::load(|log| {
+        missing.prefabs.missing_animation(log, key);
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("missing_trap_skin"));
+}
+
+#[test]
 fn b6_treant_uses_its_child_mesh_without_a_separate_skin_or_bake() {
     let key = "trap_219_fttreant";
     let p = &*LEVEL_INPUTS;
@@ -778,6 +803,14 @@ fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
     let modes = check(&LEVEL_INPUTS);
     assert_eq!(modes.len(), 2);
     assert!(modes.iter().all(Option::is_none), "{modes:?}");
+    let unbaked = with_unbaked_key(key, "Attack");
+    for mode in check(&unbaked) {
+        let why = mode.unwrap().to_string();
+        assert!(why.contains("Attack.duration"), "{why}");
+    }
+}
+
+pub(super) fn with_unbaked_key(key: &str, clip: &str) -> PrefabData {
     let mut own = Shipped::open();
     own.change(AssetKind::Enemy, key, |own, rows| {
         let class = "Torappu.Battle.SingleSpineAnimator";
@@ -787,13 +820,10 @@ fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
         row[2][i]
             .as_array_mut()
             .unwrap()
-            .push(json!(["Attack", "Attack", 0, "3f800000", 1]));
+            .push(json!([clip, clip, 0, "3f800000", 1]));
     });
     decode_unit(&mut own.prefabs, key);
-    for mode in check(&own.prefabs) {
-        let why = mode.unwrap().to_string();
-        assert!(why.contains("Attack.duration"), "{why}");
-    }
+    own.prefabs
 }
 
 #[test]

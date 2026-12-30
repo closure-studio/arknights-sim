@@ -58,6 +58,7 @@ class Check:
         self.n = Counter()
         manifest = self.load('manifest.json')
         zero_mix = manifest.pop('zeroMixBundles', [])
+        heights = manifest.pop('sceneHeights', None)
         expect(list(manifest) == MANIFEST, f'manifest.json: expected the members {MANIFEST}')
         schema = self.load('schema.json', manifest['schema'])
         expect(increasing([s['type'] for s in schema]), 'schema.json: types strictly increasing')
@@ -74,6 +75,9 @@ class Check:
         actions = 'actions/effect_index.json'
         if (root / actions).is_file():
             files.update((actions, 'actions/sources.json'))
+        if heights is not None:
+            files.add('scene_heights.json')
+            self.scene_heights(self.load('scene_heights.json', heights), manifest['resource'])
         if (root / 'spine_mix.json').is_file():
             files.add('spine_mix.json')
         legacy = 'legacy/clips.json'
@@ -120,6 +124,20 @@ class Check:
                     self.n['bakes without owner'] += 1
                     continue
                 self.events(record, records[owner], self.bundles[owner], f'bake/{key}')
+
+    def scene_heights(self, table, resource):
+        rows = table['levels']
+        expect(list(table) == ['resource', 'levels'] and table['resource'] == resource and rows
+               and increasing([row['level'] for row in rows]), 'scene_heights.json: resource or level list')
+        for row in rows:
+            key = row['level']
+            expect(list(row) == ['level', 'bundle', 'md5', 'height'] and re.fullmatch(r'[\w-]+(?:/[\w-]+)*', key)
+                   and row['bundle'] == f'scenes/{key}/{Path(key).name}.ab'
+                   and re.fullmatch('[0-9a-f]{32}', row['md5']), f'{key}: scene provenance')
+            expect(HEX8.fullmatch(row['height']), f'{key}: scene height bits')
+            height, = struct.unpack('>f', bytes.fromhex(row['height']))
+            expect(math.isfinite(height) and height >= 0, f'{key}: scene height')
+        self.n['scene heights'] = len(rows)
 
     def mixes(self, table, manifest, zero):
         absent = table['unavailable']
