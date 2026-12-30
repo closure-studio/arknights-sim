@@ -62,6 +62,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act33SideManager", env::rope::ropes),
     ("Act35SideBattleManager", env::gems::gems),
     ("Act42SideBattleManager", env::sleep),
+    ("Act55SideManager", env::trench::read),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),

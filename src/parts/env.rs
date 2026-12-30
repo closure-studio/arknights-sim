@@ -24,6 +24,7 @@ pub(crate) mod shadow;
 mod sight;
 #[cfg(test)]
 mod tests;
+pub(super) mod trench;
 pub(crate) mod view;
 pub(crate) use actions::{buff_tiles, global_actions, on_tile, tile_actions, unit_actions};
 pub(crate) use sight::{TILE_INFO, maker, sight_manager};
