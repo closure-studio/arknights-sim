@@ -507,6 +507,9 @@ impl ShotRow for Row<'_, '_, '_> {
         let mut parts = self.h.components.values();
         parts.any(|c| matches!(part(c), Some((_, ShotPart::Bounces(_)))))
     }
+    fn component_id(&self) -> i64 {
+        self.c.id
+    }
     fn range(&self, name: &'static str) -> Checked<Option<RangeData>> {
         let range = self.beside(self.c, name, "Range", modes::is_range)?;
         let range = range.or_else(|| {

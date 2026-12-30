@@ -7,7 +7,7 @@ use crate::engine::{
     TargetOptions, Validator,
 };
 use crate::engine::{BattleEvent::AttackTilesUpdated, Listener, RangeData, RangeOptions};
-use crate::entity::{Aim, PartRef, States, Toucher};
+use crate::entity::{Aim, PartPath, PartRef, States, Toucher};
 use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
 
@@ -233,8 +233,8 @@ pub(crate) struct AuraHit {
     pub options: Arc<OptionsData>,
     pub check: Option<Validator>,
     pub around: Around,
-    /// `_onlyCheckHitWhenReachTarget`: its colliders are off before.
-    pub on_reach: bool,
+    /// 2E9A01C: collect under the behaviour, not necessarily under its range.
+    pub enable_on_reach: Option<PartPath>,
     /// `_hitTargetNoDamage`.
     pub harmless: bool,
     /// How many ticks lie between two checks of those whom it has refused: `_tickInterval`, or 10.
@@ -312,7 +312,9 @@ impl ProjectilePart for AuraHit {
             options: Some(options),
             ..Waiting::default()
         };
-        if !self.on_reach {
+        if let Some(path) = self.enable_on_reach {
+            b.set_aura_colliders(me.projectile, path, false, true);
+        } else {
             Self::watch(b, me);
         }
     }
@@ -321,11 +323,15 @@ impl ProjectilePart for AuraHit {
         let mut checks = std::mem::take(&mut b.shot_part_mut::<Waiting>(me).checks);
         b.tick_checks(&mut checks, dt);
         b.shot_part_mut::<Waiting>(me).checks = checks;
-        if !b.shot_part::<Waiting>(me).watches {
-            if !b.shot(me.projectile).reached {
-                return;
+        if let Some(path) = self
+            .enable_on_reach
+            .filter(|_| !b.shot_part::<Waiting>(me).watches)
+        {
+            if b.shot(me.projectile).reached {
+                Self::watch(b, me);
+                b.set_aura_colliders(me.projectile, path, true, false);
             }
-            Self::watch(b, me);
+            return;
         }
         let own = b.shot_part_mut::<Waiting>(me);
         own.ticks += 1;

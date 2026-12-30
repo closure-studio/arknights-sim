@@ -35,6 +35,7 @@ pub(crate) trait ShotRow: Fields {
     fn has_loose_body(&self) -> Result<bool>;
     /// Whether one of its movements goes on to another target ([`ShotPart::Bounces`]).
     fn has_bounces(&self) -> bool;
+    fn component_id(&self) -> i64;
     fn range(&self, name: &'static str) -> Result<Option<RangeData>>;
     /// Those of the component itself.
     fn colliders(&self) -> Result<Colliders>;
@@ -979,7 +980,9 @@ fn read_aura(r: &mut Row<'_>) -> Result<AuraHit> {
         options: r.options()?,
         check: r.validator("_targetValidator")?,
         around: r.around(true)?,
-        on_reach: r.truth("_onlyCheckHitWhenReachTarget")?,
+        enable_on_reach: r
+            .truth("_onlyCheckHitWhenReachTarget")?
+            .then(|| r.component_id().into()),
         harmless: r.truth("_hitTargetNoDamage")?,
         ticks: if own { ticks } else { 10 },
     })

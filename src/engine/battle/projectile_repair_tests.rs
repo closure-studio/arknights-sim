@@ -244,7 +244,7 @@ fn a_respawn_aura_uses_the_active_operators_current_tiles() {
                 range: Some(range.clone()),
                 own: vec![],
             },
-            on_reach: true,
+            enable_on_reach: Some(0.into()),
             harmless: true,
             ticks: 10,
         },

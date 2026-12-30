@@ -203,6 +203,12 @@ impl Tree {
                         tree.paths.insert(c.id, c.owner);
                         continue;
                     }
+                    if kind == AssetKind::Projectile
+                        && c.data.declares("_onlyCheckHitWhenReachTarget")
+                    {
+                        tree.paths.insert(c.id, c.owner);
+                        continue;
+                    }
                     let name = short(c.name);
                     // Only AuraAbility and its subclasses inherit this field and Awake (3071D04).
                     if c.data.declares("_ignoreOwnerFakeDeath") {

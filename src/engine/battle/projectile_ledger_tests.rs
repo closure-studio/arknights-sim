@@ -883,6 +883,37 @@ fn a_shot_that_flies_by_its_lifetime_is_there_just_before_it_ends() {
     assert_eq!(impacts(&b, uid)[0].0, b.instance_uid(one));
 }
 
+#[test]
+fn a_landing_aura_meets_an_already_overlapping_target_on_arrival_and_reuse() {
+    let shot = Shipped::open()
+        .projectile("projectile_chr_tinman_s1_logic")
+        .unwrap();
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let mut previous = None;
+    for _ in 0..2 {
+        let at = Aim::Fixed(b.root_position(one));
+        let id = fire_at(&mut b, &a, &shot, at);
+        let host = b.shot(id).host;
+        assert_eq!(*previous.get_or_insert(host), host);
+        let uid = b.instance_uid(id);
+        for _ in 0..60 {
+            run_for(&mut b, 1);
+            if b.shot(id).reached {
+                break;
+            }
+            assert!(impacts(&b, uid).is_empty());
+        }
+        assert!(b.shot(id).reached);
+        assert!(
+            impacts(&b, uid)
+                .iter()
+                .any(|hit| hit.0 == b.instance_uid(one))
+        );
+        b.stop_shot(id);
+        run_for(&mut b, 1);
+    }
+}
+
 /// `_hitTargetNoDamage` 2E98390: the hit has a scale of zero, and is one all the same.
 #[test]
 fn a_harmless_aura_hits_without_a_damage() {
@@ -891,7 +922,7 @@ fn a_harmless_aura_hits_without_a_damage() {
             options: enemies(),
             check: None,
             around: hit(0.2).around,
-            on_reach: false,
+            enable_on_reach: None,
             harmless,
             ticks: 10,
         };
