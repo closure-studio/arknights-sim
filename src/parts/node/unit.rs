@@ -666,8 +666,19 @@ impl ActionNode for SwitchMode {
 
 #[derive(Debug)]
 enum Selection {
-    Count { floor: f32, key: String },
-    Cast { check: bool, fail_empty: bool },
+    Count {
+        floor: f32,
+        key: String,
+    },
+    Cast {
+        check: bool,
+        fail_empty: bool,
+    },
+    Merge {
+        check: bool,
+        ready: bool,
+        direct: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -700,8 +711,24 @@ pub(in crate::parts) fn trigger_selected(
     with_selector(v, action)
 }
 
+/// TriggerAbilityUseSelectorMergeBB 3303FF4.
+pub(in crate::parts) fn trigger_selected_merge(
+    v: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let action = Selection::Merge {
+        check: v.bool("_checkSrcCastable")?,
+        ready: v.bool("_checkAbilityIsReady")?,
+        direct: v.bool("_castDirectly")?,
+    };
+    with_selector(v, action)
+}
+
 fn with_selector(v: &mut Object<'_>, action: Selection) -> Result<Box<dyn ActionNode>> {
-    let exclude = if v.bool("_excludeTarget")? {
+    let exclude = if matches!(action, Selection::Merge { direct: true, .. }) {
+        v.ignore(Unused::Native, &["_excludeTarget", "_excludeTargetType"]);
+        None
+    } else if v.bool("_excludeTarget")? {
         Some(target(v, "_excludeTargetType")?)
     } else {
         v.ignore(Unused::Native, &["_excludeTargetType"]);
@@ -710,7 +737,11 @@ fn with_selector(v: &mut Object<'_>, action: Selection) -> Result<Box<dyn Action
     Ok(Box::new(WithSelector {
         from: target(v, "_sourceType")?,
         at: target(v, "_targetType")?,
-        name: v.string("_abilityName")?.into(),
+        name: if matches!(action, Selection::Merge { .. }) {
+            v.word("_abilityName")?.unwrap_or_default()
+        } else {
+            v.string("_abilityName")?.into()
+        },
         exclude,
         action,
     }))
@@ -731,6 +762,22 @@ impl ActionNode for WithSelector {
         else {
             return false;
         };
+        if let Selection::Merge { check, .. } = self.action {
+            use crate::entity::Flag;
+            let Some(unit) = b.any_unit(from) else {
+                return false;
+            };
+            // Entity.inAbnormalState 27B5DB0 includes silence but not disarm.
+            if check
+                && (unit.has(Flag::Silenced)
+                    || unit.stunned()
+                    || unit.has(Flag::Frozen)
+                    || unit.has(Flag::Levitate)
+                    || unit.has(Flag::Doze))
+            {
+                return false;
+            }
+        }
         if matches!(self.action, Selection::Cast { check: true, .. }) && !b.unit(from).can_attack()
         {
             return false;
@@ -743,6 +790,16 @@ impl ActionNode for WithSelector {
         let Some(ability) = b.named_ability(from, name) else {
             return false;
         };
+        let minimum = match &self.action {
+            Selection::Count { key, floor } => Some(bb.number(key).unwrap_or(*floor)),
+            Selection::Merge { .. } => {
+                // 3304240: assign the full board before testing the selector or readiness.
+                let destination = b.ability(&ability).board.clone();
+                b.extend_board(&destination, &bb.clone());
+                None
+            }
+            Selection::Cast { .. } => None,
+        };
         let Some(selector) = b.ability_selector(&ability) else {
             return matches!(
                 self.action,
@@ -752,10 +809,16 @@ impl ActionNode for WithSelector {
                 }
             );
         };
-        let minimum = match &self.action {
-            Selection::Count { key, floor } => Some(bb.number(key).unwrap_or(*floor)),
-            Selection::Cast { .. } => None,
-        };
+        if let Selection::Merge { ready, direct, .. } = self.action {
+            if ready && !b.ready(&ability) {
+                return false;
+            }
+            if direct {
+                // 330433C: slot 35 is CastToTarget even on this path.
+                b.cast_on(&ability, Some(at), None, true);
+                return true;
+            }
+        }
         if let Some(exclude) = self.exclude {
             if !b.selector(&selector).class.can_exclude() {
                 return false;
@@ -783,10 +846,11 @@ impl ActionNode for WithSelector {
             }
             any || matches!(
                 self.action,
-                Selection::Cast {
-                    fail_empty: false,
-                    ..
-                }
+                Selection::Merge { .. }
+                    | Selection::Cast {
+                        fail_empty: false,
+                        ..
+                    }
             )
         };
         if self.exclude.is_some() {

@@ -915,6 +915,7 @@ nodes! {
     ("InterruptEnemyAbility", super::node::unit::interrupt_enemy),
     ("NecromancerAssignTargetTileToSelector", super::node::unit::queue_tile),
     ("TriggerAbilityUseSelector", super::node::unit::trigger_selected),
+    ("TriggerAbilityUseSelectorMergeBB", super::node::unit::trigger_selected_merge),
     ("ModifyBoomberangMaxCnt", |v, _| {
         let reset = v.bool("_reset")?;
         on_character(v, CharacterAction::BoomberangLimit(reset))
@@ -929,6 +930,7 @@ nodes! {
     ("DurBusAbilityReleasePassenger", super::node::enemy::passengers),
     ("TriggerSpecifiedAbility", super::node::steal::give_back),
     ("TriggerBuffsByKeys", trigger_buffs),
+    ("TriggerHostsBuffsByKeys", super::node::change::trigger_host_buffs),
     ("TriggerBuff", palsy::trigger_buff),
     ("PalsyBuffAdd", palsy::add),
     ("TriggerPalsy", palsy::trigger),
