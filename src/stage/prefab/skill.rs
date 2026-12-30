@@ -64,6 +64,7 @@ impl SkillPrefab {
 
 pub(super) fn behaviour(
     f: &Faults<'_>,
+    h: &Hierarchy<'_>,
     c: &Component<'_>,
     reader: crate::parts::skill::BehaviourReader,
     requests: &mut Vec<Request>,
@@ -72,12 +73,34 @@ pub(super) fn behaviour(
     let path = f.below(&format!("{}.", short(c.name)));
     let mut raw = Raw(&path, &c.data);
     common::requests(&path, c, requests, |_, _| {})?;
-    // 2A5C410: FeverCommonBehaviour asks it before its skill starts a fever.
-    let validator = || c.data.get("_validator").and_then(|v| v.pointer());
-    if c.data.declares("_validator") && !matches!(validator(), Ok((0, 0))) {
+    let validator = if c.data.declares("_validator") {
+        ability::reference(&path, h, &c.data, "_validator")?
+    } else {
+        None
+    };
+    if validator.is_some() && !matches!(reader, Validated(_)) {
         return Err(path.reject("_validator", Skills("require null")));
     }
     let part = match reader {
+        Validated(read) => {
+            let check = validator
+                .map(|k| {
+                    // Fever only ships the buff filter; no other validator lifecycle is established.
+                    let v = h
+                        .components
+                        .get(&k)
+                        .filter(|v| short(v.name) == "FilterBuffTargetValidator")
+                        .ok_or_else(|| {
+                            path.reject(
+                                "_validator",
+                                Skills("require FilterBuffTargetValidator or null"),
+                            )
+                        })?;
+                    ability::read_validator(&path.below("_validator."), h, v, None, &mut Vec::new())
+                })
+                .transpose()?;
+            read(&mut raw, check)?
+        }
         Plain(read) => read(&mut raw)?,
         Singles(read, keys) => {
             for &key in keys {
@@ -347,7 +370,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         let start = requests.len();
         let class_name = short(c.name);
         if let Some(reader) = find(SKILL_BEHAVIOURS, class_name).filter(|_| c.owner == 0) {
-            let part = behaviour(f, c, reader, &mut requests)?;
+            let part = behaviour(f, h, c, reader, &mut requests)?;
             if part.chant().is_some_and(|chant| chant.shot.is_some()) {
                 let tile = c
                     .data
@@ -467,11 +490,16 @@ fn what_a_skill_behaviour_cannot_do_is_refused() {
             SkillPrefab::read(file, h).unwrap().part
         })
     };
+    assert!(load("skill/skchr_tmoris_1", &[]).is_ok());
     assert!(load("skill/skchr_tmoris_2", &[]).is_ok());
     let validator = "FeverCommonBehaviour._validator";
     let torn = [("_validator", serde_json::json!([]))];
+    let wrong = [(
+        "_validator",
+        serde_json::json!([0, 4875219981316198444_i64]),
+    )];
     for (key, changes, field) in [
-        ("skill/skchr_tmoris_1", &[][..], validator),
+        ("skill/skchr_tmoris_1", &wrong[..], validator),
         ("skill/skchr_tmoris_2", &torn, validator),
         (
             "skill/skchr_kalts2_3",

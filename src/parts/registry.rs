@@ -223,7 +223,10 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
 use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
     ("OxiFireRainSlotBehaviour", Plain(skill::fire_rain)),
-    ("FeverCommonBehaviour", Plain(skill::fever)),
+    (
+        "FeverCommonBehaviour",
+        skill::BehaviourReader::Validated(skill::fever),
+    ),
     ("CardBuffWithSkill", Plain(card::managed::skill)),
     ("BuffDuringSkill", Plain(skill::during)),
     ("BuffAfterSkill", Plain(skill::after)),
@@ -612,6 +615,7 @@ nodes! {
     ("CancelModifier", super::node::modifier::cancel),
     ("HpNoLessThanCertainPercentModifier", super::node::modifier::hp_floor),
     ("BlockDamage", block_damage),
+    ("BlockElementDamage", super::node::modifier::block_element),
     ("HalfIdleCheckHasCertainTargetUseAbilitySelector", super::node::unit::count_targets),
     ("ExpandDminonS3Range", super::node::unit::expand),
     ("AssignCharacterSkillBlackboardToBB", super::node::unit::assign_skill),
