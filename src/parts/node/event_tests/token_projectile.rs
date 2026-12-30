@@ -16,6 +16,29 @@ fn prefab_node(kind: AssetKind, key: &str, name: &str) -> Value {
 }
 
 #[test]
+fn r4_b6_dhele_requires_the_projectile_tile_even_with_a_source() {
+    let raw = prefab_node(
+        AssetKind::Projectile,
+        "projectile_enemy_dhele_enhance",
+        "Act31SideAddAreaPollute",
+    );
+    let list = checked_node(raw, "_useSnapshotTile");
+    let (mut b, _, wall) = crate::parts::env::pollute::tests::polluted(|_| {});
+    let h = b.boards.insert(Blackboard::default());
+    let mut s = b.snapshot();
+    s.source = Some(wall);
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    let road = GridPosition { row: 3, col: 5 };
+    s.tile = Some(road);
+    let before = b.water_value(road, true).unwrap();
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    for _ in 0..100 {
+        b.on_tick(|_, _| {});
+    }
+    assert_eq!(b.water_value(road, true), Some(before + 10));
+}
+
+#[test]
 fn a4_peacok_rolls_once_and_returns_the_selected_action_result() {
     let raw = prefab_node(AssetKind::Skill, "skchr_peacok_2", "RandomAction");
     let list = checked_node(raw, "_probKey");

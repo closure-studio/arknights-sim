@@ -245,6 +245,35 @@ fn r4_b6_id_override_and_unset_do_not_accept_a_missing_owner() {
 }
 
 #[test]
+fn r4_b6_odda_counts_even_expired_attack_entries_but_not_the_event_ability() {
+    let gate = node(
+        "odda_e_002_trait",
+        "CheckEnemyCountWhenAttackDoCast",
+        "_countKey",
+    );
+    let (mut b, id, mut s) = values::with_skill();
+    let attack = b
+        .channel(id, crate::engine::ability::Channel::Attack)
+        .unwrap();
+    let h = b.boards.insert(Blackboard::default());
+    b.write(Some(&h), "cnt", V::Number(1.));
+    assert!(!b.run_actions(&gate, Some(&h), BUFF, &mut s));
+    b.ability_mut(&attack).cast.targets.push(ObjectPtr::NULL);
+    assert!(b.run_actions(&gate, Some(&h), BUFF, &mut s));
+    let headb2 = row("headb2_e_002_trait", "IfElse");
+    let skill = checked_node(
+        headb2["_succeedNodes"][0]["_conditionNode"].clone(),
+        "_condType",
+    );
+    assert!(!b.run_actions(&skill, Some(&h), BUFF, &mut s));
+    b.ability_mut(s.ability.as_ref().unwrap())
+        .cast
+        .targets
+        .push(ObjectPtr::NULL);
+    assert!(b.run_actions(&skill, Some(&h), BUFF, &mut s));
+}
+
+#[test]
 fn r4_b6_liesel_assigns_only_living_entries_of_a_standard_cast() {
     let assign = node("liesel_t", "AssignTargetsCountToBB", "_targetKey");
     let (mut b, id, mut s) = values::with_skill();
