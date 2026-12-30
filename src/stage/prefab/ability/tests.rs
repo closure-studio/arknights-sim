@@ -661,15 +661,6 @@ fn shipped_component_readers() {
             .join(format!("{key}.json"));
         let mut record: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         match name {
-            // Every pyczog tile action references the P6 ForceSetToTilePosition node.
-            "AnimatedActionCastOnTileAbility" => {
-                record
-                    .as_array_mut()
-                    .unwrap()
-                    .iter_mut()
-                    .find(|r| r[0] == id)
-                    .unwrap()[2][55][0] = json!("[]")
-            }
             "AbilityFirstSucceedGroup" => {
                 for child in [51, 60] {
                     record[child][2][4] = json!([0, 0]);
@@ -788,20 +779,8 @@ fn shipped_component_readers() {
         } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(
-                refusal
-                    .lines()
-                    .next()
-                    .unwrap()
-                    .ends_with("no part is registered for AssignRootTileToBB")
-            );
-            assert!(
-                refusal.lines().all(|line| [
-                    "AssignRootTileToBB",
-                    "AssignValueToBB",
-                    "SetBuildableHighLightUpdaterDirty"
-                ]
-                .iter()
-                .any(|key| line.ends_with(key))),
+                refusal.lines().all(|line| line
+                    .ends_with("no part is registered for SetBuildableHighLightUpdaterDirty")),
                 "{refusal}"
             );
         } else if let Err(e) = result {

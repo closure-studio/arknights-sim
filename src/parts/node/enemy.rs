@@ -55,8 +55,48 @@ enum Action {
     },
     Preview(bool),
     Skill(Trigger),
+    ResetSkill {
+        name: String,
+        active: bool,
+        wait: bool,
+    },
+    ForceTile(ForceTile),
     Blink(blink::Blink),
 }
+#[derive(Debug)]
+struct ForceTile {
+    keys: Option<(String, String)>,
+    immune: bool,
+    release: bool,
+    nearest: bool,
+    offset_key: Option<String>,
+    offset: f32,
+    inner: f32,
+    disable_pulls: bool,
+}
+
+pub(in crate::parts) fn force_tile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let keys = if v.bool("_useSnapshotTile")? {
+        v.ignore(Unused::Native, &["_rowKey", "_colKey"]);
+        None
+    } else {
+        Some((v.string("_rowKey")?.into(), v.string("_colKey")?.into()))
+    };
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::ForceTile(ForceTile {
+            keys,
+            immune: v.bool("_checkTeleportImmune")?,
+            release: v.bool("_releaseFromBlocker")?,
+            nearest: v.bool("_findNearestPassableTile")?,
+            offset_key: super::optional_key(v, "_randomOffsetKey")?,
+            offset: v.float("_randomOffset")?,
+            inner: v.float("_randomOffsetInnerRange")?,
+            disable_pulls: v.bool("_disableCurrentStillPull")?,
+        }),
+    )))
+}
+
 pub(in crate::parts) fn passengers(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     super::require(
         v,
@@ -231,6 +271,20 @@ struct Trigger {
     clear: bool,
     direct: bool,
 }
+pub(in crate::parts) fn reset_skill(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    if !v.bool("_onlyResetCD")? {
+        return Err(v.reject("_onlyResetCD", Data("require timer-only enemy skill reset")));
+    }
+    Ok(Box::new(Command(
+        target(v, "_ownerType")?,
+        Action::ResetSkill {
+            name: super::optional_key(v, "_skillName")?.unwrap_or_default(),
+            active: v.bool("_checkSkillActive")?,
+            wait: v.bool("_waitFirstPeriod")?,
+        },
+    )))
+}
+
 pub(in crate::parts) fn skill(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
         target(v, "_ownerType")?,
@@ -482,6 +536,71 @@ impl ActionNode for Command {
                 if b.unit(other).disappeared {
                     b.set_disappeared(other, false);
                 }
+            }
+            // 325ACF4: release precedes the null tile guard; off-map still disables pulls.
+            Action::ForceTile(t) => {
+                if b.is_giant_boss(id)
+                    || t.immune
+                        && b.unit(id)
+                            .attributes
+                            .flags
+                            .immune(crate::engine::Flag::Teleported)
+                {
+                    return false;
+                }
+                let Some(mut at) = (match &t.keys {
+                    Some((row, col)) => grid(row, col),
+                    None => s.tile,
+                }) else {
+                    return false;
+                };
+                if t.release {
+                    b.release_from_blocker(id);
+                    if !b.is_enemy(id) {
+                        return false;
+                    }
+                }
+                if b.on_map(at) {
+                    let mode = b.enemy(id).motion();
+                    if t.nearest && !b.map().passable(at, mode) {
+                        let Some(tile) =
+                            super::summon::nearest(b, b.tile_point(at), mode.bit(), true)
+                        else {
+                            return false;
+                        };
+                        at = tile;
+                    }
+                    let bound = t
+                        .offset_key
+                        .as_ref()
+                        .and_then(|k| b.board(board).number(k))
+                        .unwrap_or(t.offset);
+                    let (mut x, mut y) = at.center();
+                    if bound > 0. {
+                        // 325B0F0: zero goes to the negative side of the excluded square.
+                        let (dx, dy) = b.random_imp().vector2((bound, bound));
+                        let inner = t.inner.max(0.);
+                        let shift = |v: f32| v + if v > 0. { inner } else { -inner };
+                        x += shift(dx);
+                        y += shift(dy);
+                    }
+                    // 325B0CC/325B2EC: VisualObject.SetPosition, not ForceSetPositionByWorldCoords.
+                    b.set_position(id, (x, y));
+                }
+                if t.disable_pulls {
+                    b.disable_pulls(id);
+                }
+            }
+            // 3301718/33018DC: EnemySkill's timer, not its attached ability's.
+            Action::ResetSkill { name, active, wait } => {
+                let name = bb().text("skill_name").unwrap_or(name);
+                if name.is_empty() {
+                    return false;
+                }
+                let Some(i) = b.find_enemy_skill(id, name, *active) else {
+                    return false;
+                };
+                b.enemy_mut(id).skills[i].timer.reset(*wait);
             }
             Action::Skill(t) => {
                 let name = bb().text("skill_name").unwrap_or(&t.name);

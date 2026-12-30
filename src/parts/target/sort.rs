@@ -267,6 +267,15 @@ pub(in crate::parts) fn block_count(
     by_hatred(b, id, -Fp::from(b.block_cnt(id)))
 }
 
+/// 2B0A890: class before hatred. 2B02188: DEFAULT gap.
+pub(in crate::parts) fn character_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, Fp::from(i32::from(!b.is_character(id))))
+}
+
 /// HATRED_DES_FLY_FIRST 2B05058.
 pub(in crate::parts) fn hatred_des_fly_first(
     battle: &mut BattleController,

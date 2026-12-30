@@ -280,7 +280,7 @@ impl ActionNode for Follow {
 }
 
 /// 2AAE29C: row order breaks ties; an obstacle incurs a map-sized penalty.
-fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPosition> {
+pub(super) fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPosition> {
     b.all_tiles()
         .filter(|&p| mask & !b.tile(p).passable == 0)
         .min_by_key(|&p| {
