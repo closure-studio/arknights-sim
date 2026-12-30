@@ -3,6 +3,82 @@ use crate::engine::{Arg, CancelReason, UnitEvent, ability::Channel, context::Att
 use crate::entity::{DamageType, FinishReason};
 
 #[test]
+fn doc_reads_the_raw_ratio_only_from_a_character_in_a_buff() {
+    let list = node(
+        "rdoc_t2[listener]",
+        "AssignCharacterMaxEsIntoBlackBoard",
+        "_targetType",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.unit_mut(id).max_es_ratio = Fp::from_float(0.625);
+    assert!(!b.run_actions(&list, h, crate::engine::action::FROM_ABILITY, &mut s));
+    assert!(b.run_actions(&list, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("ratio_of_max_es"), Some(0.625));
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(!b.run_actions(&list, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("ratio_of_max_es"), Some(0.625));
+}
+
+#[test]
+fn doc_rounds_the_named_buff_not_the_event_board() {
+    let name = "rdoc_t2[shield]";
+    let list = node(name, "RoundBuffBlackboard", "_roundType");
+    let (mut b, id, _, mut s) = owner();
+    let event = b.boards.insert(Blackboard::default());
+    assert!(!b.run_actions(&list, Some(&event), BUFF, &mut s));
+    let shield = crate::engine::Buff {
+        key: name.into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    let own = b.add_buff(id, None, shield).unwrap().unwrap();
+    let board = b.unit(id).buffs.board(own.uid).unwrap().clone();
+    let key = "dynamic_dec_per_time";
+    b.write(Some(&board), key, V::Number(-1.25));
+    assert!(b.run_actions(&list, Some(&event), BUFF, &mut s));
+    assert_eq!(b.board(Some(&board)).number(key), Some(-2.));
+    assert!(!b.board(Some(&event)).has(key));
+    s.buff = Some(own);
+    for (template, key, value, want) in [
+        ("closur_s_2[friend]", "cost", -1.25, -1.),
+        ("trap_dydfst_s_4", "times", 2.5, 2.),
+        ("trap_dydfst_s_4", "times", 3.5, 4.),
+    ] {
+        let list = node(template, "RoundBuffBlackboard", "_roundType");
+        b.write(Some(&board), key, V::Number(value));
+        assert!(b.run_actions(&list, Some(&event), BUFF, &mut s));
+        assert_eq!(b.board(Some(&board)).number(key), Some(want));
+    }
+}
+
+#[test]
+fn kestrel_collects_mapped_packs_only_once_and_only_in_sandbox() {
+    use crate::parts::mode::{Inputs, Sandbox};
+    let list = node("rfalcn_t_2", "SandboxCollectPackedRes", "_target");
+    let (mut b, id, _, mut s) = owner();
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    let mut sandbox = Sandbox::default();
+    let key = b.character_data(id).member.card;
+    sandbox.packed.insert(key, vec![1, 0, 0, 3]);
+    let inputs = Inputs {
+        sandbox: Some(sandbox),
+        ..Default::default()
+    };
+    let inputs = Log::load(|log| inputs.bind(log, Path::new("data"), 7, &[])).unwrap();
+    b.running_game().inputs = inputs.into();
+    let mut copy = b.clone();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert!(!Sandbox::has_resource(&mut b, id, false));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    assert!(Sandbox::has_resource(&mut copy, id, false));
+    assert!(copy.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
 fn tinman_random_delay_draws_with_a_missing_value_but_not_an_empty_name() {
     let mut raw = row("tinman_s_1[creator]", "AssignRandomValueToBB");
     let valid = checked_node(raw.clone(), "_targetKey");

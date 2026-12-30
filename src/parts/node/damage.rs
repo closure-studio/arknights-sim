@@ -1614,7 +1614,7 @@ pub(super) fn create_effect(
 }
 
 // Character.GetCurrentAttackOrCombatAbility 2B6E310.
-fn current_attack(
+pub(super) fn current_attack(
     b: &BattleController,
     source: crate::engine::InstanceId,
 ) -> Option<crate::entity::AbilityRef> {
@@ -1626,6 +1626,13 @@ fn current_attack(
         .then(|| b.channel(source, Channel::Combat))
         .flatten()
         .or_else(|| b.channel(source, Channel::Attack))
+        // 2B6E530: the chosen channel must be an AbstractBasicAttack.
+        .filter(|a| {
+            b.ability(a)
+                .own
+                .find::<crate::parts::ability::hit::BasicState>()
+                .is_some()
+        })
 }
 
 pub(in crate::parts) fn splash(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {

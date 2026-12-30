@@ -175,6 +175,23 @@ pub(in crate::parts) fn hatred_des(
     by_hatred(battle, id, Fp::from(0))
 }
 
+/// 2B0717C / 27B5530: spare Invisible alone when testing target freedom.
+pub(in crate::parts) fn invisible_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    use crate::entity::{Flag, Spared};
+    let unit = b.unit(id);
+    if unit.is_target_free(Spared {
+        flag: Some(Flag::Invisible),
+        combos: 0,
+    }) {
+        return None;
+    }
+    by_hatred(b, id, Fp::from(i32::from(!unit.has(Flag::Invisible))))
+}
+
 /// NOT_STUNNED_HATRED_DES 2B04BDC. Entity.isStunned includes both stun flags.
 pub(in crate::parts) fn not_stunned(
     b: &mut BattleController,
@@ -289,9 +306,21 @@ pub(in crate::parts) fn sleeping_mass(
 }
 
 // 27557AC locks listed entries, not just enabled ones.
-fn has_resistable(b: &BattleController, id: InstanceId) -> bool {
+pub(in crate::parts) fn has_resistable(b: &BattleController, id: InstanceId) -> bool {
     let buffs = &b.unit(id).buffs;
     buffs.listed().any(|uid| buffs.resistable(uid))
+}
+
+/// 2B0B028: keep even a full-health candidate with no resistable buff.
+pub(in crate::parts) fn resistable_even_full(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(!has_resistable(b, id))),
+        weight: hp_ratio(b, id),
+    })
 }
 
 /// 2B07A9C: only a listed resistable buff admits a full-health candidate.
