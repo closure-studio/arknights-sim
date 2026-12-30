@@ -16,7 +16,7 @@ struct Actions {
     tile: bool,
     pairs: Blackboard,
 }
-fn options(o: &mut Object<'_>, k: &str) -> Result<Arc<OptionsData>> {
+pub(super) fn options(o: &mut Object<'_>, k: &str) -> Result<Arc<OptionsData>> {
     let mut opts = o.get(k)?.object()?;
     opts.serialized();
     let result = target_options(&mut opts)?;

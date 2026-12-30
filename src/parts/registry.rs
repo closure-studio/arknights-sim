@@ -52,6 +52,8 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("OxiFireRainSlotManager", env::rain),
     ("EmitGameEventManager", env::events),
     ("UnitBornFinishManager", env::births),
+    ("DummyBornFinishManager", env::dummy_births),
+    ("Act41SideManager", env::view::sight),
     ("PollutedAreaManager", env::pollute::pollution),
     ("Act29SideManager", env::music::music),
     ("Act27SideBattleManager", env::paint::paint),
@@ -65,6 +67,7 @@ pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvActionToUnit", env::unit_actions),
     ("EnvActionToUnitOnTile", env::on_tile),
     ("EnvEnableBuffToTargetsOnTile", env::buff_tiles),
+    ("EnvRegisterViewHitRange", env::view::register),
 ];
 pub(crate) const VISUAL_ENV: &[&str] = &[
     "UnitHudPluginManager",
