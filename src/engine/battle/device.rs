@@ -18,9 +18,17 @@ impl BattleController {
                 *bits & !1
             };
         }
-        if hidden != (*bits == 16) {
-            self.refresh_shared(at);
+        self.refresh_shared(at, hidden);
+    }
+    /// 299A400–464: reapply placement before comparing the final visibility.
+    pub(crate) fn refresh_options_only(&mut self, at: Grid, conditions: i32, token: Option<Id>) {
+        let tile = self.tile_mut(at);
+        let hidden = tile.conditions == 16;
+        tile.conditions = conditions;
+        if let Some(id) = token {
+            self.apply_token_tile(id, at);
         }
+        self.refresh_shared(at, hidden);
     }
     pub(crate) fn overwrite_buildable(&mut self, at: Grid, build: i32) {
         // 2986188: unlike an options rewrite this changes the restore point too.
@@ -43,9 +51,7 @@ impl BattleController {
         own.conditions = tile.conditions;
         own.highland = tile.highland;
         own.cost = tile.cost;
-        if hidden != (tile.conditions == 16) {
-            self.refresh_shared(at);
-        }
+        self.refresh_shared(at, hidden);
         let stage = &mut self.running_game().stage;
         stage.routes.dirty(changed);
         if !stage.routes.batching {
@@ -87,7 +93,7 @@ impl BattleController {
             .occupants(at)
             .find(|&id| self.unit(id).class.token_data().is_some());
         if let Some(id) = token.filter(|&id| self.alive(id)) {
-            self.write_token_tile(id, at, false);
+            self.apply_token_tile(id, at);
         }
     }
     pub(super) fn restore_token_tile(&mut self, id: Id, at: Grid) {
@@ -111,12 +117,20 @@ impl BattleController {
         }
         self.rewrite_tile(at, tile, None);
     }
+    // 2998888: the token reports a blocked route even if the caller ignores the result.
+    pub(super) fn apply_token_tile(&mut self, id: Id, at: Grid) -> bool {
+        let ok = self.write_token_tile(id, at, false);
+        if !ok {
+            self.emit(BattleEvent::BlockAnyRoutes, id, Arg::Nothing);
+        }
+        ok
+    }
     /// 29986D4 / 2999F40: on rejection restore the map's original, not the preceding edit.
-    pub(super) fn write_token_tile(&mut self, id: Id, at: Grid, switching: bool) -> bool {
+    fn write_token_tile(&mut self, id: Id, at: Grid, switching: bool) -> bool {
         let Some(t) = self.character_data(id).token.as_ref() else {
             return true;
         };
-        if !t.rewrite || !switching && self.tile(at).conditions == 16 {
+        if !t.rewrite {
             return true;
         }
         let allow = t.allow_block;
@@ -177,6 +191,10 @@ impl BattleController {
             self.character_mut(id).hit_tiles = cells;
         }
     }
+    pub(crate) fn bottom_trap(&self, at: Grid) -> Option<Id> {
+        self.bottom(at)
+            .filter(|&id| self.unit(id).class.token_data().is_some_and(|t| t.trap))
+    }
     /// Trap.OnInit 2BBAC0C–AD84. A later bound cell can replace an earlier list.
     pub(crate) fn bind_sp(&mut self, id: Id) {
         let at = self.character(id).tile;
@@ -185,13 +203,7 @@ impl BattleController {
             if tile == at {
                 continue;
             }
-            let other = self.bottom(tile).filter(|&i| {
-                self.character_data(i)
-                    .token
-                    .as_ref()
-                    .is_some_and(|t| t.trap)
-            });
-            let group = if let Some(other) = other {
+            let group = if let Some(other) = self.bottom_trap(tile) {
                 let Some(group) = self.character(other).sp_group else {
                     continue;
                 };

@@ -197,8 +197,11 @@ impl B {
             self.queue_shared(g, key);
         }
     }
-    pub(super) fn refresh_shared(&mut self, g: Grid) {
+    pub(super) fn refresh_shared(&mut self, g: Grid, was_hidden: bool) {
         let hidden = self.tile(g).conditions == 16;
+        if hidden == was_hidden {
+            return;
+        }
         for key in self.live(g).shared.keys().cloned().collect::<Vec<_>>() {
             if hidden {
                 self.live(g).shared.get_mut(&key).unwrap().effect = None;
