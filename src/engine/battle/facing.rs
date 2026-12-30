@@ -65,7 +65,8 @@ impl BattleController {
         };
         unit.stopped_bake = None;
         // 26B42CC tests the playing intro before looking at its queued target, even at handoff.
-        let face = p.spine_clip().faces[index].clone();
+        let playing = p.spine_clip();
+        let face = playing.faces[index].clone();
         if face.is_none() || p.queued.is_some() || p.handoff_from.is_some() {
             let hit = face.is_some();
             if !p.rebind_face(&unit.clips, index, hit) {
@@ -82,9 +83,11 @@ impl BattleController {
         }
         let face = face.unwrap();
         if !std::sync::Arc::ptr_eq(&face, &p.face) {
-            // 26B4364–4424 reads the unwrapped Spine track (+0x88), not the baked point clock.
-            let time = (p.face.duration > 0.)
-                .then(|| (p.spine.track().time / p.face.duration * face.duration).clamp(0., 1.));
+            // 26B429C/4364: Spine can have consumed its queue without the bake following it.
+            let duration = playing.faces[old].as_ref().unwrap().duration;
+            p.clip = playing.clone();
+            let time = (duration > 0.)
+                .then(|| (p.spine.track().time / duration * face.duration).clamp(0., 1.));
             p.face = face.clone();
             p.start(&unit.clips, index, time);
             let last = p.spine.track().last;

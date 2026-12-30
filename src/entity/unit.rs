@@ -299,6 +299,7 @@ pub(crate) struct Unit {
     pub animator_state: Option<(Arc<str>, f32)>,
     pub frozen_animation: Option<(Arc<str>, f32)>,
     pub stopped_bake: Option<Arc<super::Timeline>>,
+    pub stopped_spine: Option<Box<super::animation::SpineState>>,
     /// The last local pose sampled by BakeMuzzleController, even after OnAnimatorStop (2705910).
     pub mount_sample: Option<MountSample>,
     /// First Unity animation to touch each mount's transform chain.
@@ -663,6 +664,7 @@ impl Unit {
             animator_state: None,
             frozen_animation: None,
             stopped_bake: None,
+            stopped_spine: None,
             // On first use Reset precedes TryInitialize (2BCBCEC, 273BCC4 → 26BADBC).
             mount_sample: kept
                 .last
@@ -795,7 +797,9 @@ impl Unit {
     }
     // 26B8408/450, 2705910: Spine clears its track, the bake remembers which face stopped.
     pub(crate) fn stop_animation(&mut self) -> Option<(Arc<str>, f32)> {
-        if let Some(play) = self.playback.take() {
+        if let Some(mut play) = self.playback.take() {
+            *play.spine.track() = Default::default();
+            self.stopped_spine = Some(Box::new(play.spine));
             self.stopped_bake = Some(play.face);
         }
         self.animator_state.take()

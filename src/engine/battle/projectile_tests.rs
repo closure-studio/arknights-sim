@@ -654,6 +654,56 @@ fn a_front_intro_delays_the_attack_but_a_turn_resumes_the_back_track() {
     }
 }
 
+/// 26A5198, 26B8408: neither a turn nor stopping the front clears the hidden back track.
+#[test]
+fn a_hidden_skeleton_keeps_its_queued_idle_and_survives_stop_on_the_other_face() {
+    for key in ["char_4125_rdoc", "char_4219_yukari"] {
+        let (mut b, id) = super::ability_component_tests::owner();
+        b.unit_mut(id).clips = Shipped::clips(key);
+        b.unit_mut(id).playback = None;
+        let name = |b: &BattleController| {
+            b.unit(id)
+                .playback
+                .as_ref()
+                .unwrap()
+                .spine_name()
+                .to_owned()
+        };
+        let settle = |b: &mut BattleController| {
+            b.tick_animation(id, 0.5);
+            b.tick_animation(id, 0.02);
+        };
+        b.face_to(id, (0., 1.), true, false);
+        b.play_at_speed(id, "Idle", 1.).unwrap();
+        for stopped in [false, true] {
+            let mut b = b.clone();
+            if !stopped {
+                b.play_at_speed(id, "Attack_Loop", 1.).unwrap();
+                settle(&mut b);
+                b.play_at_speed(id, "Idle", 1.).unwrap();
+                assert_eq!(name(&b), "Attack_End");
+            }
+            b.face_front(id, true);
+            b.play_at_speed(id, "Attack_Down_Loop", 1.).unwrap();
+            if stopped {
+                let (clip, speed) = b.unit_mut(id).stop_animation().unwrap();
+                b.play_at_speed(id, &clip, speed).unwrap();
+            }
+            settle(&mut b);
+            b.play_at_speed(id, "Idle", 1.).unwrap();
+            assert_eq!(name(&b), "Attack_Down_End");
+            b.face_to(id, (0., 1.), true, false);
+            assert_eq!(name(&b), if stopped { "Idle" } else { "Attack_End" });
+            settle(&mut b);
+            assert_eq!(name(&b), "Idle");
+            b.face_front(id, true);
+            assert_eq!(name(&b), "Idle");
+            b.play_at_speed(id, "Attack_Down_Loop", 1.).unwrap();
+            assert_eq!(name(&b), "Attack_Down_Begin");
+        }
+    }
+}
+
 #[test]
 fn a_turn_to_a_cached_queued_attack_does_not_repeat_its_marker() {
     use super::modifier_tests::brought;
