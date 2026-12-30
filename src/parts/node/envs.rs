@@ -18,6 +18,8 @@ use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
 
+pub(in crate::parts) mod shadow;
+
 type Node = Result<Box<dyn ActionNode>>;
 
 /// CreateNoSourceBuff 31C4F40, with which the scripts of environments add theirs.

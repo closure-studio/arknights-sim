@@ -9,6 +9,7 @@ use crate::read::{Fields, Object, Result, Rule::Data, Unused, every};
 use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
 mod blink;
+pub(super) use blink::location;
 pub(in crate::parts) use blink::read as blink;
 #[cfg(test)]
 mod tests;
