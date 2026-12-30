@@ -90,9 +90,9 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         (
             TEMPLATES,
             format!("{START}/0/$type"),
-            class("AssignRootTileToBB"),
+            class("SetBuildableHighLightUpdaterDirty"),
             MissingPart,
-            format!("{heal}.ON_BUFF_START[0].$type: no part is registered for AssignRootTileToBB"),
+            format!("{heal}.ON_BUFF_START[0].$type: no part is registered for SetBuildableHighLightUpdaterDirty"),
         ),
         (
             TEMPLATES,
