@@ -360,6 +360,7 @@ nodes! {
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
+    ("SpawnTokenOnTargetTile", summon::spawn_token),
     ("SpawnTokenByIdUseAbilitySelector", summon::on_found_tiles),
     ("SpawnTokenInCharacterRangeById", summon::in_character_range),
     ("SummonEnemyOnTargetTileWithRuntimeRoute",|o,s| summon::tile(o,s,true)),
@@ -913,11 +914,13 @@ category! {RANGES, RangeReader, is_range, [
     ("EmptyRange", range::empty),
     ("EntityLocateRange", range::locate),
     ("GlobalRange", range::global),
+    ("CrossTileRange", range::cross),
+    ("CrossTileRangeWithDist", range::cross_distance),
     ("GridPositionRange", range::grid),
     ("LiteCircleRange", range::lite_circle),
     ("PhysicsRange", range::physics),
 ] unbound [
-    "ArcCircleRange", "CrossTileRange", "CrossTileRangeWithDist", "HollowInfiniteLineRange", "InfiniteLineRange",
+    "ArcCircleRange", "HollowInfiniteLineRange", "InfiniteLineRange",
 ]}
 
 category! {SELECTORS, SelectorReader, is_selector, [
@@ -1102,6 +1105,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AttachListenerToTileAbility", Ability(ability::listen)),
     ("TimedTileLeaseAbility", Ability(ability::lease)),
     ("ProjectileToTileAbility", Ability(ability::tile_projectile)),
+    (
+        "ProjectileToTileWithExtraActionsAbility",
+        Ability(ability::tile_projectile_actions),
+    ),
     ("SpawnTokenOnTileAbility", Ability(ability::tile_instance)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("AnimatedActionToOwnerAbility", Ability(ability::to_owner)),

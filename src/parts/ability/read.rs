@@ -496,7 +496,7 @@ pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
     let action = tile_action(r)?;
     tiles(r, action.base.force_face, action)
 }
-pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
+fn read_tile_projectile(r: &mut Row<'_>) -> Result<tile::Projectile> {
     let attack = r.attack(true);
     let own = Shooting {
         shot: r.shot()?,
@@ -518,12 +518,36 @@ pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
         own,
         kind: ranged::Plain,
     };
-    let projectile = tile::Projectile {
+    Ok(tile::Projectile {
         base,
         keep: r.truth("_notClearProjectileOnCastStart")?,
         clear: r.truth("_finishProjectileWhenCastStart")?,
-    };
+    })
+}
+pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
+    let projectile = read_tile_projectile(r)?;
     tiles(r, projectile.base.base.base.force_face, projectile)
+}
+pub(in crate::parts) fn tile_projectile_actions(r: &mut Row<'_>) -> Result<Class> {
+    let base = read_tile_projectile(r)?;
+    let force = base.base.base.base.force_face;
+    // GatherProjectiles 305725C includes the keys used by extra nodes.
+    for key in r.words("_extraProjectileKeys")? {
+        if !key.is_empty() {
+            r.projectile("_extraProjectileKeys", &key)?;
+        }
+    }
+    let event = projectile_event(r, "_extraActionEvent")?;
+    let actions = r.actions("_extraActions")?;
+    // 30571DC/218: unlike RangedAttackWithExtraActions, only replace a hit with a nonempty hit list.
+    let alone = r.truth("_overwriteHitObjectActions")? && event == 0 && !actions.is_empty();
+    let projectile = ranged::WithActions {
+        base,
+        event,
+        actions,
+        alone,
+    };
+    tiles(r, force, projectile)
 }
 fn spawned_buffs(r: &mut Row<'_>) -> Result<BuffList> {
     if r.truth("_addBuffsToSpawnedToken")? {
@@ -539,7 +563,7 @@ pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
     if r.truth("_spawnSelf")? {
         return Err(r.reject("_spawnSelf", Abilities("require a serialized instance")));
     }
-    let member = crate::parts::unit::token(r)?;
+    let member = crate::parts::unit::token(r, "favorBattlePhase")?;
     if let Some(token) = &member {
         r.instance(token);
     }
@@ -2133,13 +2157,16 @@ pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {
         clears: r.truth("_removeBuffsIfNoValidTarget")?,
     }))
 }
-pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
-    let field = "_actionEvent";
-    let event = u8::try_from(r.whole(field)?).ok();
-    let event = event.filter(|&event| usize::from(event) < ProjectileEvent::ALL.len());
+fn projectile_event(r: &mut Row<'_>, field: &'static str) -> Result<u8> {
     let rule = Data("require a projectile event from 0 to 6");
+    u8::try_from(r.whole(field)?)
+        .ok()
+        .filter(|&event| usize::from(event) < ProjectileEvent::ALL.len())
+        .ok_or_else(|| r.reject(field, rule))
+}
+pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(ranged::WithActions {
-        event: event.ok_or_else(|| r.reject(field, rule))?,
+        event: projectile_event(r, "_actionEvent")?,
         actions: r.actions("_actions")?,
         alone: r.truth("_overwriteAbilityActions")?,
         base: shooter(r, Ok(ranged::Plain))?,
