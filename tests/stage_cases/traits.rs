@@ -533,6 +533,31 @@ fn the_trait_of_a_module_is_the_ability_of_its_root_in_any_order() {
     operators::run(&cut, &with_module(1), &prefabs).unwrap();
 }
 
+#[test]
+fn a_module_with_a_talent_still_needs_its_root_ability_as_a_trait() {
+    let part = "varkis_equip_1_3_p1";
+    let mut input = at("char_4166_varkis", (2, 50), &[(1, 0, 1)]);
+    input.squad[0].module = Some(Module {
+        id: "uniequip_002_varkis".into(),
+        level: 3,
+    });
+    Run::load(&MIRROR, ID, &PREFABS, &input).unwrap();
+    let mut r = record("module", part);
+    let rows = r.as_array_mut().unwrap();
+    let index = rows.iter().position(|row| row[1] == PASSIVE).unwrap();
+    let id = rows.remove(index)[0].clone();
+    rows[0][2][0]
+        .as_array_mut()
+        .unwrap()
+        .retain(|pair| pair[0][1] != id);
+    let (_export, prefabs) = edited(&[SLIME, SABER], "module", part, &r);
+    let error = Run::load(&MIRROR, ID, &prefabs, &input)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("resKey: require a trait"), "{error}");
+}
+
 /// The module of each exported operator that has one, at each level, on a member of phase 2.
 #[test]
 fn every_module_loads() {

@@ -271,6 +271,7 @@ fn shipped_component_readers() {
             "char_302_glaze",
             -450731498933231037,
         ),
+        ("DurbusAbility", "enemy_1346_ynshp", 4308144818083633095),
         (
             "SimpleTraceTargetAbility",
             "enemy_9017_achunt",

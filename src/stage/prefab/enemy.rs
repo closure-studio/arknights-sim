@@ -72,11 +72,23 @@ pub(crate) enum BlockCondition {
     Tag(Vec<String>),
 }
 
+impl BlockCondition {
+    pub(crate) fn new(kind: i32, pairs: Vec<[String; 2]>, tags: Vec<String>) -> Self {
+        match kind {
+            1 => Self::AnyPair(pairs),
+            2 => Self::SamePairs(pairs),
+            3 => Self::Tag(tags),
+            _ => Self::None,
+        }
+    }
+}
+
 /// What is there for the eye and the ear. Nothing in a battle asks for it.
 const SHOWN: &[&str] = &[
     // 26A030C / 26A31F0: reads buff alpha for a separate Spine track only.
     "BuffBlackboardExtraLayer",
     "CharacterAudioHooker",
+    "EffectImportData", // 265DE34–9C: import, resource and sorting layer only.
     "EffectWhenPlayAnimation",
     "EmptyAnimator",
     "FaceSwitcher",
@@ -249,12 +261,7 @@ fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {
         let tags = own.get("_filterTags")?;
         let tags = tags.elements()?.map(|t| Ok(t.field.string()?.to_owned()));
         let tags = tags.collect::<Result<_>>()?;
-        Ok(match kind {
-            1 => BlockCondition::AnyPair(pairs),
-            2 => BlockCondition::SamePairs(pairs),
-            3 => BlockCondition::Tag(tags),
-            _ => BlockCondition::None,
-        })
+        Ok(BlockCondition::new(kind, pairs, tags))
     };
     read().map_err(|_| f.reject(name, Data("require a SpecialBlockCondition")))
 }
