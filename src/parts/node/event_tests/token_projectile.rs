@@ -299,6 +299,32 @@ fn a4_hdbell_sweeps_before_arrival_and_updates_scale_on_stop() {
 }
 
 #[test]
+fn blizzard_pushes_the_snapshot_enemy_in_the_selected_cardinal_direction() {
+    let mut raw = row("blizzard_s[knockback_right]", "KnockBackWithDirection");
+    let right = checked_node(raw.clone(), "_direction");
+    let (mut base, source, _, mut s) = owner();
+    let enemy = moving_enemy(&mut base);
+    s.target = Some(enemy);
+    let board = base.boards.insert(Blackboard::default());
+    let run = |list: &ActionList, force, direction| {
+        let mut b = base.clone();
+        b.write(Some(&board), "force", V::Number(force));
+        b.write(Some(&board), "direction", V::Number(direction));
+        let ok = b.run_actions(list, Some(&board), BUFF, &mut s.clone());
+        (ok, b.enemy(enemy).forced.velocity)
+    };
+    let (ok, (x, y)) = run(&right, 3., 2.);
+    assert!(ok && x > 0. && y == 0.);
+    assert_eq!(run(&right, -10., 2.), (false, (0., 0.)));
+    raw["_useDirectionFromBlackboard"] = json!(true);
+    let from_board = checked_node(raw, "_directionKey");
+    assert_eq!(run(&from_board, 3., 2.), (true, (0., -x)));
+    assert_eq!(run(&from_board, 3., 4.), (false, (0., 0.)));
+    s.target = Some(source);
+    assert!(!base.run_actions(&right, Some(&board), BUFF, &mut s));
+}
+
+#[test]
 fn a4_hdbell_knockback_uses_current_direction_and_optional_turn() {
     let mut raw = row(
         "char_hdbell_s1_knock_back",

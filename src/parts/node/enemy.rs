@@ -5,8 +5,8 @@ use crate::engine::{
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType, Snapshot},
 };
-use crate::read::{Object, Result, Rule::Data, Unused};
-use crate::stage::{GridPosition, map::MotionMode};
+use crate::read::{Fields, Object, Result, Rule::Data, Unused, every};
+use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
 mod blink;
 pub(in crate::parts) use blink::read as blink;
@@ -24,6 +24,7 @@ enum Action {
     Remove,
     Interrupt,
     Profile(u8, bool),
+    Block(BlockCondition),
     Motion(Option<i32>),
     UpdateTile(bool),
     Release,
@@ -93,6 +94,33 @@ pub(in crate::parts) fn profile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
     Ok(Box::new(Command(
         target(v, "_target")?,
         Action::Profile(which, v.bool("_enable")?),
+    )))
+}
+pub(in crate::parts) fn block(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let kind = one_of(
+        v,
+        "_type",
+        &[
+            ("NONE", 0),
+            ("BUFF_KEY_PAIR_OR", 1),
+            ("BUFF_KEY_MATCH_AND", 2),
+            ("FILTER_TAGS", 3),
+        ],
+        Data("require a SpecialBlockCondition type"),
+    )?;
+    let pairs = every(v.get("_buffKeyPairs")?.indexed()?.map(|pair| {
+        let mut pair = pair.object()?;
+        let keys = [
+            pair.string("blockeeBuffKey")?.into(),
+            pair.string("blockerBuffKey")?.into(),
+        ];
+        pair.close();
+        Ok(keys)
+    }))?;
+    let condition = BlockCondition::new(kind, pairs, v.words("_filterTags")?);
+    Ok(Box::new(Command(
+        target(v, "_enemy")?,
+        Action::Block(condition),
     )))
 }
 pub(in crate::parts) fn update_tile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -221,16 +249,16 @@ impl ActionNode for Command {
         let Some(id) = b.action_target(s, self.0) else {
             return false;
         };
-        let bb = b.board(board);
+        let bb = || b.board(board);
         let grid = |row: &str, col: &str| {
             Some(GridPosition {
-                row: bb.int(row)?,
-                col: bb.int(col)?,
+                row: bb().int(row)?,
+                col: bb().int(col)?,
             })
         };
         match &self.1 {
             Action::Motion(mode) => {
-                let mode = match mode.map(|m| bb.int("motion").unwrap_or(m)) {
+                let mode = match mode.map(|m| bb().int("motion").unwrap_or(m)) {
                     None => None,
                     Some(0) => Some(MotionMode::Walk),
                     Some(1) => Some(MotionMode::Fly),
@@ -239,6 +267,8 @@ impl ActionNode for Command {
                 b.change_motion(id, mode);
             }
             _ if !b.is_enemy(id) => return false,
+            // 3346694 → 2B78BB0: replaces the condition until enemy reset, not buff end.
+            Action::Block(condition) => b.enemy_mut(id).block_condition.clone_from(condition),
             // 336557C, 3343B70. The latter also kills an unfinished block slide.
             Action::UpdateTile(force) => b.update_current_tile(id, *force),
             Action::Release => b.release_from_blocker(id),
@@ -264,7 +294,7 @@ impl ActionNode for Command {
                 set,
                 instant,
             } => {
-                let delta = bb.number(key).unwrap_or(*offset);
+                let delta = bb().number(key).unwrap_or(*offset);
                 let z = if *set {
                     delta
                 } else {
@@ -282,7 +312,7 @@ impl ActionNode for Command {
                 b.set_height_offset(id, z, *instant);
             }
             Action::Volume(value, minus) => {
-                let n = bb.int("block_volume").unwrap_or(*value);
+                let n = bb().int("block_volume").unwrap_or(*value);
                 let delta = if *minus { n.wrapping_neg() } else { n };
                 b.set_volume_addition(id, b.enemy(id).volume_addition.wrapping_add(delta));
             }
@@ -335,7 +365,7 @@ impl ActionNode for Command {
                 }
             }
             Action::Skill(t) => {
-                let name = bb.text("skill_name").unwrap_or(&t.name);
+                let name = bb().text("skill_name").unwrap_or(&t.name);
                 if name.is_empty() {
                     return false;
                 }
@@ -373,7 +403,7 @@ impl ActionNode for Command {
                 let radius = if key.is_empty() {
                     *max
                 } else {
-                    bb.number(key).unwrap_or(*max)
+                    bb().number(key).unwrap_or(*max)
                 };
                 let offset = if radius > 0. {
                     let rng = b.random_imp();
