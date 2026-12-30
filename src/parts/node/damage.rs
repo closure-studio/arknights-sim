@@ -85,6 +85,11 @@ enum Base {
         attribute: Attribute,
         scale: String,
     },
+    Es {
+        source: Target,
+        target: Target,
+        no_source: bool,
+    },
     CurrentHp {
         target: Target,
         ceil: bool,
@@ -545,6 +550,26 @@ pub(in crate::parts) fn current_hp(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     }))
 }
 
+/// DamageViaEs.Execute 3227A4C: no source notifications and no read of _ignoreForSp.
+pub(in crate::parts) fn via_es(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let (kind, attack) = damage_fields(n)?;
+    n.ignore(Unused::Native, &["_ignoreForSp"]);
+    Ok(Box::new(Damage {
+        kind,
+        attack,
+        way: way(n, "_applyWay")?,
+        ignore_sp: false,
+        flags: flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?
+            | flag(n, "_isUndeadable", Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME)?,
+        times: None,
+        base: Base::Es {
+            source: target(n, "_sourceType")?,
+            target: target(n, "_targetType")?,
+            no_source: n.bool("_noSourceDamage")?,
+        },
+    }))
+}
+
 /// DamageViaAttr.Execute 3227500. True selects the source (3227648), as for max HP.
 pub(in crate::parts) fn via_attr(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let (kind, attack) = damage_fields(n)?;
@@ -591,6 +616,23 @@ impl ActionNode for Damage {
             Base::Board { key, .. } => {
                 let Some(id) = s.target else { return false };
                 (None, id, value(key), b.fp(board, "atk_scale", 1.))
+            }
+            &Base::Es {
+                source,
+                target,
+                no_source,
+            } => {
+                let Some((id, by)) = b.action_target(s, target).zip(b.action_target(s, source))
+                else {
+                    return false;
+                };
+                // 3227B9C–C38: even the unattributed hit uses the selected source's ES.
+                (
+                    (!no_source).then_some(by),
+                    id,
+                    b.unit(by).es,
+                    b.fp(board, "atk_scale", 1.),
+                )
             }
             Base::Attribute {
                 source,

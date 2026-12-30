@@ -3,6 +3,49 @@ use crate::engine::{CancelReason, context::AttackInfo};
 use crate::entity::{DamageType, Element};
 
 #[test]
+fn r4_a1_humus_records_current_shield_only_with_an_owner() {
+    let read = node("humus_t_1", "AssignEntityEsIntoBlackboard", "_targetType");
+    let (mut b, id, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    b.unit_mut(id).es = Fp::from_float(12.5);
+    assert!(b.run_actions(&read, Some(&board), BUFF, &mut s));
+    assert_eq!(b.board(Some(&board)).number("es_value"), Some(12.5));
+    s.buff = None;
+    assert!(!b.run_actions(&read, Some(&board), BUFF, &mut s));
+    assert_eq!(b.board(Some(&board)).number("es_value"), Some(12.5));
+}
+
+#[test]
+fn r4_a1_humus_consumes_the_scaled_shield_and_no_source_still_needs_es() {
+    let hit = node("humus_t_1[damage_via_es]", "DamageViaEs", "_damageType");
+    let magic = node("rogue_1_damage_via_es[magic]", "DamageViaEs", "_sourceType");
+    let (mut b, id, other, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    b.set_max_es(id, Fp::from(1));
+    b.unit_mut(id).es = Fp::from(100);
+    let hp = b.unit(id).hp;
+    let mut full = b.clone();
+    assert!(full.run_actions(&hit, Some(&board), BUFF, &mut s));
+    assert_eq!((full.unit(id).es, full.unit(id).hp), (Fp::from(0), hp));
+    b.write(Some(&board), "atk_scale", V::Number(0.5));
+    assert!(b.run_actions(&hit, Some(&board), BUFF, &mut s));
+    assert_eq!((b.unit(id).es, b.unit(id).hp), (Fp::from(50), hp));
+    b.unit_mut(other).es = Fp::from(20);
+    s.source = None;
+    assert!(!b.run_actions(&magic, Some(&board), BUFF, &mut s));
+    s.source = Some(other);
+    assert!(b.run_actions(&magic, Some(&board), BUFF, &mut s));
+    assert!(matches!(
+        b.trace().unwrap().iter().rev().find_map(|r| match r.event {
+            crate::trace::Event::Modify { source, uid, .. } if uid == b.instance_uid(id) =>
+                Some(source),
+            _ => None,
+        }),
+        Some(0)
+    ));
+}
+
+#[test]
 fn r4_a1_forcer_checks_the_attack_scale_with_strict_epsilon() {
     let check = load(json!([row("forcer_t_1", "IsAtkScaleZero")])).unwrap();
     let (mut b, _, _, mut s) = owner();
@@ -228,6 +271,24 @@ fn weak_block_filters_cancelled_values_but_muwiz_can_read_zero() {
     assert!(!b.run_actions(&filter, h, BUFF, &mut s));
     assert!(!b.run_actions(&read, h, crate::engine::action::FROM_ABILITY, &mut s));
     assert_eq!(b.board(h).int("cur_damage_value"), Some(40));
+}
+
+#[test]
+fn r4_a1_chestnut_recognizes_only_ep_add_even_at_zero() {
+    let check = load(json!([row("chnut_t_1", "IsElementHeal")])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let target = ObjectPtr::new(&b, id);
+    let one = Fp::from(1);
+    s.modifier = Modifier::element_heal(Fp::from(0), None, target);
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
+    s.modifier.set_value(one);
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
+    assert!(s.modifier.cancel(CancelReason::Interrupt));
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+    s.modifier = Modifier::element_damage(one, Element::Fire, None, target);
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+    s.modifier = Modifier::heal(one, None, target);
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
 }
 
 #[test]

@@ -194,6 +194,40 @@ impl ActionNode for UpdateStackBuffMaxStackCnt {
     }
 }
 
+/// SetStackCountViaBlockNum 31C0B64: changes the group limit, not the current stack.
+#[derive(Debug)]
+struct BlockLimit;
+
+pub(in crate::parts) fn block_limit(
+    _: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(BlockLimit))
+}
+impl ActionNode for BlockLimit {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if let Some((id, buff)) = s.target.zip(s.buff) {
+            let count = b.block_cnt(id);
+            if count == 0 {
+                b.mark_finish(buff, true);
+            } else {
+                b.set_max_stack(id, buff, count);
+            }
+        }
+        true
+    }
+}
+
 /// UpdateBuffPriorityBlackboardValues 31C1030, with its `_blackboardKeys`.
 #[derive(Debug)]
 struct UpdateBuffPriorityBlackboardValues(Vec<String>);

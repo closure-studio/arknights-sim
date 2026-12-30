@@ -3,7 +3,7 @@ use super::hit::{HitList, merge_scale};
 use crate::engine::ability::{AbilityClass, Animated};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin, Scaling};
-use crate::engine::{BattleController, Fp, InstanceId};
+use crate::engine::{BattleController, Fp, InstanceId, ObjectPtr};
 use crate::entity::{
     AbilityEvent, AbilityRef, Assignment, Effects, MELEE, MountKind, ProjectileData, RANGED, States,
 };
@@ -180,6 +180,73 @@ impl AbilityClass for MultiMeleeHeal {
     }
 }
 
+/// ContinuouslyRangedHeal 303D5A0. The repeat shot is selected at cast start, not on impact.
+#[derive(Debug)]
+pub(crate) struct Continuous {
+    pub base: RangedHeal,
+    pub scale: f32,
+    pub scale_ep: bool,
+    pub second: Arc<ProjectileData>,
+}
+#[derive(Clone, Default)]
+struct Streak {
+    scale: Fp,
+    last: Option<ObjectPtr>,
+    shot: Option<Arc<ProjectileData>>,
+}
+impl AbilityClass for Continuous {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Streak::default());
+    }
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        self.base.set_data(b, a, owner, data);
+        let scale = b.fp(
+            Some(&b.ability(a).board),
+            "heal_continuously_scale",
+            self.scale,
+        );
+        b.ability_mut(a).own.get_mut::<Streak>().scale = scale;
+    }
+    // 303E2F8: reset the weak target and repeat flag, not the assigned scale.
+    fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.reset(b, a);
+        let own = b.ability_mut(a).own.get_mut::<Streak>();
+        own.last = None;
+        own.shot = None;
+    }
+    // 303DBDC / 303DAB8: compare locked input targets and mutate the existing nodes.
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef) {
+        let target = b.input_target(a);
+        let own = b.ability(a).own.get::<Streak>();
+        let repeat = own.last.and_then(|p| p.lock(b)) == target;
+        let scale = own.scale;
+        let healing = b.ability(a).own.get::<Healing>();
+        let hp = healing.0.as_ref().expect("assigned heal").original;
+        let ep = healing.1;
+        let ptr = target.map(|id| ObjectPtr::new(b, id));
+        let own = b.ability_mut(a).own.get_mut::<Streak>();
+        own.shot = repeat.then(|| self.second.clone());
+        if !repeat {
+            own.last = ptr;
+        }
+        b.scale_heal(a, if repeat { scale } else { hp }, !repeat);
+        if self.scale_ep {
+            b.scale_element_heal(a, if repeat { scale } else { ep }, !repeat);
+        }
+        self.base.cast_start(b, a);
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RangedHeal {
     pub base: Heal,
@@ -227,8 +294,14 @@ impl AbilityClass for RangedHeal {
         };
         self.base.cast_on_target(b, a, target, &direct);
         if let Some(target) = target {
+            // 303F290 / 303DF8C: resolve the projectile after the direct actions.
+            let shot = b
+                .ability(a)
+                .own
+                .find::<Streak>()
+                .and_then(|own| own.shot.clone());
             b.launch(Launch {
-                data: &self.shot,
+                data: shot.as_ref().unwrap_or(&self.shot),
                 from: Origin::Ability(a.clone()),
                 start: b.aim_at(b.ability_owner(a), self.mount),
                 target: b.aim_at(target, MountKind::HIT),
