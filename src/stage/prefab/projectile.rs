@@ -15,6 +15,8 @@ use crate::parts::target::range::Colliders;
 use crate::parts::{PROJECTILE_PARTS, PROJECTILES};
 use crate::read::Rule::Projectiles;
 
+mod grouped;
+
 /// The components of the engine that only show.
 const NATIVE: [&str; 3] = ["SpriteRenderer", "TrailRenderer", "Transform"];
 
@@ -181,6 +183,16 @@ fn read(
             }
             continue;
         };
+        // A movement controller is a FriendComponent, not a Projectile.Behaviour.
+        if matches!(part, ShotPart::TimeSwitch) {
+            continue;
+        }
+        if matches!(part, ShotPart::Group) && children {
+            return Err(path.reject(
+                "_containsChildrenBehaviours",
+                Projectiles("require group children outside the shot's own behaviour list"),
+            ));
+        }
         // GetComponents of the root, or with those below it (29E8D20).
         if c.owner != 0 && !children {
             continue;
@@ -276,14 +288,18 @@ fn read(
         } else {
             c.owner
         });
-        let read = match part {
+        let result = match part {
+            ShotPart::TimeSwitch => unreachable!(),
+            ShotPart::Group => grouped::read(&mut row),
             ShotPart::Shown => {
                 parts.push((short(part_name), Arc::new(Shown)));
                 continue;
             }
-            ShotPart::Acts(read) | ShotPart::Shaped(read) | ShotPart::Bounces(read) => read,
+            ShotPart::Acts(read) | ShotPart::Shaped(read) | ShotPart::Bounces(read) => {
+                read(&mut row)
+            }
         };
-        match read(&mut row) {
+        match result {
             Ok(part) => {
                 c.data.close(&path);
                 parts.push((short(part_name), part));

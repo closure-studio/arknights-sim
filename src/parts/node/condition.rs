@@ -59,6 +59,9 @@ enum Condition {
     AnyFlag(Target, Vec<i32>),
     Immune(Target, Flag, bool),
     Audio(Target, bool),
+    ProjectileAudio(bool),
+    FaceFront,
+    ValidToken(Target),
     Bgm(bool),
     ProjectileAudio(bool),
     FaceFront,
@@ -221,6 +224,21 @@ pub(in crate::parts) fn immune(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         flag(o)?,
         o.bool("_isUnset")?,
     )))
+}
+
+pub(in crate::parts) fn projectile_audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::ProjectileAudio(
+        o.word("_audioSignal")?.is_some(),
+    )))
+}
+
+pub(in crate::parts) fn face_front(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_FroceFaceFront")?;
+    Ok(Box::new(Condition::FaceFront))
+}
+
+pub(in crate::parts) fn valid_token(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::ValidToken(target(o, "_hostType")?)))
 }
 
 pub(in crate::parts) fn bgm(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1178,6 +1196,19 @@ impl ActionNode for Condition {
                 .is_some_and(|id| b.unit(id).attributes.flags.immune(*flag) != *unset),
             // 3333128: camera culling inside PlayAudioAtPos (26E3B50) cannot change success.
             Self::Audio(who, signal) => b.action_target(s, *who).is_some() && *signal,
+            // 3333724: PlayAudioAtPos has no battle side effects.
+            Self::ProjectileAudio(signal) => *signal && s.projectile.is_some(),
+            // 3254C38, 26A4140: only CharacterAnimator receives the visual flag.
+            Self::FaceFront => s.target.is_some_and(|id| b.is_character(id)),
+            // 32CA334–32CA480: FetchTokenOrHost caps the list before checking alive.
+            Self::ValidToken(who) => b
+                .action_target(s, *who)
+                .filter(|&id| b.is_character(id))
+                .is_some_and(|id| {
+                    b.token_or_host(id)
+                        .take(128)
+                        .any(|t| b.is_character(t) && b.alive(t))
+                }),
             // 33334C8, 27AF094: only the branch result matters to the simulation.
             Self::Bgm(running) => {
                 s.source.is_some_and(|id| !running || b.alive_or_reborn(id))
