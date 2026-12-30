@@ -154,7 +154,8 @@ fn side(n: &mut Object<'_>, field: &str) -> Result<BattleSide> {
 #[derive(Debug)]
 enum Give {
     FromTarget {
-        to: Target,
+        /// None selects the source's host (31BA3C8).
+        to: Option<Target>,
         from: Target,
         grant: Grant,
     },
@@ -166,6 +167,18 @@ enum Give {
     },
 }
 
+/// CreateBuffToHost 31BA24C / GatherBuffs 31BA4C8.
+pub(in crate::parts) fn host(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let buff = n.get("_buffData")?.object()?;
+    Ok(Box::new(Give::FromTarget {
+        to: None,
+        from: target(n, "_sourceType")?,
+        grant: Grant {
+            data: new_buff(n, buff, None, site)?,
+            ends: derived(n)?,
+        },
+    }))
+}
 pub(in crate::parts) fn from_target(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let to = target(n, "_buffOwner")?;
     let from = target(n, "_target")?;
@@ -174,7 +187,11 @@ pub(in crate::parts) fn from_target(n: &mut Object<'_>, site: &mut Site<'_, '_>)
         data: new_buff(n, buff, to, site)?,
         ends: derived(n)?,
     };
-    Ok(Box::new(Give::FromTarget { to, from, grant }))
+    Ok(Box::new(Give::FromTarget {
+        to: Some(to),
+        from,
+        grant,
+    }))
 }
 pub(in crate::parts) fn to_side(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Give::Side {
@@ -202,10 +219,12 @@ pub(in crate::parts) fn to_profession(n: &mut Object<'_>, site: &mut Site<'_, '_
 impl ActionNode for Give {
     fn allowed_source(&self) -> SourceType {
         match self {
-            Self::Side {
-                professions: None, ..
-            } => ALL,
-            _ => crate::engine::action::BUFF,
+            Self::FromTarget { to: Some(_), .. }
+            | Self::Side {
+                professions: Some(_),
+                ..
+            } => crate::engine::action::BUFF,
+            _ => ALL,
         }
     }
     fn execute(
@@ -218,10 +237,14 @@ impl ActionNode for Give {
     ) -> bool {
         match self {
             Self::FromTarget { from, to, grant } => {
-                let Some((to, from)) = b.action_target(s, *to).zip(b.action_target(s, *from))
-                else {
+                let Some(from) = b.action_target(s, *from) else {
                     return false;
                 };
+                let to = match to {
+                    Some(to) => b.action_target(s, *to),
+                    None => b.any_unit(from).and_then(|_| b.host_of(from)),
+                };
+                let Some(to) = to else { return false };
                 let ability = s.buff.and_then(|id| b.buff_ability(id));
                 grant.give(
                     b,

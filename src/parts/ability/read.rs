@@ -484,6 +484,11 @@ pub(in crate::parts) fn lease(r: &mut Row<'_>) -> Result<Class> {
     };
     tiles(r, part.base.base.force_face, part)
 }
+pub(in crate::parts) fn trigger_tile(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Native, &["_useDynamicAttackType"]);
+    let base = r.animated()?;
+    tiles(r, base.force_face, tile::Trigger(base))
+}
 pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
     let action = tile_action(r)?;
     tiles(r, action.base.force_face, action)
@@ -1942,6 +1947,11 @@ pub(in crate::parts) fn same_target(r: &mut Row<'_>) -> Result<Behaviour> {
         same: r.buffs("_buffsWhenCastOnSameTarget")?,
         switched: r.buffs("_buffsWhenSwitchTarget")?,
     }))
+}
+pub(in crate::parts) fn exclude_succeeded(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(crate::parts::target::selector::ExcludeSucceeded(
+        r.truth("_clearSelectorCacheWhenCastOnTarget")?,
+    )))
 }
 pub(in crate::parts) fn cast_targets(r: &mut Row<'_>) -> Result<Behaviour> {
     let number = r.whole("_postFilter")?;

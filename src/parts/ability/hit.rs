@@ -7,7 +7,7 @@ use crate::entity::{
     AbilityRef, Assignment, Attribute, BUFF_ATTACK, DamageType, Element, FinishReason, HitRef,
     States,
 };
-use crate::parts::node::flow::AlwaysNext;
+use crate::parts::node::flow::Pass::AlwaysNext;
 use crate::parts::node::hit::{Damage, ElementHit};
 use std::sync::Arc;
 

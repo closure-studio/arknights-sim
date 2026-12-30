@@ -1451,6 +1451,14 @@
       ],
       "children": []
     },
+    "enemy_dusocr_2_attack_01_trail_Die": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "enemy_duspfr_2_Die_02": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_4.bf50f0.ab",
       "scripts": [
@@ -4564,6 +4572,13 @@
       "children": []
     },
     "trap_skzth_range_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_stmpq_01": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
         "ParticleEffect"
