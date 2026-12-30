@@ -179,7 +179,7 @@ impl Component for Carnival {
         // 283A354/DC/464: listeners belong to this environment.
         b.env_listen(
             me.uid,
-            BattleEvent::GameStart,
+            BattleEvent::Playing, // 283A354: event 2 (26F0924), after the first scheduler advance.
             Arc::new(move |b, _| start(b, me, &trap)),
         );
         b.env_listen(
@@ -341,6 +341,40 @@ mod tests {
     use super::super::tests::{managers, neighbours, node, run};
     use super::*;
     const KEY: &str = "env_020_act38side";
+    #[test]
+    fn r4_b1_first_wave_precedes_firework_allocation() {
+        use crate::stage::{Input, Run, prefab::shipped::LEVEL_INPUTS};
+        use crate::trace::Event;
+        let run = Run::load(
+            &super::super::tests::DATA,
+            "act38side_01",
+            &LEVEL_INPUTS,
+            &Input::default(),
+        )
+        .unwrap();
+        let mut b = B::new(1);
+        b.record_trace();
+        b.start_game(Arc::new(run));
+        let rows = b.trace().unwrap();
+        let trap = rows
+            .iter()
+            .find_map(|r| match &r.event {
+                Event::Deploy { uid, character, .. } if character == "trap_186_cnvfwks" => {
+                    Some(*uid)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let wave = rows
+            .iter()
+            .position(|r| matches!(r.event, Event::Wave { .. }))
+            .unwrap();
+        let allocated = rows
+            .iter()
+            .position(|r| matches!(r.event, Event::Allocate { uid, .. } if uid == trap))
+            .unwrap();
+        assert!(wave < allocated, "wave {wave}, trap allocation {allocated}");
+    }
     #[test]
     fn r4_b1_only_a_fun_level_loses_on_owner_finish() {
         let list = node("trap_cnvfwks[mark]", "Act38SideCheckFunLevelLost", &[]).unwrap();
