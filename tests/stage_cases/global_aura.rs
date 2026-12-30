@@ -499,6 +499,44 @@ fn a_global_aura_of_a_mode_is_reattached_on_each_switch() {
 }
 
 #[test]
+fn a_shared_module_prefab_attaches_its_aura_as_a_talent_then_as_a_trait() {
+    let input = squad(&[(RANG, 1, (4, 7), 3), (SPECTER, 2, (3, 5), 1)], 2);
+    let mut cut = FIXTURE.clone();
+    cut[MODULE_LEVELS][MODULE]["phases"][1]["parts"][0]["resKey"] = json!(PART);
+    let mut b = start(&cut, &input, &PREFABS);
+    replay::advance_to(&mut b, 3);
+    // The talent hears Specter's birth (2BCFAA4); the trait then visits both units (2B69A3C, 307D898).
+    let aura = |card| (2, format!("{AURA} on {card} by 2"));
+    assert_eq!(
+        story(&b),
+        [
+            aura(1),
+            (2, "ghost_t_1 on 2 by 2".into()),
+            aura(2),
+            aura(1),
+            aura(2),
+        ]
+    );
+
+    // Only the trait requests the edited prefab. Its root Talent cannot replace the Ability (29FDF30).
+    cut[MODULE_LEVELS][MODULE]["phases"][1]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    let mut r = record("module", PART);
+    let id = component(&mut r, AURA_CLASS)[0].clone();
+    r.as_array_mut().unwrap().retain(|row| row[0] != id);
+    r[0][2][0]
+        .as_array_mut()
+        .unwrap()
+        .retain(|pair| pair[0][1] != id);
+    let (_export, prefabs) = edited(&[SABER, SLIME], "module", PART, &r);
+    let error = operators::run(&cut, &input, &prefabs).err().unwrap();
+    let path = format!("{MODULE}.phases[1].parts[0].resKey: require a trait");
+    assert!(error.contains(&path), "{path}\n{error}");
+}
+
+#[test]
 fn equipment_keys_and_payloads_are_validated_independently() {
     let input = squad(&[(SPECTER, 1, (3, 5), 1)], 2);
     let path = format!("{MODULE}.phases[1].parts[1].resKey {PART}");
@@ -615,11 +653,6 @@ fn equipment_keys_and_payloads_are_validated_independently() {
             "1/resKey".into(),
             json!("ghost_equip_1_2_p1"),
             format!("{own}.resKey"),
-        ),
-        (
-            "0/resKey".into(),
-            json!(PART),
-            format!("{MODULE}.phases[1].parts[0].resKey"),
         ),
         (
             "1/resKey".into(),
