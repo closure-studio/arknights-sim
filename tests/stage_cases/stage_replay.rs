@@ -170,7 +170,7 @@ fn check_records(
 ) {
     // Use the public grammar to construct typed literals. Only the body is under test.
     let expected = Trace::parse(&format!(
-        "trace 3 test\nstage scenario\nrun seed=0\n{body}\n"
+        "trace 4 test\nstage scenario\nrun seed=0\n{body}\n"
     ))
     .unwrap_or_else(|e| panic!("{name} expected records: {e}"));
     let slot = |r: &Record| {

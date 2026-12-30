@@ -1238,7 +1238,7 @@ FaceSwitcher 每次重置逻辑侧为 `_defaultLOrR`（1 右，其余左，26A5B
 
 ## 轨迹、参考和验收
 
-一局一个文件 `<id>.trace.gz`，由 ArkHook 在设备上写成，模拟器直接读取，中间没有转换，也不手工修改。本节是格式三的说明；[src/trace.rs](../src/trace.rs) 的 `events!` 是它在模拟器中的唯一实现，读、写和比较都由这张表生成。改格式要同时改 ArkHook 和这里，并重录参考。
+一局一个文件 `<id>.trace.gz`，由 ArkHook 在设备上写成，模拟器直接读取，中间没有转换，也不手工修改。本节是格式四的说明；[src/trace.rs](../src/trace.rs) 的 `events!` 是它在模拟器中的唯一实现，读、写和比较都由这张表生成。改格式要同时改 ArkHook 和这里，并重录参考。
 
 ### 文件和头
 
@@ -1247,7 +1247,7 @@ gzip 压缩的文本。行以 LF 结尾，字段之间一个空格，只用可�
 头取自 LoadAutoReplayGame（26D2B4C）的入口：
 
 ```text
-trace 3 <资源版本>
+trace 4 <资源版本>
 stage <stageId>
 run seed=<i32>
 member <card> <character> <phase> <level> <favor> <potential> <skill> <skill_level> [<module> <level>]
@@ -1296,6 +1296,7 @@ op <stamp> <op> <card> <row> <col> <direction>
 | `buff_new` uid buff source key | Buff.Reset 273F160 返回 |
 | `buff_on` uid buff | NewBuff 274D45C 返回。没有留下增益时 buff 为 0 |
 | `buff_off` uid buff | MarkFinish 274199C 入口，尚未结束，也不在结束前的动作中。uid 是 `buff_new` 写的单位，它离场之后也一样。失效的动作又结束自己的增益有两行（2741AA4 早于 2741AAC，如 `enemy_duspfr_flame[cd]`） |
+| `node` depth index source class result:b changes | ActionUtil.RunActions 3377290 中每个节点的 Execute（3377500）返回，见下 |
 | `draw` index value:d、`dice` prob:f hit:b、`range` lo hi result | Sample 9816734、Dice 3B38E30、Next 98168D4 返回，只限 `randomImp`。index 是抽取之后的 `inext`，1–55 循环 |
 | `launch` uid source launch_type key | Projectile._InitInline 29E4678 入口 |
 | `fly` uid x:f y:f reached:b time | Projectile.OnTick 29E6F8C 返回，未停止、编号未变 |
@@ -1307,6 +1308,8 @@ op <stamp> <op> <card> <row> <col> <direction>
 | `unblock_all` uid enemies | ClearAllBlockees 2BB2ACC 入口，名单非空 |
 | `touch`、`untouch` uid class index target | 见下 |
 | `touch_clear` uid class index | 两个处理器的 Clear 30723AC、3073264 入口，表中还有目标 |
+
+**动作节点。** `depth` 是外面还有几层正在执行的节点，`index` 是在自己列表中的位置，`source` 是 SourceType。`changes` 是执行前后黑板的差别：先是去掉的 `-键=值`，再是放上的 `+键=值`，用逗号隔开，没有差别或没有黑板时为 `-`；数值是 `f`，字符串带双引号，编码同官方日志，逗号写成 `%002C`。内层节点的行在外层之前。`class` 不比较：模拟器写自己的类型名，一个类型可以对应多个原版类。节点不同时，`expected` 和 `actual` 是整行。没有经过 RunActions 的不在其中：被条件挡下的节点、由另一个节点直接求值的条件，以及能力、索敌和地块。节点执行过，不等于它的每个分支都执行过。
 
 **接触。** 每个被接受的碰撞体对一行，uid 是所有者。光环在 OnTargetEnter（3072430、307330C）和 OnTargetExit（30724D4、30733B0）的入口写，离开只在目标仍在表中时写，目标取表中缓存的 uid。投射物在排队时写（26D8DF4），进入的回调是 2EAC150、2EADA88、2EA3AD8，离开的是 2EAC3CC、2EADC7C、2EA3CF4；所有者的 uid 已为 0 时不写。光环的 `index` 是这个单位此前装上过几个光环（DoAttach 3070028，从 0 起，再次装上得到新的号），投射物的是监听器在 `m_behaviours`（+150）中的位置。投射物碰到边界而停止时，`proj_stop` 之前有一行 target 为 0 的 `touch`。`touch_clear` 可以在所有者的 `recycle` 之后。
 
@@ -1338,7 +1341,7 @@ op <stamp> <op> <card> <row> <col> <direction>
 
 `stage_sim` 通过 `Header::open` 只读作战输入，独立推进到结算、拒绝操作或安全帧上限。`trace_diff` 比较已保存的两份完整录像，不运行模拟器。`Trace::open` 要求文件是上述完整的一局，`Trace::parse` 也接受片段。`trace::compare` 按次序逐行比较，返回首个 `Difference`：从 1 起的序号、帧、阶段、类型、uid（该类型有时）、字段、expected 和 actual。同一位置先比帧，再比阶段、类型和各字段。字段名就是 `events!` 中的名称，向量加 `.x`、`.y`（如 `position.x`，`foot` 为 `offset.x`），计数加 `counts.`，`slots` 给出槽的下标。只有一侧有行时 `field=record`，另一侧为 `absent`。其后列出每个单位自己的首差，因为少一行会使后面全部错位。
 
-除 `snap` 的 hash 和上表丢弃的 `log` 类型外，没有不比较的行，也没有豁免。模拟器不写的 `cost_min`（没有途径改变最低费用）是普通的差异。同一步内的接触也逐行比较，见「接触的派发次序」。
+除 `snap` 的 hash、`node` 的 class 和上表丢弃的 `log` 类型外，没有不比较的行，也没有豁免。模拟器不写的 `cost_min`（没有途径改变最低费用）是普通的差异。同一步内的接触也逐行比较，见「接触的派发次序」。
 
 ### 参考和回归
 

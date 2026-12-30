@@ -442,7 +442,9 @@ op 42c9fff3 0 2147483819 4 5 2
     );
     let mut rows = b.trace().unwrap().iter();
     assert!(matches!(
-        rows.rfind(|row| row.phase.is_some()).unwrap().event,
+        rows.rfind(|row| row.phase.is_some() && !matches!(row.event, Event::Node { .. }))
+            .unwrap()
+            .event,
         Event::Modify {
             uid: 173,
             source: 173,

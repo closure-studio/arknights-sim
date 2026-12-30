@@ -1726,7 +1726,8 @@ mod tests {
         s.target = None;
         b.write(Some(&h), "atk", BlackboardValue::Number(250.));
         assert!(!b.run_actions(list, Some(&h), BUFF, &mut s));
-        assert_eq!(b.trace().unwrap().len(), start);
+        let ran = &b.trace().unwrap()[start..];
+        assert!(ran.iter().all(|r| matches!(r.event, Event::Node { .. })));
         s.target = Some(target);
         let before = b.unit(target).hp;
         let uid = b.instance_uid(target);
@@ -1739,7 +1740,7 @@ mod tests {
             assert!(!fork.run_actions(list, Some(board), BUFF, &mut s));
             assert_eq!(fork.unit(target).hp, before);
             let rows = &fork.trace().unwrap()[start..];
-            assert_eq!(rows.len(), 1);
+            assert!(matches!(rows, [_, node] if matches!(node.event, Event::Node { .. })));
             assert_eq!(
                 rows[0].event,
                 Event::Modify {

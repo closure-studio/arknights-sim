@@ -1092,7 +1092,10 @@ fn a_board_mode_that_is_missing_or_current_is_a_successful_no_op() {
         let before = b.trace().unwrap().len();
         assert!(run(&mut b, id, 0, &[switch.clone().with("mode", mode)]));
         assert_eq!(b.unit(id).mode_index(), 0);
-        assert_eq!(b.trace().unwrap().len(), before);
+        let [row] = &b.trace().unwrap()[before..] else {
+            panic!("more than the node itself")
+        };
+        assert!(matches!(row.event, Event::Node { result: 1, .. }));
         assert!(b.game().unwrap().checked_result().unwrap().is_none());
     }
     assert!(run(&mut b, id, 0, &[switch])); // No entry: use the field, not the last board.

@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
-const FULL: &str = "trace 3 test
+const FULL: &str = "trace 4 test
 stage test_01
 run seed=-17
 F 0
@@ -38,7 +38,7 @@ F 6
 - unit_end 42 40 50 5 4 3 100 1 0 - 0 -1 3f800001 00000000 5 00000000 00000000
 - snap - 0 19 8 2 0 0,2,0,3,1,2
 ";
-const HEAD: &str = "trace 3 test\nstage s\nrun seed=0\nF 1\n";
+const HEAD: &str = "trace 4 test\nstage s\nrun seed=0\nF 1\n";
 const LAST: &str = "- snap - 0 19 8 2 0 0,2,0,3,1,2";
 
 #[test]
@@ -413,10 +413,10 @@ fn parse_requires_lf_terminated_lines() {
 #[test]
 fn parse_requires_version_resource_one_stage_token_then_the_run_line() {
     reject_edits(&[
-        ("trace 3 test\n", "", 1, "trace 3"),
-        ("trace 3", "trace 2", 1, "trace 3"),
-        ("trace 3 test", "trace 3 ", 1, "resVersion"),
-        ("trace 3 test", "trace 3 é", 1, "resVersion"),
+        ("trace 4 test\n", "", 1, "trace 4"),
+        ("trace 4", "trace 3", 1, "trace 4"),
+        ("trace 4 test", "trace 4 ", 1, "resVersion"),
+        ("trace 4 test", "trace 4 é", 1, "resVersion"),
         ("stage test_01\n", "", 2, "stage"),
         ("stage test_01", "stage ", 2, "stage"),
         ("stage test_01", "stage test 01", 2, "stage"),
@@ -562,6 +562,8 @@ fn parse_reports_the_invalid_record_field_and_allowed_form() {
         ),
     ]);
     for row in [
+        "node 0 0 1 Dice 2 -",
+        "node 0 0 1 Dice 1",
         "dice 00000000 2",
         "draw 1 abcdef",
         "snap - 1 1 1 1 1 1,2",
@@ -590,6 +592,26 @@ fn compare_finds_no_difference_between_equal_records() {
         against_full(&FULL.replace("snap -", "snap 4294967295")),
         None
     );
+}
+
+#[test]
+fn a_node_differs_as_a_whole_row_but_not_by_its_class() {
+    let rows = |rows: &str| Trace::parse(&format!("{HEAD}{rows}\n")).unwrap().records;
+    let native = rows("3 node 1 0 2 Dice 0 -cur=bf800000,+cur=3f800000");
+    let same = rows("3 node 1 0 2 Roll 0 -cur=bf800000,+cur=3f800000");
+    assert_eq!(compare(&native, &same), None);
+    for other in [
+        "3 node 1 0 2 Roll 1 -cur=bf800000,+cur=3f800000",
+        "3 node 1 0 2 Roll 0 -",
+        "3 buff_on 1 2",
+    ] {
+        let difference = compare(&native, &rows(other)).unwrap();
+        assert_eq!(difference.field, "record");
+        assert_eq!(
+            (&*difference.expected, &*difference.actual),
+            ("3 node 1 0 2 Dice 0 -cur=bf800000,+cur=3f800000", other)
+        );
+    }
 }
 
 #[test]
@@ -833,7 +855,7 @@ fn relative_rebases_every_object_and_buff_but_not_cards_tiles_or_buff_refs() {
 }
 
 /// The least that a file can hold.
-const WHOLE: &str = "trace 3 test
+const WHOLE: &str = "trace 4 test
 stage s
 run seed=0
 F 0
@@ -929,7 +951,7 @@ fn gzip_header_and_complete_trace_have_independent_validation() {
         assert_eq!(Header::open(&file).unwrap(), header);
         assert!(Trace::open(&file).is_err());
     }
-    let mut reference = Trace::parse("trace 3 other\nstage main_00-01\nrun seed=1\n").unwrap();
+    let mut reference = Trace::parse("trace 4 other\nstage main_00-01\nrun seed=1\n").unwrap();
     let stage = Run::load(&data, "main_00-01", &prefabs, &reference.header.input).unwrap();
     let mut battle = BattleController::with_global_counter(1, 200);
     battle.record_trace();

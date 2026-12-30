@@ -3,7 +3,6 @@
 pub mod engine;
 mod entity;
 mod math;
-pub mod nodes;
 mod parts;
 mod read;
 mod sort;

@@ -9,7 +9,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::engine::{BattleController, BattleError, GameResult, Panel, Phase, SchedulerCounts};
-use crate::nodes::Nodes;
 use crate::stage::{
     GameData, GridPosition, Input, LoadError, Member, Module, Operation, PrefabData, Run,
 };
@@ -63,7 +62,7 @@ pub struct Difference {
     pub phase: Option<Phase>,
     pub kind: Kind,
     pub uid: Option<u32>,
-    /// `record` for an unpaired record, whose missing side is `absent`.
+    /// `record` for an unpaired record, whose missing side is `absent`, and where either is a node.
     pub field: &'static str,
     pub expected: String,
     pub actual: String,
@@ -189,6 +188,33 @@ pub struct Ref {
     pub layer: i32,
 }
 
+/// The class of a node. The simulator has types of its own, so no two differ.
+#[derive(Clone, Debug)]
+pub struct NodeClass(pub String);
+
+impl PartialEq for NodeClass {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl NodeClass {
+    /// The name that Debug starts with. The rest, which can be a whole tree of nodes, is not written.
+    pub(crate) fn of(node: &dyn fmt::Debug) -> Self {
+        struct Name(String);
+        impl fmt::Write for Name {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                let end = text.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+                self.0.push_str(&text[..end.unwrap_or(text.len())]);
+                end.map_or(Ok(()), |_| Err(fmt::Error))
+            }
+        }
+        let mut name = Name(String::new());
+        let _ = write!(name, "{node:?}");
+        Self(name.0)
+    }
+}
+
 /// Log keys and extras stay encoded: even an unpaired UTF-16 surrogate is a valid recording.
 pub fn log_string(value: Option<&str>) -> String {
     use fmt::Write;
@@ -283,6 +309,9 @@ macro_rules! read_field {
     };
     ($words:ident, $field:ident: Counted) => {
         $words.next().and_then(counted).ok_or("targets: uid:count pairs in increasing uid order")
+    };
+    ($words:ident, $field:ident: NodeClass) => {
+        read_field!($words, $field: String).map(NodeClass)
     };
     ($words:ident, $field:ident: LogText) => {
         $words.next().and_then(log_token).ok_or(concat!(stringify!($field), ": escaped log token"))
@@ -395,6 +424,9 @@ macro_rules! write_field {
             "{} {} {} {} {}",
             $field.kind, $field.key, $field.uid, $field.side, $field.layer
         )
+    };
+    ($f:ident, $field:ident: NodeClass) => {
+        $f.write_str(&$field.0)
     };
     ($f:ident, $field:ident: Bits) => {
         write!($f, "{:08x}", $field)
@@ -623,6 +655,7 @@ events! {
     BuffNew "buff_new" { uid: Obj, buff: Buf, source: Obj, key: BuffKey }
     BuffOn "buff_on" { uid: Obj, buff: Buf }
     BuffOff "buff_off" { uid: Obj, buff: Buf }
+    Node "node" { depth: u32, index: u32, source: u32, class: NodeClass, result: Flag, changes: String }
     Draw "draw" { index: i32, value: Double }
     Dice "dice" { prob: Bits, hit: Flag }
     Range "range" { lo: i32, hi: i32, result: i32 }
@@ -692,7 +725,13 @@ impl Record {
                 PhaseToken(other.phase).to_string(),
             ));
         }
-        self.event.change(&other.event)
+        let change = self.event.change(&other.event)?;
+        // A field of a node says little without its class, and the row beside it shows where the lists part.
+        let node = |record: &Self| matches!(record.event, Event::Node { .. });
+        Some(match node(self) || node(other) {
+            true => ("record", self.text(), other.text()),
+            false => change,
+        })
     }
 
     fn difference(&self, ordinal: usize, (field, expected, actual): Change) -> Difference {
@@ -724,7 +763,7 @@ impl fmt::Display for Trace {
             seed,
             input,
         } = &self.header;
-        writeln!(f, "trace 3 {resource}")?;
+        writeln!(f, "trace 4 {resource}")?;
         writeln!(f, "stage {stage_id}")?;
         writeln!(f, "run seed={seed}")?;
         for m in &input.squad {
@@ -789,8 +828,8 @@ impl<'a> Lines<'a> {
     }
 
     fn header(&mut self) -> Result<Header, ParseError> {
-        let resource = self.take("trace 3 <resVersion>", |s| {
-            token(s.strip_prefix("trace 3 ")?)
+        let resource = self.take("trace 4 <resVersion>", |s| {
+            token(s.strip_prefix("trace 4 ")?)
         })?;
         let stage_id = self.take("stage <stageId>", |s| token(s.strip_prefix("stage ")?))?;
         let seed = self.take("run: seed=<i32>", |s| decimal(s.strip_prefix("run seed=")?))?;
@@ -1033,7 +1072,6 @@ pub struct Simulation {
     /// None means the frame limit was reached; an error describes a refused action.
     pub result: Result<Option<GameResult>, BattleError>,
     pub trace: Option<Trace>,
-    pub nodes: Option<Nodes>,
 }
 
 pub fn simulate(
@@ -1066,21 +1104,16 @@ pub fn simulate(
             records,
         }
     });
-    let nodes = battle.take_nodes().map(|rows| Nodes {
-        resource: prefabs.resource().into(),
-        rows,
-    });
     Ok(Simulation {
         frame: battle.fixed_frame_cnt(),
         result,
         trace,
-        nodes,
     })
 }
 
 #[test]
 fn only_a_final_key_can_be_empty_behind_its_delimiter() {
-    let head = "trace 3 test\nstage s\nrun seed=0\nF 1\n";
+    let head = "trace 4 test\nstage s\nrun seed=0\nF 1\n";
     let text = format!("{head}- buff_new 7 1 0 \n- launch 1 2 0 \n");
     let trace = Trace::parse(&text).unwrap();
     let on = Event::BuffNew {
@@ -1104,7 +1137,7 @@ fn only_a_final_key_can_be_empty_behind_its_delimiter() {
         let text = format!("{head}- {row}\n");
         assert_eq!(Trace::parse(&text).unwrap_err().line, 5, "{row:?}");
     }
-    assert!(Trace::parse("trace 3 test\nstage \nrun seed=0\n").is_err());
+    assert!(Trace::parse("trace 4 test\nstage \nrun seed=0\n").is_err());
 }
 
 #[test]
@@ -1135,7 +1168,7 @@ fn first_per_unit_keeps_original_ordinals_without_cascading() {
 fn rows_of_no_unit_are_no_unit_with_a_first_difference() {
     let rows = |cost: i32| {
         let rows = format!("5 cost_mod 0 {cost}\n5 cost_mod 1 {cost}\n");
-        let text = format!("trace 3 test\nstage s\nrun seed=0\nF 1\n{rows}");
+        let text = format!("trace 4 test\nstage s\nrun seed=0\nF 1\n{rows}");
         Trace::parse(&text).unwrap().records
     };
     let (expected, actual) = (rows(-7), rows(-8));

@@ -358,7 +358,7 @@ fn the_buff_of_a_shot_outlives_the_shooter() {
 /// that of S1 1563368098304 (seq 1601986-2001), since its own debuff comes first.
 #[test]
 fn the_debuff_of_a_shot_weakens_its_own_target_before_the_damage() {
-    let mut head = Trace::parse(&format!("trace 3 test\n{C4}")).unwrap().header;
+    let mut head = Trace::parse(&format!("trace 4 test\n{C4}")).unwrap().header;
     let meteor = &mut head.input.squad[1];
     assert_eq!((&*meteor.character, meteor.skill), ("char_126_shotst", 1));
     let card = meteor.card;

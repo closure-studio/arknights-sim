@@ -1,5 +1,6 @@
 use crate::read::Rule::Data;
 use crate::read::{Field, Result, every};
+use crate::trace::log_string;
 
 /// Key prefix of the entries a skill or talent addresses to the attack ability
 /// (`ATTACK_BLACKBOARD_PREFIX`).
@@ -61,6 +62,36 @@ impl Blackboard {
 
     pub fn entries(&self) -> &[(String, BlackboardValue)] {
         &self.0
+    }
+
+    /// What a node took from the board (`-key=value`) and put there (`+key=value`), as `node` rows show it.
+    pub(crate) fn changes(&self, after: &Self) -> String {
+        if self == after {
+            return "-".into();
+        }
+        let text = |text: &str| match text {
+            "" => String::new(),
+            text => log_string(Some(text)).replace(',', "%002C"),
+        };
+        let show = |(key, value): &(String, BlackboardValue)| match value {
+            BlackboardValue::Number(n) => format!("{}={:08x}", text(key), n.to_bits()),
+            BlackboardValue::String(s) => format!("{}=\"{}\"", text(key), text(s)),
+        };
+        let [old, now] = [self, after].map(|board| board.0.iter().map(show).collect::<Vec<_>>());
+        let dropped = old
+            .iter()
+            .filter(|e| !now.contains(e))
+            .map(|e| format!("-{e}"));
+        let added = now
+            .iter()
+            .filter(|e| !old.contains(e))
+            .map(|e| format!("+{e}"));
+        let changes = dropped.chain(added).collect::<Vec<_>>().join(",");
+        if changes.is_empty() {
+            "-".into()
+        } else {
+            changes
+        }
     }
 
     /// Assign(key, value) (4350E5C, 435129C): the key goes to lower case, and the first entry that has
@@ -341,6 +372,28 @@ mod tests {
         let mut own = board(&[("DUP", text("own"))]);
         own.assign(&data);
         assert_eq!(own, board(&[("dup", number(2.)), ("Other", number(3.))]));
+    }
+
+    /// The same boards and the same row as in the test of ArkHook.
+    #[test]
+    fn changes_are_what_went_and_then_what_came() {
+        let before = board(&[
+            ("atk", number(1.5)),
+            ("cur", number(-1.)),
+            ("id", text("a")),
+        ]);
+        let after = board(&[
+            ("atk", number(1.5)),
+            ("cur", number(1.)),
+            ("id", text("b,干 %")),
+        ]);
+        let row = r#"-cur=bf800000,-id="a",+cur=3f800000,+id="b%002C%5E72%0020%0025""#;
+        assert_eq!(before.changes(&after), row);
+        assert_eq!(before.changes(&before), "-");
+        assert_eq!(
+            after.changes(&Blackboard::default()).matches(",-").count(),
+            2
+        );
     }
 
     #[test]

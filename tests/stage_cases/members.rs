@@ -420,7 +420,7 @@ fn candidates_of_a_module_stand_in_the_list_of_the_member() {
 #[test]
 fn a_form_brings_its_own_kit_and_fights_under_the_id_of_the_operator() {
     let squad = |member: &str| {
-        let head = format!("trace 3 test\nstage {ID}\nrun seed=0\nmember 2147483649 {member}\n");
+        let head = format!("trace 4 test\nstage {ID}\nrun seed=0\nmember 2147483649 {member}\n");
         let ops = "op 3f800000 0 2147483649 3 5 1\nop 40000000 1 2147483649 3 5 1\n";
         Trace::parse(&(head + ops)).unwrap().header.input
     };

@@ -798,8 +798,11 @@ fn trigger_ability_casts_from_modifier_source_to_modifier_target() {
     snap.modifier.target = None;
     assert!(run_as(&mut b, nodes, BUFF, &mut snap));
     assert!(b.ability(&ability).cast.input.is_none());
-    assert!(matches!(b.trace().unwrap().last().unwrap().event,
-        Event::Cast { uid, target: 0, .. } if uid == from));
+    let [.., cast, node] = b.trace().unwrap() else {
+        unreachable!()
+    };
+    assert!(matches!(cast.event, Event::Cast { uid, target: 0, .. } if uid == from));
+    assert!(matches!(node.event, Event::Node { result: 1, .. }));
 }
 
 /// Chapter 7: a class of its own takes one line in the table and changes neither the events nor what runs the

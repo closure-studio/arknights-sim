@@ -129,7 +129,7 @@ fn heals_follow_the_captured_ones() {
 
     // The rows of each, at its frame: #697583, 699083, 699166-71, 699256, 699349, 699440-46, 700208.
     let uid = b.instance_uid(id);
-    let mut expected = String::from("trace 3 test\nstage main_00-01\nrun seed=0\n");
+    let mut expected = String::from("trace 4 test\nstage main_00-01\nrun seed=0\n");
     let mut ball = b.global_counter() - heals.len() as u32;
     let mut cast = first;
     for delta in heals {
@@ -162,7 +162,7 @@ fn heals_follow_the_captured_ones() {
             21,
             format!(
                 "3 proj_reached {ball}\n3 hp {uid} {before} {max}\n\
-                 3 modify {uid} {uid} 0 4 {atk} {delta} 1 0\n\
+                 3 modify {uid} {uid} 0 4 {atk} {delta} 1 0\n3 node 0 0 4 ApplyHeal 1 -\n\
                  3 proj_stop {ball} 1 429496320\n3 proj_recycle {ball}\n3 impact {ball} {uid} 1 1\n"
             ),
         );

@@ -1,6 +1,7 @@
 use super::context::Snapshot;
 use super::heap::Handle;
 use super::{BattleController, Blackboard, BlackboardValue, Fp};
+use crate::trace::{Event, NodeClass};
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
@@ -199,19 +200,26 @@ impl BattleController {
         if source & !node.allowed_source() != 0 || !runs {
             return None;
         }
-        let Some(log) = &mut self.nodes else {
+        if self.trace().is_none() {
             return Some(list.node(index).execute(self, board, source, snapshot));
-        };
-        let depth = log.depth;
-        log.depth += 1;
-        let place = format!("{} {depth} {index} {source}", self.fixed_frame_cnt());
+        }
+        let depth = self.node_depth;
+        self.node_depth += 1;
         let before = board.map(|board| self.boards.get(board).clone());
         let result = list.node(index).execute(self, board, source, snapshot);
-        let after = board.map(|board| self.boards.get(board));
-        if let Some(log) = &mut self.nodes {
-            log.depth = depth;
-            log.push(&place, node, result, [before.as_ref(), after]);
-        }
+        self.node_depth = depth;
+        let changes = match (board, before) {
+            (Some(board), Some(before)) => before.changes(self.boards.get(board)),
+            _ => "-".into(),
+        };
+        self.record(Event::Node {
+            depth,
+            index: index as u32,
+            source,
+            class: NodeClass::of(node),
+            result: result.into(),
+            changes,
+        });
         Some(result)
     }
 }

@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use trace_files::{Error, batch, files, nodes_of};
+use trace_files::{Error, batch, files};
 
 fn suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -15,7 +15,7 @@ fn suffix(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-fn save(trace: &impl std::fmt::Display, path: &Path, complete: bool) -> Result<(), Error> {
+fn save(trace: &Trace, path: &Path, complete: bool) -> Result<(), Error> {
     if path.try_exists()? {
         return Err("output already exists".into());
     }
@@ -103,11 +103,6 @@ fn main() -> Result<ExitCode, Error> {
             }
             save(&trace, &dest, complete)
                 .map_err(|e| format!("{status}; write {}: {e}", dest.display()))?;
-            if let (true, Some(nodes)) = (complete, run.nodes) {
-                let dest = nodes_of(&dest);
-                save(&nodes, &dest, false)
-                    .map_err(|e| format!("{status}; write {}: {e}", dest.display()))?;
-            }
             status.push_str(&format!(" -> {}", dest.display()));
         }
         if complete {
@@ -136,7 +131,6 @@ fn batch_recordings_are_complete_and_never_replaced() {
     assert!(save(&trace, &other, true).is_err());
     assert!(!other.exists());
     save(&trace, &suffix(&other, ".partial"), false).unwrap();
-    fs::write(nodes_of(&path), "").unwrap();
     let (found, errors) = files(&root);
     assert_eq!(found, [relative].into());
     assert_eq!(errors, 1);

@@ -176,7 +176,7 @@ op 41effff1 0 2147483667 4 6 3
 ";
 
 pub(in crate::engine) fn captured_battle(counter: u32, header: &str) -> BattleController {
-    let h = crate::trace::Trace::parse(&format!("trace 3 test\n{header}"))
+    let h = crate::trace::Trace::parse(&format!("trace 4 test\n{header}"))
         .unwrap()
         .header;
     let (data, prefabs) = &*DATA;

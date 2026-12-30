@@ -3,7 +3,6 @@ use std::sync::{Arc, OnceLock};
 
 use crate::entity::{BattleSide, Kept};
 use crate::math::Vec2;
-use crate::nodes::NodeLog;
 use crate::read::LoadError;
 use crate::stage::{Run, Stage};
 use crate::trace::{Event, Record};
@@ -383,7 +382,8 @@ pub struct BattleController {
     remote: Remote,
     game: Option<Game>,
     records: Option<Vec<Record>>,
-    pub(super) nodes: Option<NodeLog>,
+    /// Nodes that run now, one inside the other; counted only while recording.
+    pub(super) node_depth: u32,
     phase: Option<Phase>,
     fixed_frame_cnt: u32,
     fixed_play_time: Fp,
@@ -456,7 +456,7 @@ impl BattleController {
             remote: Remote::default(),
             game: None,
             records: None,
-            nodes: None,
+            node_depth: 0,
             phase: None,
             fixed_frame_cnt: 0,
             fixed_play_time: Fp::from(0),
@@ -500,7 +500,6 @@ impl BattleController {
     pub fn record_trace(&mut self) {
         assert!(self.game.is_none(), "record_trace called after start_game");
         self.records = Some(Vec::new());
-        self.nodes = Some(NodeLog::default());
         self.random_imp.log = Some(Vec::new());
     }
 
@@ -511,10 +510,6 @@ impl BattleController {
     pub(crate) fn take_trace(&mut self) -> Option<Vec<Record>> {
         self.flush_random();
         self.records.take()
-    }
-
-    pub(crate) fn take_nodes(&mut self) -> Option<Vec<String>> {
-        self.nodes.take().map(|log| log.rows)
     }
 
     pub(super) fn set_phase(&mut self, phase: Option<Phase>) {
