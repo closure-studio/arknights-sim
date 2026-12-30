@@ -170,6 +170,46 @@ fn tinman_prefers_the_farthest_tile_in_front_before_shuffling() {
 }
 
 #[test]
+fn a5_blitz_ranks_all_blocked_enemies_before_the_single_target_limit() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(first)).route.clone();
+    let second = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_457_blitz",
+        2110661877854212024,
+    );
+    let targeting = b.targeting(b.unit(owner).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    b.hold(owner, &[first, second]);
+    b.unit_mut(first)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(b.find_targets(&s).unwrap(), [first]);
+    b.add_buff(
+        second,
+        Some(owner),
+        Buff {
+            key: "stun".into(),
+            flags: vec![crate::engine::Flag::Stunned],
+            modifiers: vec![],
+            lifetime: None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(b.find_targets(&s).unwrap(), [second]);
+}
+
+#[test]
 fn r4_a1_chestnut_prefers_low_ep_but_treats_recovery_as_full() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "skill/skchr_chnut_1", 5150379605545327938);
