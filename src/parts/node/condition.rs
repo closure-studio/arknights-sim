@@ -62,6 +62,7 @@ enum Condition {
     ProjectileAudio(bool),
     FaceFront,
     ValidToken(Target),
+    Bgm(bool),
     Death(Target, Option<Reason>),
     PlayerSide {
         who: Target,
@@ -235,6 +236,10 @@ pub(in crate::parts) fn face_front(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 
 pub(in crate::parts) fn valid_token(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::ValidToken(target(o, "_hostType")?)))
+}
+
+pub(in crate::parts) fn bgm(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Bgm(o.bool("_needSourceStateRunning")?)))
 }
 
 pub(in crate::parts) fn audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -514,6 +519,12 @@ pub(in crate::parts) fn effect_transform(o: &mut Object<'_>, _: &mut Site<'_, '_
 pub(in crate::parts) fn shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_enabled")?;
     Ok(Box::new(Condition::Shadow(target(o, "_targetType")?)))
+}
+
+// 3351B98–BB8: like the renderer toggle, success requires only a Unit.
+pub(in crate::parts) fn unit_shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_enableShadow")?;
+    Ok(Box::new(Condition::Mesh(target(o, "_targetType")?)))
 }
 
 pub(in crate::parts) fn mesh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1180,6 +1191,11 @@ impl ActionNode for Condition {
                         .take(128)
                         .any(|t| b.is_character(t) && b.alive(t))
                 }),
+            // 33334C8, 27AF094: only the branch result matters to the simulation.
+            Self::Bgm(running) => {
+                s.source.is_some_and(|id| !running || b.alive_or_reborn(id))
+                    && b.board(board).text("bgm").is_some()
+            }
             // 32F50D4.
             Self::Death(who, reason) => b
                 .action_target(s, *who)

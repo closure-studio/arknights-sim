@@ -207,16 +207,16 @@ impl Registration {
         &self,
         b: &mut BattleController,
         id: InstanceId,
+        ability: &AbilityRef,
         board: Option<&BoardRef>,
         register_empty: bool,
     ) {
-        b.register_actions(
-            id,
-            self.event,
-            &self.actions,
-            self.more_actions,
-            self.caches,
-        );
+        let actions = if self.caches {
+            b.bind_shared_hits(ability, &self.actions)
+        } else {
+            self.actions.clone()
+        };
+        b.register_actions(id, self.event, &actions, self.more_actions, self.caches);
         if register_empty || !self.buffs.is_empty() {
             b.register_buffs(id, &self.buffs, self.more_buffs);
         }
@@ -349,15 +349,15 @@ impl ActionNode for Emit {
         let Some(id) = b.launch(Launch {
             data: &data,
             from: match self.by_source {
-                true => Origin::Unit(source, ability),
-                false => Origin::Ability(ability),
+                true => Origin::Unit(source, ability.clone()),
+                false => Origin::Ability(ability.clone()),
             },
             start,
             target: aim,
         }) else {
             return false;
         };
-        self.registration.apply(b, id, board, true);
+        self.registration.apply(b, id, &ability, board, true);
         if let (Some(force), Some(target)) = (self.hits, target) {
             b.hit_with(id, target, force);
         }
@@ -601,11 +601,11 @@ impl ActionNode for SelectorEmit {
                 };
                 if let Some(shot) = b.launch(Launch {
                     data: &data,
-                    from: Origin::Unit(source, a),
+                    from: Origin::Unit(source, a.clone()),
                     start,
                     target: b.hit_mount(id),
                 }) {
-                    self.registration.apply(b, shot, board, false);
+                    self.registration.apply(b, shot, &a, board, false);
                     emitted = true;
                 }
             }

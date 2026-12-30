@@ -160,6 +160,62 @@ fn coldshot_deploys_reload_cooldown_and_hunter_bullet_trigger() {
     assert!(b.search_trigger(&trigger, true));
     b.write(Some(&trait_bb), "RELOAD_FLAG", V::Number(1.));
     assert!(!b.search_trigger(&trigger, true));
+
+    // 2B47C60: replacing the trait slot only affects a new lookup after Reset.
+    let index = b.unit(id).parts.iter().position(|a| a == &ta).unwrap();
+    let other = b.ability(&reload).board.clone();
+    b.write(Some(&other), "cnt", V::Number(1.));
+    b.write(Some(&other), "max_cnt", V::Number(6.));
+    b.write(Some(&other), "RELOAD_FLAG", V::Number(0.));
+    b.unit_mut(id).parts[index] = reload.clone();
+    assert!(!b.search_trigger(&trigger, true));
+    b.bind_trigger(&trigger, &b.targeting(&reload));
+    assert!(b.search_trigger(&trigger, true));
+}
+
+#[test]
+fn snhunt_projectiles_share_the_last_launch_attack_only_without_a_source() {
+    use crate::engine::{Attribute, action::FROM_ABILITY, context::AttackInfo};
+    use crate::entity::{AbilityEvent, DamageType, ProjectileEvent};
+
+    let (mut b, owner, mut s) = w3_r3::deployed("char_4211_snhunt", 0, 4);
+    let target = moving_enemy(&mut b);
+    let a = b
+        .unit(owner)
+        .parts
+        .iter()
+        .find(|a| b.ability(a).name == "AnimatedActionToTargetAbility")
+        .unwrap()
+        .clone();
+    let actions = b.event_actions(&a, AbilityEvent::SpellOn).unwrap();
+    let board = b.ability(&a).board.clone();
+    s.ability = Some(a);
+    s.target = Some(target);
+    let shots = [100, 200].map(|atk| {
+        b.unit_mut(owner).overwrite(Attribute::Atk, Fp::from(atk));
+        let before = b.shots();
+        let emit = actions.node(1);
+        assert!(emit.execute(&mut b, Some(&board), FROM_ABILITY, &mut s));
+        let shot = b.shots().into_iter().find(|p| !before.contains(p)).unwrap();
+        (shot.lock(&b).unwrap(), b.unit(owner).atk())
+    });
+    assert_ne!(shots[0].1, shots[1].1);
+    b.unit_mut(owner).overwrite(Attribute::Atk, Fp::from(300));
+    let shot = shots[0].0;
+    let event = ProjectileEvent::HitObject;
+    for (by, atk) in [(Some(owner), b.unit(owner).atk()), (None, shots[1].1)] {
+        let mut fork = b.clone();
+        if by.is_none() {
+            fork.shot_mut(shot).source = ObjectPtr::NULL;
+        }
+        let scale = fork.fp(Some(&fork.shot(shot).payload.board), "atk_scale", 1.);
+        let info = AttackInfo::new(atk, DamageType::Physical, scale);
+        let expected = b.unit(target).calculate(&info, by.map(|id| b.unit(id)));
+        assert!(expected > Fp::from(0));
+        let before = fork.unit(target).hp;
+        fork.run_shot_actions(shot, event, Some(target));
+        assert_eq!(before - fork.unit(target).hp, expected);
+    }
 }
 
 #[test]
@@ -194,6 +250,15 @@ fn fuze_skill2_trigger_and_ranged_attack() {
         .expect("fuze S2 has FuzeSkill2RangedAttack");
     b.cast_start(&attack);
     let before = b.shots().len();
-    assert!(b.cast_on_targets(&attack, &crate::entity::Effects::default()));
-    assert_eq!(b.shots().len(), before + 1);
+    for i in 0..5 {
+        assert!(b.cast_on_targets(&attack, &crate::entity::Effects::default()));
+        let shots = b.shots();
+        assert_eq!(shots.len(), before + i + 1);
+        let projectile = shots.last().unwrap().lock(&b).unwrap();
+        let index = b.shot(projectile).movement.unwrap();
+        let motion: &crate::parts::projectile::movement::Motion =
+            b.shot_part(crate::entity::PartRef { projectile, index });
+        assert_eq!(motion.origin, [5., 1.5, -0.2]);
+        assert_eq!(motion.target, [4.5 + 0.25 * i as f32, 1., 0.]);
+    }
 }

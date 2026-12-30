@@ -33,12 +33,22 @@ enum Direction {
 }
 
 #[derive(Debug)]
+enum TileKeys {
+    Grid(String, String),
+    Position(String, String),
+    Text(String),
+}
+
+#[derive(Debug)]
 enum Spatial {
+    RootTile(Target, bool, TileKeys),
     AttackRange,
     RootInAttackRange(Target, Target),
     HitRange(Target),
     FaceTo(Target, Target, bool),
     FaceDefault(Target, bool),
+    FaceIdle(Target),
+    RelativeDirection(Target, Target, String),
     MovesOnly(Target, bool),
     Turn {
         who: Target,
@@ -84,6 +94,7 @@ enum Spatial {
     },
     Direction(Target, Target, Judge),
     Distance(Target, Target, f32, Option<String>),
+    CenterDistance(Target, Comparison, Fp),
     RootDistance(Target, Comparison, Fp),
 }
 
@@ -246,6 +257,18 @@ pub(in crate::parts) fn ristar(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     Ok(Box::new(Spatial::Ristar(source)))
 }
 
+pub(in crate::parts) fn face_idle(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::FaceIdle(target(o, "_target")?)))
+}
+
+pub(in crate::parts) fn relative_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::RelativeDirection(
+        target(o, "_sourceType")?,
+        target(o, "_targetType")?,
+        o.string("_blackboardKey")?.into(),
+    )))
+}
+
 pub(in crate::parts) fn assign_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let linked = o.bool("_fromTokenOrHost")?;
     let face = if linked {
@@ -261,6 +284,27 @@ pub(in crate::parts) fn assign_direction(o: &mut Object<'_>, _: &mut Site<'_, '_
         linked,
         face,
     }))
+}
+
+pub(in crate::parts) fn root_tile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let keys = if !o.bool("_assignGridPosition")? {
+        o.ignore(
+            Unused::Native,
+            &["_assignAsString", "_bbKey", "_colKey", "_rowKey"],
+        );
+        TileKeys::Position(o.string("_xKey")?.into(), o.string("_yKey")?.into())
+    } else if o.bool("_assignAsString")? {
+        o.ignore(Unused::Native, &["_colKey", "_rowKey", "_xKey", "_yKey"]);
+        TileKeys::Text(o.string("_bbKey")?.into())
+    } else {
+        o.ignore(Unused::Native, &["_bbKey", "_xKey", "_yKey"]);
+        TileKeys::Grid(o.string("_colKey")?.into(), o.string("_rowKey")?.into())
+    };
+    Ok(Box::new(Spatial::RootTile(
+        target(o, "_targetType")?,
+        o.bool("_assignTargetTokenOrHost")?,
+        keys,
+    )))
 }
 
 pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -358,6 +402,15 @@ pub(in crate::parts) fn direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         judge,
     )))
 }
+pub(in crate::parts) fn center_distance(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let distance = o.float("_distance")?;
+    Ok(Box::new(Spatial::CenterDistance(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        Fp::from_float(distance * distance),
+    )))
+}
+
 pub(in crate::parts) fn root_distance(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let distance = o.float("_distance")?;
     Ok(Box::new(Spatial::RootDistance(
@@ -423,6 +476,28 @@ impl ActionNode for Spatial {
                 b.face_direction(id, *force);
                 true
             }),
+            // 32551A0: the character need not actually turn (2B67BB8).
+            Self::FaceIdle(who) => b.operator(s, *who).is_some_and(|id| {
+                b.try_face_idle(id);
+                true
+            }),
+            // 31A358C: exactly one nonzero grid component; GRID_FOUR_WAYS (41563C8).
+            Self::RelativeDirection(source, target, key) => {
+                let (Some(a), Some(z)) = (b.action_target(s, *source), b.action_target(s, *target))
+                else {
+                    return false;
+                };
+                let (a, z) = (b.grid(a), b.grid(z));
+                if key.is_empty() || (a.row == z.row) == (a.col == z.col) {
+                    return false;
+                }
+                let delta = (
+                    z.col.wrapping_sub(a.col) as f32,
+                    z.row.wrapping_sub(a.row) as f32,
+                );
+                b.write(board, key, V::Number(parse_direction(delta, 0.).into()));
+                true
+            }
             Self::FaceTo(who, source, force) => {
                 let (Some(id), Some(from)) =
                     (b.action_target(s, *who), b.action_target(s, *source))
@@ -491,6 +566,39 @@ impl ActionNode for Spatial {
                 branches
                     .get(dir)
                     .is_some_and(|list| b.run_actions(list, board, from, s))
+            }
+            // 31A4698/31A4970: the registered root tile, not the cell under the unit.
+            Self::RootTile(who, linked, keys) => {
+                let Some(mut id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                if *linked {
+                    if !b.is_character(id) {
+                        return false;
+                    }
+                    let Some(first) = b.token_or_host(id).next() else {
+                        return false;
+                    };
+                    id = first;
+                }
+                let Some(at) = b.any_unit(id).and_then(|_| b.root_tile(id)) else {
+                    return false;
+                };
+                match keys {
+                    TileKeys::Grid(col, row) => {
+                        b.write(board, col, V::Number(at.col as f32));
+                        b.write(board, row, V::Number(at.row as f32));
+                    }
+                    TileKeys::Position(x, y) => {
+                        let (u, v) = at.center();
+                        b.write(board, x, V::Number(u));
+                        b.write(board, y, V::Number(v));
+                    }
+                    TileKeys::Text(key) => {
+                        b.write(board, key, V::String(format!("({},{})", at.row, at.col)))
+                    }
+                }
+                true
             }
             // 32FAF3C / 2BC6FDC: current display tiles, not a selector or collider check.
             Self::RootInAttackRange(owner, target) => {
@@ -603,7 +711,7 @@ impl ActionNode for Spatial {
                         towards(from)
                     };
                     b.write(board, "hit_count", V::Number(0.));
-                    refresh_count(b, id);
+                    refresh_count(b, id, false);
                     dir
                 } else {
                     b.unit(from).direction
@@ -739,6 +847,15 @@ impl ActionNode for Spatial {
                     Judge::Vertical => dot.abs() <= EPS,
                     Judge::Equal | Judge::FaceTarget => dot > EPS,
                 }
+            }
+            // 32E6ED8–70A8: round coordinates in FP, but subtract and square in float.
+            Self::CenterDistance(who, compare, limit) => {
+                b.action_target(s, *who).is_some_and(|id| {
+                    let (x, y) = b.ability_position(id);
+                    let dx = x - Fp::from_float(x).round().as_float();
+                    let dy = y - Fp::from_float(y).round().as_float();
+                    compare.test(Fp::from_float(dx * dx + dy * dy), *limit)
+                })
             }
             // 3361488–16D8: the squared limit is the left operand, not the displacement.
             Self::RootDistance(who, compare, limit) => b.action_target(s, *who).is_some_and(|id| {

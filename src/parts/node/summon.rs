@@ -14,8 +14,12 @@ use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
+mod spawn_token_on_range_tile;
 mod spawn_token_on_target_tile;
-pub(in crate::parts) use spawn_token_on_target_tile::read as spawn_token;
+pub(in crate::parts) use spawn_token_on_range_tile::read as spawn_range;
+pub(in crate::parts) use spawn_token_on_target_tile::{
+    conditional as conditional_token, read as spawn_token,
+};
 
 type Part = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]
@@ -280,7 +284,7 @@ impl ActionNode for Follow {
 }
 
 /// 2AAE29C: row order breaks ties; an obstacle incurs a map-sized penalty.
-fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPosition> {
+pub(super) fn nearest(b: &B, [x, y, z]: [f32; 3], mask: u8, outside: bool) -> Option<GridPosition> {
     b.all_tiles()
         .filter(|&p| mask & !b.tile(p).passable == 0)
         .min_by_key(|&p| {

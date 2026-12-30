@@ -118,8 +118,6 @@ struct HunterBullet {
     check_reload: bool,
     reload_flag: i32,
 }
-#[derive(Clone, Default)]
-struct CachedTrait(Option<crate::entity::AbilityRef>);
 
 pub(in crate::parts) fn hunter_bullet(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
     Ok(Arc::new(HunterBullet {
@@ -140,27 +138,15 @@ impl TriggerClass for HunterBullet {
     fn extends(&self) -> bool {
         true
     }
-    // 2B47F14: clear cached m_traitAbility on Reset.
-    fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
-        self.base.reset(b, t, ability);
-        b.trigger_mut(t).own.add(CachedTrait(None));
-    }
-    // 2B4818C, 2B4822C: gate base.Search on trait BB RELOAD_FLAG and cnt/max_cnt.
+    // 2B47C60, 2B47F94: bind_trigger clears the cached ability on reset.
     fn search(&self, b: &mut BattleController, t: &TriggerRef, force: bool) -> bool {
-        let ta = b
-            .trigger(t)
-            .own
-            .find::<CachedTrait>()
-            .and_then(|c| c.0.clone())
-            .or_else(|| {
-                let ta = b
-                    .trigger(t)
-                    .owner
-                    .lock(b)
-                    .and_then(|id| crate::parts::node::calculation::trait_ability(b, id));
-                b.trigger_mut(t).own.add(CachedTrait(ta.clone()));
-                ta
-            });
+        let cached = b.trigger(t).own.find::<crate::entity::AbilityRef>();
+        let ta = cached.cloned().or_else(|| {
+            let id = b.trigger(t).owner.lock(b)?;
+            let ta = crate::parts::node::calculation::trait_ability(b, id)?;
+            b.trigger_mut(t).own.add(ta.clone());
+            Some(ta)
+        });
         let Some(ta) = ta else {
             return false;
         };
@@ -204,15 +190,13 @@ impl TriggerClass for FuzeSkill2 {
     /// 2B44FDC, 2B4534C: two tiles ahead along owner.direction; first must be HIGHLAND
     /// (origin or current) or hold Trap "trap_141_sheltr", second must be WALK-passable.
     fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
-        b.trigger_mut(t).last = None;
         let Some(owner) = b.trigger(t).owner.lock(b) else {
             return false;
         };
-        let pos = b.root_position(owner);
-        let grid = crate::stage::GridPosition::from_vector_position(pos[0], pos[1]);
+        b.trigger_mut(t).last = None;
+        let grid = b.grid(owner);
         let dir = b.unit(owner).direction as usize;
-        const DELTA: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
-        let Some(&(dr, dc)) = DELTA.get(dir) else {
+        let Some(&(dr, dc)) = crate::stage::map::FOUR.get(dir) else {
             return false;
         };
         let p1 = crate::stage::GridPosition {
@@ -226,13 +210,12 @@ impl TriggerClass for FuzeSkill2 {
         if !b.on_map(p1) || !b.on_map(p2) {
             return false;
         }
-        let origin_highland = b.game().is_some_and(|g| g.run.stage.map.tile(p1).highland);
-        let live_highland = b.tile(p1).highland;
-        let valid_trap = b.bottom(p1).is_some_and(|id| {
-            b.unit(id).class.token_data().is_some_and(|t| t.trap)
-                && b.character_data(id).member.character == "trap_141_sheltr"
-        });
-        if !(origin_highland || live_highland || valid_trap) {
+        let origin_highland = b.game().is_some_and(|g| g.run.stage.map.highland(p1));
+        if !origin_highland
+            && !b.tile(p1).highland
+            && b.bottom_trap(p1)
+                .is_none_or(|id| b.unit_key(id) != "trap_141_sheltr")
+        {
             return false;
         }
         if !b.map().passable(p2, crate::stage::map::MotionMode::Walk) {

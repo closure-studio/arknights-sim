@@ -766,6 +766,13 @@ pub(in crate::parts) fn multi_charge(r: &mut Row<'_>) -> Result<Class> {
         keys,
     }))
 }
+pub(in crate::parts) fn cross_ranged(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(ranged::Cross {
+        base: shooter(r, Ok(ranged::Plain))?,
+        eight: r.truth("_useEightDirections")?,
+    }))
+}
+
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     shooting(r, Ok(ranged::Plain))
 }
@@ -1708,8 +1715,8 @@ pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn fuze_s2_ranged(r: &mut Row<'_>) -> Result<Class> {
     let offset = r.real("_offset")?;
     let begin_offset = r.real("_beginOffset")?;
-    // 3028260: visual muzzle effect (fuze_skill_02_bomb_start_01 has no effect actions).
-    r.ignore(Unused::Battle, &["_effectKey"]);
+    // 3028260: CreateEffect at the fixed launch point.
+    visual_marker(r, "_effectKey")?;
     let mut saved = None;
     let attack = repeated(
         r,
@@ -1721,6 +1728,12 @@ pub(in crate::parts) fn fuze_s2_ranged(r: &mut Row<'_>) -> Result<Class> {
         },
         true,
     )?;
+    // 3028988, 3028038: the native array has five entries, not a repeating final point.
+    r.check(
+        (0..5).contains(&attack.additional),
+        "_additionalTimes",
+        Data("require at most five projectile targets"),
+    );
     let (own, kind) = saved.expect("repeated builds base");
     let base = split_attack(r, attack)?;
     Ok(Arc::new(ranged::FuzeSkill2 {

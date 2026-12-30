@@ -186,6 +186,20 @@ fn read(
             continue;
         }
         let path = f.below(&format!("{}[{}].", short(c.name), c.id));
+        if part_name == "RandomHitEffectBehaviour" {
+            // 2EB7A34 / 2EB8178: base lists empty, every possible random hit must be cosmetic.
+            c.data.unset(&path, Projectiles, EFFECTS);
+            c.data
+                .each_effect(&["_randomEffectsWhenHit"], |field, key| {
+                    path.check(
+                        prefabs
+                            .unit_effects()
+                            .is_some_and(|i| i.visual_on_any_unit(key)),
+                        &format!("{field}.{key}"),
+                        Projectiles("require a draw-free hit effect in effect_index.json"),
+                    );
+                });
+        }
         if let Some(t) = by.templates.as_deref_mut() {
             let user = User {
                 file: c.data.field.file,

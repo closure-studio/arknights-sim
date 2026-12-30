@@ -62,6 +62,34 @@ fn b3_sgrobh_repeats_a_sole_target_only_when_requested() {
 }
 
 #[test]
+fn b3_cbsisy_fires_up_down_right_left_without_cast_targets() {
+    let from = (Enemy, "enemy_1331_cbsisy", "CrossRangedAttack");
+    let eight = changed(from, from.2, &[("_useEightDirections", json!(1))]);
+    let (b, _, owner) = both();
+    for (shipped, count) in [(&*SHIPPED, 4), (&eight, 8)] {
+        let mut b = b.clone();
+        let a = attach_of(shipped, &mut b, owner, from, &[]);
+        let before = b.shots();
+        let effects = b.ability_effects(&a);
+        assert!(!b.cast_on_targets(&a, &effects));
+        let shots: Vec<_> = b
+            .shots()
+            .into_iter()
+            .filter(|p| !before.contains(p))
+            .collect();
+        assert_eq!(shots.len(), count);
+        for (ptr, i) in shots.iter().zip([0, 2, 1, 3]) {
+            let projectile = ptr.lock(&b).unwrap();
+            let index = b.shot(projectile).movement.unwrap();
+            let motion: &crate::parts::projectile::movement::Motion =
+                b.shot_part(crate::entity::PartRef { projectile, index });
+            let (x, y) = crate::math::DIRECTIONS[i];
+            assert_eq!(motion.direction, [x, y, 0.]);
+        }
+    }
+}
+
+#[test]
 fn b3_murad_fires_at_the_input_even_without_a_live_target() {
     let (b, target, owner) = two();
     let from = (Enemy, "enemy_10211_murad", "NoTargetRangedAttack");
@@ -335,6 +363,13 @@ fn selectable_borrows_the_child_clock_at_attach() {
     b.attach_ability(&group, id, false);
     b.reset_cooldown(&group, true);
     assert_eq!(b.ability(&group).cooldown.remaining, b.cooldown(&child));
+}
+
+#[test]
+fn fuze_rejects_a_sixth_shot_or_an_unknown_launch_effect() {
+    let from = (Skill, "skchr_fuze_2", "FuzeSkill2RangedAttack");
+    super::spells::refusal(from, from.2, "_additionalTimes", json!(5));
+    super::spells::refusal(from, from.2, "_effectKey", json!("missing-effect"));
 }
 
 /// 30AB660 precedes 30AB694: the cast sees the old clock, the reset borrows the new one.
