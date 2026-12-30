@@ -161,16 +161,19 @@ impl Area {
             Some((name, fallback)) => bb.int(name).unwrap_or(*fallback).rem_euclid(4) as u8,
             None => b.unit(source).direction,
         };
-        let tiles = if b.game().unwrap().run.ranges.contains_key(key) {
-            b.footprint(key, b.grid(source), direction)
-        } else {
-            Vec::new()
-        };
-        Some(Coverage::Tiles(tiles))
+        Some(Coverage::tiles(b, source, key, direction))
     }
 }
 
 impl Coverage {
+    fn tiles(b: &BattleController, source: InstanceId, key: &str, direction: u8) -> Self {
+        Self::Tiles(if b.game().unwrap().run.ranges.contains_key(key) {
+            b.footprint(key, b.grid(source), direction)
+        } else {
+            Vec::new()
+        })
+    }
+
     // MathUtil.CheckDistance 99EBEC8 / LitePhysicsUtil.CheckContainsPosition 2AABC50.
     fn contains(&self, b: &BattleController, id: InstanceId) -> bool {
         match self {
@@ -308,6 +311,104 @@ impl ActionNode for Highlands {
             Fp::from(n as i32),
             Fp::from(b.board(board).int("cnt").unwrap_or(self.3)),
         )
+    }
+}
+
+/// CheckHasUnitInRange 32E99FC: both geometry tests can be enabled together.
+#[derive(Debug)]
+struct UnitInRange {
+    center: ActionTargetType,
+    range: Option<(String, String)>,
+    radius: Option<(String, Fp)>,
+    sides: u8,
+    buff: Option<String>,
+    exclude: bool,
+}
+
+pub(in crate::parts) fn unit_in_range(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let range = if o.bool("_checkRangeId")? {
+        Some((
+            o.word("_rangeIdKey")?.unwrap_or_else(|| "range_id".into()),
+            o.word("_rangeId")?.unwrap_or_default(),
+        ))
+    } else {
+        o.ignore(Unused::Native, &["_rangeIdKey", "_rangeId"]);
+        None
+    };
+    let radius = if o.bool("_checkRadius")? {
+        let mut raw = o.get("_radius")?.object()?;
+        let value = Fp::from_raw(raw.get("_serializedValue")?.i64()?);
+        raw.close();
+        Some((
+            o.word("_radiusKey")?
+                .unwrap_or_else(|| "range_radius".into()),
+            value,
+        ))
+    } else {
+        o.ignore(Unused::Native, &["_radiusKey", "_radius"]);
+        None
+    };
+    let sides = if o.bool("_checkSideType")? {
+        o.mask("_targetSide", crate::parts::target::options::SIDES)? as u8
+    } else {
+        o.ignore(Unused::Native, &["_targetSide"]);
+        crate::entity::BattleSide::ALL
+    };
+    let buff = if o.bool("_checkContainsBuff")? {
+        o.word("_buffKey")?
+    } else {
+        o.ignore(Unused::Native, &["_buffKey"]);
+        None
+    };
+    Ok(Box::new(UnitInRange {
+        center: target(o, "_targetType")?,
+        range,
+        radius,
+        sides,
+        buff,
+        exclude: o.bool("_excludeTarget")?,
+    }))
+}
+
+impl ActionNode for UnitInRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(center) = b.action_target(s, self.center) else {
+            return false;
+        };
+        let tiles = self.range.as_ref().map(|(key, default)| {
+            let id = b.board(board).text(key).unwrap_or(default);
+            Coverage::tiles(b, center, id, b.unit(center).direction)
+        });
+        let circle = self.radius.as_ref().map(|(key, default)| {
+            let r = b.board(board).number(key).map_or(*default, Fp::from_float);
+            Coverage::Circle(b.ability_position(center), r)
+        });
+        // 32E9D60 checks the raw side, not a mask relative to the center.
+        b.tables().all().iter().any(|&id| {
+            b.instance_uid(id) != 0
+                && b.alive(id)
+                && tiles.as_ref().is_none_or(|area| area.contains(b, id))
+                && circle.as_ref().is_none_or(|area| area.contains(b, id))
+                && self.sides & b.unit(id).side.bit() != 0
+                && self
+                    .buff
+                    .as_ref()
+                    .is_none_or(|key| b.enabled_buffs(id, key, By::Anyone).next().is_some())
+                && (!self.exclude || b.instance_uid(id) != b.instance_uid(center))
+        })
     }
 }
 

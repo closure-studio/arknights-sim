@@ -1908,6 +1908,11 @@ pub(in crate::parts) fn same_target(r: &mut Row<'_>) -> Result<Behaviour> {
         switched: r.buffs("_buffsWhenSwitchTarget")?,
     }))
 }
+pub(in crate::parts) fn exclude_succeeded(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(crate::parts::target::selector::ExcludeSucceeded(
+        r.truth("_clearSelectorCacheWhenCastOnTarget")?,
+    )))
+}
 pub(in crate::parts) fn cast_targets(r: &mut Row<'_>) -> Result<Behaviour> {
     let number = r.whole("_postFilter")?;
     let sort = crate::parts::sorts(number.into())
