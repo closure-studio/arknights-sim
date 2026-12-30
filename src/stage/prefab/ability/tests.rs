@@ -458,6 +458,21 @@ fn shipped_component_readers() {
         ("BoomberangTrait", "char_4100_caper", -6432310474686629787),
         ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
+        (
+            "AirSupportLockEffectBehaviour",
+            "enemy_1145_atkspd",
+            6387098968381394391,
+        ),
+        (
+            "AirSupportReachExitChecker",
+            "enemy_1145_atkspd",
+            -8920277957281313321,
+        ),
+        (
+            "SummonEnemyToTileAbility",
+            "enemy_1141_merbow",
+            -974275331335665197,
+        ),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
             "NoTargetRangedAttack",

@@ -23,6 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 mod around;
+mod b2;
 mod casts;
 mod charge;
 mod checks;
@@ -68,6 +69,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "enemy_mcndog_switch",
         "excu2_ammo_cost",
         "fartth_t_1",
+        "glady_t_2",
         "headb2_s_3",
         "modify_sp[start]",
         "oxi_t_2_trail",

@@ -290,11 +290,11 @@ impl BattleController {
                 .clone(),
         )
     }
-    /// 29D2CF8: retain the original node for calculation, replacing only its place in the list.
+    /// 29D2CF8 / 29D2DF4: only melee keeps the replacement in the list.
     pub(super) fn install_split_hit(
         &mut self,
         a: &AbilityRef,
-        node: Arc<dyn ActionNode>,
+        node: Option<Arc<dyn ActionNode>>,
     ) -> Damage {
         let list = self
             .ability_mut(a)
@@ -302,8 +302,10 @@ impl BattleController {
             .get_mut::<BasicState>()
             .0
             .as_mut()
-            .expect("assigned melee attack");
-        list.actions = list.actions.with(&list.main_node(), node);
+            .expect("assigned attack");
+        if let Some(node) = node {
+            list.actions = list.actions.with(&list.main_node(), node);
+        }
         list.main.clone()
     }
     /// CreateAndReplaceDamageNode 3018578: the list of a projectile with a hit of its own scale in the place of
