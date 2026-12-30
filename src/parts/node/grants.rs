@@ -153,6 +153,12 @@ fn side(n: &mut Object<'_>, field: &str) -> Result<BattleSide> {
 
 #[derive(Debug)]
 enum Give {
+    FromHost {
+        from: Target,
+        to: Target,
+        target_host: bool,
+        grant: Grant,
+    },
     FromTarget {
         /// None selects the source's host (31BA3C8).
         to: Option<Target>,
@@ -165,6 +171,25 @@ enum Give {
         anonymous: bool,
         grant: Grant,
     },
+}
+
+/// CreateBuffUseHostAsSource 31BCB0C. AddBuff dereferences snapshot.buff at 31BCDF0.
+pub(in crate::parts) fn from_host(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    if site.names.is_empty() {
+        return Err(n.reject("$type", Abilities("require a parent buff")));
+    }
+    let to = target(n, "_targetType")?;
+    let target_host = n.bool("_createOnTargetHost")?;
+    let buff = n.get("_buffData")?.object()?;
+    Ok(Box::new(Give::FromHost {
+        from: target(n, "_sourceType")?,
+        to,
+        target_host,
+        grant: Grant {
+            data: new_buff(n, buff, (!target_host).then_some(to), site)?,
+            ends: derived(n)?,
+        },
+    }))
 }
 
 /// CreateBuffToHost 31BA24C / GatherBuffs 31BA4C8.
@@ -236,6 +261,34 @@ impl ActionNode for Give {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            Self::FromHost {
+                from,
+                to,
+                target_host,
+                grant,
+            } => {
+                let Some(host) = b.action_target(s, *from).and_then(|id| b.host_of(id)) else {
+                    return false;
+                };
+                let Some(mut owner) = b.action_target(s, *to) else {
+                    return false;
+                };
+                if *target_host {
+                    let Some(id) = b.host_of(owner) else {
+                        return false;
+                    };
+                    owner = id;
+                }
+                let ability = s.buff.and_then(|id| b.buff_ability(id));
+                grant.give(
+                    b,
+                    owner,
+                    host,
+                    grant.data.join(b.board(board)),
+                    ability.as_ref(),
+                    s.buff,
+                );
+            }
             Self::FromTarget { from, to, grant } => {
                 let Some(from) = b.action_target(s, *from) else {
                     return false;

@@ -159,6 +159,57 @@ fn ltniak_gives_the_last_registered_operator_the_first_hit() {
 }
 
 #[test]
+fn nasti_shield_uses_the_buff_sources_live_host() {
+    use crate::engine::{Buff, ability::Channel};
+    use crate::entity::AbilityPtr;
+    let key = "nasti_nstchr_m2[update_shield]";
+    let core = "nasti_nstchr_m2[shield_core]";
+    let loaded = templates(&[key, core, "empty"], &Blackboard::default()).unwrap();
+    let grant = loaded[key].lists[&BuffEvent::BuffStart].clone();
+    let (mut b, host, owner) = edited_neighbours(|run| run.templates.extend(loaded));
+    let source = moving_enemy(&mut b);
+    b.enemy_mut(source).host_uid = b.instance_uid(host);
+    let ability = b.channel(host, Channel::Attack).unwrap();
+    let parent = Buff {
+        key: "parent".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    let mut s = b.snapshot();
+    s.ability = b.channel(owner, Channel::Attack);
+    s.buff = b.create_buff(
+        (owner, Some(source)),
+        &std::sync::Arc::new(parent.into()),
+        Blackboard::default(),
+        Some(&AbilityPtr::new(&b, &ability)),
+        None,
+    );
+    let board = b.boards.insert(Blackboard::default());
+    b.write(Some(&board), "probe", V::Number(3.));
+    for summoned in [false, true] {
+        b.enemy_mut(source).options.summon = summoned;
+        assert_eq!(
+            grant.node(2).execute(&mut b, Some(&board), BUFF, &mut s),
+            summoned
+        );
+        assert_eq!(
+            b.enabled_buffs(owner, core, By::Anyone).count(),
+            usize::from(summoned)
+        );
+    }
+    let child = b
+        .enabled_buffs(owner, core, By::Only(Some(host)))
+        .next()
+        .unwrap();
+    assert_eq!(b.buff_ability(child).unwrap().lock(&b), Some(&ability));
+    b.write(Some(&board), "probe", V::Number(5.));
+    let copy = b.board(b.unit(owner).buffs.board(child.uid));
+    assert_eq!(copy.number("probe"), Some(3.));
+    assert_eq!(copy.number("interval"), Some(999999.));
+}
+
+#[test]
 fn host_nodes_follow_the_summoned_source_and_copy_the_board() {
     let key = "nasti_nstbld_m3[host_mark]";
     let loaded = templates(&[key, "empty"], &Blackboard::default()).unwrap();
