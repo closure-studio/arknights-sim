@@ -995,10 +995,11 @@ impl SelectorClass for ValidatorFilter {
     }
 }
 
-/// BlockedOrAdvancedSelector: those that its unit blocks first, and then the others in its range.
+/// The blocked selectors validate held enemies before searching the range.
 #[derive(Debug)]
 struct Blocked {
     base: Advanced,
+    combined: bool,
     /// `_limitedMaxTargetNumToBlockedCnt`, with the least that its block count then counts as: one, or none
     /// with `_allowZeroBlockCntLimit` (2BF911C).
     least: Option<i32>,
@@ -1013,6 +1014,15 @@ struct Rest {
     flag: Option<crate::engine::Flag>,
 }
 
+pub(in crate::parts) fn blocked_and(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Blocked {
+        base: Advanced::read(f)?,
+        combined: true,
+        least: None,
+        rest: None,
+        sleeping: None,
+    }))
+}
 pub(in crate::parts) fn blocked_and_rest(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     read_rest(f, true)
 }
@@ -1060,6 +1070,7 @@ fn read_blocked(
     let least = i32::from(!zero?);
     Ok(Arc::new(Blocked {
         base: base?,
+        combined: false,
         least: limited?.then_some(least),
         rest,
         sleeping,
@@ -1067,6 +1078,15 @@ fn read_blocked(
 }
 
 impl SelectorClass for Blocked {
+    // 2B16AD0 calls slot 17 (2B26288), not ValidateTarget.
+    fn validates_tile(
+        &self,
+        _: &BattleController,
+        _: &Selector,
+        _: crate::stage::GridPosition,
+    ) -> bool {
+        true
+    }
     fn can_exclude(&self) -> bool {
         true
     }
@@ -1094,7 +1114,7 @@ impl SelectorClass for Blocked {
         if let Some(least) = self.least {
             most = most.min(battle.block_cnt(owner).max(least) as usize);
         }
-        let limit = if self.sleeping.is_some() {
+        let limit = if self.combined || self.sleeping.is_some() {
             usize::MAX
         } else {
             most
@@ -1147,6 +1167,11 @@ impl SelectorClass for Blocked {
             battle.selector_mut(own).taken.extend(others);
         }
         let mut taken = std::mem::take(&mut battle.selector_mut(own).taken);
+        // 2AC7374/2B14A44 then 2AC744C: rank the range, then rank its union with blockees.
+        if self.combined {
+            self.base.post_filter(battle, own, &mut taken);
+            return Some(taken);
+        }
         if self.sleeping.is_some() {
             // 2AC5474: stable across blocked, blockable and ordinary range, before truncation.
             taken.sort_by_key(|&id| !super::sort::sleeping(battle, id));
@@ -1157,6 +1182,9 @@ impl SelectorClass for Blocked {
     /// 2AC8AEC: these stable passes apply separately to each list.
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
         let Some(rest) = &self.rest else {
+            if self.combined {
+                self.base.post_filter(b, s, found);
+            }
             return;
         };
         let selector = b.selector(s);

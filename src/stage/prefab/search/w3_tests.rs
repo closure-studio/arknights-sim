@@ -777,6 +777,49 @@ fn a6_throw_soil_keeps_occupied_trenches_and_sorts_only_the_cast() {
 }
 
 #[test]
+fn b5_etlchi_ranks_blocked_and_range_targets_together_and_keeps_tiles() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let ranged = enemy(&b);
+    let route = b
+        .stage()
+        .routes
+        .level
+        .iter()
+        .flatten()
+        .next()
+        .unwrap()
+        .clone();
+    let held = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_4010_etlchi",
+        2936788458692804558,
+        &[],
+    );
+    let at = b.ability_position(ranged);
+    assert_eq!(b.find_tiles(&s), [b.grid(owner)]);
+    b.hold(owner, &[]);
+    assert_eq!(b.find_targets_at(&s, at, None).unwrap(), [ranged]);
+    b.hold(owner, &[held]);
+    b.unit_mut(ranged).hp = Fp::from(2);
+    for (hp, expected) in [(1, ranged), (3, held)] {
+        b.unit_mut(held).hp = Fp::from(hp);
+        assert_eq!(b.find_targets_at(&s, at, None).unwrap(), [expected]);
+    }
+    b.selector_mut(&s).given.most = 3;
+    b.hold(owner, &[held, ranged]);
+    assert_eq!(b.find_targets_at(&s, at, None).unwrap(), [held, ranged]);
+}
+
+#[test]
 fn b5_cjtaot_prefers_a_character_then_higher_hatred() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let other = enemy(&b);

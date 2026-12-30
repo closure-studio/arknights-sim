@@ -38,6 +38,7 @@ enum Action {
     CheckPoint(String, i32, bool),
     Current(Vec<i32>),
     CheckAbility(String),
+    PropLike(bool),
     StopTrace,
     ForceTrace(enemy_force_trace_position::Trace),
     Release,
@@ -63,7 +64,7 @@ enum Action {
     ResetSkill {
         name: String,
         active: bool,
-        wait: bool,
+        wait: Option<bool>,
     },
     ForceTile(ForceTile),
     Blink(blink::Blink),
@@ -329,16 +330,26 @@ struct Trigger {
     clear: bool,
     direct: bool,
 }
+pub(in crate::parts) fn prop_like(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::PropLike(v.bool("_CheckIsInPropLikeState")?),
+    )))
+}
+
 pub(in crate::parts) fn reset_skill(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    if !v.bool("_onlyResetCD")? {
-        return Err(v.reject("_onlyResetCD", Data("require timer-only enemy skill reset")));
-    }
+    let wait = if v.bool("_onlyResetCD")? {
+        Some(v.bool("_waitFirstPeriod")?)
+    } else {
+        v.ignore(Unused::Native, &["_waitFirstPeriod"]);
+        None
+    };
     Ok(Box::new(Command(
         target(v, "_ownerType")?,
         Action::ResetSkill {
             name: super::optional_key(v, "_skillName")?.unwrap_or_default(),
             active: v.bool("_checkSkillActive")?,
-            wait: v.bool("_waitFirstPeriod")?,
+            wait,
         },
     )))
 }
@@ -478,6 +489,11 @@ impl ActionNode for Command {
                 return ability.is_some_and(|a| action.run(b, &a, s.projectile));
             }
             _ if !b.is_enemy(id) => return false,
+            // 32E15C0/32E15F0: the mode gate is optional, the class check is not.
+            Action::PropLike(check) => {
+                let unit = b.unit(id);
+                return unit.class.is_prop_like(unit.mode, *check);
+            }
             // 32CCB34: the BB only gates the check; 32CCCF4 reloads the serialized name.
             Action::CheckAbility(name) => {
                 return !bb().text("ability_name").unwrap_or(name).is_empty()
@@ -678,7 +694,11 @@ impl ActionNode for Command {
                 let Some(i) = b.find_enemy_skill(id, name, *active) else {
                     return false;
                 };
-                b.enemy_mut(id).skills[i].timer.reset(*wait);
+                if let Some(wait) = wait {
+                    b.enemy_mut(id).skills[i].timer.reset(*wait);
+                } else {
+                    b.init_enemy_skill(id, i); // 33018E8
+                }
             }
             Action::Skill(t) => {
                 let name = bb().text("skill_name").unwrap_or(&t.name);
