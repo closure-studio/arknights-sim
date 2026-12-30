@@ -71,6 +71,7 @@ pub(crate) struct Deployment {
     pub extra_range: Option<String>,
     pub occupy: i32,
     pub needs_target: bool,
+    pub need_specify_direction: bool,
     pub try_overlap: bool,
     pub overlap: Overlap,
     pub overlap_direction: bool,
