@@ -30,6 +30,7 @@ mod b1;
 mod b2;
 mod b3;
 mod b4;
+mod b6;
 mod durcar;
 mod grants;
 mod impact;
