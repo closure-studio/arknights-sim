@@ -75,6 +75,7 @@ pub(crate) enum BlockCondition {
 /// What is there for the eye and the ear. Nothing in a battle asks for it.
 const SHOWN: &[&str] = &[
     "CharacterAudioHooker",
+    "EffectImportData", // 265DE34–9C: import, resource and sorting layer only.
     "EffectWhenPlayAnimation",
     "EmptyAnimator",
     "FaceSwitcher",

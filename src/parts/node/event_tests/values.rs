@@ -3,6 +3,40 @@ use crate::engine::{Attribute, Buff};
 use crate::entity::{AbilityPtr, BuffData, Terms};
 
 #[test]
+fn deploy_cost_checks_the_buff_owners_live_born_state() {
+    let list = node(
+        "common_apply_deploy_cost_post_delta",
+        "CheckCharacterInBornState",
+        "_ownerType",
+    );
+    let (mut b, _, c, mut s) = owner();
+    s.buff = Some(attach(&mut b, c, c));
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    for _ in 0..40 {
+        b.on_tick(|_, _| {});
+    }
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn dufrbl_scales_only_ui_and_requires_a_buff() {
+    let list = node(
+        "enemy_dufrbl_t",
+        "UpdateObjectScaleViaRemainingRatio",
+        "_mountPointType",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let pos = b.root_position(id);
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert_eq!(b.root_position(id), pos);
+    s.buff = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    let mut wrong = row("enemy_dufrbl_t", "UpdateObjectScaleViaRemainingRatio");
+    wrong["_mountPointType"] = json!("ROOT");
+    assert!(load(json!([wrong])).is_err());
+}
+
+#[test]
 fn dhtl_restores_hp_from_dynamic_only_for_a_nonzero_change() {
     let list = node("trap_dhtl_s", "FetchHpToBlackboard", "_isHpRatio");
     let (mut b, id, _, mut s) = owner();

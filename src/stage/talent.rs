@@ -3,7 +3,7 @@
 use super::Member;
 use super::assembly::{AssignmentPlan, Mounted};
 use super::parameters::{MemberParameters, PartPrefabs};
-use super::prefab::{AssetKind, ModulePart, TalentPrefab};
+use super::prefab::{AssetKind, TalentPrefab};
 use super::squad::Loader;
 use crate::engine::{Blackboard, RangeOptions};
 use crate::entity::{
@@ -267,7 +267,7 @@ impl Talents {
             parts.trait_ability.as_ref().map(|_| plan.modules.len());
         let own = graph.abilities.iter().find(|a| a.field == "_traitAbility");
         let source = if let Some(part) = &parts.trait_ability {
-            if !matches!(prefabs.module_part(log, part)?, ModulePart::Trait) {
+            if !prefabs.module_part(log, part)?.has_trait {
                 return Err(log.refuse(&part.file, &part.path, Data("require a trait")));
             }
             Some((&part.key, None))
@@ -275,6 +275,7 @@ impl Talents {
             own.map(|a| (&m.character, Some(a.ability.path_id)))
         };
         let row = parameters.trait_candidate.as_ref();
+        // 2B6C228–2B0: a nonempty prefabKey keeps the talent assignment above.
         if let Some((key, path)) = source.filter(|_| {
             row.and_then(|c| c.prefab_key.as_deref())
                 .is_none_or(str::is_empty)

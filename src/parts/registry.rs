@@ -465,6 +465,7 @@ nodes! {
     ("DiceByBuffKeys", palsy::dice),
     ("CalculateFeverSpShowBuffRemainingProgress", super::node::r3_w3::skill::fever),
     ("RestartCastSkill", super::node::r3_w3::skill::restart),
+    ("CheckCharacterInBornState", super::node::r3_w3::state::born),
     ("CheckCharacterInIdleState", super::node::r3_w3::state::idle),
     ("PlayUnitAnimation", super::node::r3_w3::state::play),
     ("CheckCharSkillAvailable", super::node::r3_w3::state::available),
@@ -641,6 +642,7 @@ nodes! {
     ("ModifyAbilityBlackboard", super::node::values::modify),
     ("ResetAbilityAtkScale", super::node::values::reset_scale),
     ("RemainingRatioToAttributeModifier", super::node::values::remaining),
+    ("UpdateObjectScaleViaRemainingRatio", super::node::values::ui_scale),
     ("AttributeModifierWithLevelProgress", super::node::values::progress),
     ("AssignValueToBB",super::node::calculation::assign),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
@@ -1121,6 +1123,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "ToggleablePassiveWrapperAbility",
         Ability(ability::toggle_wrapper),
     ),
+    ("DurbusAbility", Ability(ability::durbus::read)),
     ("SimpleTraceTargetAbility", Ability(ability::simple_trace)),
     ("TraceTargetAbility", Ability(ability::trace_target)),
     (
