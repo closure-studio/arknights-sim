@@ -744,6 +744,16 @@ fn a_hidden_skeleton_keeps_its_queued_idle_and_survives_stop_on_the_other_face()
             assert_eq!(name(&b), "Attack_Down_End");
             b.face_to(id, (0., 1.), true, false);
             assert_eq!(name(&b), if stopped { "Idle" } else { "Attack_End" });
+            if !stopped {
+                let mut early = b.clone();
+                early.tick_animation(id, 0.083);
+                assert_eq!(name(&early), "Attack_End");
+                early.face_front(id, true);
+                assert_eq!(name(&early), "Idle");
+                assert_eq!(early.unit(id).playback.as_ref().unwrap().elapsed, 0.);
+                early.play_at_speed(id, "Attack_Down_Loop", 1.).unwrap();
+                assert_eq!(name(&early), "Attack_Down_Begin");
+            }
             settle(&mut b);
             assert_eq!(name(&b), "Idle");
             b.face_front(id, true);

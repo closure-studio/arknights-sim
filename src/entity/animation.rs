@@ -369,17 +369,31 @@ impl Playback {
             .map_or(0., |m| m.duration(&self.face.name, &target.name));
         Some(self.face.duration - fade)
     }
+    /// 26B16FC: a resumed skeleton can still have a next entry after the bake lost its queue.
+    pub fn mix_target(&self) -> Option<&Arc<Animation>> {
+        if self.handoff_from.is_some() {
+            return Some(&self.clip);
+        }
+        self.queued.as_ref().or_else(|| {
+            let (clip, _) = self.spine.tracks[self.spine.index].queued.as_ref()?;
+            Some(clip)
+        })
+    }
     /// 26B4474 rebinds without a setter; 26B17A0 assigns the queued name without forcing it.
-    pub fn rebind_face(&mut self, clips: &Clips, index: usize, goto_target: bool) -> bool {
+    pub fn rebind_face(
+        &mut self,
+        clips: &Clips,
+        index: usize,
+        target: Option<Arc<Animation>>,
+    ) -> bool {
         let src_loop = self.spine.track().looping;
         if let Some(delay) = self.mix_delay(clips, self.spine.index) {
             self.spine.track().queued = self.queued.clone().map(|clip| (clip, delay));
         }
         let track = &mut self.spine.tracks[index];
-        let target = self.queued.take();
+        self.queued = None;
         self.handoff_from = None;
-        let clip = if goto_target {
-            let mut clip = target.unwrap_or_else(|| self.clip.clone());
+        let clip = if let Some(mut clip) = target {
             if clip.looping != src_loop {
                 Arc::make_mut(&mut clip).looping = src_loop;
             }
@@ -396,7 +410,11 @@ impl Playback {
             let Some(clip) = track.current.as_ref().or_else(|| clips.0.get("Default")) else {
                 return false;
             };
-            clip.clone()
+            let mut clip = clip.clone();
+            if track.current.is_some() && clip.looping != track.looping {
+                Arc::make_mut(&mut clip).looping = track.looping;
+            }
+            clip
         };
         let Some(face) = &clip.faces[index] else {
             return false;
