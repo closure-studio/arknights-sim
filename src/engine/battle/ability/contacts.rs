@@ -2,7 +2,7 @@
 use super::super::places::{Change, Message};
 use crate::engine::projectile::Touch;
 use crate::engine::{BattleController, InstanceId, ObjectPtr, RangeRef, Shape};
-use crate::entity::{AbilityRef, Contacts, PartRef, Toucher};
+use crate::entity::{AbilityRef, Contacts, PartPath, PartRef, Toucher};
 use crate::math::Vec2;
 use crate::trace::Event;
 
@@ -14,8 +14,16 @@ impl BattleController {
         on: bool,
         collect: bool,
     ) {
-        self.places
-            .aura(id, self.ranges.get(range).path(), on, collect);
+        self.set_aura_colliders(id, self.ranges.get(range).path(), on, collect);
+    }
+    pub(crate) fn set_aura_colliders(
+        &mut self,
+        id: InstanceId,
+        path: PartPath,
+        on: bool,
+        collect: bool,
+    ) {
+        self.places.aura(id, path, on, collect);
         self.dispatch_contacts();
     }
 
