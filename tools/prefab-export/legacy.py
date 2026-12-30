@@ -101,9 +101,14 @@ def curve(row, kind):
 def clip(tree, points):
     kinds = ('Position', 'Rotation', 'Scale', 'Euler')
     if not tree['m_Legacy'] or tree['m_Compressed'] or tree['m_Events'] or any(
-            v for k, v in tree.items() if k.endswith('Curves') and k[2:-6] not in kinds):
-        raise ValueError(f'{tree["m_Name"]}: require uncompressed legacy transform curves without events')
+            v for k, v in tree.items() if k.endswith('Curves') and k[2:-6] not in (*kinds, 'Float')):
+        raise ValueError(f'{tree["m_Name"]}: require uncompressed legacy curves without events')
     times, paths, curves = [], set(), []
+    # Renderer visibility contributes to AnimationClip.length (26AC2A0) without moving a mount.
+    for row in tree['m_FloatCurves']:
+        if row['classID'] != 25 or row['attribute'] != 'm_Enabled':
+            raise ValueError(f'{tree["m_Name"]}: require Renderer.m_Enabled for a float curve')
+        times.extend(k['time'] for k in row['curve']['m_Curve'])
     for kind in kinds:
         for row in tree[f'm_{kind}Curves']:
             paths.add(row['path'])

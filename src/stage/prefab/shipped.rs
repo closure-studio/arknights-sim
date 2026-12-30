@@ -664,6 +664,24 @@ fn r4_b4_display_and_attack_share_the_shipped_tree_selector() {
 }
 
 #[test]
+fn the_scene_controller_has_no_hit_point_unless_the_transform_is_stable() {
+    let key = "trap_042_tidectrl";
+    let clips = Shipped::clips(key);
+    let points = &clips.mesh().unwrap().points;
+    assert!(!points.contains_key(&crate::entity::MountKind::HIT));
+    assert!(points.contains_key(&crate::entity::MountKind(2)));
+    let mut own = Shipped::open();
+    own.set(
+        AssetKind::Token,
+        key,
+        ("Act12SideTideCtrlAnimator", "_hitTransformStable"),
+        json!(1),
+    );
+    let changed = decode_unit(&mut own.prefabs, key);
+    assert!(changed.animations.has_hit());
+}
+
+#[test]
 fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     let mut own = Shipped::open();
     let check = |p: &PrefabData, key, character| {
@@ -688,6 +706,26 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     );
     decode_unit(&mut own.prefabs, enemy).animations.mesh =
         Shipped::clips("enemy_1236_bouncy").mesh().cloned();
+    let canoe = "trap_040_canoe";
+    let clips = Shipped::clips(canoe);
+    let die = &clips.mesh().unwrap().clips["Die"];
+    assert_eq!(die.timing, Some((1. / 30., 1.)));
+    assert!(die.moves.is_empty());
+    let check_die = |p: &PrefabData| {
+        Faults::read(|f| {
+            p.fighter(canoe).animations.check(f, "Die", &[]);
+            Ok(())
+        })
+    };
+    check_die(&own.prefabs).unwrap();
+    own.prefabs.legacy = Arc::default();
+    decode_unit(&mut own.prefabs, canoe);
+    assert!(
+        check_die(&own.prefabs)
+            .unwrap_err()
+            .iter()
+            .any(|(path, _)| path == "Die.duration")
+    );
     for (key, state) in [("trap_440_xbalis", "Born"), (flame, "Die"), (enemy, "Die")] {
         let err = check(&own.prefabs, key, key != enemy)
             .expect(key)
