@@ -996,6 +996,23 @@ fn a_blocker_is_asked_for_its_buffs_and_apart_from_that_for_its_reach() {
     assert!(b.blockable(spot, id) && !b.takes_blocker(spot, id));
 }
 
+#[test]
+fn fear_and_attraction_break_a_hold_and_prevent_a_new_one_but_private_fear_does_not() {
+    let (b, spot, enemy) = fight(|_, _| {});
+    for flag in [Flag::Feared, Flag::Attracted, Flag::FearedPrivate] {
+        let expected = (flag == Flag::FearedPrivate).then_some(spot);
+        for who in [enemy, spot] {
+            let mut b = b.clone();
+            b.add_buff(who, None, flagged("control", flag)).unwrap();
+            run_for(&mut b, 1);
+            assert_eq!(b.blocker(enemy), expected, "tick: {flag:?} on {who:?}");
+            b.release_from_blocker(enemy);
+            b.search_blockee_at_once(spot);
+            assert_eq!(b.blocker(enemy), expected, "search: {flag:?} on {who:?}");
+        }
+    }
+}
+
 // 2BB14B0 stops before considering a candidate even when its volume would fit.
 #[test]
 fn a_zero_volume_enemy_still_needs_one_free_slot_to_be_found() {

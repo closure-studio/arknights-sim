@@ -506,7 +506,10 @@ impl Unit {
     }
     /// Entity.isBlockFree 27B56C0: it cannot be blocked, and blocks no one.
     pub fn block_free(&self) -> bool {
-        self.has(Flag::BlockFree) || self.disappeared
+        self.has(Flag::BlockFree)
+            || self.has(Flag::Feared)
+            || self.has(Flag::Attracted)
+            || self.disappeared
     }
     /// Entity.isTargetFree 27B5118, and IsStillTargetFreeWithImmuneFlag 27B5530 if anything is spared.
     pub fn is_target_free(&self, spared: Spared) -> bool {
