@@ -468,6 +468,7 @@ impl Components {
             };
             Ok((selector.map(|s| s.set_up(row.sources.searches)), range))
         });
+        let configured = row.children.len();
         let mut behaviours = Vec::new();
         let mut errors = None;
         for (&key, part) in &h.components {
@@ -597,10 +598,13 @@ impl Components {
                 Ok(v) => {
                     part.data.close(&path);
                     behaviours.push(v);
-                    // A group takes every child of an ability for its own.
+                    // 30AB134: only _abilityConfigs belong to the selectable group's cast list.
+                    let separate = name == "ExtraAbilities"
+                        && class(c) == Some("AbilitySelectableGroup")
+                        && row.children.len() == configured;
                     let rule = Abilities("require an ability without children of its own");
                     path.check(
-                        children.is_empty() || row.children.is_empty(),
+                        children.is_empty() || row.children.is_empty() || separate,
                         "_abilities",
                         rule,
                     );

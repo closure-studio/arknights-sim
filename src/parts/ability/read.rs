@@ -2490,9 +2490,12 @@ pub(in crate::parts) fn paused_effect(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(effect::Shown { random: 0 }))
 }
 pub(in crate::parts) fn extra(r: &mut Row<'_>) -> Result<Behaviour> {
-    r.flags(Abilities, &[("_useExtraAbilitySignal", 0)]);
+    let named = r.truth("_useExtraAbilitySignal")?;
     r.add_children("_abilities")?;
-    Ok(Arc::new(crate::parts::behaviour::extra::Extra))
+    Ok(Arc::new(crate::parts::behaviour::extra::Extra {
+        named,
+        count: r.children(),
+    }))
 }
 pub(in crate::parts) fn has_flag(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     let field = "_abnormalCombos";

@@ -451,6 +451,53 @@ fn extra_abilities_come_and_go_with_their_host() {
     }
 }
 
+/// 3142324, 30ABCC0: extras attach before the numbered choices, but are never choices.
+#[test]
+fn blood_fountain_extra_keeps_its_signal_and_lifetime_separate() {
+    let mut shipped = Shipped::open();
+    let key = "enemy_1547_blord_2";
+    let class = "AbilitySelectableGroup";
+    for (flag, expected) in [(1, "skill.FountainDamage"), (0, "skill")] {
+        if flag == 0 {
+            shipped.set(Enemy, key, (EXTRA, "_useExtraAbilitySignal"), json!(0));
+        }
+        let loaded = shipped.ability(Enemy, key, class).unwrap();
+        let (mut b, _, id) = both();
+        b.unit_mut(id).searches = Arc::new(loaded.searches);
+        b.set_up_searches(id);
+        let a = b.make_abilities(id, &loaded.specs).pop().unwrap();
+        assert_eq!(&*b.ability(&a).meta.object_name, "BloodFountain2");
+        let mut input = data(&[("sample", 2.)]);
+        input.signal = Some("skill".into());
+        b.give_ability(&a, id, &input);
+        let links = b.ability(&a).children.clone();
+        assert_eq!(links.len(), 4);
+        let extra = &links[3].0;
+        assert_eq!(b.ability(extra).signal.as_deref(), Some(expected));
+        let before = b.unit(id).attached.len();
+        b.attach_ability(&a, id, false);
+        assert_eq!(b.unit(id).attached[before + 1], *extra);
+        b.assign_ability_board(&a, "sample", BlackboardValue::Number(3.));
+        let sample = |a| b.board(Some(&b.ability(a).board)).number("sample");
+        assert_eq!(sample(extra), Some(2.));
+        for (i, signal) in ["skill.1", "skill.2", "skill.3"].into_iter().enumerate() {
+            let child = &links[i].0;
+            assert_eq!(b.ability(child).signal.as_deref(), Some(signal));
+            assert_eq!(b.unit(id).attached[before + 2 + i], *child);
+            assert_eq!(sample(child), Some(3.));
+        }
+        b.detach_ability(&a);
+        assert_eq!(b.unit(id).attached.len(), before);
+        assert!(links.iter().all(|(c, _)| !b.ability(c).attached));
+    }
+    shipped.set(Enemy, key, (EXTRA, "_abilities"), json!([]));
+    let (mut b, _, id) = both();
+    let a = attach_of(&shipped, &mut b, id, (Enemy, key, class), &[]);
+    let links = &b.ability(&a).children;
+    assert_eq!(links.len(), 3);
+    assert_eq!(b.ability(&links[0].0).signal.as_deref(), Some(".1"));
+}
+
 /// 3097BF0 and 3097DE0: char_4015_spuria has a buff while it is stunned, from the very change of the flag on.
 /// `_disableWhenAbnormalFlag` asks for the opposite.
 #[test]
@@ -762,7 +809,7 @@ fn an_extra_part_refuses_what_it_does_not_read() {
         (dqxi, UNIQUE, "_useTileSelectorForSearchCharacter", json!(1)),
         (mage, ACTIONS, "_actionEvent", json!(7)),
         (mage, ACTIONS, "_damageType", json!(99)),
-        (svash, EXTRA, "_useExtraAbilitySignal", json!(1)),
+        (svash, EXTRA, "_useExtraAbilitySignal", json!(2)),
         (spuria, flags, "_abnormalCombos", json!([4])),
         (spuria, flags, "_abnormalCombos", json!([-1])),
         (spuria, flags, "_abnormalFlags", json!([46])),
