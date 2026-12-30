@@ -708,6 +708,7 @@ nodes! {
     ("IsConsumerOfTrySetHpZeroModifier", is_consumer),
     ("Knockback", knockback),
     ("KnockBackWithCharacterDirection", super::node::unit::directional_knockback),
+    ("KnockBackWithDirection", super::node::unit::cardinal_knockback),
     ("DragTowardSource", super::node::unit::drag),
     ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCharacterLimit", modify_character_limit),
