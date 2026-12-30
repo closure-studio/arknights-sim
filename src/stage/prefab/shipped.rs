@@ -1684,6 +1684,7 @@ fn shipped_card_and_deployment_nodes() {
         ("CheckBuildCnt", "lava2_t_1"),
         ("WithdrawTokens", "kalts_t_withdraw_token"),
         ("CreateCardBuffToMyToken", "free_summon[card]"),
+        ("SetCharacterDontOccupyDeployCntFlag", "morgan_t_2"),
         ("SetWithdrawCostRecoverRatio", "bpipe_e_trait[gaincost]"),
         ("CheckContainsCardBuff", "nearl2_t_1[mark]"),
         ("ModifyAttributeRawDataByEntity", "trap_ftshad_overlapped"),
