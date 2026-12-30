@@ -1198,6 +1198,10 @@ impl Fields for Raw<'_> {
     fn real(&mut self, name: &'static str) -> Checked<f32> {
         let bits = self.take(name, |slot| slot.field.bits());
         let number = bits.map(f32::from_bits)?;
+        // Unity encodes step tangents as infinity, also allowed by prefab-export.
+        if matches!(name, "inSlope" | "outSlope") && number.is_infinite() {
+            return Ok(number);
+        }
         let finite = number.is_finite().then_some(number);
         finite.ok_or_else(|| self.0.reject(name, Data("require a finite number")))
     }

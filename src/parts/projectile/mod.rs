@@ -14,6 +14,7 @@ pub(crate) mod pull;
 mod r3_w3;
 pub(crate) mod read;
 pub(crate) mod selector;
+pub(super) mod time_scale;
 #[cfg(test)]
 mod w3_tests;
 
