@@ -34,6 +34,8 @@ pub(super) fn managers(key: &str, board: &[(&str, V)]) -> Loaded {
         let kind = crate::stage::AssetKind::EnvSystem;
         let (file, scripts) = LEVEL_INPUTS.scripts(log, kind, key)?;
         let mut load = Load {
+            key,
+            ability: None,
             data: &DATA,
             p: &LEVEL_INPUTS,
             effects: &mut effects,

@@ -21,6 +21,54 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
 
+impl PrefabData {
+    /// A manager uses SetData on this component without attaching a mode to a unit.
+    pub(crate) fn environment_ability(
+        &self,
+        key: &str,
+        user: User<'_>,
+        board: &Blackboard,
+        o: &mut read::Object<'_>,
+    ) -> Checked<(usize, AbilitySpec)> {
+        let field = "_projectileAbility";
+        let mut reference = o.get(field)?.object()?;
+        let local = reference.int("m_FileID")? == 0;
+        let path = reference.get("m_PathID")?.i64()?;
+        reference.close();
+        let missing = || o.reject(field, Data("require a local standalone projectile ability"));
+        let value = self
+            .value(user.log, AssetKind::EnvSystem, &key.to_lowercase())?
+            .ok_or_else(missing)?;
+        self.with_hierarchy(user.log, value, |h| {
+            let index = *h.ids.get(&path).filter(|_| local).ok_or_else(missing)?;
+            let script = h
+                .components
+                .iter()
+                .filter(|(_, c)| c.name != "Transform")
+                .position(|(&i, _)| i == index)
+                .ok_or_else(missing)?;
+            let mut sources = Sources {
+                hierarchy: h,
+                searches: &mut Searches::default(),
+                prefabs: self,
+                board,
+                user,
+                templates: None,
+                clips: None,
+                hooks: &[],
+                skill: None,
+            };
+            let mut graph = Components::default();
+            o.judge(|f| graph.read(&f.below("_projectileAbility."), &mut sources, index))?;
+            let spec = graph.specs.pop().ok_or_else(missing)?;
+            if !graph.specs.is_empty() || spec.selector.is_some() || spec.range.is_some() {
+                return Err(missing());
+            }
+            Ok((script, spec))
+        })
+    }
+}
+
 /// The same references as the trigger reader. A collider is looked up by GameObject, like GetComponent.
 pub(super) struct Sources<'a, 't> {
     pub hierarchy: &'a Hierarchy<'a>,

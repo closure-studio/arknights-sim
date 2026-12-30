@@ -59,6 +59,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("PollutedAreaManager", env::pollute::pollution),
     ("Act29SideManager", env::music::music),
     ("Act27SideBattleManager", env::paint::paint),
+    ("Act33SideManager", env::rope::ropes),
     ("Act35SideBattleManager", env::gems::gems),
     ("Act42SideBattleManager", env::sleep),
 ];
@@ -429,6 +430,9 @@ nodes! {
     ("Act31SideCheckTileInWaterArea", super::node::envs::in_water),
     ("Act31SidePurifyAreaPollute", super::node::envs::pollute_area),
     ("Act31SideTriggerRebuildAreas", super::node::envs::rebuild_areas),
+    ("Act33SideFilterByTargetRopeCnt", super::node::envs::rope_count),
+    ("Act33SideCollectCharactersWithRope", super::node::envs::collect_rope),
+    ("Act33SideBurnCharactersWithRope", super::node::envs::burn_rope),
     ("Act35SideAssignGemsCountToBlackboard", super::node::envs::count_gems),
     ("Act35SideCheckIfOnGemsTile", super::node::envs::on_gem),
     ("Act35SideCheckNotOnExcludedTile", super::node::envs::off_barred_tiles),

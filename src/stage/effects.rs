@@ -329,6 +329,32 @@ impl Effects {
         self.shots.extend(t.shots);
         Ok(actions)
     }
+    pub(crate) fn projectiles(
+        &mut self,
+        data: &GameData,
+        p: &PrefabData,
+        user: User<'_>,
+        bb: &Blackboard,
+        keys: &[&str],
+    ) -> Result<()> {
+        let raw = collect::templates(
+            user.log,
+            data,
+            std::iter::empty(),
+            p,
+            keys.iter().map(|&key| key.into()),
+            std::iter::once(bb),
+        )?;
+        let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
+        for &key in keys {
+            t.projectile(key, bb, user)?;
+        }
+        self.required.extend(t.environments);
+        self.templates.extend(t.read);
+        self.breaks.extend(t.breaks);
+        self.shots.extend(t.shots);
+        Ok(())
+    }
     pub(crate) fn compile(
         &mut self,
         data: &GameData,

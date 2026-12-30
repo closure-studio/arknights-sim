@@ -172,7 +172,7 @@ pub(in crate::parts) fn value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
         o.bool("_filterModifierCancelled")?,
     )))
 }
-fn damage_type(o: &mut Object<'_>) -> Result<DamageType> {
+pub(super) fn damage_type(o: &mut Object<'_>) -> Result<DamageType> {
     one_of(
         o,
         "_damageType",
