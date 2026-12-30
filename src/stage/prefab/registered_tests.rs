@@ -77,6 +77,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
         "HunterBulletBarPluginTalent" => "Ordinary",
         "LpeoplFearHudPluginTalent" => "Ordinary",
+        "HunterBulletBarPluginTalent" => "Ordinary",
         "SkillInfluencedTalent" => "Influenced",
         "SkillSyncedTalent" => "Synced",
         "TraitTalent" => "Trait(",
