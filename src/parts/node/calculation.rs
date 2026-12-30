@@ -48,6 +48,7 @@ enum Op {
     Hp(Target, String),
     RecordHp(Target, Option<String>, HpRecord, bool),
     Blocked(Target, String),
+    TokenCount(Target, bool, String),
     Attribute(Target, String, Attribute, AttributeSource, Option<String>),
     Add {
         key: String,
@@ -128,6 +129,13 @@ pub(in crate::parts) fn add(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         output: o.word("_outputKey")?,
         max: o.word("_maxKey")?,
     }))
+}
+pub(in crate::parts) fn token_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::TokenCount(
+        target(o, "_actionTargetType")?,
+        o.bool("_useTargetHost")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+    )))
 }
 pub(in crate::parts) fn blocked(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Blocked(
@@ -416,6 +424,24 @@ impl ActionNode for Op {
                 true
             }
             // 319E154 / 2B5C940 / 2B8EFA4: not the sum of block volumes.
+            // AssignTokenCntToBB 336B5F4; FetchTokenOrHost cap 2B5075C.
+            Self::TokenCount(who, host, key) => {
+                if key.is_empty() {
+                    return false;
+                }
+                let Some(mut id) = b.action_target(s, *who).filter(|&id| b.is_character(id)) else {
+                    return false;
+                };
+                if *host {
+                    let Some(owner) = b.fetch_host(id) else {
+                        return false;
+                    };
+                    id = owner;
+                }
+                let count = b.token_or_host(id).take(128).count();
+                b.write(src, key, Value::Number(count as f32));
+                true
+            }
             Self::Blocked(who, key) => {
                 let Some(id) = b.action_target(s, *who) else {
                     return false;

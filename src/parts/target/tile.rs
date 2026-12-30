@@ -1,4 +1,6 @@
 //! TileSelector: which tiles a trigger asks for, and the kinds of filter that shorten them.
+pub(in crate::parts) mod necromancer;
+
 use super::options::{CATEGORIES, SIDES, UNIT_TYPES, motion};
 use crate::engine::OptionsData;
 use crate::engine::{
@@ -633,6 +635,7 @@ impl Options {
 /// TileSelector.
 #[derive(Debug)]
 struct Tiles {
+    queue: Option<necromancer::Config>,
     cover: Option<(i32, f32)>,
     options: Options,
     /// `_maxNum`, if `_limitTargetNum`, or 256.
@@ -671,7 +674,7 @@ pub(crate) fn compare(x: Fp, op: i32, y: Fp) -> bool {
 pub(in crate::parts) fn coverage(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let distance = f.real("_distToOwner")?;
     let op = compare_type(f, "_distToOwnerCompareType")?;
-    Ok(Arc::new(read_tiles(f, Some((op, distance)))?))
+    Ok(Arc::new(read_tiles(f, Some((op, distance)), None)?))
 }
 #[derive(Debug)]
 struct Root;
@@ -714,18 +717,28 @@ impl SelectorClass for Root {
 }
 
 pub(in crate::parts) fn tiles(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    Ok(Arc::new(read_tiles(f, None)?))
+    Ok(Arc::new(read_tiles(f, None, None)?))
 }
-fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
+fn read_tiles(
+    f: &mut dyn Fields,
+    cover: Option<(i32, f32)>,
+    queue: Option<necromancer::Config>,
+) -> Result<Tiles> {
     let mut options = None;
     f.below("_options", &mut |f| {
         options = Some(Options::read(f)?);
         Ok(())
     })?;
     let (limited, most) = (f.truth("_limitTargetNum"), f.whole("_maxNum"));
-    let filter = f.whole("_filterType").and_then(|number| {
-        tile_filters(number).ok_or_else(|| f.reject("_filterType", Scope("not registered")))
-    });
+    // 2B2C9F0 overrides _DoFilter and ignores its filter argument.
+    let filter = if queue.is_some() {
+        f.ignore(Unused::Native, &["_filterType"]);
+        Ok(tile_filters(0).expect("ALL"))
+    } else {
+        f.whole("_filterType").and_then(|number| {
+            tile_filters(number).ok_or_else(|| f.reject("_filterType", Scope("not registered")))
+        })
+    };
     let blacklist = f.truth("_ignoreBlackList");
     let excludes_own = f.truth("_excludeOwnerRootTile");
     let shuffles = f.truth("_alwaysRandomInTheEnd");
@@ -860,6 +873,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         purpose: 0,
     });
     Ok(Tiles {
+        queue,
         targets,
         check_hit: f.truth("_checkTileHitRange")?,
         cover,
@@ -904,7 +918,7 @@ pub(in crate::parts) fn bobb(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass
 }
 
 fn related(f: &mut dyn Fields, projection: Projection) -> Result<Arc<dyn SelectorClass>> {
-    let mut base = read_tiles(f, None)?;
+    let mut base = read_tiles(f, None, None)?;
     // 2B3A344 shrinks inside _DoFilter, before OnPostFilter can shuffle.
     base.shuffles = false;
     Ok(Arc::new(TargetRelated {
@@ -1081,6 +1095,9 @@ impl SelectorClass for Tiles {
                 reset: most,
             });
         }
+        if let Some(config) = &self.queue {
+            config.reset(&mut selector.own);
+        }
         if let Some(fixed) = self
             .fixed
             .filter(|_| selector.own.find::<FixedDistance>().is_none())
@@ -1188,6 +1205,8 @@ impl SelectorClass for Tiles {
             if let Some(min) = found.iter().map(count).min() {
                 found.retain(|t| count(t) == min);
             }
+        } else if let Some(config) = &self.queue {
+            config.filter(self, battle, own, found);
         } else {
             (self.filter.shorten)(battle, own, found);
         }
