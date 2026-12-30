@@ -7,6 +7,7 @@ use crate::engine::{
 use crate::entity::{BattleSide, FLAGS};
 use crate::parts::target::{Comparison, options::PROFESSIONS};
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
+use crate::stage::map::MotionMode;
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,8 @@ type Node = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]
 enum Condition {
     Motion(Target, bool),
+    RouteMotion(Target, MotionMode),
+    RootMask(Target, i32),
     Linked(Target, Target),
     Equal(Target, Target, bool),
     Available(Target, Comparison, i32),
@@ -108,6 +111,25 @@ pub(in crate::parts) fn motion(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
             &[("WALK", true), ("FLY", false)],
             Data("require a motion mode"),
         )?,
+    )))
+}
+
+pub(in crate::parts) fn route_motion(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RouteMotion(
+        target(o, "_targetType")?,
+        one_of(
+            o,
+            "_mode",
+            &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+            Data("require a motion mode"),
+        )?,
+    )))
+}
+
+pub(in crate::parts) fn root_mask(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RootMask(
+        target(o, "_ownerType")?,
+        o.mask("_buildableMask", crate::parts::tile::ADVANCED)?,
     )))
 }
 
@@ -715,6 +737,15 @@ impl ActionNode for Condition {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 32F30E8 → 2B7D79C → 29765F0: main route, not the live motion or movement cursor.
+            Self::RouteMotion(who, mode) => b
+                .action_target(s, *who)
+                .is_some_and(|id| b.is_enemy(id) && b.cursor(b.main_cursor(id)).data.mode == *mode),
+            // 32F8774–32F88F0: every bit must be present in the live options.
+            Self::RootMask(who, mask) => b
+                .action_target(s, *who)
+                .and_then(|id| b.root_tile(id))
+                .is_some_and(|g| mask & !b.tile(g).conditions == 0),
             // 32F2EF8 / 27AFDEC: on_ground applies the two overrides only to enemies.
             Self::Motion(who, walk) => b.action_target(s, *who).is_some_and(|id| {
                 let flags = &b.unit(id).attributes.flags;
