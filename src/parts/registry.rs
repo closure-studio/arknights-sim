@@ -1144,6 +1144,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("Svash2DeckAuraBehaviour", card::managed::aura),
     ("SharedCharacterRangeBehaviour", ability::shared_range),
     ("AbilityEventCounter", ability::counter),
+    ("BuffTriggerEventCounter", ability::buff_counter),
     ("ActionToOwner", ability::owner_actions),
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),

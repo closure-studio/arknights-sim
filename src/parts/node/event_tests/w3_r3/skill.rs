@@ -2,6 +2,48 @@ use super::*;
 use std::sync::Arc;
 
 #[test]
+fn r4_b4_tuye_extra_ability_grants_by_pre_spend_count() {
+    use crate::{entity::AbilityEvent, parts::behaviour::counter::Count};
+    let (mut b, id, _) = deployed("char_402_tuye", 1, 4);
+    let cost = Fp::from(b.unit(id).sp.max);
+    b.unit_mut(id).sp.set(cost);
+    assert!(b.cast_skill(id, false));
+    // ActiveBuffAbility adds the markers in spell_start, after the cast coroutine resumes.
+    for _ in 0..3 {
+        b.on_tick(|_, _| {});
+    }
+    let a = b.unit(id).parts[b.skill(id).extra[0].0].clone();
+    let i = b.behaviour_index::<Count>(&a).unwrap();
+    // The finish actions are instantaneous; observe the effects they remove.
+    let effects = |b: &Battle| {
+        [
+            "tuye_s_2[effect_3]",
+            "tuye_s_2[effect_2]",
+            "tuye_s_2[effect_1]",
+        ]
+        .map(|key| b.enabled_buffs(id, key, By::Anyone).next().is_some())
+    };
+    assert_eq!(effects(&b), [true; 3]);
+    b.ability_event(&a, AbilityEvent::SpellOn);
+    assert_eq!(effects(&b), [false, true, true]);
+    assert_eq!(
+        b.skill(id).class.progress(&b, id),
+        Some(Fp::from(2) / Fp::from(3))
+    );
+    b.ability_event(&a, AbilityEvent::AttackFinish);
+    assert_eq!(effects(&b), [false, true, true]);
+    b.ability_event(&a, AbilityEvent::SpellOn);
+    assert_eq!(effects(&b), [false, false, true]);
+    assert_eq!(b.behaviour::<Count>(&a, i).used, 1);
+    b.behaviour_mut::<Count>(&a, i).used = 8;
+    b.ability_event(&a, AbilityEvent::SpellOn);
+    assert_eq!(effects(&b), [false; 3]);
+    b.ability_event(&a, AbilityEvent::CastEnd);
+    b.skill(id).class.clone().tick(&mut b, id, Fp::default());
+    assert_eq!(b.behaviour::<Count>(&a, i).used, 0);
+}
+
+#[test]
 fn noirc2_replaces_all_def_terms_with_a_bounded_multiplier() {
     let list = node(
         "limit_bonus[def]",

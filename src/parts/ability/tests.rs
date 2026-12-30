@@ -65,6 +65,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "empty",
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
+        "excu2_ammo_cost",
         "fartth_t_1",
         "headb2_s_3",
         "modify_sp[start]",
@@ -163,6 +164,35 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
 }
 
 /// 3118ED4, 31190AC and 31191F4, 3119448, 31195F8.
+#[test]
+fn r4_b4_excu2_spares_both_the_shot_and_its_buff() {
+    use crate::parts::behaviour::counter::Count;
+    let (mut b, id, _) = two();
+    let mut shipped = Shipped::open();
+    let attack = (Character, "char_1032_excu2", "MeleeAttack");
+    // The second attack, unlike the default one, has the counter.
+    shipped.drop(attack.0, attack.1, attack.2);
+    let a = attach_of(&shipped, &mut b, id, attack, &[]);
+    let i = b.behaviour_index::<Count>(&a).unwrap();
+    // lifeTimeType = Immediately: only BuffNew survives the event.
+    let uid = b.instance_uid(id);
+    let grants = |b: &BattleController| {
+        b.trace().unwrap().iter().filter(|row| matches!(&row.event,
+            Event::BuffNew { key, source, uid: target, .. } if key == "excu2_ammo_cost" && *source == uid && *target == uid
+        )).count()
+    };
+    b.behaviour_mut::<Count>(&a, i).skip_next = true;
+    b.ability_event(&a, AbilityEvent::SpellOn);
+    assert_eq!(b.behaviour::<Count>(&a, i).used, 0);
+    assert_eq!(grants(&b), 0);
+    b.ability_event(&a, AbilityEvent::CastEnd);
+    b.ability_event(&a, AbilityEvent::SpellOn);
+    assert_eq!(grants(&b), 1);
+    assert_eq!(b.behaviour::<Count>(&a, i).used, 1);
+    b.ability_event(&a, AbilityEvent::SpellOn);
+    assert_eq!(grants(&b), 1);
+}
+
 #[test]
 fn casting_buffs_last_from_the_start_of_a_cast_to_its_finish() {
     let pinecn = (Skill, "skchr_pinecn_1", "MeleeAttack");
