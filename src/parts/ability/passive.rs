@@ -15,6 +15,46 @@ impl AbilityClass for Passive {
         Fp::from(0)
     }
 }
+#[derive(Debug)]
+pub(crate) struct AutoTriggerSkill;
+impl AbilityClass for AutoTriggerSkill {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&Passive)
+    }
+    fn init_state(&self, own: &mut States) {
+        own.add(false);
+    }
+    /// 30A76C8–771C: only cache a manual skill present at assignment.
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        Passive.set_data(b, a, owner, data);
+        *b.ability_mut(a).own.get_mut::<bool>() = b.is_character(owner)
+            && b.has_skill(owner)
+            && b.skill(owner).kind == crate::stage::SkillType::Manual;
+    }
+    /// 30A7934, 2A54444: check remote permission before searching the trigger.
+    fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
+        Passive.tick_ability(b, a, dt);
+        let Some(id) = b.ability(a).owner.lock(b) else {
+            return;
+        };
+        if *b.ability(a).own.get::<bool>()
+            && b.alive(id)
+            && b.skill_available(id)
+            && b.skill(id).kind == crate::stage::SkillType::Manual
+            && b.skill(id).class.can_trigger(b, id, true)
+            && b.skill_trigger_allows(id)
+        {
+            b.skill(id).class.clone().use_skill(b, id);
+        }
+    }
+}
+
 /// BslimeTalent_1: a passive of which the projectiles that its buffs emit carry actions and buffs.
 #[derive(Debug)]
 pub(crate) struct Carrier {

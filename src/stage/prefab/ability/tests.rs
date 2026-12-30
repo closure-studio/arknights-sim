@@ -319,6 +319,11 @@ fn shipped_component_readers() {
             -1790119094193458857,
         ),
         (
+            "AutoTriggerSkillAbility",
+            "trap_184_vtarsn",
+            -185230067370842495,
+        ),
+        (
             "ProhibitBuildInRangeAbility",
             "enemy_8017_vcblva",
             3318856605109144038,

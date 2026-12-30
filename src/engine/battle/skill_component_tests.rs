@@ -439,6 +439,37 @@ fn a_stun_protects_only_an_affecting_suspendable_skill() {
 }
 
 #[test]
+fn a_passive_can_trigger_only_the_manual_skill_it_was_given() {
+    use crate::stage::SkillType;
+    use crate::stage::prefab::{AssetKind, shipped::Shipped};
+    let (mut b, id) = charged();
+    let part = Shipped::open()
+        .ability(
+            AssetKind::Token,
+            "trap_184_vtarsn",
+            "AutoTriggerSkillAbility",
+        )
+        .unwrap()
+        .specs
+        .pop()
+        .unwrap();
+    Arc::make_mut(&mut b.skill_mut(id).fields).switch = false;
+    b.skill_mut(id).kind = SkillType::Auto;
+    let ignored = install(&mut b, id, part.clone());
+    b.skill_mut(id).kind = SkillType::Manual;
+    let auto = install(&mut b, id, part);
+    let dt = b.delta_play_time_fp();
+    b.tick_ability(&ignored, dt);
+    assert!(b.skill_available(id));
+    b.skill_mut(id).state.manual_only = true;
+    b.tick_ability(&auto, dt);
+    assert!(b.skill_available(id));
+    b.skill_mut(id).state.manual_only = false;
+    b.tick_ability(&auto, dt);
+    assert_eq!(b.unit(id).sp.value(), Fp::from(0));
+}
+
+#[test]
 fn checked_remote_skill_must_pass_the_trigger_before_entering() {
     let (mut b, id) = charged();
     let t = super::search_tests::triggers(&mut b, id, |s| {

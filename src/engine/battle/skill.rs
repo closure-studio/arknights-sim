@@ -379,9 +379,9 @@ impl BattleController {
         }
     }
     pub(crate) fn skill_cast_check(&mut self, id: InstanceId) -> bool {
-        if !self.alive(id) || !self.skill_available(id) {
-            return false;
-        }
+        self.alive(id) && self.skill_available(id) && self.skill_trigger_allows(id)
+    }
+    pub(crate) fn skill_trigger_allows(&mut self, id: InstanceId) -> bool {
         if self
             .skill_trigger(id)
             .is_some_and(|t| !self.search_trigger(&t, false))
