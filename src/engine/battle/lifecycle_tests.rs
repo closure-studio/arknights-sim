@@ -693,7 +693,7 @@ fn a_hidden_mesh_waits_for_the_first_active_frame_to_sample() {
 #[test]
 fn mesh_mount_follows_the_pooled_enemy_object_even_with_an_unexported_clip() {
     use crate::entity::MountKind;
-    let mut b = mesh_enemies("enemy_1236_bouncy");
+    let mut b = mesh_enemies("trap_032_mound");
     advance_until(&mut b, |b| b.enemies().next().is_some());
     let first = b.enemies().next().unwrap().0;
     let object = b.unit(first).object;
@@ -710,7 +710,7 @@ fn mesh_mount_follows_the_pooled_enemy_object_even_with_an_unexported_clip() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("HEAD") && error.contains("Take 001"),
+        error.contains("HEAD") && error.contains("Wall06"),
         "{error}"
     );
     b.finish_me(first, Reason::Other);
