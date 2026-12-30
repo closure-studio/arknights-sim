@@ -202,7 +202,7 @@ pub(in crate::parts) fn turn_paint(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     Ok(Box::new(Paint::Turn))
 }
 /// FindTilesInBox 2AACC48
-fn box_of(b: &B, (at, direction): (Grid, u8), range: &str) -> Vec<Grid> {
+pub(super) fn box_of(b: &B, (at, direction): (Grid, u8), range: &str) -> Vec<Grid> {
     if !b.game().unwrap().run.ranges.contains_key(range) {
         return Vec::new();
     }
