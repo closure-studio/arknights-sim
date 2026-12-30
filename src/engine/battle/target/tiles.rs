@@ -104,6 +104,11 @@ impl BattleController {
         self.map().tile(at)
     }
 
+    /// Tile.isHighland/isLowland (2994A20/2994AA0) read data, not the live heightType.
+    pub(crate) fn original_highland(&self, at: GridPosition) -> bool {
+        self.game().is_some_and(|g| g.run.stage.map.highland(at))
+    }
+
     /// Map.CheckGridValid.
     pub(crate) fn on_map(&self, tile: GridPosition) -> bool {
         let game = self.game().expect("units exist only in a game");

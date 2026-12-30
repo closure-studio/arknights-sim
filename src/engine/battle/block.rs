@@ -281,8 +281,12 @@ impl BattleController {
         // Its search period runs on (2BB14B0).
         let flies = self.block_mode(id) == MotionMode::Fly;
         let stands = || {
-            let tile = self.root_tile(id);
-            tile.is_some_and(|tile| self.tile(tile).melee_blockable())
+            // 2994B2C/4B48: the board overrides the original tile, not a trap's height.
+            self.root_tile(id).is_some_and(|at| {
+                self.tile(at)
+                    .blockable
+                    .unwrap_or_else(|| !self.original_highland(at))
+            })
         };
         if !self.unit(id).blocks_none() && free > 0 && (flies || stands()) {
             let sides = self.unit(id).block.sides;

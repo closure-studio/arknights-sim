@@ -84,7 +84,7 @@ impl Component for Start {
         };
         for at in b.all_tiles() {
             let tile = b.tile(at);
-            if !tile.highland && !DRY.contains(&&*tile.key) {
+            if !b.original_highland(at) && !DRY.contains(&&*tile.key) {
                 let value = self.0.get(&(at.row, at.col)).copied().unwrap_or(0);
                 own.tiles.set(
                     at,
