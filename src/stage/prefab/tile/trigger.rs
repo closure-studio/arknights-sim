@@ -2,7 +2,7 @@ use super::*;
 use crate::engine::{RangeData, action::ActionList};
 use crate::parts::{
     effect::Index,
-    tile::trigger::{self, Button, Cast},
+    tile::trigger::{self, Button, Cast, Creep},
 };
 
 pub(super) fn range(
@@ -11,12 +11,16 @@ pub(super) fn range(
     base: &Component<'_>,
 ) -> Checked<Option<(usize, RangeData)>> {
     let (own, name) = match base.name {
-        CAST => {
-            let key = "_extraTargetRange";
+        CAST | CREEP => {
+            let (key, kind) = if base.name == CAST {
+                ("_extraTargetRange", "Torappu.Battle.PhysicsRange")
+            } else {
+                ("_creepRange", "Torappu.Battle.ConstBoxRange")
+            };
             let range = ability::reference(f, h, &base.data, key)?
                 .and_then(|i| h.components.get(&i))
-                .filter(|c| c.name == "Torappu.Battle.PhysicsRange")
-                .ok_or_else(|| f.reject(key, Levels("require a local PhysicsRange")))?;
+                .filter(|c| c.name == kind)
+                .ok_or_else(|| f.reject(key, Levels("require a local range of the tile's type")))?;
             (range, key)
         }
         BUTTON => {
@@ -138,6 +142,57 @@ pub(super) fn cast(
         cast: effect(&mut r, &index, "_castEffect")?,
         hit: effect(&mut r, &index, "_hitEffect")?,
         index,
+    }))
+}
+
+pub(super) fn creep(
+    f: &Faults<'_>,
+    base: &Component<'_>,
+    range: RangeData,
+    modes: usize,
+) -> Checked<Arc<dyn TileClass>> {
+    let mut r = Raw(f, &base.data);
+    let mut stop = None;
+    r.below("_stopCreepCharacterOption", &mut |o| {
+        stop = Some(crate::parts::target::options::target_options(o)?);
+        Ok(())
+    })?;
+    let mut mode = |key| {
+        let n = r.whole(key)? as usize;
+        if n >= modes {
+            return Err(f.reject(key, Levels("require a dynamic buff mode")));
+        }
+        Ok(n)
+    };
+    let normal = mode("_defaultMode")?;
+    let active = mode("_creepMode")?;
+    let index = effects(f, base)?;
+    // 2EF6FA8 → 68E9F20 uses UnityEngine.Random, not a battle stream.
+    let mut count = 0;
+    r.each("_creepDirectionEffects", &mut |group| {
+        count += 1;
+        group.ignore(Unused::Native, &["direction"]);
+        group.each("effects", &mut |pair| {
+            pair.ignore(Unused::Battle, &["weight"]);
+            let key = effect(pair, &index, "effect")?;
+            if !key.is_empty() && !index.visual_only(&key) {
+                return Err(pair.reject("effect", Levels("require a purely visual creep effect")));
+            }
+            Ok(())
+        })
+    })?;
+    if count != 5 {
+        return Err(f.reject(
+            "_creepDirectionEffects",
+            Levels("require four directions and E_NUM"),
+        ));
+    }
+    Ok(Arc::new(Creep {
+        stop: Arc::new(stop.unwrap()),
+        range,
+        normal,
+        active,
+        protect: r.real("_creepProtectTime")?,
     }))
 }
 
