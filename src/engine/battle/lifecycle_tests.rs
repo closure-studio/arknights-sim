@@ -635,17 +635,37 @@ fn mesh_enemies(key: &str) -> BattleController {
     start(run)
 }
 
-#[test]
-fn a_predefined_mesh_can_sample_before_the_first_battle_tick() {
-    use crate::entity::MountKind;
+fn predefined_mesh(key: &str) -> (BattleController, InstanceId) {
     use crate::stage::prefab::shipped::Shipped;
     let mut run = load("act5d0_02", &[]);
     let trap = run.squad.iter_mut().find(|c| c.placed.is_some()).unwrap();
-    trap.combat.clips = (*Shipped::clips("trap_154_mugtps")).clone();
+    trap.combat.clips = (*Shipped::clips(key)).clone();
     let b = start(run);
     let id = b.predefined_character("trap_008_farm#1").unwrap();
+    (b, id)
+}
+
+#[test]
+fn a_predefined_mesh_can_sample_before_the_first_battle_tick() {
+    use crate::entity::MountKind;
+    let (b, id) = predefined_mesh("trap_154_mugtps");
     assert_eq!(b.fixed_frame_cnt(), 0);
     assert!(b.mount_local(id, MountKind(0)).is_err());
+}
+
+#[test]
+fn mesh_mount_aim_survives_automatic_play_and_clip_changes() {
+    use crate::entity::MountKind;
+    let (mut b, id) = predefined_mesh("trap_014_tower");
+    let hit = b.aim_at(id, MountKind::HIT);
+    let at = b.aim_point(&hit).unwrap().unwrap();
+    for (key, force) in [("Actived", true), ("IdleOccupied", false), ("Idle", false)] {
+        assert!(b.play_animation(id, key, force));
+        assert_eq!(b.aim_point(&hit), Ok(Some(at)));
+    }
+    assert!(b.mount_local(id, MountKind(5)).is_err());
+    let error = b.game().unwrap().checked_result().unwrap_err().to_string();
+    assert!(error.contains("SPECIAL_0 after idle_01"), "{error}");
 }
 
 // 110-p5x-uncounted.0: both ristar births read the original foot before Unity samples the clip.
