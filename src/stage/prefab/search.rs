@@ -196,6 +196,7 @@ fn read_selector(
         class = Arc::new(crate::parts::target::selector::ValidatorFilter {
             base: class,
             settings,
+            exclude_succeeded: name == "AdvancedSelectorWithExCludeWhenSucceeded",
         });
     }
     let mut children = Vec::new();

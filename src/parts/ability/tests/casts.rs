@@ -305,6 +305,53 @@ fn a_group_that_takes_all_does_not_draw_for_the_last_one() {
     assert_eq!(ranges.collect::<Vec<_>>(), [(0, 2), (0, 2)]);
 }
 
+#[test]
+fn uareap_excludes_before_the_limit_and_retries_only_when_empty() {
+    let from = (Enemy, "enemy_10123_uareap", "MultiRangedAttack");
+    let persistent = changed(
+        from,
+        "ExCludeCastTargetsWhenSucceeded",
+        &[("_clearSelectorCacheWhenCastOnTarget", json!(0))],
+    );
+    for (shipped, clear) in [(&*SHIPPED, true), (&persistent, false)] {
+        let (mut b, left, right) = two();
+        frames(&mut b, 30); // The second operator was just deployed.
+        let owner = b.enemies().next().unwrap().0;
+        let a = attach_of(
+            shipped,
+            &mut b,
+            owner,
+            from,
+            &[("range_radius", 100.), ("max_target", 1.)],
+        );
+        let s = b.ability_selector(&a).unwrap();
+        let pick = |b: &mut BattleController| {
+            let mut candidates = vec![left, right];
+            b.selector(&s)
+                .class
+                .clone()
+                .post_filter(b, &s, &mut candidates);
+            candidates
+        };
+        let first = pick(&mut b)[0];
+        let other = if first == left { right } else { left };
+        let hit = |b: &mut BattleController, id| {
+            b.behaviours(&a, |b, c, i| c.cast_on_target(b, &a, i, Some(id)))
+        };
+        hit(&mut b, first);
+        assert_eq!(pick(&mut b), [other]);
+        let mut next = b.clone();
+        next.behaviours(&a, |b, c, i| c.cast_start(b, &a, i));
+        assert_eq!(pick(&mut next), [if clear { first } else { other }]);
+        hit(&mut b, other);
+        assert!(pick(&mut b).is_empty());
+        assert_eq!(b.find_targets(&s).unwrap().len(), 1);
+        assert_eq!(pick(&mut b), [first]);
+        hit(&mut b, first);
+        assert_eq!(pick(&mut b), [other]);
+    }
+}
+
 /// 311B2A8: enemy_8011_mcndog attacks faster, at most once, from its second cast on the same target on. A cast on
 /// another one ends that.
 #[test]

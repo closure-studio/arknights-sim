@@ -69,6 +69,11 @@ fn shipped_component_readers() {
     let mut failures = Vec::new();
     for (name, key, id) in [
         (
+            "ExCludeCastTargetsWhenSucceeded",
+            "enemy_10123_uareap",
+            -2397411212858688835,
+        ),
+        (
             "AbilityChargeableGroup",
             "char_297_hamoni",
             -622562832898567667,
