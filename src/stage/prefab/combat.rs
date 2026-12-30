@@ -239,7 +239,13 @@ impl AnimationPlan {
                         let mounts = self.mounts.get(from.as_str());
                         // 26B2A14-50: a key that is mapped to itself plays as without a pair, even if it has no clip.
                         if from != to || mounts.is_some() {
-                            clips.check(f, to, mounts.map_or(&[][..], Vec::as_slice));
+                            // 2B8B0D8: unbalance plays Default without using its duration.
+                            clips.check_clip(
+                                f,
+                                to,
+                                mounts.map_or(&[][..], Vec::as_slice),
+                                from == "Default" && mounts.is_none(),
+                            );
                         }
                         used.insert(to.as_str());
                     }
@@ -2070,6 +2076,32 @@ fn the_hit_point_of_a_stable_mesh_is_its_animator() {
     assert_eq!(points[&MountKind::HIT], [0.; 3]);
     assert_eq!(points[&MountKind(2)], points[&MountKind(3)]);
     assert_ne!(points[&MountKind(2)], [0.; 3]);
+}
+
+#[test]
+fn b4_parrot_default_replacement_is_a_pose_not_an_ability_clock() {
+    use crate::entity::{AnimationChange, AnimationHook};
+    let (b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let mut combat = (*b.unit(id).combat).clone();
+    combat.modes[0].animations = vec![AnimationHook::default()].into();
+    let key = "enemy_10045_parrot";
+    let p = &*shipped::LEVEL_INPUTS;
+    assert_eq!(p.fighter(key).animations.duration("Default_B"), Some(0.));
+    let check = |plan: &AnimationPlan| Log::load(|log| plan.check(log, p, key, &combat));
+    let mut plan = AnimationPlan::default();
+    plan.changes.push(AnimationChange {
+        mode: Some(0),
+        pairs: vec![["Default".into(), "Default_B".into()]],
+        overwrite: true,
+    });
+    check(&plan).unwrap();
+    plan.mounts.insert("Default".into(), vec![]);
+    assert!(
+        check(&plan)
+            .unwrap_err()
+            .to_string()
+            .contains("Default_B.duration")
+    );
 }
 
 #[test]

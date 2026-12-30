@@ -517,6 +517,15 @@ impl Animations {
             })
     }
     pub(super) fn check(&self, f: &Faults<'_>, key: &str, mounts: &[MountKind]) {
+        self.check_clip(f, key, mounts, false);
+    }
+    pub(super) fn check_clip(
+        &self,
+        f: &Faults<'_>,
+        key: &str,
+        mounts: &[MountKind],
+        allow_pose: bool,
+    ) {
         if let Some(mesh) = &self.mesh {
             f.check(
                 mesh.timing(key).is_some(),
@@ -548,8 +557,18 @@ impl Animations {
                 continue;
             };
             found = true;
+            // 26B250C/2510, 26B8C7C: a silent fixed pose plays and returns zero time.
+            let pose = allow_pose
+                && self.face_count() == 1
+                && !row.looping
+                && face.events.is_empty()
+                && !face.mounts.is_empty()
+                && face
+                    .mounts
+                    .values()
+                    .all(|track| track.as_ref().and_then(|t| t.constant()).is_some());
             f.check(
-                duration > 0.,
+                duration > 0. || pose,
                 "duration",
                 Data("require a single positive finite duration per face"),
             );

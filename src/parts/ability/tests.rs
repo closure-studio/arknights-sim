@@ -275,6 +275,26 @@ fn a1_skybx_children_forward_only_counted_events_to_one_group_counter() {
 }
 
 #[test]
+fn b4_wintun_self_selector_adds_only_an_explicit_input_tile() {
+    let (mut b, owner, other) = two();
+    let a = attach(
+        &mut b,
+        owner,
+        (Enemy, "enemy_10044_wintun", "ProjectileToTileAbility"),
+        &[],
+    );
+    let selector = b.ability_selector(&a).unwrap();
+    assert_eq!(b.find_targets(&selector).unwrap(), [owner]);
+    assert!(b.find_tiles(&selector).is_empty());
+    b.ability_mut(&a).cast.input = Some(ObjectPtr::new(&b, other));
+    assert!(b.update_targets(&a, false));
+    assert_eq!(b.ability(&a).cast.tiles, [b.root_tile(other).unwrap()]);
+    b.ability_mut(&a).cast.input = None;
+    assert!(b.update_targets(&a, false));
+    assert!(b.ability(&a).cast.tiles.is_empty());
+}
+
+#[test]
 fn a1_bobb_projects_the_first_enemy_onto_the_facing_axis() {
     let (mut b, id, _) = both();
     let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;

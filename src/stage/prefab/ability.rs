@@ -450,14 +450,17 @@ impl Components {
                     let component = h.components.get(&k).ok_or_else(|| {
                         f.reject("_selector", Data("require a selector component"))
                     })?;
-                    super::search::selector(
-                        &f.below("_selector."),
-                        h,
-                        Some(component.id),
-                        // Only the nodes of others ask an EmptyAbility what it finds (336E1F4).
-                        name == "EmptyAbility" && component.name.ends_with("TileSelector")
-                            || built.as_ref().is_ok_and(|class| class.targets_tiles()),
-                    )
+                    // 2B1ADD8/304859C: SelfSelector returns no tiles; the cast adds the input root separately.
+                    let tiles = match name {
+                        "EmptyAbility" => component.name.ends_with("TileSelector"), // 336E1F4
+                        "ProjectileToTileAbility"
+                            if component.name == "Torappu.Battle.SelfSelector" =>
+                        {
+                            false
+                        }
+                        _ => built.as_ref().is_ok_and(|class| class.targets_tiles()),
+                    };
+                    super::search::selector(&f.below("_selector."), h, Some(component.id), tiles)
                 })
                 .transpose()?;
             let range = if row.touches {
