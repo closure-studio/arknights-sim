@@ -184,6 +184,11 @@ fn shipped_component_readers() {
         ),
         ("MultiMeleeHeal", "char_1016_agoat2", 298229981973768067),
         ("BehaviourLink", "char_4213_skybx", 3994000615512210703),
+        (
+            "TriggerExtraBehaviours",
+            "char_1032_excu2",
+            -5812202420949599098,
+        ),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
             "DuoRangedAttack",

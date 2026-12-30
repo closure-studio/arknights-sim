@@ -70,6 +70,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "enemy_mcndog_focus",
         "enemy_mcndog_switch",
         "excu2_ammo_cost",
+        "excu2_multi_attack[spell]",
         "fartth_t_1",
         "glady_t_2",
         "headb2_s_3",
@@ -345,6 +346,26 @@ fn r4_b4_excu2_spares_both_the_shot_and_its_buff() {
     assert_eq!(b.behaviour::<Count>(&a, i).used, 1);
     b.ability_event(&a, AbilityEvent::SpellOn);
     assert_eq!(grants(&b), 1);
+}
+
+#[test]
+fn b2_excu2_extra_attack_forwards_to_the_original_ammo_counter() {
+    use crate::parts::behaviour::counter::Count;
+    let (mut b, id, _) = two();
+    let mut shipped = Shipped::open();
+    let key = "char_1032_excu2";
+    let mut second = |b: &mut BattleController, name| {
+        shipped.drop(Character, key, name);
+        attach_of(&shipped, b, id, (Character, key, name), &[])
+    };
+    let attack = second(&mut b, "MeleeAttack");
+    let extra = second(&mut b, "MultiMeleeAttack");
+    b.unit_mut(id).parts.push(attack.clone());
+    let i = b.behaviour_index::<Count>(&attack).unwrap();
+    b.ability_event(&extra, AbilityEvent::SpellEnd);
+    assert_eq!(b.behaviour::<Count>(&attack, i).used, 0);
+    b.ability_event(&extra, AbilityEvent::SpellOn);
+    assert_eq!(b.behaviour::<Count>(&attack, i).used, 1);
 }
 
 #[test]

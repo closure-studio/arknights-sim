@@ -32,6 +32,7 @@ enum Action {
     Motion(Option<i32>),
     UpdateTile(bool),
     CheckTracing,
+    CheckPoint(String, i32, bool),
     CheckAbility(String),
     StopTrace,
     ForceTrace(enemy_force_trace_position::Trace),
@@ -163,6 +164,21 @@ pub(in crate::parts) fn check_ability(v: &mut Object<'_>, _: &mut Site<'_, '_>) 
         Action::CheckAbility(v.string("_abilityName")?.into()),
     )))
 }
+pub(in crate::parts) fn checkpoint(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = v
+        .get("_indexBbKey")?
+        .nullable_string()?
+        .unwrap_or("check_point");
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::CheckPoint(
+            key.into(),
+            v.int("_checkPointIndex")?,
+            v.bool("_backToFront")?,
+        ),
+    )))
+}
+
 pub(in crate::parts) fn check_tracing(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
         target(v, "_ownerType")?,
@@ -374,6 +390,18 @@ impl ActionNode for Command {
                         .is_some_and(|a| b.ability(a).meta.name.as_ref() == name);
             }
             // 32DFD00: slot 227, including the trace ability override (2B7DA1C).
+            // 32E0C1C: the main cursor index itself is compared to the one-based request.
+            Action::CheckPoint(key, default, back) => {
+                let at = b.main_cursor(id);
+                if !b.has_cursor(at) {
+                    return false;
+                }
+                let cursor = b.cursor(at);
+                let count = cursor.data.checkpoints.len() as i32;
+                let n = board.and_then(|_| bb().int(key)).unwrap_or(*default);
+                return (1..=count).contains(&n)
+                    && cursor.index as i32 == if *back { count - n + 1 } else { n };
+            }
             Action::CheckTracing => return b.uses_trace_cursor(id),
             // 3364A44: a missing cursor is still success.
             Action::StopTrace => clear_trace(b, id),
