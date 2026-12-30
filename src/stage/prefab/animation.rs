@@ -199,7 +199,7 @@ impl Animations {
     pub(super) fn down_mixes(
         &mut self,
         file: &Path,
-        attacks: &BTreeMap<String, (i64, String, Vec<MountKind>)>,
+        attacks: &BTreeMap<String, (i64, String, bool, Vec<MountKind>)>,
         spines: [&Value; 2],
         bake: &Value,
     ) {
@@ -220,7 +220,7 @@ impl Animations {
                 return None;
             };
             let via = mix.between.as_deref()?;
-            let (path, base, shots) = attacks.get(to)?;
+            let (path, base, targeted, shots) = attacks.get(to)?;
             let [target, absent, _] = self.clips.get(to)?;
             let [(time, Marker::Attack)] = target.events.as_slice() else {
                 return None;
@@ -301,7 +301,7 @@ impl Animations {
                 "require a verified down attack on the front, without a back turn or a second mix at handoff",
             );
             let error = Log::load::<()>(|log| Err(log.refuse(file, edge, rule))).err()?;
-            Some((*path, !shots.is_empty(), Refusal(Arc::new(error))))
+            Some((*path, *targeted, Refusal(Arc::new(error))))
         };
         for mix in &mut self.mixes {
             mix.down = admit(mix);
@@ -1097,6 +1097,10 @@ fn a_two_face_intro_to_a_front_attack_requires_a_verified_cast_path() {
                 a.clips[*to][1].duration.is_none() && a.clips[*via][1].duration.is_some()
             })
             .collect();
+        if key == "char_4055_bgsnow" {
+            assert_eq!(down, [["Idle", "Attack_Loop_Down", "Attack_Begin"]]);
+            continue;
+        }
         if key == "char_493_firwhl" {
             // 306C7D8 uses the selected child's target direction, not deployment.
             assert_eq!(
@@ -1124,6 +1128,118 @@ fn a_two_face_intro_to_a_front_attack_requires_a_verified_cast_path() {
             ]
         );
     }
+}
+
+#[test]
+fn direct_oneshot_down_mix_reads_component_face_to_target_and_equal_lengths() {
+    use AssetKind::{Character, Spine};
+    use serde_json::json;
+    let p = &*shipped::LEVEL_INPUTS;
+    let clips = shipped::Shipped::clips("char_4055_bgsnow");
+    let edge = clips
+        .2
+        .iter()
+        .find(|t| t.from == "Idle" && t.to == "Attack_Loop_Down")
+        .unwrap();
+    assert_eq!(edge.attack, Some((-3_312_320_129_935_180_997, true)));
+    let a = &p.fighter("char_4055_bgsnow").animations;
+    Faults::read(|f| {
+        a.check_mixes(f, ["Idle", "Attack_Begin", "Attack_Loop_Down"].into_iter());
+        Ok(())
+    })
+    .unwrap();
+
+    // Counterexample 1 (3116A40): ThreePartOneshotAnimation._faceToTarget=0 beside
+    // RangedAttack._faceToTarget=1 and shots (as on shipped char_456_ash) must stay untargeted.
+    let mut owned = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let log = Log::default();
+    let face_idx = owned.schema["Torappu.Battle.Abilities.ThreePartOneshotAnimation"].tree[3]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|f| f[1] == "_faceToTarget")
+        .unwrap();
+    let ash = owned
+        .value(&log, Character, "char_456_ash")
+        .unwrap()
+        .unwrap();
+    let ash_tpo = ash
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o[0] == -5_742_954_336_043_213_965i64)
+        .unwrap();
+    assert_eq!(ash_tpo[2][face_idx], 0);
+    let mut bgsnow = owned
+        .value(&log, Character, "char_4055_bgsnow")
+        .unwrap()
+        .unwrap()
+        .clone();
+    let tpo = bgsnow
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|o| o[1] == "Torappu.Battle.Abilities.ThreePartOneshotAnimation")
+        .unwrap();
+    tpo[2][face_idx] = json!(0);
+    let record = owned.entry(Character, "char_4055_bgsnow").unwrap();
+    let (Part::Unit(untargeted), _) = owned
+        .decode(&log, Character, "char_4055_bgsnow", record, &bgsnow)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let u_edge = untargeted
+        .animations
+        .mixes
+        .iter()
+        .find(|m| m.pair[1].as_deref() == Some("Attack_Loop_Down"))
+        .unwrap();
+    assert_eq!(
+        u_edge.down.as_ref().map(|(p, t, _)| (*p, *t)),
+        Some((-3_312_320_129_935_180_997, false))
+    );
+
+    // Counterexample 2 (3116640/311675C): unequal oneshot and down clip lengths are refused.
+    let front = "CAB-4bc251405b80816f66900cd9a6efdcea_-1937534424583282866";
+    owned.load(&log, Spine, front).unwrap().unwrap();
+    {
+        let spine = &mut owned
+            .records
+            .get_mut(&Spine)
+            .unwrap()
+            .get_mut(front)
+            .unwrap()
+            .loaded
+            .get_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .value;
+        let rows = spine["animations"].as_array_mut().unwrap();
+        rows.iter_mut()
+            .find(|r| r[0] == "Attack_Loop_Down")
+            .unwrap()[1] = json!("40000000");
+    }
+    let bgsnow = owned
+        .value(&log, Character, "char_4055_bgsnow")
+        .unwrap()
+        .unwrap()
+        .clone();
+    let record = owned.entry(Character, "char_4055_bgsnow").unwrap();
+    let (Part::Unit(bad), _) = owned
+        .decode(&log, Character, "char_4055_bgsnow", record, &bgsnow)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let err = Faults::read(|f| {
+        bad.animations
+            .check_mixes(f, ["Idle", "Attack_Begin", "Attack_Loop_Down"].into_iter());
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(err.iter().any(|(path, _)| path == "_mixSettings"));
 }
 
 #[test]
