@@ -363,6 +363,7 @@ nodes! {
     ("SummonEnemiesFollowMyRouteWithBuff",|o,s| summon::follow(o,s,true)),
     ("SummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,false)),
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
+    ("SummonEnemiesOnAttackRange", summon::attack_range),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
     ("TrapRockflSummonLtrock", super::node::durcar::rockfl),
     ("TrapGarageSummonEnemy", super::node::durcar::garage),
@@ -819,6 +820,7 @@ nodes! {
     ("EqualizeTargetHpRatio",super::node::damage::equalize),
     ("FetchHpToBlackboard",super::node::damage::fetch_hp),
     ("SaveHpToDynamicVar", super::node::values::save_hp),
+    ("DamageSplitToBuffKeySources", super::node::damage::split_sources),
     ("RecalculateDamage",super::node::damage::recalculate),
     ("EmitProjectile", emit),
     ("EmitProjectileUseAbilitySelector", super::node::projectile::selector_emit),
@@ -1406,6 +1408,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("NoPreOneshotAnimation", ability::no_pre),
     ("PauseEffectDuringCasting", ability::paused_effect),
     ("BoomberangBehaviour", ability::boomberang_behaviour),
+    ("DivideValueByCastTargetCount", ability::divide_by_targets),
     (
         "AddBuffViaProjectileAuraBehaviour",
         ability::projectile_aura_buff,

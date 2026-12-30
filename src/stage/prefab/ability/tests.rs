@@ -508,6 +508,11 @@ fn shipped_component_readers() {
         ),
         ("BoomberangTrait", "char_4100_caper", -6432310474686629787),
         ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
+        (
+            "DivideValueByCastTargetCount",
+            "enemy_1531_bbrain",
+            -3184710845622327716,
+        ),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         (
             "MuzzleGroupEffectEmitter",

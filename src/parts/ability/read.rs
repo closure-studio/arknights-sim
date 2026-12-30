@@ -661,6 +661,13 @@ fn by_id(r: &mut Row<'_>) -> Result<tile::ById> {
         refresh: r.truth("_refreshTokenCardCooldown")?,
     })
 }
+pub(in crate::parts) fn divide_by_targets(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(scale::DivideByTargets {
+        event: r.event("_event")?,
+        key: r.text("_blackboardKey")?,
+    }))
+}
+
 pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(scale::HostAttack::<false>))
 }
