@@ -37,7 +37,7 @@ const MOUNTS: [&str; 15] = [
 ];
 
 /// `_projectileKey`, with every projectile read that it can come to mean.
-fn key(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Option<String>> {
+fn key(node: &mut Object<'_>, site: &mut Site<'_, '_>, owned: bool) -> Result<Option<String>> {
     let own = optional_key(node, "_projectileKey")?;
     let given = site.board.text(KEY).filter(|key| !key.is_empty());
     let given = given.map(str::to_owned);
@@ -49,7 +49,7 @@ fn key(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Option<String>>
     every(
         own.iter()
             .chain(&given)
-            .map(|key| site.t.projectile(key, site.board, user)),
+            .map(|key| site.t.read_shot(key, site.board, user, owned)),
     )?;
     Ok(own)
 }
@@ -158,7 +158,7 @@ pub(in crate::parts) fn emit(
         registration: registration?,
         hits: hits.then_some(force),
         mount: mount?,
-        key: key(node, site)?,
+        key: key(node, site, false)?,
     }))
 }
 
@@ -385,7 +385,7 @@ pub(in crate::parts) fn managed(
     Ok(Box::new(Managed {
         source: target(node, "_sourceType")?,
         target: target(node, "_targetType")?,
-        key: key(node, site)?,
+        key: key(node, site, false)?,
         mount: mount(node.get("_mountPoint")?)?,
         event: one_of(
             node,
@@ -505,7 +505,7 @@ pub(in crate::parts) fn selector_emit(
         exclude: switched("_excludeTarget", "_excludeTargetType")?,
         hook: switched("_hookStartPoint", "_startPointTarget")?,
         mounts,
-        key: key(n, site)?,
+        key: key(n, site, false)?,
         source: target(n, "_sourceType")?,
         target: target(n, "_targetType")?,
         name: optional_key(n, "_abilityName")?.unwrap_or_default(),
@@ -634,9 +634,10 @@ pub(in crate::parts) fn volley(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
+    let owner = target(node, "_ownerType")?;
     Ok(Box::new(Volley {
-        owner: target(node, "_ownerType")?,
-        key: key(node, site)?,
+        owner,
+        key: key(node, site, site.owns(owner))?,
         width: (
             node.int("_halfWidth")?,
             optional_key(node, "_halfWidthKey")?,
@@ -868,7 +869,7 @@ pub(in crate::parts) fn from_projectile(
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     let offset = optional_key(node, "_emitOffsetBbKey");
-    let key = key(node, site)?;
+    let key = key(node, site, false)?;
     Ok(Box::new(FromProjectile {
         key,
         offset: offset?,
@@ -934,7 +935,7 @@ pub(in crate::parts) fn from_managed(
         node.float("_addBbValue")?,
         node.float("_addBbDefaultValue")?,
     );
-    let key = key(node, site)?;
+    let key = key(node, site, false)?;
     Ok(Box::new(FromManaged {
         key,
         target: target?,

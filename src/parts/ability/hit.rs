@@ -232,6 +232,19 @@ impl<D: DamageKind> AbilityClass for BasicAttack<D> {
 #[derive(Clone, Default)]
 struct SharedHits(Vec<(Arc<dyn ActionNode>, ActionList)>);
 
+impl ActionList {
+    /// Bind one cache per serialized hit. Binding does not itself preprocess a shot (29E65BC).
+    pub(in crate::parts) fn bind_hits(&self, b: &mut BattleController) -> Self {
+        let mut bound = self.clone();
+        for (i, node) in self.nodes().enumerate() {
+            if let Some(hit) = node.bind_hit(b, &mut None) {
+                bound = bound.with(&self.shared(i), hit);
+            }
+        }
+        bound
+    }
+}
+
 impl BattleController {
     pub(in crate::parts) fn bind_shared_hits(
         &mut self,
@@ -247,12 +260,7 @@ impl BattleController {
                 return bound.clone();
             }
         }
-        let mut bound = list.clone();
-        for (i, node) in list.nodes().enumerate() {
-            if let Some(hit) = node.bind_hit(self, &mut None) {
-                bound = bound.with(&list.shared(i), hit);
-            }
-        }
+        let bound = list.bind_hits(self);
         let own = &mut self.ability_mut(a).own;
         if own.find::<SharedHits>().is_none() {
             own.add(SharedHits::default());

@@ -27,6 +27,7 @@ pub(super) struct FighterData {
     block: (MotionMode, bool),
     pub(super) overlap_buffs: Vec<crate::parts::buff::Request>,
     deployment: Deployment,
+    no_effect_pairs: bool,
     replacements: std::collections::BTreeMap<String, crate::entity::card::ShotPair>,
     /// What no mode of it can do without.
     invalid: Vec<Broken>,
@@ -794,11 +795,18 @@ impl FighterData {
         self.facing = Some(Faults::read(|f| facing(f, h)));
         self.check(|this, f| {
             this.animators(f, h, skin);
-            let Some(hook) = h
+            // 2B66A70–AF4: absent or empty hookers yield null, independent of fake projectiles.
+            let mut hooks = h
                 .components
                 .values()
-                .find(|c| c.name == "Torappu.Battle.CharacterSkinHooker")
-            else {
+                .filter(|c| c.name == "Torappu.Battle.CharacterSkinHooker");
+            this.no_effect_pairs = hooks.clone().all(|hook| {
+                hook.data
+                    .value("_replaceEffectPairs")
+                    .and_then(Value::as_array)
+                    .is_some_and(Vec::is_empty)
+            });
+            let Some(hook) = hooks.next() else {
                 return;
             };
             let mut raw = Raw(f, &hook.data);
@@ -1251,6 +1259,9 @@ impl PrefabData {
             [] => Ok(()),
             broken => Err(self.broken(log, key, "", broken)),
         }
+    }
+    pub(in crate::stage) fn no_effect_pairs(&self, key: &str) -> bool {
+        self.fighter(key).no_effect_pairs
     }
     pub(in crate::stage) fn replacements(
         &self,

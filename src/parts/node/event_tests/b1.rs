@@ -585,3 +585,75 @@ fn r4_b1_firework_tiles_require_a_board_before_reading_the_attack() {
     );
     assert!(b.run_actions(&fixed, None, BUFF, &mut s));
 }
+
+#[test]
+fn b1_for_each_target_in_range_falls_back_to_shot_and_restores_snapshot() {
+    use crate::{
+        engine::{
+            action::FROM_PROJECTILE,
+            projectile::{Launch, Origin},
+        },
+        entity::Aim,
+        stage::prefab::shipped::Shipped,
+    };
+    let rows: Vec<Value> = serde_json::from_str(
+        LEVEL_INPUTS
+            .asset_record(
+                crate::stage::AssetKind::Projectile,
+                "projectile_chr_oxi_s_3_heatwave",
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let actions: Value = serde_json::from_str(rows[7][2][5][0].as_str().unwrap()).unwrap();
+    let mut each = actions[1].clone();
+    // Replace the inner condition/recovery nodes (tested separately) with a counter write.
+    each["_perTargetActions"] = json!([{
+        "$type": "Torappu.Battle.Action.Nodes+AssignValueToBB",
+        "_blackboardKey": "",
+        "_blackboardSource": "CURRENT",
+        "_keySource": "TARGET_INSTANCE_UID",
+        "_keyTargetType": "TARGET",
+        "_value": 1.0,
+        "_copyFromKey": "",
+        "_assignString": false
+    }]);
+    let list = load(json!([each.clone()])).unwrap();
+    let mut no_fallback = each.clone();
+    no_fallback["_useProjectileContextWhenSourceInvalid"] = json!(false);
+    let strict = load(json!([no_fallback])).unwrap();
+    let (mut b, source, _, mut s) = owner();
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let origin = b.grid(source);
+    let attack = b.unit(source).modes[b.unit(source).mode]
+        .attack
+        .clone()
+        .unwrap();
+    let data = Shipped::open().projectile("projectile_arrow").unwrap();
+    let shot = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Unit(source, attack),
+            start: Aim::Tile(origin),
+            target: Aim::Unit(ObjectPtr::new(&b, enemy)),
+        })
+        .unwrap();
+    // Source gone: fallback uses shot side + DEFAULT map layer; strict refuses.
+    s.source = None;
+    s.target = Some(enemy);
+    s.projectile = Some(shot);
+    let saved = (s.target, s.main_target, s.tile);
+    let h = b.boards.insert(Blackboard::default());
+    assert!(!b.run_actions(&strict, Some(&h), FROM_PROJECTILE, &mut s));
+    assert!(b.run_actions(&list, Some(&h), FROM_PROJECTILE, &mut s));
+    assert_eq!((s.target, s.main_target, s.tile), saved);
+    assert_eq!(
+        b.board(Some(&h)).int(&b.instance_uid(enemy).to_string()),
+        Some(1)
+    );
+    // Dead target skipped when _checkTargetAlive is true.
+    let h2 = b.boards.insert(Blackboard::default());
+    b.unit_mut(enemy).hp = Fp::from(0);
+    assert!(b.run_actions(&list, Some(&h2), FROM_PROJECTILE, &mut s));
+    assert!(!b.board(Some(&h2)).has(&b.instance_uid(enemy).to_string()));
+}

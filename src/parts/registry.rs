@@ -860,6 +860,7 @@ nodes! {
     ("HealToken", super::node::modifier::heal_token),
     ("RandomAction", super::node::flow::random_action),
     ("IfConditions", super::node::flow::if_conditions),
+    ("ForEachTargetInRange", super::node::flow::for_each_target),
     ("IfElse", if_else),
     ("Loop", super::node::flow::repeat),
     ("IfNot", if_not),
