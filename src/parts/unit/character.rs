@@ -147,6 +147,8 @@ impl UnitClass for CharacterClass {
         let to = character.born_facing(battle.stage().starts_beside(character.tile.col));
         battle.face_to(id, to, true, false);
         battle.common_born(id);
+        // 2B69A00: registration consumed the card flag; traits and skills can set it anew.
+        battle.character_mut(id).dont_occupy = false;
         battle.attach_trait(id);
         battle.skill_born(id);
     }
