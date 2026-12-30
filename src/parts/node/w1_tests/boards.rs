@@ -362,3 +362,34 @@ fn strong_cost_checks_the_absolute_price_without_charging() {
     }
     rejects(cost, "_compareType", json!("NE"));
 }
+
+#[test]
+fn blackboard_float_equality_requires_present_numeric_key_within_epsilon() {
+    let (mut b, _, mut s) = owner();
+    let board = buff_board(&b, &s);
+    let h = Some(&board);
+    let mut raw = row("nasti_s3[tile_buff]", "IsBlackboardEqualWithFloat");
+    let key = raw["_var"].as_str().unwrap().to_owned();
+    let target = raw["_compareValue"].as_f64().unwrap() as f32;
+    let list = load(std::slice::from_ref(&raw)).unwrap();
+    assert!(!b.run_actions(&list, h, BUFF, &mut s));
+    b.write(h, &key, V::String(format!("{target}")));
+    assert!(!b.run_actions(&list, h, BUFF, &mut s));
+    b.write(h, &key, V::Number(target + 2e-5));
+    assert!(!b.run_actions(&list, h, BUFF, &mut s));
+    b.write(h, &key, V::Number(target + 5e-6));
+    assert!(b.run_actions(&list, h, BUFF, &mut s));
+    // Missing key fails even when comparing against 0.
+    let mut zero = raw.clone();
+    zero["_compareValue"] = json!(0.0);
+    let zero_list = load(&[zero]).unwrap();
+    let empty_board = b.boards.insert(Blackboard::default());
+    assert!(!b.run_actions(&zero_list, Some(&empty_board), BUFF, &mut s));
+    // Empty _var fails even when key "" exists.
+    raw["_var"] = json!("");
+    raw["_compareValue"] = json!(0.0);
+    let empty_var = load(&[raw.clone()]).unwrap();
+    b.write(Some(&empty_board), "", V::Number(0.0));
+    assert!(!b.run_actions(&empty_var, Some(&empty_board), BUFF, &mut s));
+    rejects(raw, "_compareValue", json!("bad"));
+}

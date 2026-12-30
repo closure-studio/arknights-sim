@@ -270,6 +270,7 @@ fn shipped_component_readers() {
             "enemy_1353_esabr",
             -7305844398714164039,
         ),
+        ("DummyRangeAbility", "char_4240_roland", 5193316555528338844),
         ("EmptyAbility", "char_4016_kazema", 2737766979915450470),
         (
             "TriggerWhenTakenDamageAbility",

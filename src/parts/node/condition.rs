@@ -88,6 +88,7 @@ enum Condition {
     EpRatio(Target, Comparison, f32),
     Resistable(Target),
     Zero(String),
+    Float(String, f32),
     Text {
         key: String,
         other: Option<String>,
@@ -720,6 +721,13 @@ pub(in crate::parts) fn zero(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Zero(o.string("_var")?.into())))
 }
 
+pub(in crate::parts) fn float(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Float(
+        o.word("_var")?.unwrap_or_default(),
+        o.float("_compareValue")?,
+    )))
+}
+
 pub(in crate::parts) fn text(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let buff = if o.bool("_useBuffBlackboard")? {
         Some(o.word("_buffKey")?.unwrap_or_default())
@@ -1259,6 +1267,13 @@ impl ActionNode for Condition {
             }
             // 3196988 / 99E9F3C
             Self::Zero(key) => b.fp(board, key, 0.).near(Fp::from(0)),
+            // 3197AE0, 99E50D0: empty/missing/string key fails even for 0; raw f32 tolerance 1e-5.
+            Self::Float(key, value) => {
+                !key.is_empty()
+                    && b.board(board)
+                        .number(key)
+                        .is_some_and(|v| (v - *value).abs() <= 1e-5_f32)
+            }
             // 3197298: both strings come from the selected board. A null literal isn't "".
             Self::Text {
                 key,

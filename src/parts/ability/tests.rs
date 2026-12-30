@@ -1440,3 +1440,23 @@ fn only_an_active_empty_ability_is_ever_ready() {
         ));
     }
 }
+
+/// 268746C: DummyRangeAbility resets its selector during DoSetData, before any Attach.
+#[test]
+fn dummy_range_resets_its_selector_on_set_data() {
+    let (mut b, _, id) = both();
+    let found = SHIPPED
+        .ability(Character, "char_4240_roland", "DummyRangeAbility")
+        .unwrap();
+    b.unit_mut(id).searches = Arc::new(found.searches);
+    b.set_up_searches(id);
+    let mut specs = found.specs;
+    specs.iter_mut().for_each(|spec| spec.active = true);
+    let a = b.make_abilities(id, &specs).pop().unwrap();
+    let s = b.ability_selector(&a).unwrap();
+    assert!(b.selector(&s).ability.is_none());
+    b.give_ability(&a, id, &data(&[]));
+    assert_eq!(b.selector(&s).ability, Some(a.clone()));
+    assert!(!b.active_category(&a));
+    assert!(!b.ready(&a));
+}
