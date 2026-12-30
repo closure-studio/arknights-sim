@@ -187,7 +187,10 @@ pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 
 impl ActionNode for Assign {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self, Self::Remaining { .. } | Self::Existing(_) | Self::MaxEs(..)) {
+        if matches!(
+            self,
+            Self::Remaining { .. } | Self::Existing(_) | Self::MaxEs(..)
+        ) {
             BUFF
         } else {
             ALL
