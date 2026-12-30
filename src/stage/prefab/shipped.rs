@@ -1161,6 +1161,7 @@ const BUILT: &[(&str, &str)] = &[
     ("ForcerSkill2HitBehaviour", "Forcer"),
     ("FunnelHitbehaviour", "FunnelHit"),
     ("MultiFunnelHitBehaviour", "FunnelHit"),
+    ("LaserHitBehaviour", "Laser"),
     ("MultiHitBehaviour", "Hits/Multi"),
     ("ParacurveMovement", "Movement/Paracurve"),
     ("PositionBasedLineRenderer", "Shown"),
@@ -1181,7 +1182,7 @@ const BUILT: &[(&str, &str)] = &[
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 4] = [
+const LATER: [(&str, &[&str]); 3] = [
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
@@ -1191,7 +1192,6 @@ const LATER: [(&str, &[&str]); 4] = [
         &["Whitw2S1HitBehaviour"],
     ),
     ("projectile_enemy_bdguad", &["BoomerHitBehaviour"]),
-    ("projectile_enemy_sfsui_s3_ray", &["LaserHitBehaviour"]),
 ];
 
 /// No shipped projectile uses PullHitTargetBehaviour yet: see [`the_two_that_pull_are_read_with_the_fields_of_a_link`].
@@ -1422,18 +1422,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lemuen_s3",
         "projectile_enemy_dyyysg_fish",
         "projectile_enemy_fthlgj_burn",
+        "projectile_enemy_lrwzrd_up",
+        "projectile_enemy_sfsui_s3_ray",
         "projectile_enemy_stmkgt_s",
     ];
-    // Isolate the missing hit behaviour from the ray's unsupported camera-facing box.
-    let ray = "projectile_enemy_sfsui_s3_ray";
-    let why = own.projectile(ray).unwrap_err();
-    assert!(why.to_string().contains("._freezeRotationXY"), "{why}");
-    own.set(
-        SHOT,
-        ray,
-        ("HarpoonMovement", "_freezeRotationXY"),
-        json!(1),
-    );
     let mut left = entries;
     for key in keys.into_iter().chain(LATER.iter().map(|r| r.0)) {
         let later = LATER.iter().find(|(own, _)| *own == key);

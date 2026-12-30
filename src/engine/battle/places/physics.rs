@@ -2,7 +2,7 @@
 use super::order::{Message, Pose, Proxy};
 use super::{Body, Fixture, InstanceId, Object, Place};
 use crate::engine::{BattleController, ObjectPtr, Range, Shape, turned_up};
-use crate::entity::{PartPath, Toucher};
+use crate::entity::{PartPath, PartRef, Toucher};
 use crate::math::{EPS, Vec2};
 use crate::stage::prefab::colliders::{Collider, Node};
 
@@ -139,11 +139,52 @@ impl super::Places {
 }
 
 impl BattleController {
+    /// GetComponent<BoxCollider2D>: all behaviours on this object share the same fixture.
+    pub(crate) fn set_shot_box(&mut self, me: PartRef, center: Vec2, size: Vec2, enabled: bool) {
+        let id = me.projectile;
+        let node = self.shot(id).data.shape_nodes[me.index];
+        let places = &mut self.places;
+        let obj = &mut places.bodies.get_mut(&id).unwrap().main;
+        let live = obj.live(node);
+        let fixture = obj.fixtures[node]
+            .iter_mut()
+            .find(|f| f.kind == Collider::Box)
+            .expect("checked projectile box");
+        let shape = Shape::Box { center, size };
+        fixture.shape = Some(shape);
+        fixture.enabled = enabled;
+        fixture.trigger = true;
+        fixture.sync(&mut places.stack, live);
+        if let Some(p) = fixture.place {
+            places.stack.order().reshape(p.index, shape, true);
+        }
+        self.dispatch_contacts();
+    }
+
+    /// Some(empty) means disabled: do not fall back to the serialized box.
+    pub(crate) fn shot_box(&self, me: PartRef) -> Option<&[Shape]> {
+        let node = self.shot(me.projectile).data.shape_nodes[me.index];
+        let fixture = self
+            .places
+            .bodies
+            .get(&me.projectile)?
+            .main
+            .fixtures
+            .get(node)?
+            .first()?;
+        let shape = fixture.shape.as_ref()?;
+        Some(if fixture.place.is_some() {
+            std::slice::from_ref(shape)
+        } else {
+            &[]
+        })
+    }
+
     fn range_pose(&self, id: InstanceId, range: &Range) -> Pose {
         Pose {
             at: self.range_position(id, range),
             facing: turned_up((1., 0.), (4 - self.range_direction(range)) % 4),
-            tilt: 1.,
+            tilt: (1., 1.),
         }
     }
     fn shot_pose(&self, id: InstanceId) -> Pose {
@@ -151,7 +192,7 @@ impl BattleController {
         Pose {
             at: shot.position,
             facing: shot.facing,
-            tilt: shot.tilt,
+            tilt: (shot.across, shot.tilt),
         }
     }
     pub(crate) fn moved_colliders(&mut self, id: InstanceId) {
@@ -304,7 +345,7 @@ impl BattleController {
                         pose: Pose {
                             at: self.root_position(id),
                             facing: (1., 0.),
-                            tilt: 1.,
+                            tilt: (1., 1.),
                         },
                         shape,
                     },
@@ -326,7 +367,7 @@ impl BattleController {
                     let pose = Pose {
                         at: object.shifted(node, unit.direction, self.root_position(id)),
                         facing: turned_up((1., 0.), (4 - d) % 4),
-                        tilt: 1.,
+                        tilt: (1., 1.),
                     };
                     let body = Some((id, object.child(node.body)));
                     if node.body.is_none() && order.turned(p.index, pose) {
@@ -359,7 +400,7 @@ impl BattleController {
                             body: rigid,
                             layer: node.layer,
                             pose,
-                            shape: shapes[0].tilted(pose.tilt),
+                            shape: f.shape.unwrap_or(shapes[0]).tilted(pose.tilt),
                             target: None,
                         },
                     );
@@ -409,7 +450,8 @@ impl BattleController {
                     let data = &self.shot(id).data;
                     (
                         self.places.part(id, data.shape_nodes[me.index]),
-                        self.part_colliders(*me),
+                        self.shot_box(*me)
+                            .map_or_else(|| self.part_colliders(*me), <[_]>::to_vec),
                         self.shot_pose(id),
                         data.has_body.then_some((id, None)),
                         14,

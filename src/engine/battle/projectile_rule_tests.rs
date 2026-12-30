@@ -1288,6 +1288,120 @@ fn a_multiple_hit_without_a_body_wakes_a_sleeping_target_every_ten_ticks() {
     assert_eq!(impacts(&b, uid).len(), 16);
 }
 
+#[test]
+fn a_mutable_shot_box_rebuilds_contacts_without_reentering_survivors() {
+    let part = Arc::new(Hits {
+        hit: hit(0.1),
+        kind: Plain,
+    });
+    let mut data = made("box", piercing(60.), vec![part.clone(), part]);
+    data.tree = crate::stage::prefab::shipped::Shipped::open()
+        .projectile("projectile_chr_bobb_s2")
+        .unwrap()
+        .tree
+        .clone();
+    let node = data
+        .tree
+        .nodes
+        .iter()
+        .position(|n| !n.colliders.is_empty())
+        .unwrap();
+    data.shape_nodes.fill(node);
+    let data = Arc::new(data);
+    let (mut b, a, [one, ..]) = field(data.clone());
+    let id = fire(&mut b, &a, &data, one);
+    b.shot_mut(id).position = b.root_position(one);
+    let me = PartRef {
+        projectile: id,
+        index: 0,
+    };
+    let uid = b.instance_uid(id);
+    let mut step = |enabled, width| {
+        b.set_shot_box(me, (0., 0.), (width, 0.4), enabled);
+        let at = b.trace().unwrap().len();
+        b.enter_contacts();
+        b.trace().unwrap()[at..]
+            .iter()
+            .filter_map(|row| match row.event {
+                Event::Touch {
+                    uid: from, index, ..
+                } if from == uid => Some((index, true)),
+                Event::Untouch {
+                    uid: from, index, ..
+                } if from == uid => Some((index, false)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(step(false, 0.4).is_empty());
+    let enter = [(0, true), (1, true)];
+    assert_eq!(step(true, 0.4), enter);
+    assert_eq!(step(true, 2.), enter);
+    assert_eq!(step(true, 0.4), [(0, false), (1, false)]);
+    assert!(step(true, 0.4).is_empty());
+}
+
+#[test]
+fn laser_box_stretches_at_reach_and_narrows_with_its_width() {
+    let mut shipped = crate::stage::prefab::shipped::Shipped::open();
+    let key = "projectile_enemy_lrwzrd_right";
+    let wide = shipped.projectile(key).unwrap();
+    shipped.set(
+        crate::stage::AssetKind::Projectile,
+        key,
+        ("LaserHitBehaviour", "_laserWidth"),
+        json!(format!("{:08x}", 0.1_f32.to_bits())),
+    );
+    let mut narrow = shipped.projectile(key).unwrap();
+    Arc::make_mut(&mut narrow).tree = wide.tree.clone();
+    shipped.set(
+        crate::stage::AssetKind::Projectile,
+        key,
+        ("LaserHitBehaviour", "_updateBoxColliderInterval"),
+        json!(format!("{:08x}", 0.3_f32.to_bits())),
+    );
+    let why = shipped.projectile(key).unwrap_err();
+    assert!(
+        why.to_string().contains("_updateBoxColliderInterval"),
+        "{why}"
+    );
+    for (data, hit) in [(wide, true), (narrow, false)] {
+        let (mut b, a, [one, ..]) = field(data.clone());
+        let [x, y, _] = b.root_position(b.ability_owner(&a));
+        b.set_position(one, (x + 2., y + 0.35));
+        let id = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(a),
+                start: Aim::Directed([x, y, -0.], (1., 0.)),
+                target: Aim::Directed([x + 4., y, -0.], (1., 0.)),
+            })
+            .unwrap();
+        let uid = b.instance_uid(id);
+        let target_uid = b.instance_uid(one);
+        let has_touch = |b: &BattleController, at: usize| {
+            b.trace().unwrap()[at..].iter().any(|row| {
+                matches!(
+                    row.event,
+                    Event::Touch {
+                        uid: from,
+                        target: who,
+                        ..
+                    } if from == uid && who == target_uid
+                )
+            })
+        };
+        let at = b.trace().unwrap().len();
+        b.enter_contacts();
+        assert!(!has_touch(&b, at));
+        let at = b.trace().unwrap().len();
+        b.common_tick_shot(id, crate::engine::FIXED_DELTA_TIME_FP);
+        assert!(b.shot(id).reached);
+        b.enter_contacts();
+        assert_eq!(has_touch(&b, at), hit);
+    }
+}
+
 /// MultiHitBehaviour hits those who stay in every physics step, once it has arrived if it says so.
 #[test]
 fn a_multiple_hit_goes_on_as_long_as_somebody_is_within() {

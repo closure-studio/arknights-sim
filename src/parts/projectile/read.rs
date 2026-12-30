@@ -750,6 +750,52 @@ pub(in crate::parts) fn funnel(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
 pub(in crate::parts) fn hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.hits(hit::Plain)
 }
+pub(in crate::parts) fn laser(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let width = r.real("_laserWidth")?;
+    r.check(
+        width > 0.,
+        "_laserWidth",
+        Projectiles("require a positive width"),
+    );
+    let interval = r.time("_updateBoxColliderInterval")?;
+    r.check(
+        interval <= 0.,
+        "_updateBoxColliderInterval",
+        Projectiles("require <= 0: periodic 3D laser resize is not modelled"),
+    );
+    // 2EADDFC/2EAE04C: the same layer, fixed-event priorities and leave callback as HitBehaviour.
+    let hit = Hit {
+        options: r.options()?,
+        around: Around {
+            range: None,
+            own: Vec::new(),
+        },
+        own_purpose: r.truth("_overridePurposeMaskWithTargetOptions")?,
+        takes_camouflaged: r.truth("_ignoreCamouflage")?,
+        except_trace: r.truth("_exceptTraceTarget")?,
+        on_reach: false,
+        on_stop: false,
+        ignores_scale: false,
+        merges_motion: false,
+        passes_border: false,
+        only_trace: false,
+        except_source: false,
+        except_fliers: false,
+        only_marks: false,
+        ignores_leaving: false,
+        checks_range: false,
+    };
+    Ok(Arc::new(hit::Laser {
+        base: Hits {
+            hit,
+            kind: hit::Plain,
+        },
+        width,
+        start: r.truth("_useStartMapPosAsSource")?,
+        refresh: r.truth("_alsoUpdateStartPosition")?,
+    }))
+}
+
 pub(in crate::parts) fn multi(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let once_reached = r.truth("_hitAfterReached")?;
     let wake = r.wake_shapes()?;

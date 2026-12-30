@@ -283,6 +283,55 @@ impl Dealing for Scaled {
     }
 }
 
+/// LaserHitBehaviour: 2EAD238. It and any sibling HitBehaviour listen to the same box.
+#[derive(Debug)]
+pub(super) struct Laser {
+    pub base: Hits<Plain>,
+    pub width: f32,
+    pub start: bool,
+    pub refresh: bool,
+}
+
+impl Laser {
+    // 2EAD554: losing the source leaves even the previous size in place.
+    fn resize(&self, b: &mut BattleController, me: PartRef) {
+        let id = me.projectile;
+        let Some(source) = b.shot_source(id) else {
+            return;
+        };
+        let [x, y, z] = b.root_position(source);
+        if self.refresh {
+            b.shot_mut(id).start_at = (x, y);
+        }
+        let length = if self.start {
+            let shot = b.shot(id);
+            let dx = shot.position[0] - shot.start_at.0;
+            let dy = shot.position[1] - shot.start_at.1;
+            (dx * dx + dy * dy).sqrt()
+        } else {
+            let (ax, ay) = b.stage().map.anchor();
+            let [u, v, w] = b.shot_world_position(id);
+            let (dx, dy, dz) = (u - (x + ax), v - (y + ay), w - z);
+            (dx * dx + dy * dy + dz * dz).sqrt()
+        };
+        b.set_shot_box(me, (0., -0.5 * length), (self.width, length), true);
+    }
+}
+
+impl ProjectilePart for Laser {
+    fn base(&self) -> Option<&dyn ProjectilePart> {
+        Some(&self.base)
+    }
+    fn init(&self, b: &mut BattleController, me: PartRef, start: &Aim, target: &Aim) {
+        self.base.init(b, me, start, target);
+        b.set_shot_box(me, (0., 0.), (self.width, 0.), false);
+    }
+    // 2EAD910: resize once on reach (periodic interval > 0 is refused at load time).
+    fn reached(&self, b: &mut BattleController, me: PartRef) {
+        self.resize(b, me);
+    }
+}
+
 /// MultiHitBehaviour (cs 689541) also hits those who stay.
 #[derive(Debug)]
 pub(crate) struct Multi {
@@ -304,7 +353,8 @@ impl Dealing for Multi {
             return;
         }
         let live;
-        let shapes = match &self.wake {
+        let custom = b.shot_box(me).map(<[_]>::to_vec);
+        let shapes = match custom.as_deref().or(self.wake.as_deref()) {
             Some(own) => own,
             None => {
                 live = hit

@@ -13,7 +13,7 @@ type Key = [usize; 2];
 pub(super) struct Pose {
     pub at: [f32; 3],
     pub facing: Vec2,
-    pub tilt: f32,
+    pub tilt: Vec2,
 }
 
 impl Pose {
@@ -24,7 +24,8 @@ impl Pose {
             .any(|(a, b)| (a - b).abs() > EPS)
             || (self.facing.0 - other.facing.0).abs() > EPS
             || (self.facing.1 - other.facing.1).abs() > EPS
-            || (self.tilt - other.tilt).abs() > EPS
+            || (self.tilt.0 - other.tilt.0).abs() > EPS
+            || (self.tilt.1 - other.tilt.1).abs() > EPS
     }
 }
 
@@ -197,7 +198,7 @@ impl Order {
                 pose: Pose {
                     at: [0.; 3],
                     facing: (1., 0.),
-                    tilt: 1.,
+                    tilt: (1., 1.),
                 },
                 layer: if matches!(key, ObstacleKey::Border(_)) {
                     13
@@ -1031,7 +1032,7 @@ fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
         pose: Pose {
             at: [0.; 3],
             facing: (1., 0.),
-            tilt: 1.,
+            tilt: (1., 1.),
         },
         shape: Shape::Circle {
             center: (0., 0.),
@@ -1106,7 +1107,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
             pose: Pose {
                 at: [0.; 3],
                 facing: (1., 0.),
-                tilt: 1.,
+                tilt: (1., 1.),
             },
             shape: Shape::Circle {
                 center: (0., 0.),

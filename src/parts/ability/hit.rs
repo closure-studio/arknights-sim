@@ -303,6 +303,10 @@ impl BattleController {
             dynamic: self.dynamic_type(a),
         }
     }
+    pub(super) fn replace_basic_actions(&mut self, a: &AbilityRef, actions: ActionList) {
+        let state = self.ability_mut(a).own.get_mut::<BasicState>();
+        state.0.as_mut().expect("assigned attack").actions = actions;
+    }
     pub(crate) fn basic_actions(&self, a: &AbilityRef) -> Option<ActionList> {
         Some(
             self.ability(a)

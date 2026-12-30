@@ -62,6 +62,45 @@ fn b3_sgrobh_repeats_a_sole_target_only_when_requested() {
 }
 
 #[test]
+fn lrwzrd_uses_the_first_target_or_the_owners_facing_and_interrupts_the_beam() {
+    use crate::entity::FinishReason;
+    let from = (Enemy, "enemy_1429_lrwzrd", "LrwzrdRangedAttack");
+    let facing = changed(from, from.2, &[("_useOwnerDirection", json!(1))]);
+    let (b, target, owner) = both();
+    for (shipped, key) in [
+        (&*SHIPPED, "projectile_enemy_lrwzrd_right"),
+        (&facing, "projectile_enemy_lrwzrd_up"),
+    ] {
+        let mut b = b.clone();
+        let [x, y, _] = b.root_position(target);
+        b.force_position(owner, (x - 1., y));
+        b.unit_mut(owner).face_to = (0., 1.);
+        let a = attach_of(shipped, &mut b, owner, from, &[]);
+        let effects = b.ability_effects(&a);
+        let before = b.shots();
+        assert!(!b.cast_on_targets(&a, &effects));
+        assert_eq!(b.shots(), before);
+        b.ability_mut(&a).cast.targets = vec![ObjectPtr::new(&b, target)];
+        assert!(!b.cast_on_targets(&a, &effects));
+        let p = b.shots().into_iter().find(|p| !before.contains(p)).unwrap();
+        let shot = p.lock(&b).unwrap();
+        assert_eq!(&*b.shot(shot).data.key, key);
+        assert!(b.shot_target(shot).is_none());
+        b.common_tick_shot(shot, crate::engine::FIXED_DELTA_TIME_FP);
+        assert!(b.shot(shot).reached);
+        let end = if key.ends_with("right") {
+            ((b.stage().map.width - 1) as f32, y)
+        } else {
+            (x - 1., 0.)
+        };
+        let [u, v, _] = b.shot(shot).position;
+        assert_eq!((u, v), end);
+        b.cast_end(&a, FinishReason::Normal);
+        assert!(p.lock(&b).is_none_or(|id| b.shot(id).stopped));
+    }
+}
+
+#[test]
 fn b3_cbsisy_fires_up_down_right_left_without_cast_targets() {
     let from = (Enemy, "enemy_1331_cbsisy", "CrossRangedAttack");
     let eight = changed(from, from.2, &[("_useEightDirections", json!(1))]);

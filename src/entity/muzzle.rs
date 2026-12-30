@@ -78,6 +78,9 @@ pub(crate) enum Graphic {
 /// FlipSkeletonAnimation (26B0CA4): half a turn, whose cosine in f32 is not zero.
 const FLIPPED: [f32; 2] = [1., -4.371139e-8];
 impl Graphic {
+    // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
+    pub(crate) const CAMERA_X: (f32, f32) = (0.25881913, -0.9659258);
+
     /// Quaternion.Euler 10C920 → 6F0098: Y × X × Z, with unit cosines for the tiny pitch and roll.
     fn yaw([pitch, _, roll, _]: [f32; 4], [y, w]: [f32; 2]) -> [f32; 4] {
         if pitch == 0. {
@@ -155,8 +158,7 @@ impl Graphic {
             };
             moved(rotate(turn, sized(point, joint.scale)), [x, y, z])
         });
-        // 26AF768 → 2779150: camera X = 330°, sin/cos of the f32 half-angle.
-        let (c, d) = (0.25881913_f32, -0.9659258_f32);
+        let (c, d) = Self::CAMERA_X;
         // Transform.set_rotation (2B683CC): the animator turns by inverse(holder) × camera, then its holder does.
         let (at, [g, h]) = *holder;
         let tilt = [h * c - g * d, 0., 0., h * d + g * c];
