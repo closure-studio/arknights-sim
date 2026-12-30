@@ -56,6 +56,15 @@ impl MeshClip {
     }
 }
 
+/// The face transforms are distinct from the baked sockets. Two faces can name the same transform.
+#[derive(Clone)]
+pub(crate) struct HitTransforms {
+    pub points: [Option<[f32; 3]>; 3],
+    pub faces: [usize; 3],
+    pub offset: [f32; 3],
+    pub applied: bool,
+}
+
 /// What a unit needs to be found and hit.
 #[derive(Clone)]
 pub(crate) struct Body {
@@ -71,6 +80,7 @@ pub(crate) struct Body {
     /// By MountPointType: the baked mount points that no animation moves, that of the front and then that of
     /// the back. Everyone has the one where shots arrive.
     pub mounts: [Option<[[f32; 3]; 2]>; Body::MOUNTS],
+    pub hit: Option<HitTransforms>,
 }
 impl Body {
     /// Every MountPointType, FOOT to SPECIAL_23.
@@ -190,6 +200,7 @@ pub(crate) struct Kept {
     /// UnitAnimator.m_faceSign starts at +1 (right, 26F4704) and survives Reset.
     pub shown_left: bool,
     pub holder_position: Option<[f32; 3]>,
+    pub hit: Option<HitTransforms>,
     pub mount_sample: Option<MountSample>,
     // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
     pub moved: BTreeMap<MountKind, Arc<str>>,
@@ -356,6 +367,7 @@ impl Unit {
             // Reset completes a pending turn before resetting the logical side (26A83DC).
             shown_left: self.settled_left(),
             holder_position: self.holder_position,
+            hit: self.body.as_ref().and_then(|b| b.hit.clone()),
             mount_sample: self.mount_sample.clone(),
             moved: self.moved.clone(),
             animation_pairs: self.animation_pairs.clone(),
@@ -582,7 +594,10 @@ impl Unit {
             player_side,
             map_layer: PlayerSide::Default,
             side,
-            body: Some(combat.body.clone()),
+            body: Some(Body {
+                hit: kept.hit.or_else(|| combat.body.hit.clone()),
+                ..combat.body.clone()
+            }),
             holder_position: kept.holder_position,
             holder_tween: None,
             parts: kept.parts,
@@ -752,6 +767,23 @@ impl Unit {
             self.stopped_bake = Some(play.face);
         }
         self.animator_state.take()
+    }
+    /// CharacterAnimator._SetFlyHitOffset 26A6F60–7030: visit front and back even if shared.
+    pub(crate) fn set_fly_hit(&mut self, apply: bool) {
+        let Some(hit) = self.body.as_mut().and_then(|b| b.hit.as_mut()) else {
+            return;
+        };
+        if hit.applied == apply {
+            return;
+        }
+        for &face in &hit.faces[..2] {
+            if let Some(point) = &mut hit.points[face] {
+                for (value, delta) in point.iter_mut().zip(hit.offset) {
+                    *value += if apply { delta } else { -delta };
+                }
+            }
+        }
+        hit.applied = apply;
     }
     /// What its animator shows of it.
     pub fn animation_face(&self) -> usize {
@@ -972,6 +1004,7 @@ mod tests {
                 single: true,
                 half_turn: Fp::from(1),
                 mounts: [None; Body::MOUNTS],
+                hit: None,
             },
             abilities: vec![],
             searches: Arc::default(),

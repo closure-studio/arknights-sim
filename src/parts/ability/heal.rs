@@ -304,7 +304,7 @@ impl AbilityClass for RangedHeal {
                 data: shot.as_ref().unwrap_or(&self.shot),
                 from: Origin::Ability(a.clone()),
                 start: b.aim_at(b.ability_owner(a), self.mount),
-                target: b.aim_at(target, MountKind::HIT),
+                target: b.hit_mount(target),
             });
         }
     }

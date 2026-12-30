@@ -182,7 +182,7 @@ impl Shooting {
                 .map_or([0.; 3], |tile| b.tile_point(tile))
         };
         Aim::Fixed(match self.to {
-            Destination::Target => return b.aim_at(target, MountKind::HIT),
+            Destination::Target => return b.hit_mount(target),
             Destination::Input => {
                 let (x, y) = b.ability(a).cast.point;
                 [x, y, 0.]

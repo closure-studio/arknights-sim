@@ -327,6 +327,32 @@ pub(super) fn spine(
     })
 }
 
+pub(super) fn hit_transforms(
+    f: &Faults<'_>,
+    h: &Hierarchy<'_>,
+    c: &Component<'_>,
+    faces: &[Face],
+) -> Checked<Option<crate::entity::HitTransforms>> {
+    if !c.data.declares("_flyHitOffset") {
+        return Ok(None);
+    }
+    let offset = c
+        .data
+        .get("_flyHitOffset")
+        .and_then(|v| v.vector(["x", "y", "z"]))
+        .map(|bits| bits.map(f32::from_bits))
+        .ok()
+        .filter(|v| v.iter().all(|n| n.is_finite()))
+        .ok_or_else(|| f.reject("_flyHitOffset", Data("require a finite vector")))?;
+    let ids: [_; 3] = std::array::from_fn(|i| faces.get(i)?.1[0]);
+    Ok(Some(crate::entity::HitTransforms {
+        points: ids.map(|id| id.map(|n| h.nodes[n].position.map(f32::from_bits))),
+        faces: std::array::from_fn(|i| ids[..i].iter().position(|id| *id == ids[i]).unwrap_or(i)),
+        offset,
+        applied: false,
+    }))
+}
+
 /// Whether nothing turns or scales what is below it.
 pub(super) fn identity(n: &Node<'_>) -> bool {
     n.rotation.map(f32::from_bits) == [0., 0., 0., 1.] && n.scale.map(f32::from_bits) == [1.; 3]

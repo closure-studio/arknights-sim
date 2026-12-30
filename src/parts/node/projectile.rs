@@ -235,7 +235,7 @@ impl Emit {
         target: Option<InstanceId>,
         snapshot: &Snapshot,
     ) -> Option<Aim> {
-        let mut aim = target.map_or(Aim::None, |id| b.aim_at(id, MountKind::HIT));
+        let mut aim = target.map_or(Aim::None, |id| b.hit_mount(id));
         if let Some(checked) = self.to_place {
             let board = b.board(board);
             let (row, col) = (board.int("row")?, board.int("col")?);
@@ -524,7 +524,7 @@ impl ActionNode for SelectorEmit {
                     data: &data,
                     from: Origin::Unit(source, a),
                     start,
-                    target: b.aim_at(id, MountKind::HIT),
+                    target: b.hit_mount(id),
                 }) {
                     self.registration.apply(b, shot, board, false);
                     emitted = true;

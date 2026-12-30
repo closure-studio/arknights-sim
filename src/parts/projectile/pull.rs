@@ -211,7 +211,7 @@ impl ProjectilePart for ChangeForce {
             .board(Some(&b.ability(a).board))
             .int("delta_force")
             .unwrap_or(0);
-        let Aim::Mount(target, _) = target else {
+        let (Aim::Mount(target, _) | Aim::FaceHit(target, _)) = target else {
             return;
         };
         let Some(id) = target.lock(b) else { return };

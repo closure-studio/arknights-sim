@@ -3,7 +3,7 @@
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin, ProjectilePart};
 use crate::engine::{BattleController, Fp, InstanceId, RangeOptions, Search, SelectorRef};
-use crate::entity::{Aim, MountKind, PartRef, ProjectileData, ProjectileEvent, States};
+use crate::entity::{Aim, PartRef, ProjectileData, ProjectileEvent, States};
 use crate::math::Vec2;
 use crate::parts::projectile::hit::size;
 use crate::stage::GridPosition;
@@ -366,7 +366,7 @@ impl Choosing for Scattered {
         let found = Selects::find(b, me, at).into_iter();
         let found: Vec<_> = found.filter(|&target| Some(target) != trace).collect();
         for target in found.into_iter().take(most.max(0) as usize) {
-            let target = b.aim_at(target, MountKind::HIT);
+            let target = b.hit_mount(target);
             let Some(child) = b.launch(Launch {
                 data: &self.0,
                 from: Origin::Projectile(id),

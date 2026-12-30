@@ -41,6 +41,7 @@ pub(super) struct FighterData {
     pub(super) enemy_skills: Vec<Judged<EnemySkillPrefab>>,
     pub(super) graph: Option<std::result::Result<Graph, ReferenceError>>,
     graphic: Option<Graphic>,
+    hit: Option<crate::entity::HitTransforms>,
     /// [`animator::holding`] of its skin.
     holder: Option<([f32; 3], [f32; 2])>,
     /// The table that has it.
@@ -954,6 +955,10 @@ impl FighterData {
                 ));
             }
             if animator.is_some_and(|own| own.id == c.id) {
+                let Ok(hit) = animator::hit_transforms(f, h, c, &faces) else {
+                    return;
+                };
+                self.hit = hit;
                 if self.local_graphic && c.name == ANIMATORS[0] && self.animations.faces.is_none() {
                     self.animations.local_spine = true;
                     self.animations.faces = Some(1);
@@ -1429,6 +1434,7 @@ impl PrefabData {
             single: facing.single,
             half_turn: facing.half_turn,
             mounts,
+            hit: f.hit.clone(),
         };
         hit?;
         Ok((clips, body, facing.left))
