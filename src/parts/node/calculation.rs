@@ -776,8 +776,15 @@ impl ActionNode for Op {
                 }
                 let x = bb.number(&c.input).unwrap_or_default() * get(&c.multiply, 1.);
                 let mut v = if c.remainder { x % d } else { x / d };
-                v += get(&c.add, 0.);
-                v -= get(&c.subtract, 0.);
+                // 319F898/319F8B0: either signed zero keeps the previous result, including its sign.
+                let add = get(&c.add, 0.);
+                let subtract = get(&c.subtract, 0.);
+                if add != 0. {
+                    v += add;
+                }
+                if subtract != 0. {
+                    v -= subtract;
+                }
                 if c.absolute {
                     v = v.abs();
                 }
@@ -790,11 +797,14 @@ impl ActionNode for Op {
                 if c.round {
                     v = v.round_ties_even();
                 }
+                // 319FA64/319FA94: a tie selects the bound.
                 if c.min.is_some() {
-                    v = v.max(get(&c.min, 0.));
+                    let min = get(&c.min, 0.);
+                    v = if v > min { v } else { min };
                 }
                 if c.max.is_some() {
-                    v = v.min(get(&c.max, 0.));
+                    let max = get(&c.max, 0.);
+                    v = if v < max { v } else { max };
                 }
                 b.write(Some(&h), &c.output, Value::Number(v));
                 true
