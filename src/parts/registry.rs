@@ -303,6 +303,7 @@ talents! {
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
+    ("LpeoplFearHudPluginTalent", talent::sandbox_hud), // 2A8CBE0/2A8CCE4: HUD only
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
     // 2A8C7EC/2A8C8F0: HUD-only bullet bar plugin.
     ("HunterBulletBarPluginTalent", talent::sandbox_hud),
@@ -363,6 +364,7 @@ nodes! {
     ("SummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,false)),
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
+    ("TrapRockflSummonLtrock", super::node::durcar::rockfl),
     ("TrapGarageSummonEnemy", super::node::durcar::garage),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
     ("SummonEnemiesWithRuntimeNearestEndPointRoute", summon::nearest_end),
@@ -405,6 +407,7 @@ nodes! {
     ("Main16ChangeTileShadowViaRange", super::node::envs::shadow::change),
     ("SwitchDynamicBuffTileModeInRange",super::node::tile_range::switch),
     ("CreateTileEffectInRange",super::node::tile_range::effect),
+    ("RewriteDynamicBuffTileOptionsInRangeWhenSpecialMode",super::node::tile_range::dynamic),
     ("RewriteTileOptionsInRange",super::node::tile_range::rewrite),
     ("CheckDynamicBuffTileModeInEnum",live::tile_mode),
     ("SwitchDynamicBuffTileMode",live::switch),
@@ -489,6 +492,7 @@ nodes! {
     ("AssignEntityEsIntoBlackboard", super::node::impact::es),
     ("AssignHpRatioToBB", super::node::calculation::hp),
     ("RecordCurrentHpRatio", super::node::calculation::record_hp),
+    ("SetAtkScaleZero", super::node::modifier::zero_scale),
     ("AtkScaleUp", atk_scale_up),
     ("TargetHpRatioToAtkScale", super::node::modifier::hp_scale),
     ("AssignBBFromProjectile", super::node::buff::from_shot),
@@ -690,6 +694,7 @@ nodes! {
     ("ChangeEnemyRouteMotionMode", super::node::unit::route_motion),
     ("ChangeMotionMode",super::node::enemy::motion),
     ("EnemyKillToken",super::node::enemy::kill_token),
+    ("CheckEnemyCurrentCheckpoint",super::node::enemy::current),
     ("CheckEnemyWhetherReachedSomeCheckPoint",super::node::enemy::checkpoint),
     ("CheckEnemyIsTracingTarget",super::node::enemy::check_tracing),
     ("EnemyForceTracePosition",super::node::enemy::force_trace),
