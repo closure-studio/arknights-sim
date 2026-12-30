@@ -13,8 +13,8 @@ use super::node::element::{
     element_damage, element_heal, reduce_break, set_max_es, set_max_minus_hp,
 };
 use super::node::finish::{
-    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_one,
-    finish_resistable,
+    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_host_buffs,
+    finish_one, finish_resistable,
 };
 use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
@@ -32,7 +32,7 @@ use super::node::query::{assign_board, assign_count, check_contains, filter_by_s
 use super::node::unit::{CharacterAction, on_character};
 use super::node::unit::{
     clear_sp, enemy_fall_down, instant_kill, interrupt_skill, knockback, reborn, set_disappear,
-    sp_show_buff, switch_mode, switch_side, trigger_ability,
+    sp_show_buff, switch_mode, switch_side, trigger_ability, trigger_range_update,
 };
 use super::projectile::read::ShotPart::{Acts, Bounces, Shaped, Shown};
 use super::projectile::read::{self as projectile, ShotPart};
@@ -800,6 +800,7 @@ nodes! {
     ("FinishBuff", finish_buff),
     ("FinishSeveralBuffsById", super::node::finish::several),
     ("FinishBuffsById", finish_buffs),
+    ("FinishHostBuffsById", finish_host_buffs),
     ("FinishBuffsOfEveryCharacterById", super::node::finish::every_character),
     ("FinishBuffsOfEveryEnemyById", super::node::finish::every_enemy),
     ("FinishBuffsByIdByBuffSource", finish_buffs_by_source),
@@ -914,6 +915,7 @@ nodes! {
     ("CharSearchBlockeeImmediate", |v,_| on_character(v,CharacterAction::SearchBlockee)),
     ("TriggerTokensAbility", super::node::unit::trigger_tokens),
     ("TriggerAbility", |v,_| trigger_ability(v,false)),
+    ("TriggerAttackRangeUpdate", trigger_range_update),
     ("TriggerAbilityMergeBB", |v,_| trigger_ability(v,true)),
     ("DurBusAbilityReleasePassenger", super::node::enemy::passengers),
     ("TriggerSpecifiedAbility", super::node::steal::give_back),
@@ -1512,6 +1514,9 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
     ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
+    ("TokenRelayAdvancedMovement", Acts(projectile::token_relay)),
+    ("TokenRelayAudioBehaviour", Shown),
+    ("TokenRelayEffectBehaviour", Shown),
     ("TriggerAudioSignalBehaviour", Shown),
 ];
 
