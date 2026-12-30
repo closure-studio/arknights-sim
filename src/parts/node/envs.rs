@@ -325,6 +325,7 @@ enum Act {
     Rebuild,
     Area(i32),
     Slowly {
+        snapshot: bool,
         value: i32,
         /// How far it looks for water if there is none under the unit.
         radius: Option<f32>,
@@ -372,10 +373,9 @@ pub(in crate::parts) fn pollute_area(o: &mut Object<'_>, _: &mut Site<'_, '_>) -
     water(o, Act::Area(value))
 }
 pub(in crate::parts) fn pollute(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    let field = o.get("_useSnapshotTile")?;
-    field.require(!field.bool()?, Data("require the tile of the unit itself"))?;
     let radius = o.float("_rangeRadius")?;
     let act = Act::Slowly {
+        snapshot: o.bool("_useSnapshotTile")?,
         value: o.int("_addPolluteV")?,
         radius: o.bool("_needCheckTile")?.then_some(radius),
     };
@@ -399,7 +399,15 @@ impl ActionNode for Water {
         if b.env(POLLUTED).is_none() {
             return false;
         }
-        let at = b.root_tile(id);
+        // 3162EEC/2F94: a projectile's tile is mandatory even with a valid source.
+        let at = if matches!(self.act, Act::Slowly { snapshot: true, .. }) {
+            if s.tile.is_none() {
+                return false;
+            }
+            s.tile
+        } else {
+            b.root_tile(id)
+        };
         let value = |area| at.and_then(|at| b.water_value(at, area));
         match &self.act {
             Act::Holds => return value(false).is_some(),
@@ -430,7 +438,7 @@ impl ActionNode for Water {
                     b.pollute_area(at, value);
                 }
             }
-            Act::Slowly { value, radius } => {
+            Act::Slowly { value, radius, .. } => {
                 let by = b.board(board).int("value").unwrap_or(*value);
                 let radius = radius.map(|own| b.board(board).number("range_radius").unwrap_or(own));
                 match (at.filter(|&at| b.is_water(at)), radius) {

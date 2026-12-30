@@ -288,4 +288,4 @@ impl B {
     }
 }
 #[cfg(test)]
-mod tests;
+pub(in crate::parts) mod tests;
