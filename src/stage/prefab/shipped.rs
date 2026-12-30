@@ -347,6 +347,16 @@ impl Shipped {
         class: &str,
         board: &Blackboard,
     ) -> std::result::Result<ShippedAbility, LoadError> {
+        self.ability_with_clips(kind, key, class, board, None)
+    }
+    fn ability_with_clips(
+        &self,
+        kind: AssetKind,
+        key: &str,
+        class: &str,
+        board: &Blackboard,
+        clips: Option<&crate::entity::Clips>,
+    ) -> std::result::Result<ShippedAbility, LoadError> {
         let kind = if self.prefabs.contains(AssetKind::Module, key) {
             AssetKind::Module
         } else {
@@ -367,7 +377,7 @@ impl Shipped {
                     board,
                     user,
                     templates: Some(templates),
-                    clips: None,
+                    clips,
                     hooks: &[],
                     skill: None,
                 };
@@ -682,6 +692,36 @@ fn the_scene_controller_has_no_hit_point_unless_the_transform_is_stable() {
 }
 
 #[test]
+fn b3_rift_missing_mesh_key_has_zero_time_but_a_missing_export_is_unknown() {
+    use crate::entity::{Mesh, MeshClip};
+    let shipped = Shipped::open();
+    let load = |clips: &crate::entity::Clips| {
+        shipped.ability_with_clips(
+            AssetKind::Skill,
+            "sktok_rift",
+            "EmptyAnimatedAbility",
+            &Blackboard::default(),
+            Some(clips),
+        )
+    };
+    let mut clips = Shipped::clips("trap_329_rift");
+    assert!(clips.mesh().unwrap().clips.is_empty());
+    load(&clips).unwrap();
+    let mut mesh = Mesh::default();
+    mesh.clips.insert(
+        "Skill".into(),
+        MeshClip {
+            name: "Skill".into(),
+            timing: None,
+            moves: vec![],
+        },
+    );
+    Arc::make_mut(&mut clips).5 = Some(Arc::new(mesh));
+    let error = load(&clips).err().unwrap().to_string();
+    assert!(error.contains("_animKey: require a clip"), "{error}");
+}
+
+#[test]
 fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     let mut own = Shipped::open();
     let check = |p: &PrefabData, key, character| {
@@ -950,6 +990,7 @@ const BUILT: &[(&str, &str)] = &[
     ("LassoProjectile", "Lasso"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("SectorFarthestPointMovement", "Movement/Sector"),
     ("ConditionalGridStopMovement", "Movement/Conditional"),
     ("ProjectileBBIncreaseByGridBehaviour", "Increase"),
     ("AdvancedMovementWithRandomBodyOffset", "Movement/Advanced"),
@@ -1204,6 +1245,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_csbln",
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",
+        "projectile_enemy_murad",
         "projectile_enemy_shchmr_fire",
         "projectile_enemy_shchmr_fire_damage",
         "projectile_frstar_s1",

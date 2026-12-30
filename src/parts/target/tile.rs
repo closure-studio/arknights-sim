@@ -414,7 +414,7 @@ pub(in crate::parts) fn enemy_then_nearest(
 
 /// TileSelector.Options, as far as a tile here has what they ask for.
 #[derive(Debug)]
-pub(super) struct Options {
+pub(in crate::parts) struct Options {
     mode: Option<i32>,
     allowed: Option<String>,
     excluded: Option<String>,
@@ -434,7 +434,7 @@ pub(super) struct Options {
 }
 
 impl Options {
-    pub(super) fn read(f: &mut dyn Fields) -> Result<Self> {
+    pub(in crate::parts) fn read(f: &mut dyn Fields) -> Result<Self> {
         let buildable = (f.whole("buildableType"), f.truth("allowNoneBuildableType"));
         let passable = (f.whole("passableMask"), f.truth("allowNonePassableMask"));
         let either = f.truth("checkBuildableOrPassable");
@@ -489,7 +489,7 @@ impl Options {
         })
     }
 
-    pub(super) fn accepts(&self, b: &BattleController, at: GridPosition) -> bool {
+    pub(in crate::parts) fn accepts(&self, b: &BattleController, at: GridPosition) -> bool {
         let tile = b.tile(at);
         self.mode
             .is_none_or(|v| b.tile_mode(at) == Some(v as usize))

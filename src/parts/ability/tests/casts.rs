@@ -20,6 +20,49 @@ pub(super) fn strike(b: &mut BattleController, a: &AbilityRef, target: InstanceI
     b.emit(UnitEvent::Attack, id, Arg::Nothing);
     frames(b, 1);
 }
+#[test]
+fn b3_murad_fires_at_the_input_even_without_a_live_target() {
+    let (b, target, owner) = two();
+    let from = (Enemy, "enemy_10211_murad", "NoTargetRangedAttack");
+    for alive in [false, true] {
+        let mut b = b.clone();
+        let a = attach(
+            &mut b,
+            owner,
+            from,
+            &[("projectileNum", 2.), ("startAngle", 0.), ("endAngle", 90.)],
+        );
+        b.ability_mut(&a).cast.targets = vec![ObjectPtr::new(&b, target)];
+        if !alive {
+            b.unit_mut(target).hp = Fp::from(0);
+        }
+        let before = b.shots();
+        let effects = b.ability_effects(&a);
+        assert_eq!(b.cast_on_targets(&a, &effects), alive);
+        let shots: Vec<_> = b
+            .shots()
+            .into_iter()
+            .filter(|p| !before.contains(p))
+            .map(|p| p.lock(&b).unwrap())
+            .collect();
+        assert_eq!(shots.len(), 2);
+        let [first, second] = [shots[0], shots[1]];
+        let [x, y, z] = b.shot(first).position;
+        assert_eq!(b.shot(second).position, [x, y, z]);
+        assert!(b.shot(first).trace.is_none());
+        assert_eq!(b.unit(owner).direction, 2);
+        for id in [first, second] {
+            b.common_tick_shot(id, crate::engine::FIXED_DELTA_TIME_FP);
+        }
+        assert_eq!(b.shot(first).position, [x, crate::math::round4(y - 0.2), z]);
+        assert_eq!(
+            b.shot(second).position,
+            [crate::math::round4(x + 0.2), y, z]
+        );
+        assert_eq!(b.shot(second).facing, (1., 0.));
+    }
+}
+
 /// 3116640, 26B8798: an attack already playing slows in place, but never catches up.
 #[test]
 fn mounted_oneshot_retimes_only_a_slowing_cast() {

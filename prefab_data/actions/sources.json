@@ -4355,6 +4355,22 @@
       ],
       "children": []
     },
+    "trap_329_rift_start_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_329_rift_start_02": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "trap_ads_buff_die": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [

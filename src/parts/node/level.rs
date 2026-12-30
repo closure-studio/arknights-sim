@@ -250,19 +250,18 @@ pub(in crate::parts) fn trigger_env(
     if load {
         site.t.environments.insert(key.clone());
     }
-    let event = o.truth("_triggerWithEvent")?;
-    // 334E940 bypasses the event name on a direct trigger.
-    let name = if event {
-        o.string("_eventName")?.to_owned()
+    // 334E940/988: even an unnamed EnvEvent carries the board. None means a direct entity.
+    let event = if o.truth("_triggerWithEvent")? {
+        Some(o.word("_eventName")?.unwrap_or_default())
     } else {
         o.ignore(crate::read::Unused::Native, &["_eventName"]);
-        String::new()
+        None
     };
     Ok(Box::new(Node::Env {
         key,
         load,
         target: super::target(o, "_target")?,
-        event: event.then_some(name),
+        event,
         pass: o.truth("_triggerWithBlackboard")?,
         result: o.truth("_readResultFromBlackboard")?,
     }))

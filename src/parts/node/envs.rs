@@ -60,6 +60,36 @@ impl ActionNode for NoSource {
     }
 }
 
+/// 3375C40–3375CB0 / 294103C. Env::read rejects the boss manager itself before play.
+#[derive(Debug)]
+struct Firewall;
+pub(in crate::parts) fn firewall(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.ignore(
+        Unused::Native,
+        &["_radiationSourceType", "_createForAllWalls"],
+    );
+    Ok(Box::new(Firewall))
+}
+impl ActionNode for Firewall {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        assert!(
+            b.env("env_v073_mainline17_boss_ctrl").is_none(),
+            "Mainline17BossManager is not registered"
+        );
+        false
+    }
+}
+
 /// 32F6578
 #[derive(Debug)]
 struct RallyPoint(Target);

@@ -202,6 +202,118 @@ impl Shooting {
     }
 }
 
+/// NoTargetRangedAttack fires a volley even when none of the cast targets survived.
+#[derive(Debug)]
+pub(super) struct NoTarget {
+    pub base: Ranged<super::attack::Several>,
+    pub from_board: bool,
+    pub sector: bool,
+    pub angle: f32,
+    pub count: i32,
+    pub start: f32,
+    pub end: f32,
+    pub spacing: f32,
+}
+#[derive(Clone, Copy, Default)]
+struct Volley {
+    count: usize,
+    angle: f32,
+    step: f32,
+    offset: f32,
+    spacing: f32,
+}
+impl AbilityClass for NoTarget {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Volley::default());
+    }
+    // 3033220. TryGetInt / TryGetFloat write zero on failure (4352414, 4351CBC).
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &crate::entity::Assignment,
+    ) {
+        self.base.set_data(b, a, owner, data);
+        let board = b.board(Some(&b.ability(a).board));
+        let number = |key, value| {
+            if self.from_board {
+                board.number(key).unwrap_or_default()
+            } else {
+                value
+            }
+        };
+        let n = if self.from_board {
+            board.int("projectileNum").unwrap_or_default()
+        } else {
+            self.count
+        };
+        let count = n.max(0) as usize;
+        let mut volley = Volley {
+            count,
+            angle: self.angle,
+            ..Volley::default()
+        };
+        if self.sector {
+            let start = number("startAngle", self.start);
+            let end = number("endAngle", self.end);
+            volley.angle += start;
+            if count > 1 {
+                volley.step = (end - start) / (count - 1) as f32;
+            }
+        } else {
+            volley.spacing = number("perOffset", self.spacing);
+            volley.offset = (count as f32 - 1.) * volley.spacing * 0.5;
+        }
+        *b.ability_mut(a).own.get_mut() = volley;
+    }
+    // 3033540: rotate by spell index in the shared list, not necessarily the newest shot.
+    fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, _: &Effects) -> bool {
+        use crate::parts::projectile::movement::orbit::{half_angle, rotate_z};
+        let v = *b.ability(a).own.get::<Volley>();
+        for i in 0..v.count {
+            let (x, y) = b.ability(a).cast.point;
+            let Some(id) = self
+                .base
+                .kind
+                .create(b, a, &self.base.own, Aim::Fixed([x, y, 0.]))
+            else {
+                continue;
+            };
+            track(b, a, id);
+            let graphic = b.shot(id).graphic;
+            if graphic != ObjectPtr::NULL {
+                flying(b, a).shots.push(graphic);
+            }
+            let index = b.ability(a).cast.spells as usize * v.count + i;
+            let Some(ptr) = flying(b, a).shots.get(index).copied() else {
+                continue;
+            };
+            let Some(id) = ptr.lock(b) else { continue };
+            let q = half_angle(v.angle + v.step * i as f32);
+            let shot = b.shot_mut(id);
+            let (x, y) = shot.facing;
+            let [x, y, _] = rotate_z(q, [x, y, 0.]);
+            shot.facing = (x, y);
+            if !self.sector {
+                let offset = v.offset - i as f32 * v.spacing;
+                shot.position[0] -= y * offset;
+                shot.position[1] += x * offset;
+            }
+            b.moved_colliders(id);
+        }
+        b.ability(a)
+            .cast
+            .targets
+            .iter()
+            .any(|p| p.lock(b).is_some_and(|id| b.alive(id)))
+    }
+}
+
 /// RangedAttackWithExtraActions
 #[derive(Debug)]
 pub(crate) struct WithActions {
