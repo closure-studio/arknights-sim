@@ -87,6 +87,11 @@ pub(crate) struct Tile {
 }
 
 impl Tile {
+    /// 2993734 / 2993A74: the prefab reader requires _locateHeightOffset to be zero.
+    pub(crate) fn locate_height(&self) -> f32 {
+        self.rise + self.height + self.overlap_height.unwrap_or(0.)
+    }
+
     /// isMeleeBlockable 2994AA8.
     pub(crate) fn melee_blockable(&self) -> bool {
         self.blockable.unwrap_or(!self.highland)

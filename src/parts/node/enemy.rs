@@ -337,9 +337,7 @@ impl ActionNode for Command {
                 let Some(tile) = b.root_tile(id) else {
                     return false;
                 };
-                let t = b.map().tile(tile);
-                let z = -b.enemy(id).prefab.height
-                    - (t.height + t.rise + t.overlap_height.unwrap_or(0.));
+                let z = -b.enemy(id).prefab.height - b.map().tile(tile).locate_height();
                 b.set_height_offset(id, z, *instant);
             }
             Action::Volume(value, minus) => {
