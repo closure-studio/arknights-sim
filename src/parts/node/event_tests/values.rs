@@ -19,6 +19,21 @@ fn deploy_cost_checks_the_buff_owners_live_born_state() {
 }
 
 #[test]
+fn b2x_dsjtzd_explosion_and_smoke_need_an_owner_and_indexed_keys() {
+    let (mut b, _, _, s) = owner();
+    let before = b.random_trivial().drawn;
+    for key in ["trap_dsjtzd_explode", "trap_dsjtzd_ruin_trap_dsjhye"] {
+        let mut action = row(key, "CreateEffect");
+        let list = load(json!([action])).unwrap();
+        assert!(b.run_actions(&list, None, BUFF, &mut s.clone()));
+        assert!(!b.run_actions(&list, None, BUFF, &mut b.snapshot()));
+        action["_effectKey"] = json!("not_indexed");
+        assert!(load(json!([action])).is_err());
+    }
+    assert_eq!(b.random_trivial().drawn, before);
+}
+
+#[test]
 fn dufrbl_death_effect_needs_its_owner_but_no_draws() {
     let action = &template("enemy_dufrbl_t")["eventToActions"]["ON_BUFF_FINISH"][0];
     let list = load(json!([action])).unwrap();
