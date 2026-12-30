@@ -227,6 +227,32 @@ fn splash_except_flying_characters_checks_block_mode_at_the_hit() {
 }
 
 #[test]
+fn a_shots_damage_hits_are_the_bound_nodes_even_after_ability_replacement() {
+    let shot = arrow("test", 1., 5.);
+    let (mut b, a, [enemy, ..]) = field(shot.clone());
+    let owner = b.ability(&a).owner.lock(&b).unwrap();
+    let double = BasicAttack {
+        extra: Some(DamageType::Pure),
+        kind: DamageType::Pure,
+        ..basic()
+    };
+    let a = install(&mut b, owner, spec(shooter(double, shot.clone())));
+    b.overwrite_raw(owner, crate::entity::Attribute::Atk, Fp::from(100), true);
+    let id = fire(&mut b, &a, &shot, enemy);
+    b.change_damage_kind(&a, DamageType::Arts);
+    let actions = b.shot(id).payload.actions[ProjectileEvent::HitObject as usize].clone();
+    let hits: Vec<_> = actions.nodes().filter_map(|n| n.damage_hit()).collect();
+    assert_eq!(hits.len(), 2); // Not the AlwaysNext between them.
+    for hit in hits {
+        b.hit_states.get_mut(hit).scale = Fp::from(1);
+    }
+    let hp = b.unit(enemy).hp;
+    assert!(b.hit_with(id, enemy, false));
+    assert_eq!(hp - b.unit(enemy).hp, Fp::from(200));
+    assert_eq!(b.hit_state(&b.damage_node(&a).unwrap()).scale, Fp::from(2));
+}
+
+#[test]
 fn an_arrival_a_late_one_and_one_in_the_end_come_in_their_own_order() {
     let log = Log::default();
     let run = |class: class::Simple, speed| {
