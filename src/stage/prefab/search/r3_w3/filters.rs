@@ -232,6 +232,65 @@ fn r4_b4_drink_limits_tiles_but_not_units_with_the_same_selector() {
 }
 
 #[test]
+fn minima_selectors_rank_opposite_crowds_before_hatred_and_fall_back_to_owner() {
+    use crate::engine::{PlayerSide, Spawn, SpawnResult};
+    let input = Input {
+        squad: (1..)
+            .zip(["char_201_moeshd", "char_208_melan", "char_123_fang"])
+            .map(|(card, name)| Member {
+                card,
+                character: name.into(),
+                phase: 0,
+                level: 1,
+                favor: 0,
+                potential: 0,
+                skill: -1,
+                skill_level: 0,
+                module: None,
+            })
+            .collect(),
+        operations: vec![],
+    };
+    let mut b = battle("main_01-01", &input);
+    for _ in 0..330 {
+        b.on_tick(|_, _| {});
+    }
+    let [a, c, neighbour] = [5, 3, 6].map(|col| Grid { row: 3, col });
+    for (card, at) in (1..).zip([a, c, neighbour]) {
+        let card = b.find_card(PlayerSide::Default, card).unwrap();
+        let how = Spawn {
+            free: true,
+            force: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            b.spawn_card(card, at, 3, how),
+            SpawnResult::Succeeded(Some(_))
+        ));
+    }
+    for _ in 0..45 {
+        b.on_tick(|_, _| {});
+    }
+    let owner = enemy(&b);
+    let root = b.root_tile(owner).unwrap();
+    let extra = b.bottom(neighbour).unwrap();
+    for (path, expected) in [(4197246825844612288, a), (-410159312930825024, c)] {
+        let mut b = b.clone();
+        let s = selector(&mut b, owner, "enemy/enemy_1532_minima", path);
+        let other = if expected == a { c } else { a };
+        let preferred = b.bottom(other).unwrap();
+        b.unit_mut(preferred)
+            .overwrite(Attribute::TauntLevel, Fp::from(5));
+        assert_eq!(filtered(&mut b, &s, vec![other, expected]), [expected]);
+        b.leave_character_tiles(extra);
+        assert_eq!(filtered(&mut b, &s, vec![other, expected]), [other]);
+        mark(&mut b, preferred, "hidden", vec![Flag::Camouflage]);
+        assert_eq!(filtered(&mut b, &s, vec![other, expected]), [expected]);
+        assert_eq!(filtered(&mut b, &s, vec![other]), [root]);
+    }
+}
+
+#[test]
 fn dhele_prefers_its_blocker_to_the_highest_hatred_before_limiting() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     // The second operator is still invincible during Born.
