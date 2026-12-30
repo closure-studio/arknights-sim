@@ -599,7 +599,12 @@ impl BattleController {
                                 && if targeted {
                                     crate::entity::parse_direction(unit.face_to, 0.) == 2
                                         && attack.is_some_and(|group| {
-                                            self.ability(group).children.iter().any(|(c, _)| c == a)
+                                            group == a
+                                                || self
+                                                    .ability(group)
+                                                    .children
+                                                    .iter()
+                                                    .any(|(c, _)| c == a)
                                         })
                                 } else {
                                     unit.direction == 2 && Some(a) == attack

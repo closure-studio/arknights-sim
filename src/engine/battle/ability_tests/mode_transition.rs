@@ -87,6 +87,37 @@ fn down_melee_forces_front_and_carries_both_mode_transitions_into_the_hit() {
     assert!(b.game().unwrap().checked_result().is_ok());
 }
 
+/// 3116A60 uses facing for a targeted attack, 3116A98 uses deployment otherwise.
+#[test]
+fn a_direct_down_mix_checks_the_target_face_only_when_requested() {
+    let (b, id) = akkord(1);
+    let attack = b.unit(id).modes[1].attack.clone().unwrap();
+    let path = b.ability(&attack).path;
+    let key = "Skill_Down_2_Loop";
+    for (targeted, aimed_down, accepted) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let mut b = b.clone();
+        let edges = &mut std::sync::Arc::make_mut(&mut b.unit_mut(id).clips).2;
+        let edge = edges
+            .iter_mut()
+            .find(|e| e.to == key && e.attack.is_some())
+            .unwrap();
+        edge.attack = Some((path, targeted));
+        if aimed_down {
+            b.face_to(id, (0., -1.), true, false);
+        }
+        b.play_ability_clip(&attack, key, 1.);
+        assert_eq!(b.game().unwrap().checked_result().is_ok(), accepted);
+        if accepted {
+            assert_eq!(playing(&b, id).spine_name(), "Skill_2_Begin");
+            assert!(playing(&b, id).queued.is_some());
+        }
+    }
+}
+
 #[test]
 fn down_melee_refuses_a_back_turn_only_during_its_mix_and_target() {
     let (mut b, id) = akkord(2);
