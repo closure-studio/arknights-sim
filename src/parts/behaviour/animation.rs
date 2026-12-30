@@ -198,6 +198,7 @@ pub(crate) struct Channeling {
 }
 #[derive(Clone, Default)]
 struct Sequence {
+    multiplier: f32,
     begin: f32,
     middle: f32,
     end: f32,
@@ -229,12 +230,12 @@ impl Channeling {
             loop {
                 let state = b.behaviour::<Sequence>(&me, i);
                 let (begin, middle, end) = (state.begin, state.middle, state.end);
-                let speed = b.ability(&me).speed;
+                let speed = state.multiplier;
                 let step = phase;
                 phase += 1;
                 match step {
                     0 if !skip && !keys[0].is_empty() => {
-                        b.play_ability_clip(&me, &keys[0], speed);
+                        b.play_scaled_ability_clip(&me, &keys[0], speed);
                         return Step::Child(wait_for_fixed_seconds(begin));
                     }
                     1 => {
@@ -243,7 +244,7 @@ impl Channeling {
                                 phase = 1;
                                 return Step::Child(wait_for_fixed_seconds(b.delta_play_time()));
                             }
-                            b.play_ability_clip(&me, &keys[1], 1.);
+                            b.play_scaled_ability_clip(&me, &keys[1], 1.);
                         }
                         if class.wait_finish {
                             let me = me.clone();
@@ -265,7 +266,7 @@ impl Channeling {
                         }
                     }
                     3 if !keys[2].is_empty() => {
-                        b.play_ability_clip(&me, &keys[2], speed);
+                        b.play_scaled_ability_clip(&me, &keys[2], speed);
                         if let Some(wait) = class.finish_delay.filter(|_| class.attack_finish) {
                             b.emit(UnitEvent::AttackCheckpoint, owner, Arg::Nothing);
                             return Step::Child(wait_for_fixed_seconds(wait));
@@ -284,7 +285,7 @@ impl Channeling {
                             b.emit(UnitEvent::AnimationEnd, owner, Arg::Nothing);
                         }
                         if class.idle {
-                            b.play_ability_clip(&me, "Idle", 1.);
+                            b.play_scaled_ability_clip(&me, "Idle", 1.);
                         }
                         return Step::Done;
                     }
@@ -329,7 +330,9 @@ impl BehaviourClass for Channeling {
         let state = b.behaviour_mut::<Sequence>(a, i);
         (state.begin, state.middle, state.end) =
             (begin * scale, (total - begin - end).max(0.), end * scale);
-        Some((1. / scale) * ((x + y) * 0.5))
+        // 311492C / 3114CCC pass the inverse scale; only the ability gets the average.
+        state.multiplier = 1. / scale;
+        Some(state.multiplier * ((x + y) * 0.5))
     }
     fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
         let id = b.ability_owner(a);

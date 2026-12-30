@@ -8,6 +8,9 @@ use crate::stage::GridPosition;
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
+mod cross_tile_range;
+pub(in crate::parts) use cross_tile_range::{cross, cross_distance};
+
 #[derive(Debug)]
 struct Dminon(bool);
 pub(in crate::parts) fn dminon(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {

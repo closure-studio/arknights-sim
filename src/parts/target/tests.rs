@@ -67,6 +67,39 @@ fn a1_taraxa_prefers_flying_block_mode_but_never_full_hp() {
 }
 
 #[test]
+fn a1_elysm_spares_invisibility_but_not_target_freedom() {
+    use crate::entity::Flag;
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    // Finish the second deployment before testing target freedom.
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "skill/skchr_elysm_2", 7049696127201179292);
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a, c];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(pick(&mut b), [c, a]);
+    let add = |b: &mut BattleController, flag: Flag| {
+        let buff = Buff {
+            key: format!("{flag:?}"),
+            flags: vec![flag],
+            lifetime: None,
+            modifiers: vec![],
+        };
+        b.add_buff(a, Some(a), buff).unwrap().unwrap();
+        assert!(b.unit(a).has(flag));
+    };
+    add(&mut b, Flag::Invisible);
+    assert_eq!(pick(&mut b), [a, c]);
+    add(&mut b, Flag::TargetFree);
+    assert_eq!(pick(&mut b), [c]);
+}
+
+#[test]
 fn a1_kafka_rejects_sleep_immunity_not_sleep() {
     use crate::entity::{Masks, Provider, Spared};
     let (mut b, owner, _) = edited_neighbours(|_| {});
@@ -150,6 +183,26 @@ fn a5_bdhkgt_counts_the_origin_and_falls_back_to_the_farthest_in_line() {
 }
 
 #[test]
+fn tinman_prefers_the_farthest_tile_in_front_before_shuffling() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, owner, "skill/skchr_tinman_2", -6219421552040567171);
+    let root = b.root_tile(owner).unwrap();
+    let tile = |dx| crate::stage::GridPosition {
+        row: root.row,
+        col: root.col + dx,
+    };
+    for (direction, expected) in [(1, 2), (3, -2)] {
+        b.unit_mut(owner).direction = direction;
+        let mut found = vec![tile(1), tile(-1), tile(-2), tile(2)];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut found);
+        assert_eq!(found, [tile(expected)]);
+    }
+}
+
+#[test]
 fn a5_blitz_ranks_all_blocked_enemies_before_the_single_target_limit() {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
@@ -187,26 +240,6 @@ fn a5_blitz_ranks_all_blocked_enemies_before_the_single_target_limit() {
     .unwrap()
     .unwrap();
     assert_eq!(b.find_targets(&s).unwrap(), [second]);
-}
-
-#[test]
-fn tinman_prefers_the_farthest_tile_in_front_before_shuffling() {
-    let (mut b, owner, _) = edited_neighbours(|_| {});
-    let s = selector(&mut b, owner, "skill/skchr_tinman_2", -6219421552040567171);
-    let root = b.root_tile(owner).unwrap();
-    let tile = |dx| crate::stage::GridPosition {
-        row: root.row,
-        col: root.col + dx,
-    };
-    for (direction, expected) in [(1, 2), (3, -2)] {
-        b.unit_mut(owner).direction = direction;
-        let mut found = vec![tile(1), tile(-1), tile(-2), tile(2)];
-        b.selector(&s)
-            .class
-            .clone()
-            .post_filter_tiles(&mut b, &s, &mut found);
-        assert_eq!(found, [tile(expected)]);
-    }
 }
 
 #[test]

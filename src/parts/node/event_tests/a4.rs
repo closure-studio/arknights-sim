@@ -59,3 +59,133 @@ fn tmoris_validates_the_owner_on_success_before_starting_fever() {
     assert!(b.fever(key).unwrap().1);
     assert!(b.game().unwrap().checked_result().is_err());
 }
+
+#[test]
+fn nowell_checks_the_heal_recipient_for_a_listed_resistable_buff() {
+    let list = node(
+        "nowell_t_1",
+        "CheckContainsStatusResistableBuff",
+        "_targetType",
+    );
+    let (mut b, id, other, mut s) = owner();
+    s.modifier = Modifier::heal(
+        Fp::from(1),
+        Some(ObjectPtr::new(&b, id)),
+        ObjectPtr::new(&b, other),
+    );
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    b.add_buff(
+        other,
+        Some(id),
+        Buff {
+            key: "frozen".into(),
+            flags: vec![crate::engine::Flag::Frozen],
+            lifetime: None,
+            modifiers: vec![],
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    s.modifier.target = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn harold_compares_minimum_ep_unless_recovering() {
+    let list = node("harold_t_1", "FilterByTargetEpRatio", "_condType");
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    let half = b.max_ep(id) / Fp::from(2);
+    b.unit_mut(id).ep.left.fill(half);
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.unit_mut(id).ep.set(Element::Fire, half - Fp::from(1));
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.unit_mut(id).ep.recovering = true;
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "ep_ratio", V::Number(1.1));
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn laios_shares_enemy_keys_but_kichi_keeps_them_local() {
+    let add = node(
+        "laios_t_1",
+        "AddEnemyIdToCharacterSharedBlackboard",
+        "_target",
+    );
+    let shared = node(
+        "laios_t_1",
+        "CheckHasEnemyIdInCharacterSharedBlackboard",
+        "_source",
+    );
+    let assign = node("kichi_t", "AssignEnemyIdInBlackboard", "_source");
+    let local = node(
+        "kichi_t",
+        "CheckHasEnemyIdInBlackboard",
+        "_doNotCheckSourceType",
+    );
+    let (mut b, id, other, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    let key = b.unit_key(enemy).to_owned();
+    let h = b.boards.insert(Blackboard::default());
+    s.buff = Some(attach(&mut b, id, id));
+    s.target = Some(other);
+    assert!(!b.run_actions(&add, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    s.target = Some(enemy);
+    assert!(!b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&add, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&local, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&local, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int(&key), Some(1));
+    b.shared_data(id).put(&key, V::Number(0.5));
+    b.write(Some(&h), &key, V::Number(0.5));
+    assert!(!b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&local, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn windft_triggers_the_wrench_and_grants_sp_to_its_selected_ally() {
+    use crate::engine::{BuffEvent, SpawnResult};
+    let (mut b, id, spawn) = token_projectile::deploy("char_433_windft", 0);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, id, id));
+    let trigger = node("windft_s_1", "TriggerTokensAbility", "_abilityName");
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    assert!(!b.run_actions(&trigger, h, BUFF, &mut s));
+    let card = b.token_card(id).unwrap();
+    let mut at = b.grid(id);
+    at.col -= 1;
+    let SpawnResult::Succeeded(Some(token)) = b.spawn_card(card, at, 1, spawn) else {
+        panic!("wrench did not deploy");
+    };
+    for _ in 0..45 {
+        b.on_tick(|_, _| {});
+    }
+    assert!(
+        b.enabled_buffs(id, "windft_wrench_t", By::Anyone)
+            .next()
+            .is_some()
+    );
+    let ability = b.named_ability(token, "ModifySp").unwrap();
+    b.write(h, "ability_name", V::String("missing".into()));
+    assert!(!b.run_actions(&trigger, h, BUFF, &mut s));
+    b.remove_board_key(&board, "ability_name");
+    assert!(b.run_actions(&trigger, h, BUFF, &mut s));
+    assert!(b.ability(&ability).cast.first);
+
+    let key = "windft_wrench_t_check_flag";
+    let loaded = templates(&[key, "windft_s_1_modify_sp"], &Blackboard::default()).unwrap();
+    let grant = &loaded[key].lists[&BuffEvent::BuffStart];
+    b.write(h, "sp", V::Number(2.));
+    b.unit_mut(id).sp.set(Fp::from(0));
+    s.buff = None;
+    assert!(!b.run_actions(grant, h, BUFF, &mut s));
+    s.buff = Some(attach(&mut b, token, token));
+    assert!(b.run_actions(grant, h, BUFF, &mut s));
+    assert_eq!(b.unit(id).sp.value(), Fp::from(2));
+}
