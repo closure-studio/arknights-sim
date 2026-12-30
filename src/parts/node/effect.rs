@@ -108,6 +108,11 @@ impl ActionNode for Animator {
 #[derive(Debug)]
 enum Where {
     Preview(String, i32),
+    Projectile {
+        direction: Option<i32>,
+        from_board: bool,
+        collision: bool,
+    },
     Unit {
         target: Target,
         source: Target,
@@ -158,7 +163,8 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     } else {
         key
     };
-    let (index, file) = if dynamic && prefabs.effects.is_none() {
+    let action = dynamic || matches!(at, Where::Projectile { .. });
+    let (index, file) = if action && prefabs.effects.is_none() {
         (
             &prefabs.action_effects,
             prefabs.manifest.with_file_name("actions").join(FILE),
@@ -167,7 +173,7 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
         (&prefabs.effects, prefabs.manifest.with_file_name(FILE))
     };
     let missing = match index {
-        None if !dynamic || !requested.is_empty() => Some("require effect_index.json"),
+        None if !action || !requested.is_empty() => Some("require effect_index.json"),
         Some(i) if !requested.is_empty() && !i.knows(requested) => {
             Some("require an effect or explicit null")
         }
@@ -194,6 +200,36 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
         at,
     }))
 }
+pub(in crate::parts) fn projectile(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    if o.bool("_hookProjectileEffectReplacePairs")? {
+        return Err(o.reject(
+            "_hookProjectileEffectReplacePairs",
+            Data("require projectile effect replacement pairs on the shot"),
+        ));
+    }
+    let at = if o.bool("_useAsParent")? {
+        o.ignore(
+            Unused::Native,
+            &["_direction", "_loadDirectionFromBB", "_useCollisionTarget"],
+        );
+        Where::Projectile {
+            direction: None,
+            from_board: false,
+            collision: false,
+        }
+    } else {
+        Where::Projectile {
+            direction: Some(super::spatial::cardinal(o, false)?),
+            from_board: o.bool("_loadDirectionFromBB")?,
+            collision: o.bool("_useCollisionTarget")?,
+        }
+    };
+    read(o, site, at)
+}
+
 pub(in crate::parts) fn preview(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
@@ -353,6 +389,29 @@ impl ActionNode for Create {
             Some(key)
         };
         match &self.at {
+            Where::Projectile {
+                direction,
+                from_board,
+                collision,
+            } => {
+                let Some(id) = s.projectile.filter(|_| !self.key.is_empty()) else {
+                    return false;
+                };
+                if let Some(default) = direction {
+                    if *from_board
+                        && !(0..4).contains(&b.board(board).int("direction").unwrap_or(*default))
+                    {
+                        return false;
+                    }
+                    if *collision && s.target.is_none() {
+                        return false;
+                    }
+                }
+                // 3213028/3138, 26E09CC/1098: source hooks the key; neither Play sets an owner.
+                self.index
+                    .create(b, &self.key, b.shot_source(id), None, false)
+                    .is_some()
+            }
             Where::Unit {
                 target,
                 source,
