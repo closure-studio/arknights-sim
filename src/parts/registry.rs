@@ -1210,6 +1210,11 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "AroundTargetRangedAttack",
         Scaled(ability::around::around, "atk_scale"),
     ),
+    ("DuoRangedAttack", Scaled(ability::duo::duo, "atk_scale")),
+    (
+        "RangedAttackWithProjectilesRotatingAround",
+        Scaled(ability::rotating::rotating, "atk_scale"),
+    ),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     (
         "RangedAttackWithControllProjectile",
