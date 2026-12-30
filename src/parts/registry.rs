@@ -47,6 +47,7 @@ use super::env;
 pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Mainline12SightManager", env::sight_manager),
     ("Mainline15PrtsManager", env::prts),
+    ("Mainline16Manager", env::shadow::read),
     ("TileMarkManager", env::marks),
     ("FeverSystemManager", env::fever),
     ("OxiFireRainSlotManager", env::rain),
@@ -373,6 +374,8 @@ nodes! {
     ("CreateTileEffect",effect::tile),
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
     ("RewriteTileOptions",live::rewrite),
+    ("Main16CheckTargetInShadowStateTile", super::node::envs::shadow::check),
+    ("Main16ChangeTileShadowViaRange", super::node::envs::shadow::change),
     ("SwitchDynamicBuffTileModeInRange",super::node::tile_range::switch),
     ("RewriteTileOptionsInRange",super::node::tile_range::rewrite),
     ("SwitchDynamicBuffTileMode",live::switch),

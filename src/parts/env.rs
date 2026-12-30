@@ -18,6 +18,7 @@ pub(crate) mod gems;
 pub(crate) mod music;
 pub(crate) mod paint;
 pub(crate) mod pollute;
+pub(crate) mod shadow;
 mod sight;
 #[cfg(test)]
 mod tests;
