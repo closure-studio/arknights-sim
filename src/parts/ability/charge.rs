@@ -136,7 +136,7 @@ impl RangedKind for Stored {
                 data: &own.shot,
                 from: Origin::Ability(a.clone()),
                 start: b.aim_at(b.ability_owner(a), mount),
-                target: target.clone(),
+                target,
             }) {
                 track(b, a, id);
                 if let Some(graphic) = b.shot(id).graphic.lock(b) {
