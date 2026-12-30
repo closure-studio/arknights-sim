@@ -295,6 +295,19 @@ pub(in crate::parts) fn elite(b: &mut BattleController, id: InstanceId, _: &Refe
     by_hatred(b, id, Fp::from(i32::from(!preferred)))
 }
 
+/// ATK_DES_ELITE_BOSS_FIRST 2B098F0: elite/boss enemies first, then ATK descending.
+pub(in crate::parts) fn atk_des_elite_boss_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    let preferred = b.is_enemy(id) && matches!(b.enemy(id).level_type, 1 | 2);
+    Some(Weights {
+        prior: Fp::from(i32::from(!preferred)),
+        weight: -b.unit(id).atk(),
+    })
+}
+
 /// 2B0A4E4: a live blocker implies combat (2B7BBE8).
 pub(in crate::parts) fn blocked_by_owner(
     b: &mut BattleController,

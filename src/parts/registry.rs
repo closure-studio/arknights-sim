@@ -565,6 +565,9 @@ nodes! {
     ("CheckTargetRootTileInfoMask",super::node::condition::tile_info),
     ("CheckEnemyLevelType", |o, _| super::node::condition::level(o, false)),
     ("CheckEnemyLevelMask", |o, _| super::node::condition::level(o, true)),
+    ("CheckBlockEnemysLevelType", super::node::condition::blocked_enemy_level),
+    ("CheckEnemyLevelMaskInRange", super::node::condition::enemy_level_in_range),
+    ("CheckSourceProjectileKey", super::node::condition::source_projectile_key),
     ("CheckEnemyInBornState", super::node::condition::born),
     ("CheckHeightTypeOfRootTile", super::node::condition::root_height),
     ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
@@ -790,6 +793,7 @@ nodes! {
     ("FinishSeveralBuffsById", super::node::finish::several),
     ("FinishBuffsById", finish_buffs),
     ("FinishBuffsOfEveryCharacterById", super::node::finish::every_character),
+    ("FinishBuffsOfEveryEnemyById", super::node::finish::every_enemy),
     ("FinishBuffsByIdByBuffSource", finish_buffs_by_source),
     ("FinishDerivedBuff", finish_derived_buff),
     ("FinishDerivedBuffById", finish_derived_by_id),
@@ -1633,6 +1637,7 @@ static SORTS: &[Sort] = &[
     kind(64, sort::linked_hp),
     kind(65, sort::sp_loss_hp),
     kind(75, sort::hp_fly_first),
+    kind(80, sort::atk_des_elite_boss_first),
 ];
 
 const fn kind(
