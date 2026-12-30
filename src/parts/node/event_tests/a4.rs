@@ -59,3 +59,90 @@ fn tmoris_validates_the_owner_on_success_before_starting_fever() {
     assert!(b.fever(key).unwrap().1);
     assert!(b.game().unwrap().checked_result().is_err());
 }
+
+#[test]
+fn nowell_checks_the_heal_recipient_for_a_listed_resistable_buff() {
+    let list = node(
+        "nowell_t_1",
+        "CheckContainsStatusResistableBuff",
+        "_targetType",
+    );
+    let (mut b, id, other, mut s) = owner();
+    s.modifier = Modifier::heal(
+        Fp::from(1),
+        Some(ObjectPtr::new(&b, id)),
+        ObjectPtr::new(&b, other),
+    );
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    b.add_buff(
+        other,
+        Some(id),
+        Buff {
+            key: "frozen".into(),
+            flags: vec![crate::engine::Flag::Frozen],
+            lifetime: None,
+            modifiers: vec![],
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    s.modifier.target = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn harold_compares_minimum_ep_unless_recovering() {
+    let list = node("harold_t_1", "FilterByTargetEpRatio", "_condType");
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    let half = b.max_ep(id) / Fp::from(2);
+    b.unit_mut(id).ep.left.fill(half);
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.unit_mut(id).ep.set(Element::Fire, half - Fp::from(1));
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.unit_mut(id).ep.recovering = true;
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "ep_ratio", V::Number(1.1));
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn laios_shares_enemy_keys_but_kichi_keeps_them_local() {
+    let add = node(
+        "laios_t_1",
+        "AddEnemyIdToCharacterSharedBlackboard",
+        "_target",
+    );
+    let shared = node(
+        "laios_t_1",
+        "CheckHasEnemyIdInCharacterSharedBlackboard",
+        "_source",
+    );
+    let assign = node("kichi_t", "AssignEnemyIdInBlackboard", "_source");
+    let local = node(
+        "kichi_t",
+        "CheckHasEnemyIdInBlackboard",
+        "_doNotCheckSourceType",
+    );
+    let (mut b, id, other, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    let key = b.unit_key(enemy).to_owned();
+    let h = b.boards.insert(Blackboard::default());
+    s.buff = Some(attach(&mut b, id, id));
+    s.target = Some(other);
+    assert!(!b.run_actions(&add, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    s.target = Some(enemy);
+    assert!(!b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&add, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&local, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&local, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int(&key), Some(1));
+    b.shared_data(id).put(&key, V::Number(0.5));
+    b.write(Some(&h), &key, V::Number(0.5));
+    assert!(!b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&local, Some(&h), BUFF, &mut s));
+}

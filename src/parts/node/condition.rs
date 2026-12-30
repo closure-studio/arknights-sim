@@ -83,6 +83,8 @@ enum Condition {
     Hp(Target, Comparison, Threshold),
     Attribute(Target, Attribute, Comparison, Value),
     SpRatio(Target, Comparison, f32),
+    EpRatio(Target, Comparison, f32),
+    Resistable(Target),
     Zero(String),
     Text {
         key: String,
@@ -663,6 +665,18 @@ pub(in crate::parts) fn attribute(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
     )))
 }
 
+pub(in crate::parts) fn ep_ratio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::EpRatio(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        o.float("_epRatio")?,
+    )))
+}
+
+pub(in crate::parts) fn resistable(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Resistable(target(o, "_targetType")?)))
+}
+
 pub(in crate::parts) fn sp_ratio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::SpRatio(
         target(o, "_targetType")?,
@@ -1152,6 +1166,24 @@ impl ActionNode for Condition {
                 cmp.test(b.unit(id).get(*attr), rhs)
             }),
             // 32D2CD4
+            // 32D77AC → 27B89FC → 27557AC.
+            Self::Resistable(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| crate::parts::target::sort::has_resistable(b, id)),
+            // 32D22A0: recovery counts as full, even with a depleted gauge.
+            Self::EpRatio(who, compare, fallback) => b.action_target(s, *who).is_some_and(|id| {
+                let max = b.max_ep(id);
+                if max <= Fp::from(0) {
+                    return false;
+                }
+                let ep = &b.unit(id).ep;
+                let ratio = if ep.recovering {
+                    Fp::from(1)
+                } else {
+                    ep.minimum(max) / max
+                };
+                compare.test(ratio, b.fp(board, "ep_ratio", *fallback))
+            }),
             Self::SpRatio(who, compare, fallback) => b
                 .action_target(s, *who)
                 .is_some_and(|id| compare.test(b.sp_ratio(id), b.fp(board, "sp_ratio", *fallback))),

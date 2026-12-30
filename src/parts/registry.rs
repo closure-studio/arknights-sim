@@ -4,6 +4,7 @@ use super::ability::read as ability;
 use super::ability::read::Entry::{Buff, Plain as Ability, Scaled};
 use super::node::NodeReader;
 use super::node::buff::{clear_all_buffs, create_buff, finish_buff, finish_derived_buff};
+use super::node::calculation::{EnemyKey, enemy_key};
 use super::node::change::{
     override_range, overwrite_raw, reset_timers, set_modifier, set_priority, set_resistance,
     set_time, stack_limit, trigger_buffs,
@@ -591,6 +592,7 @@ nodes! {
     ("CheckHasCharacterInRange", super::node::query::character_in_range),
     ("CheckHasUnitInRange", super::node::query::unit_in_range),
     ("CheckHasEnemyInRange",super::node::query::in_range),
+    ("FilterByTargetEpRatio", super::node::condition::ep_ratio),
     ("FilterByTargetSpRatio",super::node::condition::sp_ratio),
     ("AssignCurSpToBB",super::node::calculation::sp),
     ("ShowRoutePreviewCursor", super::node::effect::preview),
@@ -655,6 +657,7 @@ nodes! {
     ("SetEnemySpecialBlockCondition", super::node::enemy::block),
     ("CheckBlocked", check_blocked),
     ("CheckContainsBuff", check_contains),
+    ("CheckContainsStatusResistableBuff", super::node::condition::resistable),
     ("CheckHostContainsBuff", super::node::query::host_contains),
     ("CheckModifierContainsKey", check_key),
     ("CompareModifierValueWithTargetType", super::node::modifier::against_hp),
@@ -699,6 +702,10 @@ nodes! {
     ("RemainingRatioToAttributeModifier", super::node::values::remaining),
     ("UpdateObjectScaleViaRemainingRatio", super::node::values::ui_scale),
     ("AttributeModifierWithLevelProgress", super::node::values::progress),
+    ("AddEnemyIdToCharacterSharedBlackboard", |v, _| enemy_key(v, EnemyKey::AddShared)),
+    ("CheckHasEnemyIdInCharacterSharedBlackboard", |v, _| enemy_key(v, EnemyKey::CheckShared)),
+    ("AssignEnemyIdInBlackboard", |v, _| enemy_key(v, EnemyKey::Assign)),
+    ("CheckHasEnemyIdInBlackboard", |v, _| enemy_key(v, EnemyKey::Check)),
     ("AssignValueToBB",super::node::calculation::assign),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
     ("ModifyBlackboard", |o, _| super::node::calculation::modify(o, false)),
@@ -1522,6 +1529,7 @@ static SORTS: &[Sort] = &[
     kind(56, sort::nearest_blocker),
     kind(57, sort::not_recovering),
     kind(59, sort::blocked_by_owner),
+    kind(63, sort::resistable_even_full),
     kind(64, sort::linked_hp),
     kind(65, sort::sp_loss_hp),
     kind(75, sort::hp_fly_first),
