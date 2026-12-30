@@ -23,6 +23,55 @@ fn board(level: &str, key: &str) -> Blackboard {
     })
     .unwrap()
 }
+#[test]
+fn tile_start_runs_the_serialized_list_and_checks_each_node() {
+    use crate::engine::BattleController;
+    use crate::stage::{GameData, Input, Run};
+    use crate::trace::Event;
+    let load = |kind: &str| {
+        let mut node = json!({
+            "$type": "Torappu.Battle.Action.Nodes+LogExtraBattleInfoForTile",
+            "_infoType": "DYNAMIC_BUFF_TILE_MODE", "_key": "initial"
+        });
+        let first = node.clone();
+        node["_infoType"] = kind.into();
+        let actions = json!([first, node]).to_string();
+        sample(
+            "tile_reed",
+            &[("_actionsOnGameStart", json!([actions, []]))],
+        )
+    };
+    let def = load("DYNAMIC_BUFF_TILE_MODE").unwrap();
+    let data = GameData::open(Path::new("data")).unwrap();
+    let mut run = Run::load(&data, "act22side_06", &LEVEL_INPUTS, &Input::default()).unwrap();
+    run.stage.map.tile_mut(Grid { row: 3, col: 2 }).behaviours = def.behaviours;
+    let mut b = BattleController::new(0);
+    b.record_trace();
+    b.start_game(run.into());
+    let rows: Vec<_> = b
+        .trace()
+        .unwrap()
+        .iter()
+        .filter_map(|row| match &row.event {
+            Event::Node {
+                index,
+                source,
+                result,
+                class,
+                ..
+            } if class.0 == "LogExtraBattleInfoForTile" => Some((*index, *source, *result)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, [(0, 0, 1), (1, 0, 1)]);
+    let why = load("UNKNOWN").err().unwrap();
+    assert!(
+        why.iter()
+            .any(|(path, _)| path.contains("_actionsOnGameStart") && path.contains("_infoType")),
+        "{why:?}"
+    );
+}
+
 fn volcano() -> Definition {
     // The exported index does not yet include map_eruption_03 or common_firemagic_hit_01.
     sample(
