@@ -3,7 +3,7 @@ use super::options::target_options;
 use crate::engine::{
     BattleController, Blackboard, By, Fp, InstanceId, ObjectPtr, Validator, ValidatorClass,
 };
-use crate::entity::States;
+use crate::entity::{ELEMENTS, Element, States};
 use crate::read::{Fields, Result};
 use std::sync::Arc;
 
@@ -616,4 +616,34 @@ pub(in crate::parts) fn overlap(f: &mut dyn Fields) -> Result<Validator> {
         exclude: f.truth("_excludeSelf")?,
     };
     options(f, Arc::new(class))
+}
+
+#[derive(Debug)]
+struct EpBreakRecovery {
+    filter: bool,
+    element: Option<Element>,
+}
+/// 2B4E9FC: FilterIsInEpBreakRecoveryValidator::Validate.
+impl ValidatorClass for EpBreakRecovery {
+    fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+        let ep = &b.unit(id).ep;
+        ep.recovering && (!self.filter || ep.element == self.element)
+    }
+}
+pub(in crate::parts) fn ep_break_recovery(f: &mut dyn Fields) -> Result<Validator> {
+    let filter = f.truth("_filterElementDamageType")?;
+    let code = f.member(
+        "_elementType",
+        &[
+            ("NONE", 0),
+            ("SANITY", 1),
+            ("WATER", 2),
+            ("FIRE", 3),
+            ("DARK", 4),
+            ("ANGER", 5),
+        ],
+        crate::read::Rule::Data("require an ElementType"),
+    )?;
+    let element = (code > 0).then(|| ELEMENTS[(code - 1) as usize]);
+    options(f, Arc::new(EpBreakRecovery { filter, element }))
 }

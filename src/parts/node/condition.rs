@@ -4,7 +4,7 @@ use crate::engine::{
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::entity::{BattleSide, FLAGS};
+use crate::entity::{BattleSide, ELEMENTS, Element, FLAGS};
 use crate::parts::target::{Comparison, options::PROFESSIONS};
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use crate::stage::map::MotionMode;
@@ -86,6 +86,7 @@ enum Condition {
     Attribute(Target, Attribute, Comparison, Value),
     SpRatio(Target, Comparison, f32),
     EpRatio(Target, Comparison, f32),
+    EpFull(Target, Option<Element>),
     Resistable(Target),
     Zero(String),
     Float(String, f32),
@@ -112,6 +113,25 @@ enum Threshold {
     Board(String, f32),
 }
 
+pub(in crate::parts) fn ep_full(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let element = one_of(
+        o,
+        "_elementType",
+        &[
+            ("NONE", None),
+            ("SANITY", Some(Element::Sanity)),
+            ("WATER", Some(Element::Water)),
+            ("FIRE", Some(Element::Fire)),
+            ("DARK", Some(Element::Dark)),
+            ("ANGER", Some(Element::Anger)),
+        ],
+        Data("require an ElementType"),
+    )?;
+    Ok(Box::new(Condition::EpFull(
+        target(o, "_targetType")?,
+        element,
+    )))
+}
 pub(in crate::parts) fn motion(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Motion(
         target(o, "_targetType")?,
@@ -1217,6 +1237,15 @@ impl ActionNode for Condition {
             Self::Resistable(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| crate::parts::target::sort::has_resistable(b, id)),
+            // 32D17F0, 27AF360: CheckTargetEpIsFull::Execute and Entity::get_epIsFull.
+            Self::EpFull(who, element) => b.action_target(s, *who).is_some_and(|id| {
+                let max = b.max_ep(id);
+                let ep = &b.unit(id).ep;
+                match element {
+                    Some(e) => max.at_most(ep.left(*e)),
+                    None => ELEMENTS.iter().all(|&e| !ep.left(e).below(max)),
+                }
+            }),
             // 32D22A0: recovery counts as full, even with a depleted gauge.
             Self::EpRatio(who, compare, fallback) => b.action_target(s, *who).is_some_and(|id| {
                 let max = b.max_ep(id);
