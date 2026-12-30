@@ -2003,6 +2003,27 @@ fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
 }
 
 #[test]
+fn a_muzzle_on_the_animator_is_baked_relative_to_the_unit_root() {
+    let (clips, body, _) = shipped::LEVEL_INPUTS
+        .stand(&Log::default(), "enemy_1191_krgrg")
+        .unwrap();
+    let (mut b, _, _) = crate::engine::edited_neighbours(|_| {});
+    let id = b.enemies().next().unwrap().0;
+    b.unit_mut(id).body = Some(body);
+    b.unit_mut(id).clips = Arc::new(clips);
+    b.enemy_mut(id).holder = (0., -0.2);
+    let [x, y, z] = b.root_position(id);
+    let (ax, ay) = b.map().anchor();
+    let expected = [x + ax - ax, y - 0.2 + ay - ay, z - 0.06];
+    b.play_at_speed(id, "Attack", 1.).unwrap();
+    b.tick_animation(id, 0.1);
+    assert_eq!(b.mount_point(id, MountKind(2)), expected);
+    b.unit_mut(id).mount_sample = None;
+    b.unit_mut(id).playback = None;
+    assert_eq!(b.mount_point(id, MountKind(2)), expected);
+}
+
+#[test]
 fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
     use shipped::{LEVEL_INPUTS, Shipped};
     let p = &*LEVEL_INPUTS;
@@ -2013,8 +2034,12 @@ fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
         let (clips, body, _) = p.stand(&Log::default(), key).unwrap();
         assert!(!clips.0["Attack"].mounts.contains_key(&MountKind(2)));
         assert_eq!(body.mounts[2], Some([[0.; 3]; 2]));
-        assert!(body.frame(MountKind(2)).unwrap().below.is_empty());
-        assert!(!body.frame(MountKind(0)).unwrap().below.is_empty());
+        assert!(
+            matches!(body.frame(MountKind(2)), Some(Graphic::Animator { below, .. }) if below.is_empty())
+        );
+        assert!(
+            matches!(body.frame(MountKind(0)), Some(Graphic::Animator { below, .. }) if !below.is_empty())
+        );
         let (mut b, _, _) = crate::engine::edited_neighbours(|_| {});
         let id = b.enemies().next().unwrap().0;
         b.unit_mut(id).body = Some(body);
