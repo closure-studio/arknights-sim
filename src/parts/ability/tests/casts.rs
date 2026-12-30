@@ -337,6 +337,13 @@ fn selectable_borrows_the_child_clock_at_attach() {
     assert_eq!(b.ability(&group).cooldown.remaining, b.cooldown(&child));
 }
 
+#[test]
+fn fuze_rejects_a_sixth_shot_or_an_unknown_launch_effect() {
+    let from = (Skill, "skchr_fuze_2", "FuzeSkill2RangedAttack");
+    super::spells::refusal(from, from.2, "_additionalTimes", json!(5));
+    super::spells::refusal(from, from.2, "_effectKey", json!("missing-effect"));
+}
+
 /// 30AB660 precedes 30AB694: the cast sees the old clock, the reset borrows the new one.
 #[test]
 fn selectable_starts_before_synchronizing_the_reload_clock() {
