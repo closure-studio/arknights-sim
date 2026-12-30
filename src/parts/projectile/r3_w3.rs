@@ -25,6 +25,34 @@ fn play_attack(b: &mut BattleController, owner: InstanceId, key: &str) -> Aim {
 }
 
 #[test]
+fn r4_a1_forcer_stops_tracking_only_when_the_enemy_is_balanced() {
+    let data = Shipped::open()
+        .projectile("projectile_chr_forcer_s2")
+        .unwrap();
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let target = enemy(&b);
+    let shot = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(b.unit(owner).modes[0].attack.clone().unwrap()),
+            start: b.aim_at(owner, MountKind::HIT),
+            target: b.aim_at(target, MountKind::HIT),
+        })
+        .unwrap();
+    let mut pushed = b.clone();
+    pushed.knock_back(target, (1., 0.), 450., true);
+    assert_eq!(
+        pushed.enemy(target).state(),
+        Some(crate::engine::EnemyState::Unbalance)
+    );
+    for (battle, kept) in [(&mut b, false), (&mut pushed, true)] {
+        let uid = battle.instance_uid(shot);
+        battle.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+        assert_eq!(battle.instance_uid(shot) == uid, kept);
+    }
+}
+
+#[test]
 fn amiya_draws_for_each_half_and_only_s2_reaches_before_timeout_stop() {
     use crate::entity::card::ShotPair;
     use crate::trace::Event;

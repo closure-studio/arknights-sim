@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn r4_a1_chestnut_forces_only_a_character_back_to_its_direction() {
+    let key = "chnut_s_2[switch_mode]";
+    let name = "ForceCharacterFaceDefaultDirection";
+    let force = node(key, name, "_force");
+    let mut raw = row(key, name);
+    raw["_force"] = json!(false);
+    let soft = load(json!([raw])).unwrap();
+    let (mut b, _, id, mut s) = owner();
+    b.set_direction(id, 1);
+    b.unit_mut(id).fixed = true;
+    b.unit_mut(id).face_to = (-1., 0.);
+    assert!(b.run_actions(&soft, None, BUFF, &mut s));
+    assert_eq!(b.unit(id).face_to, (-1., 0.));
+    assert!(b.run_actions(&force, None, BUFF, &mut s));
+    assert_eq!(b.unit(id).face_to, (1., 0.));
+    s.target = Some(moving_enemy(&mut b));
+    assert!(!b.run_actions(&force, None, BUFF, &mut s));
+    s.target = None;
+    assert!(!b.run_actions(&force, None, BUFF, &mut s));
+}
+
+#[test]
 fn stormcoord_compares_start_with_final_target_and_tjgly_writes_row_first() {
     let key = "enemy_stormcoord[lock_hp]";
     node(key, "AssignGridPositionToBlackboard", "_targetType");

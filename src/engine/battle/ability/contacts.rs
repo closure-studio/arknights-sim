@@ -1,7 +1,7 @@
 //! Contacts are dispatched inside the physics step, before AfterSimulate writes the rounded position.
 use super::super::places::{Change, Message};
 use crate::engine::projectile::Touch;
-use crate::engine::{BattleController, InstanceId, RangeRef, Shape};
+use crate::engine::{BattleController, InstanceId, ObjectPtr, RangeRef, Shape};
 use crate::entity::{AbilityRef, Contacts, PartRef, Toucher};
 use crate::math::Vec2;
 use crate::trace::Event;
@@ -179,9 +179,13 @@ impl BattleController {
     }
     pub(in crate::engine::battle) fn dispatch_contacts(&mut self) {
         let messages = self.contact_messages();
-        self.deliver_messages(messages);
+        self.deliver_messages(messages, None);
     }
-    fn deliver_messages(&mut self, messages: Vec<Message>) {
+    pub(in crate::engine::battle) fn deliver_messages(
+        &mut self,
+        messages: Vec<Message>,
+        retiring: Option<(ObjectPtr, InstanceId)>,
+    ) {
         for (owner, serial, target, change) in messages {
             let Some(target) = target else {
                 let Toucher::Part(me) = owner else { continue };
@@ -190,7 +194,12 @@ impl BattleController {
                 }
                 continue;
             };
-            let Some(id) = target.lock(self) else {
+            // 2EAC9C0: GetComponent still sees the retiring entity, though its pointer cannot lock.
+            let Some(id) = target.lock(self).or_else(|| {
+                let (old, id) = retiring?;
+                (change == Change::Exit && old == target && self.instance_uid(id) == 0)
+                    .then_some(id)
+            }) else {
                 continue;
             };
             // An earlier callback can detach the aura or recycle the projectile's slot.

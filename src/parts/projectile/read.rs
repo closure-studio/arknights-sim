@@ -890,14 +890,20 @@ impl ProjectilePart for Summon {
     }
 }
 
+pub(in crate::parts) fn forcer(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::aura::Forcer(plain_aura(r)?)))
+}
 pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(plain_aura(r)?))
+}
+fn plain_aura(r: &mut Row<'_>) -> Result<AuraHit> {
     let own = [
         ("_checkVerifyTargetOnTick", 0),
         ("_trackSourceByCardUid", 0),
     ];
     r.flags(Projectiles, &own);
     r.unset(Projectiles, &["_buffs"]);
-    Ok(Arc::new(read_aura(r)?))
+    read_aura(r)
 }
 fn read_aura(r: &mut Row<'_>) -> Result<AuraHit> {
     let (own, ticks) = (r.truth("_manuallyTickInterval")?, r.whole("_tickInterval")?);

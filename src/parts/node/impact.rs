@@ -24,6 +24,7 @@ enum Impact {
     },
     Recovering(Target, Option<Element>),
     ElementDamage(Option<Element>),
+    ZeroScale,
     AttackType(Option<DamageType>),
     Deadly(Target, DamageType),
     IgnoreSp,
@@ -114,6 +115,9 @@ pub(in crate::parts) fn filtered(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 }
 pub(in crate::parts) fn damage(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::ElementDamage(None)))
+}
+pub(in crate::parts) fn zero_scale(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::ZeroScale))
 }
 pub(in crate::parts) fn ignore_sp(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::IgnoreSp))
@@ -267,6 +271,8 @@ impl ActionNode for Impact {
                     damage - unit.get(crate::engine::Attribute::Def) >= unit.hp
                 })
             }
+            // 3232F94 / 99EA090: MathUtil.Equals, not raw FP equality.
+            Self::ZeroScale => s.atk_info.atk_scale.near(Fp::from(0)),
             Self::AttackType(kind) => kind.is_none() || s.atk_info.damage == *kind,
             // 3276440: independent of cancellation.
             Self::IgnoreSp => m.ignore_for_sp,

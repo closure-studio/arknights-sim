@@ -223,6 +223,13 @@ impl BattleController {
             }
         }
     }
+    // 273C2A8 → 49FD074: disabling the colliders sends just their exits after UID reset.
+    pub(in crate::engine) fn recycle_colliders(&mut self, id: InstanceId, old: ObjectPtr) {
+        let first = self.places.stack.order().messages.len();
+        self.places.recycle(id);
+        let exits = self.places.stack.order().messages.split_off(first);
+        self.deliver_messages(exits, Some((old, id)));
+    }
     pub(in crate::engine::battle) fn contact_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.places.stack.order().messages)
     }
