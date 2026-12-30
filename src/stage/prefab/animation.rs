@@ -532,13 +532,7 @@ impl Animations {
     pub(super) fn check(&self, f: &Faults<'_>, key: &str, mounts: &[MountKind]) {
         self.check_clip(f, key, mounts, false);
     }
-    fn check_clip(
-        &self,
-        f: &Faults<'_>,
-        key: &str,
-        mounts: &[MountKind],
-        allow_pose: bool,
-    ) {
+    fn check_clip(&self, f: &Faults<'_>, key: &str, mounts: &[MountKind], allow_pose: bool) {
         if let Some(mesh) = &self.mesh {
             f.check(
                 mesh.timing(key).is_some(),
