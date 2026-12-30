@@ -15,11 +15,25 @@ use crate::read::{Object, Result, Rule::Data, Unused, every};
 
 type Node = Result<Box<dyn ActionNode>>;
 
+#[derive(Clone, Copy, Debug)]
+enum Rounding {
+    Floor,
+    Ceil,
+    Nearest,
+}
+
 #[derive(Debug)]
 enum Assign {
     Existing(String),
     Funnel {
         reset: bool,
+    },
+    MaxEs(Target, String),
+    RoundBuff {
+        target: Target,
+        key: String,
+        buff: Option<String>,
+        how: Rounding,
     },
     Decay,
     Dynamic(Target, Attribute, Option<String>),
@@ -66,6 +80,29 @@ pub(in crate::parts) fn dynamic(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         attribute(o)?,
         optional_key(o, "_scaleVar")?,
     )))
+}
+pub(in crate::parts) fn max_es(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::MaxEs(
+        target(o, "_targetType")?,
+        o.string("_blackboardKey")?.into(),
+    )))
+}
+pub(in crate::parts) fn round_buff(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::RoundBuff {
+        target: target(o, "_targetType")?,
+        key: optional_key(o, "_blackboardKey")?.unwrap_or_default(),
+        buff: optional_key(o, "_buffKey")?,
+        how: one_of(
+            o,
+            "_roundType",
+            &[
+                ("Floor", Rounding::Floor),
+                ("Ceil", Rounding::Ceil),
+                ("Round", Rounding::Nearest),
+            ],
+            Data("require Floor, Ceil or Round"),
+        )?,
+    }))
 }
 pub(in crate::parts) fn random_value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::RandomValue(
@@ -150,7 +187,7 @@ pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 
 impl ActionNode for Assign {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self, Self::Remaining { .. } | Self::Existing(_)) {
+        if matches!(self, Self::Remaining { .. } | Self::Existing(_) | Self::MaxEs(..)) {
             BUFF
         } else {
             ALL
@@ -218,6 +255,41 @@ impl ActionNode for Assign {
                 let value =
                     b.unit(id).get(*attr) * scale.as_ref().map_or(one, |key| b.fp(board, key, 1.));
                 b.write(board, "dynamic", Value::Number(value.as_float()));
+            }
+            // 319DC74/319DC78/2B5AD8C: the raw ratio, not the HP-scaled shield limit.
+            Self::MaxEs(who, key) => {
+                let Some(id) = b.action_target(s, *who).filter(|&id| b.is_character(id)) else {
+                    return false;
+                };
+                let ratio = b.unit(id).max_es_ratio;
+                b.write(board, key, Value::Number(ratio.as_float()));
+            }
+            // 319A960, 2750FD4: use the first enabled match, not the event board.
+            Self::RoundBuff {
+                target,
+                key,
+                buff,
+                how,
+            } => {
+                let Some(id) = b.action_target(s, *target).filter(|_| !key.is_empty()) else {
+                    return false;
+                };
+                let found = match buff {
+                    Some(name) => b.enabled_buffs(id, name, By::Anyone).next(),
+                    None => s.buff,
+                };
+                let Some(own) = found else { return false };
+                let Some(h) = b.unit(own.target).buffs.board(own.uid).cloned() else {
+                    return false;
+                };
+                let value = b.fp(Some(&h), key, 0.);
+                let floor = Fp::from(value.as_int());
+                let rounded = match how {
+                    Rounding::Nearest => value.round(),
+                    Rounding::Ceil if value != floor => floor + one,
+                    _ => floor,
+                };
+                b.write(Some(&h), key, Value::Number(rounded.as_float()));
             }
             // 31AAF08: missing bounds are zero; only missing names suppress the draw.
             Self::RandomValue(key, min, max) => {

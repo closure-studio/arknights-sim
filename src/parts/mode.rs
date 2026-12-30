@@ -46,6 +46,7 @@ pub(crate) struct Rogue {
 pub(crate) struct Sandbox {
     pub season: i32,
     pub packed: BTreeMap<u32, Vec<i32>>,
+    pub items: [Option<String>; 4],
     pub gathered: BTreeMap<u32, (i32, i32)>,
     pub original: Vec<(String, GridPosition)>,
 }
@@ -62,6 +63,32 @@ impl Inputs {
         self.runes = runes.to_vec();
         if matches!(mode, 1 | 14) && self.rogue.is_none() {
             return Err(log.shape(Path::new("input"), "roguelikeInput".into(), "hp and maxHp"));
+        }
+        if let Some(s) = self.sandbox.as_mut().filter(|_| mode != 22) {
+            // 2DBDE1C/2FF9950: the shipped Sandbox V2 config maps item IDs to pack names.
+            let file = root.join("excel/sandbox_perm_table.json");
+            let value = log.json(&file)?;
+            let topics = Field::root(log, &file, &value)
+                .object()?
+                .get("detail")?
+                .object()?
+                .get("SANDBOX_V2")?;
+            let mut rows = topics.members()?;
+            let (_, row) = rows
+                .next()
+                .ok_or_else(|| topics.shape("one Sandbox V2 topic"))?;
+            if rows.next().is_some() {
+                return Err(topics.shape("one Sandbox V2 topic"));
+            }
+            let keys = row.object()?.get("materialKeywordData")?;
+            s.items = Default::default();
+            for (item, kind) in keys.members()? {
+                let name = kind.string()?;
+                let packs = ["WOOD", "STONE", "IRON", "DIAMOND"]; // ResPackType, cs 857955
+                if let Some(i) = packs.iter().position(|&k| k == name) {
+                    s.items[i].get_or_insert_with(|| item.to_owned());
+                }
+            }
         }
         if let Some(f) = &mut self.firework {
             f.grids.clear();
@@ -105,7 +132,64 @@ impl Inputs {
         Ok(self)
     }
 }
+#[derive(Clone, Default)]
+struct Collected {
+    packed: BTreeMap<u32, Vec<i32>>,
+    total: BTreeMap<String, i32>,
+    level: BTreeMap<String, i32>,
+}
 impl Sandbox {
+    /// 2FF89BC: characters keep their pack across deployments, enemies do not.
+    fn pack_key(b: &B, id: InstanceId) -> u32 {
+        if b.is_character(id) {
+            b.character_data(id).member.card
+        } else {
+            b.instance_uid(id)
+        }
+    }
+    /// 26CA8A8, 2FF9744: not the V3 manager. Notify after each debit, before reading the next.
+    pub fn collect(b: &mut B, id: InstanceId) -> bool {
+        let Some(input) = b.game().and_then(|g| g.inputs.sandbox.as_ref()) else {
+            return false;
+        };
+        let key = Self::pack_key(b, id);
+        if b.mode.kind() == 22 || !input.packed.contains_key(&key) {
+            return false;
+        }
+        let items = input.items.clone();
+        if b.mode_state.find::<Collected>().is_none() {
+            b.mode_state.add(Collected {
+                packed: input.packed.clone(),
+                ..Default::default()
+            });
+        }
+        let mut any = false;
+        for (i, item) in items.into_iter().enumerate() {
+            let Some(item) = item.filter(|k| !k.is_empty()) else {
+                continue;
+            };
+            let state = b.mode_state.get_mut::<Collected>();
+            let Some(n) = state.packed.get_mut(&key).and_then(|p| p.get_mut(i)) else {
+                continue;
+            };
+            if *n <= 0 {
+                continue;
+            }
+            // 2FF8E28, 2FF8B24, 277089C
+            for counts in [&mut state.total, &mut state.level] {
+                let sum = counts.entry(item.clone()).or_default();
+                *sum = sum.wrapping_add(*n);
+            }
+            *n = 0;
+            b.raise(
+                crate::engine::BuffEvent::SandboxOwnerResChanged,
+                id,
+                Default::default(),
+            );
+            any = true;
+        }
+        any
+    }
     pub fn has_resource(b: &mut B, id: InstanceId, full: bool) -> bool {
         let Some(s) = &b.game().unwrap().inputs.sandbox else {
             return false;
@@ -116,13 +200,12 @@ impl Sandbox {
                 .get(&b.instance_uid(id))
                 .is_some_and(|&(n, cap)| n > 0 && (!full || n >= cap));
         }
-        // 2FF89BC: characters keep their pack across deployments, enemies do not.
-        let key = if b.is_character(id) {
-            b.character_data(id).member.card
-        } else {
-            b.instance_uid(id)
-        };
-        let Some(items) = s.packed.get(&key) else {
+        let key = Self::pack_key(b, id);
+        let packed = b
+            .mode_state
+            .find::<Collected>()
+            .map_or(&s.packed, |c| &c.packed);
+        let Some(items) = packed.get(&key) else {
             return false;
         };
         let n = items.iter().copied().fold(0_i32, i32::wrapping_add);
