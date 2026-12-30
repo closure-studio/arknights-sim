@@ -32,7 +32,7 @@ done
 
 ## 如何开局
 
-[src/trace.rs](../src/trace.rs) 的 `trace::simulate` 是独立模拟入口。参考头提供资源版本、`stageId`、战斗种子、阵容与原始操作，**不提供本局难度、模式或账号剧情状态**。`Run::load`、`Stage::load` 和回放从关卡行取 `difficulty`、`diffGroup`。`Run::load_with` 的显式 `BattleInput` 优先；它与 `StoryState` 都是内部接口。参考头没有外来符文包，走自动回放。预览、临时敌人、预置临时体和落位都在开始前分配。对象和增益的编号以 `state 0 1` 行的计数为零点，所以参考头不带计数器。
+[src/trace.rs](../src/trace.rs) 的 `trace::simulate` 是独立模拟入口。参考头提供资源版本、`stageId`、战斗种子、阵容与原始操作，**不提供本局难度、模式或账号剧情状态**。`Run::load` 和 `Stage::load` 从关卡行取 `difficulty`、`diffGroup`；`trace::simulate` 按录像格式 4 的约定使用最终难度 `NORMAL`（1），难度组为 `NONE`（0）。`Run::load_with` 的显式 `BattleInput` 优先；它与 `StoryState` 都是内部接口。参考头没有外来符文包，走自动回放。预览、临时敌人、预置临时体和落位都在开始前分配。对象和增益的编号以 `state 0 1` 行的计数为零点，所以参考头不带计数器。
 
 **播放输入。** `BattleInput.story` 指向 `StoryState`。`playback` 按剧情键或对话信号给出 `Vec<(u32, String, Blackboard)>`，依次是从本次开播起算的固定帧偏移、命令名和参数板。第 0 帧可立即执行，同一帧保持输入顺序。最后必须有 `end`，例如 `[(2, "end", 空板)]` 表示播放到第 2 帧。缺结束、倒序、结束后还有命令或命令未登记都会拒绝。动作 2、3 的条件通过、非回放动作 11 和非回放波前后信号缺少所需记录时，加载报 `playback.<键>`；条件不通过不要求记录。动作 7 的演出另读 `opera/<key>.json`，`duration` 解锁不取消未到时的节点。
 
@@ -55,7 +55,7 @@ done
 
 **自动切换。** 默认模式和单位切换自己的 `SwitchMode` 字面目标在加载时检查。切换别的单位、黑板选出的模式、开关技能和复活指定的模式在切换时检查；技能和节点按模式号取范围时，在读取时检查。`SwitchMode` 指定的模式不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
 
-**单位动作特效。** 有全局 `effect_index.json` 时只用它；否则仅 `CreateEffect` 可用 [actions/effect_index.json](../prefab_data/actions/effect_index.json)，不用于地块、弹道或监听器。覆盖目录中的同类索引整份替换，不合并。`_effectKey` 为空时，每个模板使用者都按合并了预制体字段的黑板检查 `effect`，执行时再读实际板。仍为空则节点返回 false；非空但未收录则拒载，执行时才出现的未知键由 `checked_result()` 返回 `BattleError::Effect { frame, key }`，与 `BattleError::Mode` 共用首错记录。来源及闭包验证见[导出说明](../tools/prefab-export/README.md#单位动作特效)。
+**单位动作特效。** 有全局 `effect_index.json` 时只用它；否则单位动作、命中特效和部分投射物动作可用 [actions/effect_index.json](../prefab_data/actions/effect_index.json)。覆盖目录中的同类索引整份替换，不合并。`CreateEffect` 的 `_effectKey` 为空时，每个模板使用者都按合并了预制体字段的黑板检查 `effect`，执行时再读实际板。仍为空则节点返回 false；非空但未收录则拒载，执行时才出现的未知键由 `checked_result()` 返回 `BattleError::Effect { frame, key }`，与 `BattleError::Mode` 共用首错记录。来源及闭包验证见[导出说明](../tools/prefab-export/README.md#单位动作特效)。
 
 **元素损伤。** 普攻或弹道可直接耗尽元素值，不一定经过会加载爆发 Buff 的 `ApplyFixedElementDamage`。实际爆发时若表中指定的 Buff 未装载，`checked_result()` 返回 `BattleError::ElementBreak { frame, key }`，本局不可作为有效结果。表中没有该元素行则仍不触发爆发。
 
@@ -122,7 +122,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 关卡侧字段 | 通过条件 |
 |---|---|
-| `stages[<id>]` | 存在，`stageId` 等于键。`levelId` 非空引用，为 `levels` 下的相对路径；小写后对应 `levels/<levelId>.json`，不在忽略大小写的 `levelScenePairs` 中（重定向 RVA `0x2A10AD0` → `0x2BFE1A4`）。 |
+| `stages[<id>]` | 存在，`stageId` 等于键。`levelId` 非空引用，为 `levels` 下的相对路径；用原始 `levelId` 区分大小写查 `levelScenePairs`，命中时按其中的 `levelId` 重定向一次。数据路径取小写的 `levels/<levelId>.json`；场景另取 `sceneId`，为空或未命中时用原始 `levelId`（`0x2A10AD0`、`0x2BFE19C`）。 |
 | 关卡行与选关索引 | 难度 `NORMAL/FOUR_STAR/SIX_STAR` 对应 1/2/8，组 `NONE/EASY/NORMAL/TOUGH` 对应 0/1/2/4；先合成难度，再选符文。`isSkillSelectablePredefined` 参与注入。不用 `stageType` 或导航名单筛关。默认 0，BossRush 5 需 `bosswave`；`act1vhalfidle_zone1` 需要 `HALF_IDLE`（19），不按默认模式开局。 |
 | 脚本索引 | 按阵容角色、敌人关内键、运行 `levelId` 末段、模式、符文指定的 misc 条目收集。按键只加载一次 `levelscripts/formal/<key>.json`，检查节点类型、编号和引用。每次加入运行实例重新登记当时全部头，不能把重复的登记合并。 |
 
@@ -186,7 +186,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `skill/`、`module/`、`projectile/` | 技能 1,574、模组部件 2,289、弹道 3,236。技能取 `overridePrefabKey` 或各级 `prefabId`，模组部件取 `resKey`。 |
 | `dynamicability/`、`envsystem/`、`globalbuff/` | 动态能力 208、环境系统 91、全局 Buff 990。三类都从清单定位，通过同一套类型树、层级和引用检查。动态能力按自身的 pathID 空间绑定；环境按组件顺序读系统、管理器和执行器；全局 Buff 按脚本类读目标、增益、牌增益和来源。没有另一个关卡组件文件格式。 |
 | `bake/<键>.json` | 3,174 个 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`）。干员用 `<键>_defaultskin`，召唤物和装置用 `<键>_default`，敌人按预制体键取。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省的字符串、向量或表字段、eventTime 短于 events 时导出失败；缺省的标量取 FlatBuffers 默认值（0 或 false），与游戏自身的解包一致。时间和 trsData 为 binary32 位型。 |
-| `spine/<CAB>_<pathID>.json` | 3,239 个 SkeletonDataAsset。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在皮肤或敌人记录动画器的 `_animations` 中，不重复记录。 |
+| `spine/<CAB>_<pathID>.json` | 3,239 个 SkeletonDataAsset。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在动画器的 `_animations` 或各面的 `animations` 中，不重复记录。 |
 | `spine_mix.json` | `mixes.py` 从同版原包增量导出的骨架混合表。用 spine 键和摘要绑定；`defaultMix` 和 `mixes` 中的 `duration` 是 binary32 位串。`from`、`to` 为该骨架的原动画名，区分方向，显式零优先于默认值。`unavailable` 按包列出缺少原始输入的骨架，保留原取样方式，不作为零混合证明。 |
 
 **MeshAnimator 补充索引。** [legacy/clips.json](../prefab_data/legacy/clips.json) 与[来源包清单](../prefab_data/legacy/sources.json)由 [legacy.py](../tools/prefab-export/README.md#meshanimator-的-legacy-片段) 单独生成，不改 `manifest.json`、`unread.json` 和基础包清单。此版 124 个唯一引用，20 条 `clips`，104 条 `missing`；两表按 `(source,pathID)` 排序。`source` 为本包名或 `externals[fileID-1]` 原文。`name,wrapMode,sampleRate,first,last` 取片名、循环方式、采样率和全曲线首末键时间；`paths` 为相对 Animation 的所有 Transform 曲线路径（`Renderer.m_Enabled` 只参与计时）；`curves` 仅保留挂点及祖先的通道（`path,kind,pre,post,order,keys`）。键依次为时间、值、入/出斜率、加权模式、入/出权重，浮点均为 binary32 位型。`PrefabData::open` 校验补充索引的资源版本、摘要和曲线结构。`legacy_clip(bundle,fileID,pathID)` 不按名称补缺。`open_over` 可复用同版基础索引，提供新索引时整份替换。缺包不代表挂点静止。
@@ -213,8 +213,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 位置 | 要求 |
 |---|---|
-| 根 | 启用，没有旋转和缩放；单位类登记在 `UNITS`；移动控制器登记在 `parts/registry.rs` 的 `MOVE_CONTROLLERS`。根上的脚本也要有读取者，没有的按类名拒绝 |
-| `_animator` | 动画器、FaceSwitcher 和骨架按组件里的引用找，不看节点名；各层的位移、旋转和每个轴的缩放都算进挂点和脚点（`0x26B45C0`、`0x26B0A34`、`0x2B7BED0`）。或是 `STILL_ANIMATORS` 中没有骨架的一种（`EmptyAnimator`、`MeshAnimator`） |
+| 根 | 初始化物理前重置根的旋转和缩放，子节点保留原变换；单位类登记在 `UNITS`；移动控制器登记在 `parts/registry.rs` 的 `MOVE_CONTROLLERS`。根上的脚本也要有读取者，没有的按类名拒绝 |
+| `_animator` | 动画器、FaceSwitcher 和骨架按组件里的引用找，不看节点名；各层的位移、旋转和每个轴的缩放都算进挂点和脚点（`0x26B45C0`、`0x26B0A34`、`0x2B7BED0`）。或是 `STILL_ANIMATORS` 中没有骨架的一种（如 `EmptyAnimator`、`MeshAnimator`） |
 | `Rigidbody2D` | 必须有，质量为正。连续或离散照读：离散的不算撞击时刻（libunity 58F4B8）。动态且参与模拟的还须：不自动算质量、不受重力、不插值、只锁定旋转 |
 | 碰撞体 | 取刚体的第一个非触发器（`0x2B8CA10`），在第 9、19 或 28 层；圆或任意尺寸、方向的胶囊，形状和质心按客户端的算法由尺寸和所在节点的变换算出（libunity 56E330、57A598、58AF98）。材质引用没有导出的按名拒绝。身体半径只取根上第一个碰撞体，它不是圆就是 0（`0x2B8C910`–`9D8`） |
 | `_ignoreBlockMode` | 0，导出中没有别的 |
@@ -320,7 +320,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 出口、稳定寻路（STABLY）和转向力上限都没有恰好相等的判别样本；本版准入关卡的 WAIT 时间都是整秒，参考局区分不了定点和浮点倒计时。不能把指令中的比较边界或计时表示说成由录像证明。
 
-**不比对、不建模的范围。** 不额外还原逐对象派发顺序和预览游标对象行为；除枪口和受击挂点、左右和正反朝向、转身以及部署高度外，不算图形朝向、高度、当前地块、移动距离记账、`blackboard.isHanging`、`m_lastMoveDirVec`、`pdir`、完整骨骼动画、池内对象身份和预加载量。`nextTurn` 只用于敌人朝向。不算波次和片段起始时刻。技能只限「技能准入」接受的两类，增益只限「增益」所列的属性和标志。天赋只限「天赋」所列的类和模板，`randomImp` 只有闪避一个消费者。不模拟任意触发器碰撞和投射物特效、召唤物、`randomTrivial` 的消费者、战斗事件、终局帧之后、Manual 外的驱动和头部约定之外的开关取值。轨迹也不直接记录预览更新、最终轮询、下一格、避障缓存或等待计时器。
+**不比对、不建模的范围。** 不额外还原逐对象派发顺序和预览游标对象行为；除枪口和受击挂点、左右和正反朝向、转身以及部署和在场时的地块高度外，不算图形朝向、高度、当前地块、移动距离记账、`blackboard.isHanging`、`m_lastMoveDirVec`、`pdir`、完整骨骼动画、池内对象身份和预加载量。`nextTurn` 只用于敌人朝向。不算波次和片段起始时刻。技能、增益和天赋的准入按各自的读取器和登记表判断。`randomImp` 除闪避外也用于随机分支等判定。不完整模拟触发器碰撞、投射物特效和召唤物。不模拟 `randomTrivial` 的消费者、战斗事件、终局帧之后、Manual 外的驱动和头部约定之外的开关取值。轨迹也不直接记录预览更新、最终轮询、下一格、避障缓存或等待计时器。
 
 ## 运行入口、面板和卡牌
 
@@ -333,7 +333,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 对象 | 规则 |
 |---|---|
 | 技能 | 取 `levels[skill_level - 1]`（`0x452CC1C`）。客户端把过大的等级截到末档，这里拒绝。`rangeId` 为 `null` 或空时沿用干员范围。 |
-| 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。模组天赋按原生顺序对全部候选排序后取首个已解锁项（`0x4428C48`）；其他来源的首选解锁条件并列时拒绝。`validModeIndices` 非 `null` 则拒绝。 |
+| 天赋、特性 | 每项按（阶段，等级，潜能）降序取首个已解锁的候选（`0x4428AB4`、`0x4642704`），与表内顺序无关。模组天赋按原生顺序对全部候选排序后取首个已解锁项（`0x4428C48`）；其他来源的首选解锁条件并列时拒绝。`validModeIndices` 非 `null` 时须为整数数组。 |
 | 潜能 | 前 `potential` 项依次相加（`0x3B35428`）。只接受最大生命、攻击、防御、法抗、费用、阻挡数、攻速和再部署时间的 ADDITION，没有标志，不取黑板值；其他情形按路径拒绝。CUSTOM（1）本身不加属性，只供 `requiredPotentialRank` 比较。 |
 | 模组 | 见下文「模组」。 |
 | 敌人 | 从等级 0 起依次叠加到所求等级，再叠加关卡 `overwrittenData`（`0x442F718`、`0x442FA2C`）。`talentBlackboard`、`skills` 没有 `m_defined`，空值沿用前一层。黑板按原键删除后追加（`0x4430784`）；同键技能用后者的字段，两张非空黑板合并，移到末尾（`0x4430BD8`）。 |
@@ -348,14 +348,14 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 其他干员的模组、未达 `unlockEvolvePhase` 和 `unlockLevel` | 阵容转换不拒绝：前者照用，后者给属性并记错误日志（`0x2BD83AC`、`0x2BD8920`、`0x2BD8CB0`）。但玩家没有该模组时，自动回放在开局前即被拒（`0x4635A28`），所以这类阵容不会出现 | 按 `module.id` 拒绝 |
 | 表中没有的 id 或等级 | 玩家不可能拥有，自动回放同样被拒（`0x4635A28`） | 按 `module.id` 或 `module.level` 拒绝 |
 | 证章（`uniequip_001_*`），`battle_equip_table` 中没有等级 | 不给任何东西（`0x2FD8D88`） | 等级须为 1，同样不给任何东西 |
-| 衍生物部件，`validInGameTag` 或 `validInMapTag` 非空的部件 | 战斗没有相应模式或标签时跳过（`0x2BD9318`–`0x2BD9420`） | 跳过，准入关卡没有这些模式和标签 |
-| `resKey` 非空的部件 | 另行加载预制体 | `target` 为 TRAIT 时见「特性」，为 TALENT 时见「天赋部件」，其他按 `resKey` 的路径拒绝；这两种部件没有 `resKey` 或没有已解锁的候选也拒绝 |
+| 衍生物部件，`validInGameTag` 或 `validInMapTag` 非空的部件 | 战斗没有相应模式或标签时跳过（`0x2BD9318`–`0x2BD9420`） | 按是否为衍生物、游戏和地图标签过滤，不匹配时跳过 |
+| 部件的 `resKey` | DISPLAY 不装配预制体；TRAIT 和 TALENT 分别查找能力和天赋 | TRAIT 和 TALENT 须有非空键，选到已解锁的候选才装配。DISPLAY 可以带键，但不能替其他部件提供键；其余部件的键须为空 |
 
-`attributeBlackboard` 的键与潜能的八项属性对应，其他键拒绝。TALENT_DATA_ONLY 部件选出的候选替换 `prefabKey` 相同的自身天赋，没有相同的则只追加，都排在自身天赋之后（`0x2BD96D8`–`0x2BD9720`、`0x2FDAB48`）。TRAIT 和 TRAIT_DATA_ONLY 部件选出的候选替换特性，后一个部件优先（`0x2BD95B0`、`0x2FDA514`）。启用的候选合为一张表，只有来源区分出自干员（`Source::Talent`、`Source::Trait`）还是模组（`Source::Module`）。以上规则来自指令和构造数据的测试；带模组的干员有四局设备记录，都整局比对：94-p56c 第 1、2 局和 95-p56d 第 5 局的幽灵鲨，模组依次为 1、3、2 级；94-p56c 第 3 局的缠丸，模组 1 级。
+`attributeBlackboard` 的键与潜能的八项属性对应，其他键拒绝。TALENT 和 TALENT_DATA_ONLY 部件选出的候选替换 `prefabKey` 相同的自身天赋，没有相同的则只追加，都排在自身天赋之后（`0x2BD96D8`–`0x2BD9720`、`0x2FDAB48`）。TRAIT 和 TRAIT_DATA_ONLY 部件选出的候选替换特性，后一个部件优先（`0x2BD95B0`、`0x2FDA514`）。启用的候选合为一张表，只有来源区分出自干员（`Source::Talent`、`Source::Trait`）还是模组（`Source::Module`）。以上规则来自指令和构造数据的测试；带模组的干员有四局设备记录，都整局比对：94-p56c 第 1、2 局和 95-p56d 第 5 局的幽灵鲨，模组依次为 1、3、2 级；94-p56c 第 3 局的缠丸，模组 1 级。
 
-**天赋部件。** TALENT 部件按 `resKey` 从 `module/<键>.json` 取一个天赋，加在干员自己的天赋之前（`0x2FDBF7C`、`0x2BD0520`；94-p56c 第 1 局 seq 1050651–1050658）。检查与干员自己的天赋相同，另要求：至多一个；`_defaultModeIndex` 为负；有数据的候选，且其 `prefabKey` 与组件的键相同；键与干员已有的天赋都不同，否则原生以它代替那个天赋（`0x2FDBE6C`）；黑板没有 `attack@` 条目。不符合的按 `<模组>.phases[i].parts[j].resKey <键> <字段>` 拒绝。
+**天赋部件。** TALENT 部件按 `resKey` 从 `module/<键>.json` 取天赋。按名称替换或追加到根或模式，挂载顺序取决于所在节点（`0x2FDBE6C`、`0x2FDBF7C`）。同一预制体可分别按 TALENT 和 TRAIT 装配，先挂天赋，再挂独立特性（见 [global_aura.rs](../tests/stage_cases/global_aura.rs)）。只有根能力而没有天赋时，TALENT 仍按该部件的 `resKey` 拒绝。
 
-原样本的 26 个部件中，幽灵鲨的 5 个、缠丸的 3 个、`shotst_equip_1_*_p1` 和 `cement_equip_1_*_p1` 可以执行，其余 12 个由 [traits.rs](../tests/stage_cases/traits.rs) 固定首个原因：
+原样本的 26 个部件中，幽灵鲨的 5 个、缠丸的 3 个、`shotst_equip_1_*_p1` 和 `cement_equip_1_*_p1` 当时可以执行。下表是其余 12 个当时的首个拒绝原因，不代表现在的准入结果（见 [traits.rs](../tests/stage_cases/traits.rs)）：
 
 | 部件 | 原因 |
 |---|---|
@@ -379,7 +379,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **天赋。** [talent.rs](../src/stage/talent.rs) 将启用的天赋绑定到根或模式，记录能力引用和默认模式。增益、附加物、光环接触和重试由对应的能力实例管理。未达到解锁条件的天赋不在原生的天赋表中（`0x2B6C2C8`），因此不挂增益，也不改默认模式；它的组件不受检查。
 
-- *准入。* [天赋读取器](../src/stage/prefab/talent.rs) 检查天赋和关联部件，能力的挂载位置决定随哪个模式装卸。除 AuraAbility 外，候选的 `rangeId` 须为空，或带有给模式用的 `talent_override_rangeid_flag`（见「模式范围」）。增益沿用统一的时限、叠层和模板读取路径。`stripBlackboardParamsWithBuffKey` 为真时只收到以其键为前缀的条目；只有时长例外，这些条目中没有 `duration` 时取整个黑板的（`0x273FC58`–`0x273FE7C`）。增益自带的黑板最后并入，覆盖来源的同名条目（`0x273F7D0`–`0x273F7D8`）。附加物先取施放能力的板，再叠加附加物的板。切换模式可以改变攻速和基础攻击时间，当前施放仍用开始时的时长。两种校验器都须接受地面和空中的友方：附带增益的取全部类别、不开高级选项；光环的只取干员，开高级选项（`enableAdvancedOptions` 1，否则不看任何标志，`0x2B255AC`）而各项过滤都关闭，`ignoreAllyTargetFree` 为 0（为 1 时不看 `AllyTargetFree`，`0x2B25728`）。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个；例如 `char_226_hmau` 的模板 `hmau_t_1`。
+- *准入。* [天赋读取器](../src/stage/prefab/talent.rs) 检查天赋和关联部件，能力的挂载位置决定随哪个模式装卸。候选的 `rangeId` 可直接提供天赋范围；用它覆盖模式范围还要看 `talent_override_rangeid_flag`（见「模式范围」）。增益沿用统一的时限、叠层和模板读取路径。`stripBlackboardParamsWithBuffKey` 为真时只收到以其键为前缀的条目；只有时长例外，这些条目中没有 `duration` 时取整个黑板的（`0x273FC58`–`0x273FE7C`）。增益自带的黑板最后并入，覆盖来源的同名条目（`0x273F7D0`–`0x273F7D8`）。附加物先取施放能力的板，再叠加附加物的板。切换模式可以改变攻速和基础攻击时间，当前施放仍用开始时的时长。两种校验器都须接受地面和空中的友方：附带增益的取全部类别、不开高级选项；光环的只取干员，开高级选项（`enableAdvancedOptions` 1，否则不看任何标志，`0x2B255AC`）而各项过滤都关闭，`ignoreAllyTargetFree` 为 0（为 1 时不看 `AllyTargetFree`，`0x2B25728`）。不支持的类、字段、模板或节点按 `<干员>.talents[i].candidates[j] <字段>` 拒绝，报出第一个。
 - *模板。* 行为来自 `battle/buff_template_data.json` 中 `templateKey` 对应的一项。该文件有 31 MB，只在阵容中有启用的天赋、特性能力、共用能力，或给自己加增益、命中附带增益的技能时读，每个 `GameData` 只读一次；阵容提到的模板、它们再创建的模板（`gyuki_e_muso[heal]`），以及节点、能力和黑板所指的弹道带出的模板，各解析一次（[collect.rs](../src/stage/collect.rs)）。技能不切换模式的增益和后续增益、命中附带的增益和共用的 PassiveBuffAbility 的增益都用 `empty`，它们各自执行这一项所列的节点；缺少这些模板时按路径拒绝。`CreateBuff` 的增益查它的 `templateKey` 所指的一项，其中的错误报出被创建的模板；没有这一项，或模板直接或经由别的模板创建自己时，在引用它的 `_buff.templateKey` 处拒绝。`_buff.attributes` 须为对象（`0x274DCD8`），其中各列表可以为 `null`。`onEventPriority` 都须为 DEFAULT。模板中事件的次序无关，各在自己的时机执行；引擎还没有做到的事件报 `nothing brings the event`（[buff_event.rs](../src/engine/buff_event.rs) 的表写明由哪个任务接上）。天赋和特性的增益另外不能有 `ON_BUFF_START`：天赋的增益加上时单位尚未初始化，原生把它的开始推迟到第一次更新（`0x274D6F8`、`0x27446E0`），特性的当场开始（94-p56c 第 3 局 `gyuki_t_1` 在 F831、`gyuki_e_muso` 在 F830，seq 1531685、1531575），这里两者的开始都不执行。每个列表由任意次序和数量的节点组成，`null` 列表等于空列表（`0x33772D4`），`null` 节点拒绝。节点的类由登记表 `NODES` 对到读取函数（[parts/registry.rs](../src/parts/registry.rs)），它读完节点的全部字段，造出执行的零件（[parts/node](../src/parts/node/mod.rs)），任何节点可以在任何事件里：上下文中没有它要的东西时，它照原生返回假。没有登记的类报缺零件。零件只有原字段，黑板的条目每次执行时现读。`_targetType` 一类的字段除 MODIFIER_ORIGINAL_SOURCE 外都支持，执行时按上下文解析（`0x315CB7C`）。拒绝时报出模板、事件、节点下标和字段，例如 `template bubble_t_1.eventToActions.ON_TAKE_DAMAGE[1]._buffOwner`：
   `loadFromDB` 为真的请求只读 `buffKey` 和 `blackboard`（`0x2BFC1EC`），其余取自 `buff_table.json` 中同键的表项：复制表项，漏掉 `isGroundBoundable` 和 `remainingTimeKey`（`0x4354A7C`），再合入请求的黑板，同名键以请求为准（`0x4351760`）。没有表项时原版抛异常（`0x27B7400`、`0x27B7C4C`），这里拒绝加载。两张表都只解析用到的项。
 
@@ -420,7 +420,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
   | `CheckModifierContainsKey` | 正在处理的修正有 `_customKey` 这个键（`0x3279518`） | |
   | `SpShowBuff` | 只影响界面，有目标就为真（`0x31C03B4`；没有别的读者是推断） | |
   | `AOEDamage` | 以本增益的来源为攻击者，对**所在格**在自己周围 `_rangeId` 范围内、合乎 `_targetOptions` 的每个单位造成一次法术伤害；黑板有 `range_id` 时用它代替；身体伸进范围而中心在格外的不算，不查存活，按单位表的次序，不截断（`0x322ED98`、`0x322EE34`、`0x2AAB6E4`），倍率取黑板中 `_damageScale` 所指的项，没有则为 1（`0x322E594`、`0x322F464`） | 不在干员自己给自己的增益上；其他选项。`_modifierKey` 和黑板的 `modifier_custom_key` 是这次修正的键，供 `CheckModifierContainsKey` 询问（`0x322F34C`、`0x322F360`） |
-  | `Knockback` | 见「推动」。推力为 0 时返回假（`0x327A750`） | `_useSourceDirection` |
+  | `Knockback` | 见「推动」。推力为 0 时返回假（`0x327A750`） | |
   | `InstantKill` | 结束目标，`_killSource` 时结束来源，并返回它是否仍存活（`0x322B0C8`）。依次看：`_noReason` 以原因 7 离场；`_markReachExit` 以原因 1 离场，`_switchState` 时先进入 REACH_EXIT，只有这样才继续往前走（`0x2B93DD0`）；否则自杀（`0x27B9380`），增益和 Undeadable 都救不了（`0x27BD5E4`、`0x27BD8C0`），`_noSource` 时原因是 8 | `_skipReborn`（等 T10）；`_withdrawIfRallyPoint`（等 T11） |
   | `SetDisappear` | 只对敌人（`0x334D858`）：先发 28 或 43，再改标志；消失时进入 DISAPPEAR，出现时强制转向路线（`0x273BBA8`、`0x2B87EFC`）。消失的单位不能被另一方选中、受伤或阻挡，走不动，游标的等待照常计时 | |
   | `SwitchSide` | 注销，改阵营，再登记到各表末尾（`0x2BCF81C`）。阵营取黑板的 `value`，没有则为 `_sideType`。换边后 `_markEnemyKilled` 对敌人记一次击杀并设无害，是否保留在最终名单按回收策略；独立的 `_alwaysShowEnemyHp` 只影响显示（`0x334B27C`、`0x334B334`、`0x334B350`） | 不是单一阵营的值 |
@@ -449,14 +449,14 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 - *`talent_scale`。* 组件设有 `_applyTalentScale` 时，黑板的每个数乘以所选技能黑板的 `talent_scale`，按 `f32` 相乘；没有该键则为 1（`0x2A78C5C`、`0x43503F8`）。原生优先读取 `scale_delta_to_one`，算法不同，有该键则拒绝。E1 技能 1 级和三级模组潜能 6 技能 10 级的结果与采集逐位相同。
 - *默认模式。* 取最后一个 `_defaultModeIndex` 不小于 0 且小于模式数的已解锁根天赋的值，没有则为 0（`_GetDefaultModeIndex`，`0x2B6C990`）。它只看解锁的键（`0x2B5FCFC`）；`_checkValidBySkillIndex` 在此之后才决定天赋是否挂上（`0x2B5FD8C`），因此不影响默认模式。技能的 `_defaultModeIndex` 须为 −1。单位以它开始（`0x2BCA4F4`），技能的模式增益结束时也回到它（`0x2BC7A80`）；它不能执行就拒绝该干员。`char_210_stward` 和 `char_211_adnach` 从 E1 起默认为模式 1。未解锁的天赋不起作用由静态规格推断，未采集。
 
-**特性。** 干员的 `_traitAbility` 支持两种：PassiveBuffAbility，以及依次含一个 PassiveBuffAbility 和一个 ToggleablePassiveBuffAbility 的 AbilityParallelGroup（[prefab/talent.rs](../src/stage/prefab/talent.rs) 的 `TraitPrefab`）。增益逐项检查与天赋相同；其他类和字段按路径拒绝。
+**特性。** 干员的 `_traitAbility` 按能力登记表读取，例如 PassiveBuffAbility 和下述 AbilityParallelGroup。独立特性使用攻击分组（`0x2B6D820`）。增益逐项检查与天赋相同；未登记的类和不支持的字段按路径拒绝。
 
-- *来源。* 模组的 TRAIT 部件按 `resKey` 从 `module/<键>.json` 取能力，代替干员自己的（`0x2B6DD38`、`0x2FDA6B4`、`0x2FDA9AC`），后一个部件优先。这条路径不看干员，不支持的部件在用到时按 `resKey` 的路径、键和部件内的第一个字段拒绝，见「天赋部件」中的表。
+- *来源。* 模组的 TRAIT 部件按 `resKey` 从 `module/<键>.json` 取根上的能力，代替干员自己的（`0x2B6DD38`、`0x2FDA6B4`、`0x2FDA9AC`），后一个有已解锁候选的 TRAIT 部件优先。预制体有天赋但没有根能力时，仍按该部件的 `resKey` 拒绝。攻击依赖原特性的蓄力计数器时，换掉该计数器会按 `_traitAbility` 拒绝。
 - *标志。* 特性的增益可以带的标志和免疫与天赋的相同，见「天赋」中的「准入」；`lifeTimeType` 须为 2。SP_RECOVER_STOPPED（1）见「技能」中的「停止回复 SP」。
-- *数据。* 能力收到特性候选的黑板；表中 `trait` 为 `null` 时黑板为空，增益照常加上，数值取预制体的（`0x2B6D664`–`A4`）。候选有 `prefabKey` 时它是天赋，能力得不到数据（`0x2B6D620`–`58`），有 `rangeId` 时能力另需范围，两者都拒绝。
+- *数据。* 候选的 `prefabKey` 非空时按天赋查找，不另装独立特性（`0x2B6D620`–`58`）。否则从候选黑板开始，没有候选时从空板开始，依次应用根天赋和数据流的改写。独立特性只用数据流写回的非空范围编号，不直接取候选的 `rangeId`，也不继承默认模式的范围。
 - *挂载。* 每次部署在干员出生之后加上，晚于天赋的增益和写 HP（94-p56c seq 1531574–1531578），来源是自己。
-- *平行组。* 组是被动的：子能力依次挂上、依次卸下（3063FC0、3064134），没有施放，也不计数。组的 `_timeMode` 须为 1，其余选项为 0，`_mainAbility` 须为空，子能力不与组在同一对象上。
-- *阻挡时的增益。* ToggleablePassiveBuffAbility 由同一对象上的 BlockedToggleChecker 决定开关：阻挡至少一个敌人时为开（309C72C，数的是敌人，不是体积）。挂上时为关（309D074）。它只在干员自己的更新中判断，在这次更新的 SP 之后（309C694；100-p57-c 第 0 局 seq 30513、30514），阻挡事件本身不改变它，所以增益晚于阻挡一次更新：F811 阻挡，F812 加上（seq 24054、24098）；F895 解除，F896 去掉（seq 27672–27681）。只有开关改变时才做事（30A6100）：开则加上 `_buffs`，关则按 UID 结束它们。洋灰的 `sp_recovery` 优先级为 1，压过同组的 `sp_recovery_stopped`（−1），它离开后后者重新生效；SP 的计时器两次都不重置，见「停止回复 SP」。字段须为 `_blockMinCnt` 1、`_blockMaxCnt` −1，`_buffsToBlockee`、`_unmanagedBuffsWhenToggleOn`、`_buffsWhenToggleOff` 为空，`_isInverseToggle` 和 `_setToggleFalseOnDetached` 为 0；特性的黑板不得有 `cnt`，它会替换其中一个界限（309C5C4）。撤退时开着的增益随干员离场，只有静态依据和测试。
+- *平行组。* 以下例子中的组是被动的：子能力依次挂上、依次卸下（3063FC0、3064134），没有施放，也不计数。组的 `_timeMode` 须为 1，其余选项为 0，`_mainAbility` 须为空，子能力不与组在同一对象上。
+- *阻挡时的增益。* 洋灰的 ToggleablePassiveBuffAbility 由同一对象上的 BlockedToggleChecker 决定开关：阻挡至少一个敌人时为开（309C72C，数的是敌人，不是体积）。挂上时为关（309D074）。它只在干员自己的更新中判断，在这次更新的 SP 之后（309C694；100-p57-c 第 0 局 seq 30513、30514），阻挡事件本身不改变它，所以增益晚于阻挡一次更新：F811 阻挡，F812 加上（seq 24054、24098）；F895 解除，F896 去掉（seq 27672–27681）。只有开关改变时才做事（30A6100）：开则加上 `_buffs`，关则按 UID 结束它们。洋灰的 `sp_recovery` 优先级为 1，压过同组的 `sp_recovery_stopped`（−1），它离开后后者重新生效；SP 的计时器两次都不重置，见「停止回复 SP」。该例中 `_blockMinCnt` 为 1、`_blockMaxCnt` 为 −1，`_buffsToBlockee`、`_unmanagedBuffsWhenToggleOn`、`_buffsWhenToggleOff` 为空，`_isInverseToggle` 和 `_setToggleFalseOnDetached` 为 0；特性的黑板若有 `cnt`，它会替换其中一个界限（309C5C4）。撤退时开着的增益随干员离场，只有静态依据和测试。
 
 **接触的派发次序。** 阶段 6 的光环和弹道接触不按 UID 排序。[places.rs](../src/engine/battle/places.rs) 和 [order.rs](../src/engine/battle/places/order.rs) 根据预制体和战斗过程计算次序，不读录像。以下物理地址为 `libunity.so` 的 RVA。
 
@@ -506,11 +506,11 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 这 20 名干员的 24 个技能预制体中，`skchr_bubble_2`、`skchr_hmau_2`、`skchr_toddi_2`、`skchr_cement_2` 和 `char_4016_kazema`、`char_402_tuye` 的 4 个按组件或字段拒绝，其余 16 个的每一级都符合，只有 `skchr_cement_1` 从 7 级起有多次充能，按 `spData.maxChargeTime` 拒绝；其他 ReplacementSkill 子类按类名拒绝。依据：`skchr_spot_1` 见 71-p54c 第 0 局 F965（seq 46343–46370），另四个的消耗、增益、倍率和周期见 80-p55 第 2 局（seq 942383–942403、1009487–1009542、902319–902342、985592–985605），`skchr_shotst_1` 见 94-p56c 第 3 局（seq 1599960–1602001），`skchr_shotst_2` 见第 4 局（seq 2581034–2587059），`skchr_moeshd_2` 见 92-p56a 第 0 局（seq 121291–128121），`skchr_ghost_2`、`skcom_heal_self` 和 `skchr_toddi_1` 见「技能」，其余为静态依据。
 
-**组件的未读字段。** 地块、单位、技能、天赋、模组部件和投射物的每个组件，由取用它的一方读完后调用 `Slot::close`（[prefab/unread.rs](../src/stage/prefab/unread.rs)）：没有人读过的字段报 `Unread`，路径与同一组件的其他拒绝相同，例如 `enemy_1007_slime._modes[0]._future`；`m_Enabled` 须为 1。读一个对象下面的任一字段，就要读完它的全部字段。原版不看的、只供界面的、导出器已写进烘焙记录的，以及留给后面任务的，列在同一文件的 `UNREAD` 中，每项写明理由；只在别的字段取某些值时才不读的，由读的一方用 `ignore` 说明。已经拒绝的能力不再收尾。没有字段指向的组件、贴图和网格、影子、特效（SpriteRenderer、MeshRenderer、ShadowController、UberEffectEmitter 等）没有人取用，敌人的组件类另由准入规则 19 限定。
+**组件的未读字段。** 地块、单位、技能、天赋、模组部件和投射物的每个组件，由取用它的一方读完后调用 `Slot::close`（[prefab/unread.rs](../src/stage/prefab/unread.rs)）：没有人读过的字段报 `Unread`，路径与同一组件的其他拒绝相同，例如 `enemy_1007_slime._modes[0]._future`；`m_Enabled` 须为 1。读一个对象下面的任一字段，就要读完它的全部字段。原版不看的、只供界面的、导出器已写进烘焙记录的，以及留给后面任务的，列在同一文件的 `UNREAD` 中，每项写明理由；只在别的字段取某些值时才不读的，由读的一方用 `ignore` 说明。已经拒绝的能力不再收尾。没有字段指向的组件、贴图和网格、纯表现特效（SpriteRenderer、MeshRenderer、UberEffectEmitter 等）没有人取用；影子按单位的 `_shadow` 引用判断。敌人的组件类另由准入规则 19 限定。
 
 **槽位以外的能力。** 模式的 `_generalAbilities` 随模式装卸，根单位的 `_commonAbilities` 在模式、技能和天赋之后装上。空引用跳过（`0x2BCAA20`、`0x2BCADEC`）。共用能力可以施放，也可以在装上时给被动增益。例：`char_281_popka` 有一个共用被动，`char_4016_kazema` 有两个 AbilitySequenceGroup。干员的 `_traitAbility` 见「特性」。根单位的 `_search*`、`_closeToBall*` 等未接入入口仍报字段、类和组件。
 
-**尚不能完整运行的干员。** 拒绝不使 `open` 失败。原样本 20 名干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；`char_402_tuye` 只在精英零、不带技能时能加载，`char_363_toddi` 在精英零、不带技能或带一技能时能加载，`char_464_cement` 在精英零、不带技能或带一技能 1 至 6 级时能加载；`char_4016_kazema` 不带技能时都能加载，带技能时都拒绝。常驻测试只固定其中一部分：满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
+**原样本的加载限制。** 拒绝不使 `open` 失败。以下是扩充前的结果。原样本 20 名干员中，14 名以每个阶段、技能、技能等级和模组等级都能加载；`char_381_bubble` 和 `char_226_hmau` 在下列情形拒绝，其余情形也能加载（潜能 0 和 5 各逐一加载过一次）；`char_402_tuye` 只在精英零、不带技能时能加载，`char_363_toddi` 在精英零、不带技能或带一技能时能加载，`char_464_cement` 在精英零、不带技能或带一技能 1 至 6 级时能加载；`char_4016_kazema` 不带技能时都能加载，带技能时都拒绝。当前测试中，满级的各技能见 [operators.rs](../tests/stage_cases/operators.rs)，各模组见 [traits.rs](../tests/stage_cases/traits.rs)，技能的字段见 [skills.rs](../tests/stage_cases/skills.rs)。
 
 | 干员 | 情形 | 字段 |
 |---|---|---|
@@ -582,7 +582,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 撤退 | 第 1 局的三次撤退都在同一输入阶段内注销并退还名额（seq 561846、687522、728390）。没有录到同一阶段内随后成功的部署：满员的那次对照中，SPAWN 先于撤退处理，被拒后在下一帧成功（seq 687500–687742）。 |
 | 阵亡后的地块 | 第 1 局的 (3,5) 于 F3865 阵亡（seq 749103），F3866 阶段 5 在同一格部署成功（seq 749219–749265），早于原单位 F3895 的注销（seq 752566）。 |
 
-**干员预制体字段。** 引擎固定按以下取值执行，其他取值在带阵容的运行加载时按字段名拒绝：`_motionMode`、`_blockMode` 为地面（0），`_ignoreBlockMode`、`_useSpecificDeadAnim`、`_preprocessData` 为 0；`_buildCondition` 除 `buildableType` 外为默认值，即不叠放、不依赖宿主范围、没有额外条件。可部署的地块取 `buildableType`（1 近战位，2 远程位，3 两者），与职业无关。`_preprocessData` 为 1 时，单位若有 UnitDataFlowConfig，会由它改写技能行的黑板和范围（2B5FD20–6C、2A56E88）；未导出的干员中有 56 个为 1，已导出的 20 名都为 0。
+**干员预制体字段。** `_motionMode` 须为地面（0）。`_blockMode` 可为地面或空中，`_ignoreBlockMode` 为 1 时阻挡不要求移动方式相同。`_useSpecificDeadAnim` 和 `_preprocessData` 按配置读取。部署时按 `_buildCondition` 检查当前地块，`buildableType` 为 0 不可部署、1 近战位、2 远程位、3 两者，与职业无关。`_preprocessData` 为 1 时，单位若有 UnitDataFlowConfig，会由它改写技能行的黑板和范围（2B5FD20–6C、2A56E88）；未导出的干员中有 56 个为 1，已导出的 20 名都为 0。
 
 **结束。** 撤退退还实付费用乘预制体的 `_withdrawCostRecoverRatio`（0 至 1，先锋为 1，其余已导出的为 0.5），向下取整，至多为首次部署的费用（`0x2B60750`–`A8C`，93-p56b seq 611760–611830），原因 4，当帧停机、卡进冷却、回收。再部署价为基础费 × min(2, 1 + 0.5 × 已结束次数)，截断。敌人漏怪原因 1，回收延迟由 OnReset 写 1 秒（0x2B87378），非预制体字段。_OnUnitDestroyed 在 0x2A36148–1B0 先转 Enemy 再验证，干员不改敌人计数。满费后消耗再恢复、同格自动替换、三次及以后定价仅有静态依据和场景测试，不算原生校准。
 
@@ -595,7 +595,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 触发器只给一个输入目标。能力可另有自己的 `_selector`，即使它与触发器共用同一个组件也要重新搜索（2694514），再按 `_alwaysIncludeTarget` 补输入目标。无论有没有干员，敌人的两个槽都可以为空，也可引用不同能力，例如 `enemy_1003_ncbow_2` 移动时射击、被阻挡时近战。`_combat` 为空的敌人不能被阻挡，见「阻挡资格」。准入的预制体中 `enemy_1008_ghost`、`enemy_1026_aghost`、`enemy_1053_norgst`、`enemy_1053_norgst_2` 两个槽都为空，但仍缺烘焙记录，不能运行。两槽可以指向同一组件。干员只在当前模式有 `_combat`、未禁用战斗且有阻挡目标时从 IDLE 或 ATTACK 转入 COMBAT（2B714C0、2B7390C、2B678A4、2B5B3C4）。ATTACK 中若替换能力正在施放，先等它结束（2B73A34、2B73A84）。替换和覆盖能力不能补空槽。进入时无目标或不能攻击就立即回 IDLE；仅能力未就绪则留下。重启也如此：`120-r2a.1` F2707 的 UID 53 在同一次切换中由 3 → −1 → 3 → 1。每帧先查异常状态，再查能否攻击；丢失目标但还在施放时等它结束，否则立即回 IDLE（2B71528、2B718D4）。出手失败才看本状态的退出时间，ATTACK 与 COMBAT 各自计时，打断也写入（2B7189C、2B71FB8、2B73C00）。
 
-**动画键。** 片长、OnAttack 时刻和枪口按动画键取，只检查能力实际播放的键，报错写明该键（如 `Combat.events`）。`animName` 为空时取键名。按朝向分别保存片长和事件时间表，记录行内的速度和循环开关。依赖事件或片长计时的非空键缺片段时报错；发射用的片段还要检查枪口。状态替换片段不能误触发仍在等待的攻击监听。能力可以按上下方向选择起始键和结束键。模式的 `_animatorHooker` 在该模式期间替换单位所播的键（`0x26F2320`–`98`）：为空，或是 SimpleUnitAnimatorHooker 且 `_excludeAnimKeys`、`_disableSwitchSettings` 都为空，此时取第一个 `fromAnimKey` 相同的一对，只替换一次（`0x26B297C`）；「动画事件」对状态各键的要求落在替换后的键上，例如风丸模式 1 的 Idle 和 Die 须看 `Idle_B` 和 `Die_B`。能力播放时也只替换一次。干员的皮肤须恰有一行 Born，播 Start，不循环，速度为 1：没有这一行的干员进入 BORN 时当场落位（`0x2B70D78`–`EC4`、`0x2B5E158`），本版没有这一支；20 个皮肤都有。空 `_animKey` 不播放动画（`0x306C66C`、`0x306B3BC`），此时沿用周期。若有 NoPreOneshotAnimation，则由它播放 `_animWithPre` 或 `_animNoPre`（`0x31121F8`–`0x31129A4`）；`enemy_1010_demon` 属于这种。损坏的 `_animations` 行只在单位播放该键时拒绝。事件和枪口的面须为敌人的 Default，或干员的 Front 与 Back，其他面不算。受击挂点在同一面的所有动画中须是同一个点，两面可以不同：流星正面的高度为 `3fd82d86`，反面为 `3fd82d88`；芙蓉为 `3fe66669` 和 `3fe66668`。命中取当时显示的那一面，不舍入。只有正面才有的片段（如 Die 和可颂的 Skill）只要求正面。装配在一个单位的全部模式内按路径 ID 去重：两个槽或两个模式引用同一组件时只有一个能力或触发器，运行中的模式存组件句柄（[ability.rs](../src/entity/ability.rs) 的 `Mode`）。高台高度读 map_camera_views/summary.json 中小写 levelId 对应的 _debug.highlandHeight；没有这一条的关卡，队里有人能上高台时拒绝，否则按 0 计。
+**动画键。** 片长、OnAttack 时刻和枪口按动画键取，计时检查覆盖钩子可能选中的各个键，报错写明该键（如 `Combat.events`）。`animName` 为空时取键名。按朝向分别保存片长和事件时间表，记录行内的速度和循环开关。依赖事件或片长计时的非空键缺片段时报错；但 MeshAnimator 按键取时长时，字典里没有该键按零计，已有片段缺计时数据仍拒绝。发射用的片段还要检查枪口。状态替换片段不能误触发仍在等待的攻击监听。能力可以按上下方向选择起始键和结束键。模式的 `_animatorHooker` 取第一个条件满足的钩子，即使它不改键也不再往后找（`0x26F0A58`）。排除的键不播放，其余取第一对匹配的 `fromAnimKey`，只替换一次（`0x26B297C`）。普通钩子在播放时另查 `_disableSwitchSettings`。「动画事件」对状态各键的要求落在替换后的键上，例如风丸模式 1 的 Idle 和 Die 须看 `Idle_B` 和 `Die_B`。原样本的 20 个皮肤都有一行 Born，播 Start，不循环，速度为 1；没有 Born 片段时干员进入 BORN 当场落位（`0x2B70D78`–`EC4`、`0x2B5E158`）。空 `_animKey` 不播放动画（`0x306C66C`、`0x306B3BC`），此时沿用周期。若有 NoPreOneshotAnimation，则由它播放 `_animWithPre` 或 `_animNoPre`（`0x31121F8`–`0x31129A4`）；`enemy_1010_demon` 属于这种。损坏的 `_animations` 行只在单位播放该键时拒绝。事件和枪口按动画器的面取：单面 `Default`，双面 `Front`、`Back`，三面另有 `Down`；多骨架取当前面的十进制下标。场景动画的受击挂点到实际取用时才检查。受击挂点可以随面变化：流星正面的高度为 `3fd82d86`，反面为 `3fd82d88`；芙蓉为 `3fe66669` 和 `3fe66668`。命中取当时显示的那一面，不舍入。只有正面才有的片段（如 Die 和可颂的 Skill）只要求正面。装配在一个单位的全部模式内按路径 ID 去重：两个槽或两个模式引用同一组件时只有一个能力或触发器，运行中的模式存组件句柄（[ability.rs](../src/entity/ability.rs) 的 `Mode`）。高台高度读 map_camera_views/summary.json 中小写场景键对应的 _debug.highlandHeight；没有这一条的关卡，队里有人能上高台时拒绝，否则按 0 计。
 
 **选敌。** 搜索只有一条路径：[target](../src/engine/battle/target/mod.rs) 中的触发器、选择器和范围，干员和敌人共用。类、字段和顺序都读预制体，按类名查 [registry.rs](../src/parts/registry.rs)，与投射物、伤害类型和施放者是不是干员无关。单位初始化时，先按模式的次序重置各模式的触发器，再重置能力自己的选择器，最后是光环；两处共用一个组件时以最后一次为准（2BCA558）。没有登记的类按类名拒绝：
 
@@ -603,10 +603,10 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 |---|---|
 | 什么时候搜 | SelectorTrigger 默认每 3 帧一次，`_overrideSearchTargetTick` 不小于 0 时用它，0 就是每次都搜（2B48130）；TileTrigger 每 5 帧（2B4AF84）。少于 `_minTargetNum` 个就算没有；`_keepTarget` 为 1 时，原来的目标还在名单里就不换（2B47030）。GroupTrigger 问它的子触发器，全部或任一（2B461CC）。NeverTrigger 从不。AlwaysTrigger 无目标也能触发；是否能施放另由能力决定。 |
 | 先取阻挡列表 | 类为 BlockedOrAdvancedSelector（2AC5EC0）。没有阻挡任何单位的直接搜索。 |
-| 找自己、按生命比例、找格子 | SelfSelector 只给出自己；AdvancedSelectorWithinHpRatio 和 …InBb 另按生命比例筛（2ABE3B4、2ABE970）；TileSelector 按地块的类别、高低、可部署和可通行选格子（2B2D1E4），给 TileTrigger 用。 |
+| 找自己、按生命比例、找格子 | SelfSelector 只给出自己；AdvancedSelectorWithinHpRatio 和 …InBb 另按生命比例筛（2ABE3B4、2ABE970）；TileSelector 给 TileTrigger 按地块的类别、高低、可部署和可通行等条件选格子（2B2D1E4）；给 SelectorTrigger 选单位时按仇恨排序，不套用选格的过滤和数量限制（2B3B3A0）。 |
 | 目标条件 | 选择器的十八个字段与节点的 `_targetOptions` 读成同一组条件（[options.rs](../src/engine/battle/target/options.rs)）：阵营、行动方式、类别、单位类型、不可选中及其例外、对友方不可选中、免治疗、排除的标志和职业。见「目标资格」和「阵营资格」。 |
 | 优先 | 类为 SecondaryFilterAdvancedSelector 时，`_secondaryFilter` 为 0 则飞行目标优先（2B19C08），为 1 则攻击方式 `applyWay` 含远程（位 1）的目标优先，为 5 则不含的优先（2B19B58），取目标当前攻击的出手方式。为 2 则带 `_filterTag` 标签的优先（2B7F9D0），全文相同才算；为 3 则带 `_buffKey` 增益的优先；为 4（`_buffKeyPairs`）拒绝。标签取敌人数据的 `enemyTags`，未定义或为 `null` 则没有标签（2B7FA5C）。先按「顺序」排好，再从头逐个把符合的目标与前面第一个不符合的对调（2B1956C–F0），所以取多个目标时，其余目标的先后会被打乱。 |
-| 顺序 | `_postFilter` 按编号查表，登记了九种：0 先登记的在前（2B03E4C、2B7CBE4），2、3 按生命比例（3 不要满的，见「治疗」），4 仇恨从高到低，6 先飞行再按仇恨（2B05058），8 先按当前防御从高到低再按仇恨（2B04DF8），11 离参照近的在前，14 随机，27 先按舍入为整数的重量等级从高到低再按仇恨（2B08048）。其余编号拒绝。带第一项的精确比较第一项；第二项的步长按编号查固定名单，4、6、11 为 0.1，其余为 0.001（85EDA84、2B02084）。`_sortByTauntAtLast` 为 1 时先按 128 个取，再按嘲讽从高到低稳定排序，最后截断（2B021AC）。`_excludeOwner` 为 1 时去掉自己。施放者回收后，还在飞的投射物仍以他离场时的阵营和位置作参照（2B186E8）。 |
+| 顺序 | `_postFilter` 按编号查 [registry.rs](../src/parts/registry.rs) 的 `SORTS`，例如 0 先登记的在前（2B03E4C、2B7CBE4），2、3 按生命比例（3 不要满的，见「治疗」），4 仇恨从高到低，6 先飞行再按仇恨（2B05058），8 先按当前防御从高到低再按仇恨（2B04DF8），11 离参照近的在前，14 随机，27 先按舍入为整数的重量等级从高到低再按仇恨（2B08048）。未登记的编号拒绝。带第一项的精确比较第一项；第二项的步长按编号查固定名单，上述例子中 4、6、11 为 0.1，其余为 0.001（85EDA84、2B02084）。`_sortByTauntAtLast` 为 1 时先按 128 个取，再按嘲讽从高到低稳定排序，最后截断（2B021AC）。`_excludeOwner` 为 1 时去掉自己。施放者回收后，还在飞的投射物仍以他离场时的阵营和位置作参照（2B186E8）。 |
 | 数量 | `_limitTargetNum` 为 0 时是 128 个，不读黑板（2AB6D2C）。为 1 时是黑板的 `_maxTargetKey`（没有就取 `_maxNum`）加上 `_maxTargetExtraKey`，各自向下取整，夹在 0 到 128（2AB6C78）。`_limitedMaxTargetNumToBlockedCnt` 为 1 时再与当前的可阻挡数取小，至少 1 个，与正在阻挡几个无关（2AC5EC0、2BF911C）；`_allowZeroBlockCntLimit` 为 1 时可以是 0。没有自己 `_selector` 的能力只打触发器的那一个目标。 |
 | 黑板改的条件 | `_targetOptionHookedKeys` 列出的 `ignore_target_free`、`only_ignore_some_of_target_free_case`、`abnormal_flag`，黑板有就换掉选择器的（2AB6E38）。 |
 | 范围 | 选择器同一对象上的第一个范围组件（2B18FF4）。AutoLoadBoxRange 用范围编号的格子，没有编号或编号未知时用自己的碰撞体（2A942E8）；ConstBoxRange 和 PhysicsRange 用自己的碰撞体；CircleRange 用同一对象上的圆，半径见下；LiteCircleRange 按单位表比距离，不经过碰撞体（2AAAA44）；GlobalRange 是全部单位；GridPositionRange 是写明的格子（2AA25B4）；EmptyRange 没有单位。物理的几种与目标的圆形碰撞体测试重叠，收满 128 个就停，再按 UID 排序（2A99E38）；重叠超过 128 个时留下哪些没有录像，这里留 UID 最小的。范围在 `_bodyTransform` 或 `_directionTransform` 之下才随朝向转（27B6B48、27B6C30）。 |
@@ -627,7 +627,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 准入的单位中建造序号没有近似。增益改变干员的嘲讽时，无论数值是否变化，都用当时的序号和原来的建造时刻重算（2B6A628、2B6A6BC），所以建造之后的帧里序号从 0 数起。活动专用的仇恨偏移（27C5004）没有来源，不建模。以上公式中，嘲讽不为 0、干员与中立敌人同时在范围内两种情形只有静态依据和测试；嘲讽为 0 的情形由参考记录覆盖。
 
-规则还没有接上的选择器和触发器字段取非中性值时按字段名拒绝，写明等哪个任务：`_abilityInputTargetAsSortSource`（T8）、TileSelector 的特殊地块、地块黑板和排序（P6）。技能增益的 `durationKey` 只能为空、`duration` 或 `stun`，否则按该字段拒绝。
+`_abilityInputTargetAsSortSource` 为 1 且有能力输入目标时，用它作排序参照，否则用选择器的主人。TileSelector 的排序限制随过滤类型而异，`_extraFilterTypeList` 仍须为空。技能增益的 `durationKey` 只能为空、`duration` 或 `stun`，否则按该字段拒绝。
 
 圆的半径（2A9BA08）：给出的值为负时用碰撞体自己的半径；否则 `_scaleble` 为 1 的是碰撞体半径乘它，为 0 的就是它。给出的值依次来自：敌人的 `rangeRadius`，没有定义为 −1，定义为 0 就是 0（2B7F2F4）；其他单位为 −1（2BCA1DC）。模式的攻击黑板有 `range_scale` 就乘上去（原值为负时直接用它），有 `ability_range_radius` 就换成它（2BCA688–748）。干员技能只用自己黑板的 `ability_range_radius`，没有为 −1（2A518FC）；天赋用自己黑板的 `range_radius`，没有用单位的（2A7819C）。`_extendable` 为 1 的范围随 `ability_range_forward_extend` 前伸：方框只动前端，取整格（2AB0130），圆直接加在半径上（2A9B880）。
 
@@ -656,9 +656,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 4 | 存活 |
 | 5 | `hasCombat`：当前模式的 `_combat` 非空（2B7BA98、2BC3FF8），且没有异常标志 20 |
 | 6 | 不免阻挡（`Enemy::block_free`，2B802DC）：没有 `Flag::BlockFree`，也不在失衡中 |
-| 7 | 移动方式等于阻挡者的 `blockMode`，干员为地面（2B80320） |
+| 7 | 阻挡者忽略移动方式，或候选的移动方式等于阻挡者的 `blockMode`（2B80320） |
 
-异常标志 20、同样免阻挡的标志 33 和 41（27B56C0）、特殊阻挡条件（2B8055C）没有来源，不建模。不合格的候选不占阻挡数，仍可被攻击。
+最后检查敌人当前的特殊阻挡条件（2B8055C），按配置匹配双方的生效增益或阻挡者的标签。不合格的候选不占阻挡数，仍可被攻击。
 
 `hasCombat` 只在建立阻挡时和 `CombatWrapper` 选能力时查询（2B802C4、2B9EE2C），切换模式不解除阻挡（2B882B0、2BCEE24）。被阻挡的敌人切换到 `_combat` 为空的模式后留在 COMBAT，不施放；阻挡解除后的下一次状态检查回到 MOVE（2B95298–32C），再下一次更新才移动或选敌。已被阻挡但尚未离开 MOVE 时切换也一样：仍进入 COMBAT 等待（2B91D90–DBC、2B94CE4–D14）。切回有 `_combat` 的模式就在下一次更新施放，不算首次攻击（2B95380）。
 
@@ -666,9 +666,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **阻挡数改变。** 增益可以修改 BLOCK_CNT，取值按中点取偶取整（27B43A4、2700408）。数值一变就核对已阻挡的体积（2BB24D0）：超出时从最后阻挡的敌人开始逐个释放，直到装得下（2BB10CC）；乘以 0 即全部释放。风丸的 `kazema_stand[block_zero]` 在启用的当下释放所有敌人（100-p57-k，seq 87678、615834）。数值恢复时不立即搜索，等下一次搜索周期（seq 166664、755123）。敌人的体积是另一个数，不受影响（2B7B4FC）。
 
-**时序。** [block.rs](../src/engine/battle/block.rs) 在干员自己的 P3 状态和冷却更新后搜索，部署次帧起每三次更新一次，含 BORN。地面距离平方 ≤ f32 位型 3efffebd，按 floor(FP(d²)/FP.EN3) 再按 UID 升序，跳过装不下的候选。体积来自非负 blockVolume，否则用预制体值。等桶及混合体积只有静态依据和测试（2B010A8、2B8690C）。注册后按最小间距 0.5 和碰撞偏移确定落点，P1 在 FP(0.2f) 内插值。敌人 MOVE 在自己的 P3 进入 COMBAT，保留速度、继续更新游标。撤退在 P5 清列表；已施放的敌人等结束才恢复移动。
+**时序。** [block.rs](../src/engine/battle/block.rs) 在干员自己的 P3 状态和冷却更新后搜索，部署次帧起每三次更新一次，含 BORN；常驻免阻挡的装置跳过常规阻挡更新。地面距离平方 ≤ f32 位型 3efffebd，按 floor(FP(d²)/FP.EN3) 再按 UID 升序，跳过装不下的候选。体积来自非负 blockVolume，否则用预制体值。等桶及混合体积只有静态依据和测试（2B010A8、2B8690C）。注册后按最小间距 0.5 和碰撞偏移确定落点，P1 在 FP(0.2f) 内插值。敌人 MOVE 在自己的 P3 进入 COMBAT，保留速度、继续更新游标。撤退在 P5 清列表；已施放的敌人等结束才恢复移动。
 
-**普攻。** 播放参数、冷却、当前施放和施放帧都归能力（`Ability`），单位不另存。[host.rs](../src/engine/battle/ability/host.rs) 由状态选槽位：敌人在 COMBAT 用 `_combat`，在 MOVE 搜索和 ATTACK 用 `_attack`，干员用 `_attack`，或替换它的技能能力（见「技能」）。施放和结束只处理给定的能力，协程和动画事件也带着该能力。元素控制器更新后取已装能力的快照，按装上次序更新。施放首帧跳过整个能力更新，包括行为和冷却（27C36B0、268AD10）；清理时施放帧随施放一起清除（268AEE8）。周期为基础时间除以 clamp(攻速,10,600)/100。动画时长倍率为周期秒数除以片长，下限 0.1、非负上限由预制体给出；时长为片长乘倍率，播放速度为倍率的倒数（306C4B4–5D8）。NoPreOneshotAnimation 的能力没有自己的片段，施放时长等于周期（306C37C）；所播片段另按该组件的 `_maxAnimScale` 缩放，没有 0.1 下限（31126A8–3112738），速度再限制在 [0.01, 100]（2692C24–44，经 26958E0 读取）；播放自己 `_animKey` 的能力在 306B3D8–3F0 直接用倍率的倒数，不受此限。进入 COMBAT 当帧的施放和从 MOVE 进入 ATTACK 的施放是首次攻击，播放 `_animWithPre`；在 COMBAT 中等冷却后的施放和连发播放 `_animNoPre`（2B94CF8、2B95380、2B9F600）。
+**普攻。** 播放参数、冷却、当前施放和施放帧都归能力（`Ability`），单位不另存。[host.rs](../src/engine/battle/ability/host.rs) 由状态选槽位：敌人在 COMBAT 用 `_combat`，在 MOVE 搜索和 ATTACK 用 `_attack`，干员用 `_attack`，或替换它的技能能力（见「技能」）。施放和结束只处理给定的能力，协程和动画事件也带着该能力。元素控制器更新后取已装能力的快照，按装上次序更新。施放首帧跳过整个能力更新，包括行为和冷却（27C36B0、268AD10）；清理时施放帧随施放一起清除（268AEE8）。周期为基础时间除以 clamp(攻速,10,600)/100。动画时长倍率为周期秒数除以默认键的片长（已除以该片段的速度），下限 0.1、非负上限由预制体给出；时长为该片长乘倍率（306C4B4–5D8）。NoPreOneshotAnimation 的能力没有自己的片段，施放时长等于周期（306C37C）；所播片段另按该组件的 `_maxAnimScale` 缩放，没有 0.1 下限（31126A8–3112738），速度再限制在 [0.01, 100]（2692C24–44，经 26958E0 读取）；播放自己 `_animKey` 的能力不受此限，以倍率的倒数乘默认键的速度作为播放请求，骨架播放时再乘实际片段的速度（306B3DC–3F0、26B89FC–8A50）。进入 COMBAT 当帧的施放和从 MOVE 进入 ATTACK 的施放是首次攻击，播放 `_animWithPre`；在 COMBAT 中等冷却后的施放和连发播放 `_animNoPre`（2B94CF8、2B95380、2B9F600）。
 
 **一次施放的目标。** 一次施放持有一列目标；单目标的普攻就是只有一项的情形，没有另外的路径。
 
@@ -701,7 +701,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **动画事件。** 动画归单位（`Unit::playback`），一次性监听归能力（`Cast::attack_listener`），两者都不随施放协程结束。
 
-- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它，因此运行时要求有能力播放片段的模式：表中的键各恰有一行，片段存在且无事件（缺少的 Move 和 Stun 除外），否则按键名拒绝。`_mixSettings` 的一项在两个片段之间插播另一个，或者对 `illegal` 的一对不播后一个（26BB868）；两者按片段名而不是键比较，`acceptAllSource` 不看前一个。支持按原始片段名指定来源、插播一次再接循环或一次性片段的过渡，键名不必等于片段名（26B8BAC、26BBA48）；播放返回的时长仍只算目标（26B8C78）。单面或双面骨架须有可核对的混合表或已证实不淡化。若中间片段只在正面，来源或目标也须只在正面；若只有攻击目标缺背面，仍限已核对的近战向下攻击或按当前面向选择的组内远程向下攻击（306C7D8、306C800）。缺背面期间转背或在受限交接帧再混合仍拒绝，转入双面目标即解除转身限制。中间片段与循环目标不得带战斗事件，一次性目标只允许片内的 `OnAttack`。重启状态机保留退出回调结束时正在播放的混合来源。交接延迟为中间片长减去它到目标的交叉淡化时长，按片段对优先于默认值（93FB388、2705774–84）；拒绝非正延迟及与进场淡化重叠。达到延迟时带余量转入目标，交接当帧仍用中间片段刚刷新的挂点，不检查目标标记，也不另起挂点混合（27039E8、2703A04–0C、2704554、2704728）；转面时则跳过剩余过渡，从头播放目标片段，并立即按新朝向取该片段零时刻的挂点（26B177C、26B4448、26B1A48、2704910），另播则取消排队。其余未支持的组合仍在两端都可能播放时拒绝，路径为 `_mixSettings`：算上状态的六个键（Born、Default、Die、Idle、Move、Stun，各取该模式的钩子替换后的键）、这个模式和序号更小的模式的能力所播的键，以及技能攻击所播的键。现有可运行的单位全部满足。
+- 动画：施放从头播放所播片段，累计时间越过事件时间时通知一次（27044B8–2704524）。施放结束播放能力的 `_endAnimKey` 时（见「收尾动画」），或状态一改变，就换成下表的动画，同时换掉烘焙事件表（270267C、2704DB8），旧片段的事件不再到来。新片段若有事件，留下的监听会收到它。`_mixSettings` 的一项在两个片段之间插播另一个，或者对 `illegal` 的一对不播后一个（26BB868）；两者按片段名而不是键比较，`acceptAllSource` 不看前一个。支持按原始片段名指定来源、插播一次再接循环或一次性片段的过渡，键名不必等于片段名（26B8BAC、26BBA48）；播放返回的时长仍只算目标（26B8C78）。单面或双面骨架须有可核对的混合表或已证实不淡化。若中间片段只在正面，来源或目标也须只在正面；若只有攻击目标缺背面，仍限已核对的近战向下攻击或按当前面向选择的组内远程向下攻击（306C7D8、306C800）。缺背面期间转背或在受限交接帧再混合仍拒绝，转入双面目标即解除转身限制。烘焙的中间片段和一次性目标只允许片内的 `OnAttack`，循环目标不得带战斗事件；烘焙的 `OnStart` 不参与检查和派发。单面、无事件的一次性目标可为零时长。重启状态机保留退出回调结束时正在播放的混合来源。交接延迟为中间片长减去它到目标的交叉淡化时长，按片段对优先于默认值（93FB388、2705774–84）；拒绝非正延迟及与进场淡化重叠。达到延迟时先派发中间片段本次更新的事件；回调后若目标仍在排队，再带余量转入目标。交接当帧仍用中间片段刚刷新的挂点，不检查目标标记，也不另起挂点混合（27039E8、2703A04–0C、2704554、2704728）；转面时则跳过剩余过渡，从头播放目标片段，并立即按新朝向取该片段零时刻的挂点（26B177C、26B4448、26B1A48、2704910），另播则取消排队。其余未支持的组合仍在两端都可能播放时拒绝，路径为 `_mixSettings`：算上状态的六个键（Born、Default、Die、Idle、Move、Stun，各取该模式的钩子替换后的键）、这个模式和序号更小的模式的能力所播的键，以及技能攻击所播的键。现有可运行的单位全部满足。
 
   | 时机 | 播放的键 |
   |---|---|
@@ -903,9 +903,9 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 **推动。** `BattleController::push(来源, 目标, 力度)`（[push.rs](../src/engine/battle/push.rs)）对应动作 Knockback（327A3D8）的 `knockback[relative]`。由可颂的二技能调用，加载要求见「推动的增益」。
 
 - *推力。* 等级为力度加来源的 `baseForceLevel` 减目标的 `massLevel`（27B4A7C、2B7A954），以 `pushForceZeroIndex`（3）加等级为下标查 `pushForces`：0、100、200、400、450、530、580，下标截到两端（2735E20）。推力为 0 时什么都不改变，调用者的晕眩和伤害照常（327A750）。
-- *方向。* 从来源所在格心指向目标，归一化，与来源的朝向无关；目标转向来源（2B80F48）。
+- *方向。* 默认从来源指向目标，归一化。`_useSourceDirection` 为真时，目标在来源的朝向上且距离平方大于 0.0625 才沿该朝向推，否则仍沿原方向，力度等级减去 `_decreaseForceLevelWhenNotInDirection`。目标转向来源（2B80F48）。
 - *进入。* 速度加上 `方向 × 推力 × 0.5 × 0.02`，质量为 1；0.5 是 moveMultiplier。然后以原因 1 结束施放，写状态 9，解除阻挡。失衡中再次被推动，速度相加，0.1 秒的保护重新计时，不重新进入状态（462C414）。运动学刚体不受冲量（libunity 57EA30），仍进入状态。
-- *减速。* 每次状态更新先令速率减去 `f32(9.81 × 0.5 × dt)`，下限为 0，方向不变（2B98500）。速率不大于 0.1 且保护已过，就在这次更新离开：晕眩中进入 STUN，否则进入 MOVE，下一次更新才迈步。
+- *减速。* 每次状态更新先令速率减去 `质量 × 9.81 × 0.5 × 摩擦系数 × dt`，摩擦系数取单位与地块两项之和，最低为 0；速率下限为 0，方向不变（2B98500）。速率不大于 0.1 且保护已过，就在这次更新离开：晕眩中进入 STUN，否则进入 MOVE，下一次更新才迈步。
 - *位移。* 物理阶段在世界坐标中以 binary32 计算：根位置加胶囊质心，加 `速度 × dt`，再减质心；减去地图锚点后舍入到四位小数，再作一次往返（2B98950；libunity 58E0A0–BC、58E1F0–228）。质心由形状算出（libunity 58A340），只影响 y 的末位。每步位移的长度不超过 100 × dt（58E04C、58E684）。
 - *失衡中。* 不能被阻挡，不寻路，不搜索。增益照常计时，所以先被推动再晕眩，离开失衡时只剩余下的时间。游标照常更新：滑过检查点但没有到达，就走回去；某次更新时到达终点就离场，只是越过则不算（2B8D4C0）。两个动态刚体之间没有接触（第 9、19、28 层互不碰撞）。死亡后不再滑动。
 - *高地。* 高地地块有 1×1 的 BoxCollider2D（29993A4），与失衡中的胶囊碰撞。[contact.rs](../src/entity/contact.rs) 按原生的运算顺序移植 `b2World::Step`（libunity 58FCFC）中一个不旋转的动态形状对静止形状的部分，静止的有地图四边厚 1 的 `DeathArea` 框（第 13 层，`0x27ECA30`）、高地、被挡的边、失衡中的运动学单位和不是触发器的光环，按图层表 `MEETS` 过滤：默认材质摩擦 0.4，无弹性，速度迭代 8 次，位置迭代 3 次，然后按撞击时刻分步。相邻地块各算各的接触，所以沿地块接缝滑动时会被下一块的角推开。接触只改变位置和速度，何时离开失衡仍由减速一条决定。
@@ -1133,7 +1133,7 @@ FaceSwitcher 每次重置逻辑侧为 `_defaultLOrR`（1 右，其余左，26A5B
 | 都在右侧 | 右 |
 | 两侧都有，或一个也没有 | 不加侧向，保持皮肤中 FaceSwitcher 的 `_defaultLOrR`（26A5B90）；已导出的 20 名干员都是 3，即左 |
 
-比较的是 `routes` 中每条 WALK 或 FLY 路线，不论是否有敌人使用；`extraRoutes` 不参与（29667D4）。占位路线不计：客户端读取关卡数组时，把 motionMode 为 2 的元素转成空值，不看位置和用途（5C7F748，由 67EF688 调用），比较时跳过空值（2969FD0）。回到 IDLE 时按部署方向再转，上下方向不改变左右（2B71340、2B67C84、26A6008）。因此这一侧保持到第一次与目标横向相距超过 0.2 或方向偏向左右的施放。`_isFixedRotation` 非零的干员在原生中跳过这一步，不能运行。例：`main_00-04` 的路线都从第 0 列开始，在 (5,4) 向下、时间戳 14 部署的 `char_503_rang` 朝左，首箭在 F469 位于 x = 3.8518，F475 造成伤害；若朝右则为 4.2795 和 F474。
+比较的是 `routes` 中每条 WALK 或 FLY 路线，不论是否有敌人使用；`extraRoutes` 不参与（29667D4）。占位路线不计：客户端读取关卡数组时，把 motionMode 为 2 的元素转成空值，不看位置和用途（5C7F748，由 67EF688 调用），比较时跳过空值（2969FD0）。回到 IDLE 时按部署方向再转，上下方向不改变左右（2B71340、2B67C84、26A6008）。因此这一侧保持到第一次与目标横向相距超过 0.2 或方向偏向左右的施放。`_isFixedRotation` 非零时仍可强制转向，跳过的是回到 IDLE 等非强制转向。例：`main_00-04` 的路线都从第 0 列开始，在 (5,4) 向下、时间戳 14 部署的 `char_503_rang` 朝左，首箭在 F469 位于 x = 3.8518，F475 造成伤害；若朝右则为 4.2795 和 F474。
 
 原生 60-p53 录到两种结果。第 0 局 `main_00-01` 的敌人都从第 8 列出发，占位路线 0、1、8 在第 0 列，在 (1,3) 向上部署的 `char_501_durin` 得到右，转向向量为 (0.5, 1) 归一化（seq 68281、68283）。第 2 局即上例：得到左（seq 893054、893056），首箭位置和伤害帧都相同（seq 896952、897558）。没有答案时保持默认侧、未使用的非占位路线计入，只有静态依据和测试。
 
@@ -1146,15 +1146,15 @@ FaceSwitcher 每次重置逻辑侧为 `_defaultLOrR`（1 右，其余左，26A5B
 - *不转身。* 第一次得到方向、强制转向立即完成并结束进行中的转身：出生、切换模式（2BC78BC）、DEAD（2B72194，`_disableRotateWhenDead` 为 1 的不转），以及播放只有正面才有的片段。施放、回到 IDLE、移动和被推动都不强制。切换模式时按最后一次的方向强制转向；敌人、单骨架召唤物和单骨架陷阱的动画只认左右，最后一次若近乎竖直就不经过 FaceSwitcher（26B4D10），进行中的转身继续。
 - *终点。* 与静止时的姿态逐位相同。
 
-加载要求 FaceSwitcher 的 `_switchTime` 为正，皮肤中它的旋转为零或已知的一种绕 Z 微转（`b3053eb1`），敌人的 `_neverImmediatelyFaceSwitcher` 为 0。敌人的挂点随它所在的节点转：FaceSwitcher 的 x 取反，骨架绕 y 转 180°。
+加载要求 FaceSwitcher 的 `_switchTime` 为正；静止旋转的四元数须满足 `w = 1`，`x`、`y`、`z` 的绝对值均小于 `1e-7`。单骨架动画器的 `_neverImmediatelyFaceSwitcher` 须为 0。敌人的挂点随它所在的节点转：FaceSwitcher 的 x 取反，骨架绕 y 转 180°。
 
 *依据。* 95-p56d 第 2 局的流星（UID 84）在 F1312 施放时从右转向左，火球 91 每帧的瞄准点都录到了（`aim56`，seq 559351–559980），F1313 至 F1317 逐位相同；第 0 局的幽灵鲨（UID 12）在 F1391、F1392 受击时正在转身，只差 z 的末位（seq 133712）。前五局的 507 行瞄准点全部相同。当时的 46 份格式二参考（历史样本）中没有在转身时发射的投射物。中途再转、强制转向（包括切换模式）和 DEAD 只读自指令，没有抓取。
 
 **投射物的增益。** 记录的 `_actionController` 决定命中时给谁加哪些增益、何时收回、结束时另加哪些（29EC29C、29EC344、29EB8A8、29EF344）。十个开关和 `_extraBuffsInTheEnd` 都照读，规则见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 27 章；已导出的 18 个投射物的开关都为 0，`_extraBuffsInTheEnd` 都为空，所以只有测试（[projectile_rule_tests.rs](../src/engine/battle/projectile_rule_tests.rs)）。
 
-**投射物。** 投射物由弹道类和一列行为部件组成，流程在 [projectile/](../src/engine/battle/projectile/mod.rs)，部件在 [parts/projectile/](../src/parts/projectile/mod.rs)，预制体由 [stage/prefab/projectile.rs](../src/stage/prefab/projectile.rs) 读取，没有登记的部件按类名拒绝。发射时按当前姿态把枪口局部点转到地图上，分配全局 UID。枪口和其他挂点取单位上次刷新的片段和时间，没有烘焙点才用身体上的固定点（2BC8BC4、2705D84，[mount.rs](../src/engine/battle/mount.rs)）。P9 先按播放速度推进，循环片段按累计时间对片长取余，恰到片长时取零；再刷新挂点、发事件、交接排队片段（2703928–395C、2704128、27039E8–2703A0C）。换面同步时按同步后的轨道刷新（2705D64）。停播不清挂点（2705910）；设片段时，仅当实际片段名是烘焙面键且该面的 `skipZeroFrameUpdate` 为假才立即刷新（2702970–27029A0、270501C），包括零时长的 `Default`。原生只要能在骨架中找到片段就认定它存在（26B24FC–2510），模拟器仍把原名不是烘焙面键的零时长片段当作缺失（受影响的单位数：Idle 81、Die 11、Stun 8、Born 4、Move 4）。例如 `120-r2a.6` F2453 的 P7 刚换到循环片段就发射，弹 29 仍用 UID 21 的起手片段在上一次 P9 的采样。本次生命首次刷新前仍按所播片段取点，不模拟池中旧点或新点的世界原点（2708024）。
+**投射物。** 投射物由弹道类和一列行为部件组成，流程在 [projectile/](../src/engine/battle/projectile/mod.rs)，部件在 [parts/projectile/](../src/parts/projectile/mod.rs)，预制体由 [stage/prefab/projectile.rs](../src/stage/prefab/projectile.rs) 读取，没有登记的部件按类名拒绝。发射时按当前姿态把枪口局部点转到地图上，分配全局 UID。枪口和其他挂点取单位上次刷新的片段和时间，没有烘焙点才用身体上的固定点（2BC8BC4、2705D84，[mount.rs](../src/engine/battle/mount.rs)）。P9 先按播放速度推进，循环片段按累计时间对片长取余，恰到片长时取零；再刷新挂点、发事件、交接排队片段（2703928–395C、2704128、27039E8–2703A0C）。换面同步时按同步后的轨道刷新（2705D64）。停播不清挂点（2705910）；设片段时，仅当实际片段名是烘焙面键且该面的 `skipZeroFrameUpdate` 为假才立即刷新（2702970–27029A0、270501C），包括零时长的 `Default`。骨架中有记录的零时长片段不等于缺片（26B24FC–2510）；用作攻击计时的骨架片段仍须为正时长。例如 `120-r2a.6` F2453 的 P7 刚换到循环片段就发射，弹 29 仍用 UID 21 的起手片段在上一次 P9 的采样。本次生命首次刷新前仍按所播片段取点，不模拟池中旧点或新点的世界原点（2708024）。
 
-取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。骨架直接换片（与 `_mixSettings` 插播不同）：取上一次已应用的轨道，未应用就再次换片时越过中间请求（93FAEB4）。目标按 f32、来源按 FP 以新速度推进（2703928、27039A8）；在时长内，取两轨各自局部坐标，以目标时间除混合时长插值，再做一次当前姿态变换（27062AC、2706714）。挂点先刷新，再只检查目标片段的事件（27039E8、2703A04）。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人用回收时舍入的 Graphic 偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零；FaceSwitcher 节点自己的 x 也取反（26B0A34）。流星的 x 为 −0.03：朝左的枪口由 94-p56c 第 4 局 F574 的发射（seq 2475249）证实，朝右的受击挂点由第 3 局的 16 次命中证实；朝左的受击挂点由 95-p56d 第 2 局的火球 96 证实（seq 573551）。枪口和受击挂点的 x、y、z 都来自烘焙记录，不读皮肤中的节点：`trsData` 的第 0 个元素是位置的末下标，第 1 至 3 个是 x、y、z 各自的标志，非零为一个常数，为零则每个采样点一个值（2706CD0，z 见 2706E34–6C）。已导出的枪口和受击挂点 z 都不变，只有流星和 `char_363_toddi` 正反两面的受击挂点不为 0（都是 0.0963），前者由 94-p56c 第 3 局 `projectile_mocock` 的飞行（F2797 起，seq 1720661）和上述瞄准点证实。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
+取样间隔为 `FIXED_DELTA_TIME_FP` 除以 `bakedStepInterval`，序号为 FP(时间) 除以间隔后向下取整（2706944–9C0），再在相邻两点间按 f32 余量插值，到最后一点为止（2706D8C–2F0C）。骨架直接换片（与 `_mixSettings` 插播不同）：取上一次已应用的轨道，未应用就再次换片时越过中间请求（93FAEB4）。目标按 f32、来源按 FP 以新速度推进（2703928、27039A8）；在时长内，取两轨各自局部坐标，以目标时间除混合时长插值，再做一次当前姿态变换（27062AC、2706714）。挂点先刷新，再只检查目标片段的事件（27039E8、2703A04）。枪口和受击挂点经世界坐标转回地图坐标（29D32A8、296F394），不能消去锚点往返。复用敌人在 Graphic 下的挂点用回收时舍入的偏移（2BCFD68、2BD2890）。朝左时骨骼绕 Y 轴转 180°（26B0CA4），单精度下正弦不为零；FaceSwitcher 节点自己的 x 也取反（26B0A34）。流星的 x 为 −0.03：朝左的枪口由 94-p56c 第 4 局 F574 的发射（seq 2475249）证实，朝右的受击挂点由第 3 局的 16 次命中证实；朝左的受击挂点由 95-p56d 第 2 局的火球 96 证实（seq 573551）。烘焙的枪口和受击挂点坐标相对于原挂点的父节点；直接挂在单位根下的点不再叠加动画器偏移。`trsData` 的第 0 个元素是位置的末下标，第 1 至 3 个是 x、y、z 各自的标志，非零为一个常数，为零则每个采样点一个值（2706CD0，z 见 2706E34–6C）。已导出的枪口和受击挂点 z 都不变，只有流星和 `char_363_toddi` 正反两面的受击挂点不为 0（都是 0.0963），前者由 94-p56c 第 3 局 `projectile_mocock` 的飞行（F2797 起，seq 1720661）和上述瞄准点证实。干员皮肤先按相对旋转、再按父节点旋转计算，不能合并（2B683CC、libunity.so 2D392C–2D3944）。原生把相机 X 角转为正角后设置世界旋转（26AF768、2779150）。
 
 **实测范围。** 采集的 18 关中，敌人重置后 `transform` 行的 Graphic 世界旋转均为 `3e8483f1 80000000 80000000 bf7746ea`（X 轴 330°）。其中 14 关准入；其余准入关 `main_00-08`、`main_01-04`、`main_01-10`、`wk_armor_3` 未覆盖。干员旋转只由挂点位置间接验证。`projectile_arrow`、`projectile_magic_ball` 和 `projectile_mocock` 的枪口和飞行步 XYZ 舍入前位型均与原先的采集一致。`57-refs` 第 1 局另有 `projectile_crossbow` 和 `projectile_enemy_magic_ball`。`57-refs` 两局共 233 次发射，对应的 `playKey` 播放速度都是 1，不能用来验证其他速度下的枪口取样。
 
@@ -1194,13 +1194,13 @@ FaceSwitcher 每次重置逻辑侧为 `_defaultLOrR`（1 右，其余左，26A5B
 
 | 项目 | 规则 |
 |---|---|
-| 目标 | 与施放者同阵营，存活，在范围内，且 HP 比例小于 1（2B03E78）。比例为 clamp(HP ÷ 最大 HP, 0, 1)（27B2FE4），与 1 相差不超过 42950 raw 算满血，不选。施放者自己也可以选。全员满血时不施放。 |
-| 顺序 | 比例低者优先，按 FP.EN3 分桶比较（2B0C504、85EDA84），相等时 UID 小者优先。损失的 HP 数值和嘲讽都不参与。 |
-| 结算 | 回复量等于攻击力乘以能力的倍率（2735C0C、27350CC，见「投射物的攻击力」），不受目标的防御和法抗影响。HP 不超过最大值（27BD9D8）。目标已死亡或离场则没有任何效果。 |
+| 目标 | 与施放者同阵营，存活，在范围内。排序 3 要求 HP 比例小于 1（2B03E78）。比例为 clamp(HP ÷ 最大 HP, 0, 1)（27B2FE4），与 1 相差不超过 42950 raw 算满血。排序 30 则优先选增益列表中有可抵抗增益的目标，即使已满血；其余目标仍排除满血的（2B07A9C）。施放者自己也可以选。 |
+| 顺序 | 上述排序在同一优先级内按生命比例从低到高，按 FP.EN3 分桶比较（2B0C504、85EDA84），相等时 UID 小者优先。损失的 HP 数值和嘲讽都不参与。 |
+| 结算 | 回复量等于攻击力（`_isHpRatio` 为 1 时改用目标最大 HP）乘以能力的倍率（2735C0C、27350CC，见「投射物的攻击力」），不受目标的防御和法抗影响。HP 不超过最大值（27BD9D8）。目标已死亡或离场则没有任何效果。 |
 | 退出 | `_escapeTime` 可为非负秒数，见下文。普攻和空能力的须为 0。 |
-| 字段 | Heal 只查前六个。`_isCont`、`_isHpRatio`、`_hasNoActionNode`、`_ignoreHealFree`、`_applyEPHeal`、`_applyHealScaleToEPHealScale` 须为 0；`_useCachedAtkOnly` 可以为 1，见「投射物的攻击力」；`_projectileKey` 可以是任何部件齐全的投射物。`_preDelay` 不限：等待动画事件的能力不读它（306EE8C–EEA0）。 |
+| 字段 | Heal 和 RangedHeal 都读取 `_isCont`、`_isHpRatio`、`_hasNoActionNode`、`_ignoreHealFree`、`_applyEPHeal`、`_applyHealScaleToEPHealScale`，不要求全为 0。RangedHeal 的 `_useCachedAtkOnly` 可以为 1，见「投射物的攻击力」；`_projectileKey` 可以是任何部件齐全的投射物。`_preDelay` 不限：等待动画事件的能力不读它（306EE8C–EEA0）。 |
 
-现有干员可执行的模式中，RangedHeal 只有 `char_284_spot` 的模式 1，由技能或 `switch_mode` 进入；Heal 只有 `char_120_hibisc`（93-p56b 第 2 局：F1702 施放，F1717 以 345 ×（1 + 0.08）的攻击力回复，seq 851551–852777；F2152 目标已满仍照常结算，seq 896613–896626）；`char_226_hmau` 的一技能以同类能力替换普攻，见「技能」。除技能黑板的 `heal_scale` 外，治疗倍率和元素回复不建模。轨迹也写 `modify` 行，damage_type 为 4，amount 为回复量，real 为非负的真实变化；伤害的 real 为负。
+原样本中，`char_284_spot` 的模式 1 使用 RangedHeal，由技能或 `switch_mode` 进入；`char_120_hibisc` 使用 Heal（93-p56b 第 2 局：F1702 施放，F1717 以 345 ×（1 + 0.08）的攻击力回复，seq 851551–852777；F2152 目标已满仍照常结算，seq 896613–896626）；`char_226_hmau` 的一技能以同类能力替换普攻，见「技能」。治疗和元素回复的倍率可来自能力黑板，也可按配置从最终特性黑板取 `heal_scale` 和 `ep_heal_ratio`；取自特性的数值须在 FP 范围内。轨迹也写 `modify` 行，damage_type 为 4，amount 为回复量，real 为非负的真实变化；伤害的 real 为负。
 
 *退出时间。* 干员的 ATTACK 和 COMBAT 各自记录退出时间。每次施放结束时，不论原因，都把本状态的退出时间设为当时加上该能力 `_escapeTime` 的时刻（分别为 2B74010–80、2B71FB8）。在 ATTACK 中搜索没有找到目标，只有到了 ATTACK 的退出时间才回 IDLE（2B73AF0）。等待期间：
 
