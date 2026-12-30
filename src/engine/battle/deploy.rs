@@ -585,8 +585,7 @@ impl BattleController {
                         false,
                     ))
         {
-            self.common_recycle(id);
-            self.pool_character(id);
+            self.recycle_unit(id);
             return None;
         }
         // GiantBoss._DoBorn 2BA34B4 supplies the boss's side before BuildAsRuntimeInst.
@@ -598,7 +597,8 @@ impl BattleController {
             self.clear_characters(tile);
         }
         if !self.locate_character(id, false, false) {
-            self.release_dummy(id);
+            self.detach_unplaced(id);
+            self.recycle_unit(id);
             return None;
         }
         Some(id)
@@ -617,10 +617,13 @@ impl BattleController {
             preset: false,
         })
     }
-    pub(super) fn release_dummy(&mut self, id: Id) {
+    fn detach_unplaced(&mut self, id: Id) {
         self.detach_talents(id, true);
         self.detach_talents(id, false);
         self.drop_casts(id);
+    }
+    pub(super) fn release_dummy(&mut self, id: Id) {
+        self.detach_unplaced(id);
         self.common_recycle(id);
         self.pool_character(id);
     }
