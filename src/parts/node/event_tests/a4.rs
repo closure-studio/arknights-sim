@@ -1,0 +1,148 @@
+use super::*;
+use crate::engine::{Buff, CancelReason};
+use crate::entity::{Element, SkillEvent};
+
+fn mark(b: &mut Battle, id: InstanceId, key: &str) -> crate::engine::BuffId {
+    b.add_buff(
+        id,
+        Some(id),
+        Buff {
+            key: key.into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        },
+    )
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn philae_and_agoat_consume_the_selected_shield_without_cancelling() {
+    let (mut b, id, other, mut s) = owner();
+    s.buff = Some(attach(&mut b, id, other));
+    let local = node("philae_s_1", "BlockElementDamage", "_shieldBlackboardKey");
+    let external = node("agoat2_s_2", "BlockElementDamage", "_shieldSource");
+    let h = b.unit(id).buffs.board(s.buff.unwrap().uid).unwrap().clone();
+    s.modifier = Modifier::element_damage(Fp::from(7), Element::Fire, None, ObjectPtr::new(&b, id));
+    assert!(!b.run_actions(&local, None, BUFF, &mut s));
+    b.write(Some(&h), "shield_value", V::Number(5.));
+    let mut cancelled = s.clone();
+    cancelled.modifier.cancel(CancelReason::Miss);
+    assert!(!b.run_actions(&local, None, BUFF, &mut cancelled));
+    assert!(b.run_actions(&local, None, BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int("shield_value"), Some(0));
+    assert_eq!(s.modifier.value(), Fp::from(2));
+    assert!(!b.run_actions(&external, Some(&h), BUFF, &mut s));
+    let shield = mark(&mut b, other, "agoat2_s_2[shield]");
+    let remote = b.unit(other).buffs.board(shield.uid).unwrap().clone();
+    b.write(Some(&remote), "value", V::Number(3.));
+    assert!(b.run_actions(&external, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&remote)).int("value"), Some(1));
+    assert_eq!(s.modifier.value(), Fp::from(0));
+    assert!(s.modifier.is_element_damage());
+    assert_eq!(s.modifier.cancel_reason(), CancelReason::None);
+    assert!(!b.run_actions(&external, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn tmoris_validates_the_owner_on_success_before_starting_fever() {
+    let (mut b, id, _) = w3_r3::deployed("char_4186_tmoris", 0, 3);
+    let key = "env_033_fever";
+    assert!(b.change_fever(key, id, Some(Fp::from(450))));
+    let part = b.skill(id).behaviours[0].0.clone();
+    let mut blocked = b.clone();
+    mark(&mut blocked, id, "tmoris_s_1[self][no_auto_fever]");
+    part.event(&mut blocked, id, 0, SkillEvent::Succeed);
+    part.event(&mut b, id, 0, SkillEvent::Succeed);
+    assert_eq!(blocked.fever(key), Some((true, false)));
+    assert!(b.fever(key).unwrap().1);
+    assert!(b.game().unwrap().checked_result().is_err());
+}
+
+#[test]
+fn nowell_checks_the_heal_recipient_for_a_listed_resistable_buff() {
+    let list = node(
+        "nowell_t_1",
+        "CheckContainsStatusResistableBuff",
+        "_targetType",
+    );
+    let (mut b, id, other, mut s) = owner();
+    s.modifier = Modifier::heal(
+        Fp::from(1),
+        Some(ObjectPtr::new(&b, id)),
+        ObjectPtr::new(&b, other),
+    );
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    b.add_buff(
+        other,
+        Some(id),
+        Buff {
+            key: "frozen".into(),
+            flags: vec![crate::engine::Flag::Frozen],
+            lifetime: None,
+            modifiers: vec![],
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    s.modifier.target = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn harold_compares_minimum_ep_unless_recovering() {
+    let list = node("harold_t_1", "FilterByTargetEpRatio", "_condType");
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    let half = b.max_ep(id) / Fp::from(2);
+    b.unit_mut(id).ep.left.fill(half);
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.unit_mut(id).ep.set(Element::Fire, half - Fp::from(1));
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.unit_mut(id).ep.recovering = true;
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "ep_ratio", V::Number(1.1));
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn laios_shares_enemy_keys_but_kichi_keeps_them_local() {
+    let add = node(
+        "laios_t_1",
+        "AddEnemyIdToCharacterSharedBlackboard",
+        "_target",
+    );
+    let shared = node(
+        "laios_t_1",
+        "CheckHasEnemyIdInCharacterSharedBlackboard",
+        "_source",
+    );
+    let assign = node("kichi_t", "AssignEnemyIdInBlackboard", "_source");
+    let local = node(
+        "kichi_t",
+        "CheckHasEnemyIdInBlackboard",
+        "_doNotCheckSourceType",
+    );
+    let (mut b, id, other, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    let key = b.unit_key(enemy).to_owned();
+    let h = b.boards.insert(Blackboard::default());
+    s.buff = Some(attach(&mut b, id, id));
+    s.target = Some(other);
+    assert!(!b.run_actions(&add, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    s.target = Some(enemy);
+    assert!(!b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&add, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(!b.run_actions(&local, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&local, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int(&key), Some(1));
+    b.shared_data(id).put(&key, V::Number(0.5));
+    b.write(Some(&h), &key, V::Number(0.5));
+    assert!(!b.run_actions(&shared, Some(&h), BUFF, &mut s));
+    assert!(b.run_actions(&local, Some(&h), BUFF, &mut s));
+}

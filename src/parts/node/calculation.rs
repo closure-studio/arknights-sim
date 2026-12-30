@@ -20,7 +20,16 @@ enum AttributeSource {
     Host { current_hp: bool },
 }
 #[derive(Debug)]
+pub(in crate::parts) enum EnemyKey {
+    AddShared,
+    CheckShared,
+    Assign,
+    Check,
+}
+
+#[derive(Debug)]
 enum Op {
+    EnemyKey(Target, Target, EnemyKey, bool),
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
@@ -218,6 +227,16 @@ impl Entry {
         (!key.is_empty()).then(|| (board.clone(), key))
     }
 }
+pub(in crate::parts) fn enemy_key(o: &mut Object<'_>, op: EnemyKey) -> Node {
+    let skip = matches!(op, EnemyKey::Check) && o.bool("_doNotCheckSourceType")?;
+    Ok(Box::new(Op::EnemyKey(
+        target(o, "_source")?,
+        target(o, "_target")?,
+        op,
+        skip,
+    )))
+}
+
 pub(in crate::parts) fn has_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::HasKey(Entry::read(o)?)))
 }
@@ -271,6 +290,31 @@ impl ActionNode for Op {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 2B868AC: Entity.id is the prefab key, not the level alias or instance UID.
+            Self::EnemyKey(from, to, op, skip) => {
+                let source = b.action_target(s, *from).filter(|&id| b.is_character(id));
+                let Some(enemy) = b.action_target(s, *to).filter(|&id| b.is_enemy(id)) else {
+                    return false;
+                };
+                let key = b.unit_key(enemy).to_owned();
+                match (op, source) {
+                    // 319EF44: only the local FP check can bypass the source type.
+                    (EnemyKey::Check, _) => {
+                        return (*skip || source.is_some()) && b.fp(src, &key, 0.) != Fp::from(0);
+                    }
+                    (_, None) => return false,
+                    // 319EC4C / 333B724.
+                    (EnemyKey::Assign, _) => b.write(src, &key, Value::Number(1.)),
+                    (EnemyKey::AddShared, Some(id)) => {
+                        b.shared_data(id).put(&key, Value::Number(1.))
+                    }
+                    // 333DF74: GetInt floors before comparing.
+                    (EnemyKey::CheckShared, Some(id)) => {
+                        return b.shared_data(id).int(&key).unwrap_or(0) != 0;
+                    }
+                }
+                true
+            }
             // 319FD98 / 319FFE0: integer mode floors both inputs before addition.
             Self::Add {
                 key,

@@ -27,13 +27,13 @@ pub(in crate::parts) fn remove(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
 }
 
 // CheckPositionInArcUnsigned 2AAE1C0 / OldVertionVector2DotAngle 99EC4D0.
-fn angle(a: Vec2, b: Vec2) -> Fp {
+pub(in crate::parts) fn angle(a: Vec2, b: Vec2) -> f32 {
     if is_zero(a) || is_zero(b) {
-        return Fp::from(90);
+        return 90.;
     }
     let length = ((a.0 * a.0 + a.1 * a.1) * (b.0 * b.0 + b.1 * b.1)).sqrt();
     let dot = (a.0 * b.0 + a.1 * b.1) / length;
-    Fp::from_float((f64::from(dot.clamp(-1., 1.)).acos() as f32).to_degrees())
+    (f64::from(dot.clamp(-1., 1.)).acos() as f32).to_degrees()
 }
 impl ActionNode for Fear {
     fn allowed_source(&self) -> SourceType {
@@ -81,7 +81,7 @@ impl ActionNode for Fear {
             tiles = crate::parts::target::range::circle_tiles(b, (x, y), radius);
             tiles.retain(|&tile| {
                 let (p, q) = tile.center();
-                !angle((x - u, y - v), (p - x, q - y)).above(limit)
+                !Fp::from_float(angle((x - u, y - v), (p - x, q - y))).above(limit)
                     && b.route_leads(route, tile)
                     && !b.tile(tile).key.contains("tile_end")
                     && !b.tile(tile).class.is_hole()

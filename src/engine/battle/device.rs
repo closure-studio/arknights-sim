@@ -133,26 +133,29 @@ impl BattleController {
         if !t.rewrite {
             return true;
         }
+        // 2BAD9DC / 2BAD2B0: even a secondary cell takes the token from the root.
+        if switching && t.height_only {
+            let token = if t.height_by_self {
+                Some(id)
+            } else {
+                self.bottom(self.character(id).tile)
+                    .filter(|&owner| self.unit(owner).class.token_data().is_some())
+            };
+            self.refresh_options_only(at, self.tile(at).conditions, token);
+            return true;
+        }
         let allow = t.allow_block;
-        let height_only = switching && t.height_only;
-        let owner = if height_only && !t.height_by_self {
-            self.bottom(at).unwrap_or(id)
-        } else {
-            id
-        };
-        let u = self.unit(owner);
+        let u = self.unit(id);
         let Some(change) = u.combat.modes[u.mode].tile else {
             return false;
         };
         let mut tile = self.tile(at).clone();
-        if !height_only {
-            tile.buildable = change.buildable.unwrap_or(tile.buildable);
-            tile.passable = change.passable.unwrap_or(tile.passable);
-            tile.cost = tile.class.move_cost(change.obstacle);
-            // 2BAD8CC–924: mode switches skip the placement override at 29987A0.
-            if switching || change.rewrite_advanced {
-                tile.conditions = change.advanced;
-            }
+        tile.buildable = change.buildable.unwrap_or(tile.buildable);
+        tile.passable = change.passable.unwrap_or(tile.passable);
+        tile.cost = tile.class.move_cost(change.obstacle);
+        // 2BAD8CC–924: direct mode writes skip the placement override at 29987A0.
+        if switching || change.rewrite_advanced {
+            tile.conditions = change.advanced;
         }
         tile.highland = change.highland.unwrap_or(tile.highland);
         if let Some(h) = change.height {
@@ -160,7 +163,7 @@ impl BattleController {
         }
         self.try_tile(at, tile, allow)
     }
-    // 2BAD6DC and 2BACED0: a mode change does not repeat the original placement.
+    // 2BAD6DC and 2BACED0: notify the root before rewriting any other cells.
     pub(crate) fn refresh_token_tiles(&mut self, id: Id) {
         let root = self.character(id).tile;
         self.write_token_tile(id, root, true);

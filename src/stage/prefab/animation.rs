@@ -1244,6 +1244,27 @@ fn down_melee_requires_an_absent_back_and_matching_raw_tracks() {
 }
 
 #[test]
+fn a5_hypnos_queued_attack_requires_its_exported_spine_delay() {
+    let key = "token_10021_blkngt_hypnos";
+    let check = |p: &PrefabData| {
+        let a = &p.fighter(key).animations;
+        assert_eq!(a.attack("Attack"), Some(0.5));
+        Faults::read(|f| {
+            a.check_mixes(f, ["Skill_Loop", "Attack"].into_iter());
+            Ok(())
+        })
+    };
+    check(&shipped::LEVEL_INPUTS).unwrap();
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let name = "CAB-f68700761ef4b9b267b0af89309727d6_8100737125789517660";
+    let spines = p.records.get_mut(&AssetKind::Spine).unwrap();
+    let row = spines.get_mut(name).unwrap();
+    assert_eq!(row.mix.take().unwrap().duration("Skill_End", "Attack"), 0.);
+    let bad = check(&p).unwrap_err();
+    assert!(bad.iter().any(|(path, _)| path == "_mixSettings"));
+}
+
+#[test]
 fn a4_crab_silent_aliases_need_identical_baked_transforms() {
     let key = "token_10014_bstalk_crab";
     let a = &shipped::LEVEL_INPUTS.fighter(key).animations;

@@ -97,8 +97,10 @@ impl Row<'_> {
             0 => LifeType::Immediately,
             1 => LifeType::Limited,
             2 => LifeType::Infinity,
-            // CUSTOM, for which a class has a method of its own.
-            _ => return Err(self.reject(name, Projectiles("require no CUSTOM: P6"))),
+            // SimpleProjectile 29F03A0/29EFFDC, GetLifeValue<int> 6839D3C: CUSTOM uses the authored cap.
+            3 if name == "_hitNumType" => LifeType::Limited,
+            3 => return Err(self.reject(name, Projectiles("require no CUSTOM: P6"))),
+            _ => return Err(self.reject(name, Data("require a LifeType"))),
         })
     }
 
@@ -982,6 +984,38 @@ fn read_aura(r: &mut Row<'_>) -> Result<AuraHit> {
         ticks: if own { ticks } else { 10 },
     })
 }
+pub(in crate::parts) fn cache_atk(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    use super::cache_atk::{CacheAtk, Growth};
+    let increase = if r.truth("_increaseByTime")? {
+        Some(Growth {
+            interval: (r.text("_intervalKey")?, r.time("_interval")?),
+            value: (r.text("_increaseValueKey")?, r.real("_increaseValue")?),
+            max: (
+                r.text("_maxIncreaseValueKey")?,
+                r.real("_maxIncreaseValue")?,
+            ),
+        })
+    } else {
+        r.ignore(
+            Unused::Native,
+            &[
+                "_intervalKey",
+                "_interval",
+                "_increaseValueKey",
+                "_increaseValue",
+                "_maxIncreaseValueKey",
+                "_maxIncreaseValue",
+            ],
+        );
+        None
+    };
+    Ok(Arc::new(CacheAtk {
+        increase,
+        after_reach: r.truth("_onlyIncreaseReached")?,
+        offset: r.time("_firstIntervalOffset")?,
+    }))
+}
+
 pub(in crate::parts) fn adds(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let event = r.whole("_ev")? as usize;
     let event = ProjectileEvent::ALL.get(event).copied();

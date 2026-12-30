@@ -25,6 +25,45 @@ fn play_attack(b: &mut BattleController, owner: InstanceId, key: &str) -> Aim {
 }
 
 #[test]
+fn tinman_caches_the_ability_owners_attack_and_only_grows_when_enabled() {
+    let key = "projectile_chr_tinman_s1";
+    let mut shipped = Shipped::open();
+    let (b, owner, other) = edited_neighbours(|_| {});
+    for (increase, expected) in [(false, 1.), (true, 2.)] {
+        if increase {
+            shipped.set(
+                AssetKind::Projectile,
+                key,
+                ("CacheAtkToBBBehaviour", "_increaseByTime"),
+                json!(1),
+            );
+        }
+        let mut b = b.clone();
+        let data = shipped.projectile(key).unwrap();
+        let a = b.unit(owner).modes[0].attack.clone().unwrap();
+        let original = b.ability(&a).board.clone();
+        b.write(Some(&original), "atk_scale", BlackboardValue::Number(1.));
+        b.write(Some(&original), "value", BlackboardValue::Number(2.));
+        let id = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Unit(other, a),
+                start: Aim::Fixed([3., 3., 0.]),
+                target: Aim::Fixed([5., 3., 0.]),
+            })
+            .unwrap();
+        let board = b.shot(id).payload.board.clone();
+        let h = Some(&board);
+        assert_eq!(b.fp(h, "cached_atk", 0.), b.unit(owner).atk());
+        b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        assert_eq!(b.board(h).number("atk_scale"), Some(expected));
+        assert_eq!(b.board(Some(&original)).number("atk_scale"), Some(1.));
+        b.stop_shot(id);
+        assert_eq!(b.board(h).number("atk_scale"), Some(1.));
+    }
+}
+
+#[test]
 fn b3_sector_uses_the_source_unless_a_constant_direction_is_requested() {
     let key = "projectile_enemy_murad";
     let mut shipped = Shipped::open();

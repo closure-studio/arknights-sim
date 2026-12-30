@@ -131,6 +131,118 @@ fn a1_kafka_rejects_sleep_immunity_not_sleep() {
 }
 
 #[test]
+fn a5_yukari_prioritizes_unmarked_targets_before_the_group_limit() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_yukari_2", -3827349351850627530);
+    let class = b.selector(&s).class.clone();
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a, c];
+        assert!(class.verify_target(b, &s, &mut found));
+        found
+    };
+    assert_eq!(pick(&mut b), [a]);
+    mark(&mut b, a, "yukari_s_2");
+    assert_eq!(pick(&mut b), [c]);
+    mark(&mut b, c, "yukari_s_2");
+    assert_eq!(pick(&mut b), [a]);
+
+    let unmarked = b.enemies().next().unwrap().0;
+    let mut board = crate::engine::Blackboard::default();
+    board.put("max_target", crate::engine::BlackboardValue::Number(3.));
+    b.read_selector_board(&s, &board);
+    let mut found = vec![a, c, unmarked];
+    class.post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [unmarked, a, c]);
+}
+
+#[test]
+fn a5_bdhkgt_counts_the_origin_and_falls_back_to_the_farthest_in_line() {
+    use crate::stage::GridPosition;
+    let (mut b, a, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_bdhkgt_2", -3564501022459145873);
+    let class = b.selector(&s).class.clone();
+    class.bound(&mut b, &s);
+    b.unit_mut(a).direction = 1;
+    let GridPosition { row, col } = b.grid(a);
+    let at = |n| GridPosition { row, col: col + n };
+    let pick = |b: &mut BattleController, mut tiles: Vec<GridPosition>| {
+        let before = b.random_imp().drawn;
+        class.post_filter_tiles(b, &s, &mut tiles);
+        assert_eq!(b.random_imp().drawn, before);
+        tiles
+    };
+    let diagonal = GridPosition {
+        row: row + 1,
+        col: col + 2,
+    };
+    let mut tiles = vec![at(1), at(4), at(2), at(3), at(-1), diagonal];
+    assert_eq!(pick(&mut b, tiles.clone()), [at(4)]);
+    tiles.push(at(0));
+    assert_eq!(pick(&mut b, tiles), [at(3)]);
+    assert_eq!(pick(&mut b, vec![at(0), at(2)]), [at(2)]);
+}
+
+#[test]
+fn tinman_prefers_the_farthest_tile_in_front_before_shuffling() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, owner, "skill/skchr_tinman_2", -6219421552040567171);
+    let root = b.root_tile(owner).unwrap();
+    let tile = |dx| crate::stage::GridPosition {
+        row: root.row,
+        col: root.col + dx,
+    };
+    for (direction, expected) in [(1, 2), (3, -2)] {
+        b.unit_mut(owner).direction = direction;
+        let mut found = vec![tile(1), tile(-1), tile(-2), tile(2)];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut found);
+        assert_eq!(found, [tile(expected)]);
+    }
+}
+
+#[test]
+fn a5_blitz_ranks_all_blocked_enemies_before_the_single_target_limit() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(first)).route.clone();
+    let second = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_457_blitz",
+        2110661877854212024,
+    );
+    let targeting = b.targeting(b.unit(owner).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    b.hold(owner, &[first, second]);
+    b.unit_mut(first)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(b.find_targets(&s).unwrap(), [first]);
+    b.add_buff(
+        second,
+        Some(owner),
+        Buff {
+            key: "stun".into(),
+            flags: vec![crate::engine::Flag::Stunned],
+            modifiers: vec![],
+            lifetime: None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(b.find_targets(&s).unwrap(), [second]);
+}
+
+#[test]
 fn r4_a1_chestnut_prefers_low_ep_but_treats_recovery_as_full() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "skill/skchr_chnut_1", 5150379605545327938);

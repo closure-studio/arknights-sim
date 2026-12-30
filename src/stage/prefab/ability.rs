@@ -701,6 +701,19 @@ impl AbilityRow for Row<'_, '_, '_> {
                 );
         self.resolved(name, buffs, own)
     }
+    fn extra_buffs(&mut self) -> Checked<Vec<BuffList>> {
+        let mut groups = Vec::new();
+        self.each("_extraBuffs", &mut |group| {
+            let mut buffs = Vec::new();
+            group.each("buffDatas", &mut |data| {
+                buffs.push(crate::parts::buff::component_request(data)?);
+                Ok(())
+            })?;
+            groups.push(buffs);
+            Ok(())
+        })?;
+        every(groups.iter().map(|g| self.resolved("_extraBuffs", g, true)))
+    }
     fn buff(&mut self, name: &'static str, own: bool) -> Checked<Arc<BuffData>> {
         let missing = |_| self.f.reject(name, Data("require BuffData"));
         let data = self.c.data.get(name).map_err(missing)?;

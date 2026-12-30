@@ -193,7 +193,9 @@ class Check:
                         expect(len(vector) == width, f'{where}: vector dimension')
                         for x in vector:
                             # Unity holds a value up to the next key by an infinite slope.
-                            if i not in (1, 2) or x != '7f800000':
+                            # The left slope of the first key is never read.
+                            first = i == 1 and len(times) == 1 and x == 'ff800000'
+                            if not first and (i not in (1, 2) or x != '7f800000'):
                                 value(x)
                 expect(increasing(times) and lo <= times[0] <= times[-1] <= hi, f'{where}: key times')
 

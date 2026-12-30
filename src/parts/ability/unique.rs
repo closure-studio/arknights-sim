@@ -1,7 +1,7 @@
-//! GloballUniqueBuffAbility: one unit at a time has its buff, the first that its selector finds.
+//! Unique buffs maintained by an ability's selector.
 use crate::engine::ability::{AbilityClass, Animated, BuffList};
 use crate::engine::{BattleController, BuffId, Fp, ObjectPtr};
-use crate::entity::{AbilityRef, BuffData, States, TargetSource};
+use crate::entity::{AbilityRef, BuffData, FinishReason, States, TargetSource};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -108,5 +108,102 @@ impl AbilityClass for Unique {
     fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
         self.base.detached(b, a);
         self.remove(b, a);
+    }
+}
+
+/// GlobalUniqueBuffToTargetsBySelectorAbility, 3093258: a change replaces the entire set.
+#[derive(Debug)]
+pub(crate) struct UniqueSet {
+    pub base: Animated,
+    pub buff: Arc<BuffData>,
+    pub clear_on_end: bool,
+}
+#[derive(Clone, Default)]
+struct Marks {
+    checking: bool,
+    targets: Vec<(ObjectPtr, BuffId)>,
+}
+impl UniqueSet {
+    /// 3092E84
+    fn remove(b: &mut BattleController, a: &AbilityRef) {
+        let mut i = 0;
+        while let Some(&(ptr, buff)) = b.ability(a).own.get::<Marks>().targets.get(i) {
+            if ptr.lock(b).is_some() {
+                b.remove_buff(buff);
+            }
+            i += 1;
+        }
+        b.ability_mut(a).own.get_mut::<Marks>().targets.clear();
+    }
+}
+impl AbilityClass for UniqueSet {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Marks::default());
+    }
+    fn target_source(&self, _: &BattleController, _: &AbilityRef) -> TargetSource {
+        TargetSource::Owner
+    }
+    fn always_include(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        false
+    }
+    fn active_buffs(&self, _: &BattleController, _: &AbilityRef) -> BuffList {
+        Arc::default()
+    }
+    /// 3092D58
+    fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.reset(b, a);
+        *b.ability_mut(a).own.get_mut() = Marks::default();
+    }
+    /// 3092CD4
+    fn spell_start(&self, b: &mut BattleController, a: &AbilityRef) -> bool {
+        let started = self.base.spell_start(b, a);
+        if started {
+            b.ability_mut(a).own.get_mut::<Marks>().checking = true;
+        }
+        started
+    }
+    /// 30931B4, 3093258, 3093C08
+    fn tick_ability(&self, b: &mut BattleController, a: &AbilityRef, dt: Fp) {
+        self.base.tick_ability(b, a, dt);
+        if !b.ability(a).own.get::<Marks>().checking {
+            return;
+        }
+        let Some(selector) = b.ability_selector(a) else {
+            return;
+        };
+        let found = b.find_targets(&selector).unwrap_or_default();
+        let held = &b.ability(a).own.get::<Marks>().targets;
+        if held.len() == found.len()
+            && held
+                .iter()
+                .all(|(p, _)| p.lock(b).is_some_and(|id| found.contains(&id)))
+        {
+            return;
+        }
+        Self::remove(b, a);
+        for id in found {
+            let ptr = ObjectPtr::new(b, id);
+            if let Some(buff) = b.give_ability_buff(a, id, &self.buff) {
+                let held = b.ability_mut(a).own.get_mut::<Marks>();
+                held.targets.push((ptr, buff));
+            }
+        }
+    }
+    /// 309310C
+    fn cast_end(&self, b: &mut BattleController, a: &AbilityRef, reason: FinishReason) {
+        self.base.cast_end(b, a, reason);
+        if self.clear_on_end {
+            b.ability_mut(a).own.get_mut::<Marks>().checking = false;
+            Self::remove(b, a);
+        }
+    }
+    /// 3092E10
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.detached(b, a);
+        Self::remove(b, a);
     }
 }

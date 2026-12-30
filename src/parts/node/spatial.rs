@@ -67,6 +67,13 @@ enum Spatial {
     },
     FaceDirection(Target, i32),
     DefaultDirection(Target, i32, Option<String>),
+    DirectionOffset {
+        source: Target,
+        target: Target,
+        reverse: bool,
+        except: bool,
+        offset: crate::stage::GridPosition,
+    },
     Direction(Target, Target, Judge),
     Distance(Target, Target, f32, Option<String>),
     RootDistance(Target, Comparison, Fp),
@@ -278,6 +285,15 @@ pub(in crate::parts) fn default_direction(o: &mut Object<'_>, _: &mut Site<'_, '
         dir,
         key,
     )))
+}
+pub(in crate::parts) fn direction_offset(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::DirectionOffset {
+        source: target(o, "_source")?,
+        target: target(o, "_target")?,
+        reverse: o.bool("_targetToSource")?,
+        except: o.bool("_exceptThisOffset")?,
+        offset: crate::stage::level::grid(o.get("_offset")?)?,
+    }))
 }
 pub(in crate::parts) fn direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let judge = one_of(
@@ -578,6 +594,24 @@ impl ActionNode for Spatial {
                     .unwrap_or(*dir);
                 i32::from(b.unit(id).direction) == want
             }),
+            // 3277760 / 415620C: rotate the grid difference into the chosen body direction.
+            Self::DirectionOffset {
+                source,
+                target,
+                reverse,
+                except,
+                offset,
+            } => {
+                let (Some(a), Some(t)) = (b.action_target(s, *source), b.action_target(s, *target))
+                else {
+                    return false;
+                };
+                let (from, to) = if *reverse { (t, a) } else { (a, t) };
+                let (x, y) = b.grid(from).center();
+                let (u, v) = b.grid(to).center();
+                let delta = crate::engine::turned_up((u - x, v - y), b.unit(from).direction);
+                (delta == offset.center()) ^ except
+            }
             // 32DC5F4 / 99EA740: FACE_TARGET uses map positions, not occupied tiles.
             Self::Direction(source, target, judge) => {
                 let (Some(a), Some(t)) = (b.action_target(s, *source), b.action_target(s, *target))

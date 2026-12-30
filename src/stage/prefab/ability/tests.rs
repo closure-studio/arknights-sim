@@ -263,6 +263,11 @@ fn shipped_component_readers() {
         ),
         ("ActiveBuffAbility", "char_4016_kazema", 459317470513039462),
         (
+            "ActiveOneOfBuffAbility",
+            "skchr_buildr_2",
+            8683009067381623145,
+        ),
+        (
             "AnimatedActionToOwnerAbility",
             "char_4016_kazema",
             -2305547045859915674,
@@ -271,6 +276,11 @@ fn shipped_component_readers() {
             "BuffAfterAffecting",
             "char_4016_kazema",
             -5354781700799494042,
+        ),
+        (
+            "SetAtkScaleAsHostBased",
+            "sktok_motter_2",
+            -7183103180124967959,
         ),
         (
             "SetAtkScaleAsHostBasedFixed",
@@ -521,6 +531,11 @@ fn shipped_component_readers() {
             "FilterBuffToggleChecker",
             "enemy_10106_mjcgst",
             5892870981107375641,
+        ),
+        (
+            "GlobalUniqueBuffToTargetsBySelectorAbility",
+            "skchr_bryota_2",
+            -6953814720423788158,
         ),
         (
             "GloballUniqueBuffAbility",

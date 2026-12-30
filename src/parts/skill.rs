@@ -1,7 +1,7 @@
 //! Overrides of BasicSkill and its behaviours. The state machine and callbacks live on the owner.
 use crate::engine::{
     Arg, BattleController as Battle, Blackboard, BuffEvent, Flag, Fp, InstanceId as Id, UnitEvent,
-    ability::Channel,
+    Validator, ability::Channel,
 };
 use crate::entity::{
     AbilityBuff, AbilityRef, Character, FinishReason, Refusal, Registrant, Replaced,
@@ -21,6 +21,7 @@ type PartReader = fn(&mut dyn Fields) -> Result<Behaviour>;
 #[derive(Clone, Copy)]
 pub(crate) enum BehaviourReader {
     Plain(PartReader),
+    Validated(fn(&mut dyn Fields, Option<Validator>) -> Result<Behaviour>),
     Singles(PartReader, &'static [&'static str]),
     Stages(
         fn(&mut dyn Fields, [usize; 3]) -> Result<Behaviour>,
@@ -814,8 +815,9 @@ struct Fever {
     key: String,
     starts: bool,
     cooldown: bool,
+    validator: Option<Validator>,
 }
-pub(super) fn fever(d: &mut dyn Fields) -> Result<Behaviour> {
+pub(super) fn fever(d: &mut dyn Fields, validator: Option<Validator>) -> Result<Behaviour> {
     // Only a fever makes native use them.
     d.ignore(
         Unused::Native,
@@ -828,6 +830,7 @@ pub(super) fn fever(d: &mut dyn Fields) -> Result<Behaviour> {
         ],
     );
     Ok(Arc::new(Fever {
+        validator,
         key: d.word("_feverKey")?.unwrap_or_default(),
         starts: d.truth("_tryJoinFeverOnSkillStart")?,
         cooldown: d.truth("_updateAbilityCooldown")?,
@@ -836,8 +839,21 @@ pub(super) fn fever(d: &mut dyn Fields) -> Result<Behaviour> {
 impl SkillBehaviour for Fever {
     fn event(&self, b: &mut Battle, id: Id, _: usize, event: SkillEvent) {
         match event {
-            // 2A5C43C, if the meter is full.
+            // 2A5C24C: alongside the skill's other validators.
+            SkillEvent::Assign => {
+                if let Some(v) = &self.validator {
+                    b.set_validator(&b.main_skill(id), v);
+                }
+            }
+            // 2A5C410: Validate(owner) gates the fever attempt, not the cast.
             SkillEvent::Succeed if self.starts => {
+                if self
+                    .validator
+                    .as_ref()
+                    .is_some_and(|v| !b.validator_takes(v, &b.main_skill(id), id, false))
+                {
+                    return;
+                }
                 b.change_fever(&self.key, id, None);
             }
             // 2A5C578, whether there was a fever or not.
