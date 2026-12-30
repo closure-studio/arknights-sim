@@ -295,6 +295,7 @@ impl BattleController {
     ) -> Unit {
         let player_side = self.object_manager.instances[id.0].player_side();
         let mut unit = Unit::new(class, panel, player_side, side, combat, kept);
+        unit.set_fly_hit(false); // CharacterAnimator.OnReset 26A5B88.
         if unit.object == 0 {
             unit.object = self.instance_uid(id);
         }
@@ -701,6 +702,12 @@ impl BattleController {
             return;
         }
         self.tick_animation_fp(id, dt);
+        // 26A5CD4 skips block mode after OnFinish clears the cached character (26A5D7C).
+        if self.is_character(id) {
+            let flies =
+                self.unfinished(id) && self.block_mode(id) == crate::stage::map::MotionMode::Fly;
+            self.unit_mut(id).set_fly_hit(flies);
+        }
     }
     pub(super) fn tick_content(&mut self, id: InstanceId, dt: Fp) {
         // One that was recycled since the snapshot is not asked for (29D64B0-650C): a unit finds that it is not

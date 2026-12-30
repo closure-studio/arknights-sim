@@ -205,6 +205,22 @@ impl BattleController {
         Ok(match *aim {
             Aim::None => None,
             Aim::Unit(ptr) => ptr.lock(self).map(|id| self.root_position(id)),
+            Aim::FaceHit(ptr, face) => {
+                let Some(id) = ptr.lock(self) else {
+                    return Ok(None);
+                };
+                let unit = self.unit(id);
+                let body = unit.body.as_ref().expect("bound hit transform");
+                let point = body
+                    .hit
+                    .as_ref()
+                    .and_then(|hit| hit.points[face])
+                    .expect("bound face");
+                let at = body
+                    .frame(MountKind::HIT)
+                    .map_or(point, |frame| frame.point(point, unit.pose()));
+                Some(self.mount(id, MountKind::HIT, at))
+            }
             Aim::Mount(ptr, kind) => {
                 let Some(id) = ptr.lock(self) else {
                     return Ok(None);
@@ -223,6 +239,18 @@ impl BattleController {
             Aim::Shot(ptr) => ptr.lock(self).map(|id| self.shot(id).position),
             Aim::Fixed(at) | Aim::Directed(at, _) => Some(at),
         })
+    }
+    /// 27B20E4 → 2BC5150 → 26A474C reads the active face, not GetMountPoint's bake (2BC8CAC).
+    pub(crate) fn hit_mount(&self, id: InstanceId) -> Aim {
+        let unit = self.unit(id);
+        let Some(hit) = unit.body.as_ref().and_then(|body| body.hit.as_ref()) else {
+            return self.aim_at(id, MountKind::HIT);
+        };
+        let face = hit.faces[unit.animation_face()];
+        if hit.points[face].is_none() {
+            return self.aim_at(id, MountKind(0));
+        }
+        Aim::FaceHit(ObjectPtr::new(self, id), face)
     }
     pub(crate) fn aim_at(&self, id: InstanceId, kind: MountKind) -> Aim {
         Aim::Mount(ObjectPtr::new(self, id), kind)

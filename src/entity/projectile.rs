@@ -136,6 +136,8 @@ pub(crate) enum Aim {
     None,
     Unit(ObjectPtr),
     Mount(ObjectPtr, MountKind),
+    /// Entity.hitMountPoint keeps the face transform chosen at lookup (27B2328).
+    FaceHit(ObjectPtr, usize),
     Tile(GridPosition),
     /// Another projectile, which is followed and not traced.
     Shot(ObjectPtr),

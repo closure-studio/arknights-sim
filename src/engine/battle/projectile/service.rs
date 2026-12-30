@@ -19,7 +19,7 @@ impl BattleController {
     /// place is neither. What stays of a unit is where it stands, also if a mount point of it is traced (29E5E40).
     pub(crate) fn trace_target(&mut self, id: InstanceId, to: &Aim) {
         let (trace, at) = match *to {
-            Aim::Unit(ptr) | Aim::Mount(ptr, _) => {
+            Aim::Unit(ptr) | Aim::Mount(ptr, _) | Aim::FaceHit(ptr, _) => {
                 let at = ptr.lock(self).map(|id| self.root_position(id));
                 (Some(ptr), at)
             }

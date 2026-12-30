@@ -760,6 +760,7 @@ impl BattleController {
         self.drop_casts(id);
         self.stop_recovery(id);
         self.emit(UnitEvent::Finish, id, Arg::Nothing);
+        self.unit_mut(id).set_fly_hit(false); // 2BCECF8 → 26A5D70.
         // 2BCED08: finish callbacks can reattach abilities after ClearAbilities.
         self.detach_mode(id, false);
         // 27DC83C-908, the first of those who hear of it.
