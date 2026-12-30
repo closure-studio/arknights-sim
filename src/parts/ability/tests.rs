@@ -1021,7 +1021,49 @@ fn ice_shield_replaces_an_occupant_and_seals_empty_ground_without_a_card() {
         }
     }
     changed.set(Enemy, from.1, (from.2, "_spawnSelf"), json!(1));
-    assert!(changed.ability(Enemy, from.1, from.2).is_err());
+    let a = attach_of(&changed, &mut b, boss, from, &[]);
+    b.cast_on_tile(&a, at, &b.ability_effects(&a));
+    assert!(b.bottom(at).is_none()); // 3054BE8: an enemy is not a Trap.
+}
+
+#[test]
+fn b6_tree_spawns_a_fresh_non_card_with_the_live_direction() {
+    let tables = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let run = Run::load(&tables, "act41side_02", &prefabs, &Input::default()).unwrap();
+    let tree = "trap_218_fttree";
+    let mut copies = run
+        .squad
+        .iter()
+        .filter(|d| d.member.character == tree && !d.preset && d.placed.is_none());
+    let member = copies.next().unwrap().member.clone();
+    assert!(copies.next().is_none());
+    assert_eq!(
+        (member.card, member.level, member.skill, member.skill_level),
+        (0, 1, 0, 1)
+    );
+    let mut b = BattleController::new(0);
+    b.start_game(run.into());
+    frames(&mut b, 2);
+    let owner = b
+        .all_tiles()
+        .filter_map(|at| b.bottom(at))
+        .find(|&id| b.unit_key(id) == tree)
+        .unwrap();
+    let a = b.main_skill(owner);
+    let at = b
+        .all_tiles()
+        .find(|&at| b.bottom(at).is_none() && &*b.tile(at).key == "tile_road")
+        .unwrap();
+    for direction in [1, 2] {
+        let mut copy = b.clone();
+        copy.unit_mut(owner).direction = direction;
+        copy.cast_on_tile(&a, at, &copy.ability_effects(&a));
+        let spawned = copy.bottom(at).unwrap();
+        assert_eq!(copy.character_data(spawned).member, member);
+        assert_eq!(copy.unit(spawned).direction, direction);
+        assert_eq!(copy.unit(spawned).side, copy.unit(owner).side);
+    }
 }
 
 #[test]

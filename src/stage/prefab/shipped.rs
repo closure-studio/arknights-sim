@@ -693,6 +693,34 @@ fn r4_b4_display_and_attack_share_the_shipped_tree_selector() {
 }
 
 #[test]
+fn b6_treant_uses_its_child_mesh_without_a_separate_skin_or_bake() {
+    let key = "trap_219_fttreant";
+    let p = &*LEVEL_INPUTS;
+    Log::load(|log| p.check_operator(log, key)).unwrap();
+    let clips = Shipped::clips(key);
+    let mesh = clips.mesh().unwrap();
+    assert!(mesh.points.contains_key(&crate::entity::MountKind::HIT));
+    assert_eq!(&*mesh.clips["Born"].name, "Appear");
+    assert!(mesh.timing("Born").is_some());
+
+    let mut changed = Shipped::open();
+    changed.drop(AssetKind::Token, key, "MeshAnimator");
+    decode_unit(&mut changed.prefabs, key);
+    let missing = &changed.prefabs;
+    let err = Log::load(|log| missing.check_operator(log, key)).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("registered character prefab and default skin")
+    );
+    let err = Log::load(|log| {
+        missing.missing_animation(log, key);
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("BakeMuzzleData"));
+}
+
+#[test]
 fn the_scene_controller_has_no_hit_point_unless_the_transform_is_stable() {
     let key = "trap_042_tidectrl";
     let clips = Shipped::clips(key);

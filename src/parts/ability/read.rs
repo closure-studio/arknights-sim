@@ -47,6 +47,7 @@ pub(crate) trait AbilityRow: Fields {
         self.check_fp_override_if(key, |_| true)
     }
     fn check_fp_override_if(&self, key: &str, used: fn(f32) -> bool) -> Result<()>;
+    fn trap_owner(&self) -> Option<&crate::stage::Member>;
     fn instance(&mut self, member: &crate::stage::Member);
     fn element_break(&mut self, element: crate::entity::Element, ratio: f32) -> Result<()>;
     fn animation_key(&self) -> Result<Arc<str>>;
@@ -560,10 +561,24 @@ fn spawned_buffs(r: &mut Row<'_>) -> Result<BuffList> {
 
 pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
     let base = tile_action(r)?;
-    if r.truth("_spawnSelf")? {
-        return Err(r.reject("_spawnSelf", Abilities("require a serialized instance")));
-    }
-    let member = crate::parts::unit::token(r, "favorBattlePhase")?;
+    let spawn_self = r.truth("_spawnSelf")?;
+    let member = if spawn_self {
+        // 3054BE8–3054C98: only Trap supplies data, and only these four fields survive.
+        r.ignore(Unused::Native, &["_tokenToSpawn"]);
+        r.trap_owner().map(|m| crate::stage::Member {
+            character: m.character.clone(),
+            level: m.level,
+            skill: m.skill,
+            skill_level: m.skill_level,
+            card: 0,
+            phase: 0,
+            favor: 0,
+            potential: 0,
+            module: None,
+        })
+    } else {
+        crate::parts::unit::token(r, "favorBattlePhase")?
+    };
     if let Some(token) = &member {
         r.instance(token);
     }
@@ -581,6 +596,7 @@ pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
     let token = tile::Instance {
         base,
         member,
+        spawn_self,
         side,
         way: way as u8,
         check: r.truth("_checkBuildableType")?,
