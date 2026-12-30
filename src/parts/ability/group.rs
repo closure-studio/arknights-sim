@@ -413,6 +413,13 @@ impl<G: Plan> AbilityClass for Group<G> {
                 b.reset_cooldown(&c, wait);
             }
         }
+        // 30ABB50 -> 30ABB5C: _SyncCooldownOnCastStartByOption runs in ResetCooldown, after StartCastingInternal.
+        if self.plan.follow_cast() {
+            if let Some(i) = jobs(b, a).selected {
+                let period = b.cooldown(&child(b, a, i));
+                retime(b, a, period);
+            }
+        }
     }
     fn stop_affect(&self, b: &mut BattleController, a: &AbilityRef) {
         b.standard_stop_affect(a);
@@ -805,9 +812,6 @@ impl Plan for Selectable {
                 let job = jobs_mut(b, a);
                 job.selected = Some(i);
                 job.next = (i + 1) % self.slots.len();
-                if self.follow {
-                    retime(b, a, b.cooldown(&c));
-                }
                 return true;
             }
         }
