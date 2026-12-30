@@ -1411,6 +1411,7 @@ static SORTS: &[Sort] = &[
     kind(23, sort::wounded_random),
     kind(27, sort::mass_des),
     kind(29, sort::sleeping_first),
+    kind(30, sort::resistable_first),
     kind(34, sort::newest),
     kind(37, sort::hp_then_ep),
     kind(38, sort::ep_then_hp),
