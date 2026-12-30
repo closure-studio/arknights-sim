@@ -1102,6 +1102,7 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
 /// `Torappu.Battle.Abilities.<class>`, and `Torappu.Battle.EmptyAbility`.
 pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilityChargeableGroup", Ability(ability::charge_group)),
+    ("AbilityExChargeGroup", Ability(ability::ex_charge_group)),
     ("AbilityFirstSucceedGroup", Ability(ability::first_succeed)),
     ("AbilityParallelGroup", Ability(ability::parallel)),
     ("AbilityRandomGroup", Ability(ability::random)),
@@ -1136,6 +1137,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AuraAbility", Ability(ability::contacts)),
     ("AuraAbilityRealCheck", Ability(ability::real_check)),
     ("RandomAuraAbility", Ability(ability::random_aura)),
+    (
+        "ExChargeRangedAttack",
+        Scaled(ability::ex_charge_reactor, "atk_scale"),
+    ),
     (
         "ChargeRangedAttack",
         Scaled(ability::charge_reactor, "atk_scale"),

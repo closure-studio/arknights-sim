@@ -502,6 +502,7 @@ impl Components {
                     "UberEffectEmitter"
                     | "MultiHitUberEffectEmitter"
                     | "MultiChargeUberEffectEmitter"
+                    | "MultiExChargeUberEffectEmitter"
                     | "UberAnimationEffectEmitter" => part.data.effect_options(user, t),
                     "ChannelingEffectEmitter" => {
                         part.data.visual_keys(user, t, &["_effect", "_hitEffect"])
@@ -545,6 +546,7 @@ impl Components {
                 name,
                 "UberEffectEmitter"
                     | "MultiChargeUberEffectEmitter"
+                    | "MultiExChargeUberEffectEmitter" // 313392C / 3133B3C / 3133D84
                     | "SimpleEffectEmitter"
                     | "SoundEmitter"
             ) {
@@ -1077,11 +1079,13 @@ impl AbilityRow for Row<'_, '_, '_> {
             if name == "_abilitiesToRefresh" && index.is_none() {
                 continue;
             }
-            let key = self.graph.read(
-                &path,
-                self.sources,
-                index.ok_or_else(|| path.reject("", Data("require a child ability")))?,
-            )?;
+            let index = index.ok_or_else(|| path.reject("", Data("require a child ability")))?;
+            if class(self.c) == Some("AbilityExChargeGroup")
+                && h.components.get(&index).and_then(class) != Some("ExChargeRangedAttack")
+            {
+                return Err(path.reject("", Data("require an ExChargeRangedAttack")));
+            }
+            let key = self.graph.read(&path, self.sources, index)?;
             self.children.push((key, trigger));
         }
         if self.children.is_empty()
@@ -1140,21 +1144,34 @@ impl AbilityRow for Row<'_, '_, '_> {
         };
         let root = root.ok_or_else(|| self.f.reject(field, pending))?;
         let ability = reference(self.f, h, &self.c.data, "_chargeAbility")?
-            .filter(|i| h.components.get(i).and_then(class) == Some("ChargeRangedAttack"))
-            .ok_or_else(|| {
-                self.f
-                    .reject("_chargeAbility", Data("require a local ChargeRangedAttack"))
-            })?;
+            .ok_or_else(|| self.f.reject("_chargeAbility", pending))?;
+        let ex = match h.components.get(&ability).and_then(class) {
+            Some("ChargeRangedAttack") => false,
+            Some("ExChargeRangedAttack") if !grouped => true,
+            _ => {
+                return Err(self
+                    .f
+                    .reject("_chargeAbility", Data("require a local ChargeRangedAttack")));
+            }
+        };
         let own = reference(self.f, h, &root.data, "_traitAbility")?;
-        if !grouped {
+        let (group, expected) = if grouped {
+            (
+                reference(self.f, h, &self.c.data, field)?,
+                "AbilityChargeableGroup",
+            )
+        } else {
             self.ignore(Unused::Native, &["_chargeableGroup"]);
-            self.check(own == Some(ability), field, pending);
-            return Ok(None);
-        }
-        let group = reference(self.f, h, &self.c.data, field)?
+            if own == Some(ability) {
+                return Ok(None);
+            }
+            self.check(ex, field, pending);
+            (own, "AbilityExChargeGroup")
+        };
+        let group = group
             .filter(|&i| own == Some(i))
             .and_then(|i| h.components.get(&i))
-            .filter(|c| class(c) == Some("AbilityChargeableGroup"))
+            .filter(|c| class(c) == Some(expected))
             .ok_or_else(|| self.f.reject(field, pending))?;
         let members = group
             .data
