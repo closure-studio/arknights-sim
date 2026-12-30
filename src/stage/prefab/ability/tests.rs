@@ -382,6 +382,8 @@ fn shipped_component_readers() {
             "char_4236_tmslot",
             3716932862936759501,
         ),
+        ("BoomberangTrait", "char_4100_caper", -6432310474686629787),
+        ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (

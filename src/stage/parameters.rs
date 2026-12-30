@@ -1144,8 +1144,12 @@ impl ModuleLevel {
         let (resource, target) = (resource?, target?);
         let name = target.string()?;
         let brings = ["TRAIT", "TALENT"].contains(&name);
-        let rule = "require a prefab for the target TRAIT or TALENT, and none for another one";
-        resource.require(nonempty(&resource)? == brings, Data(rule))?;
+        // 2FDA850, 2FDB190: DISPLAY can repeat a resource but never installs it.
+        let rule = "require a prefab for TRAIT or TALENT only (DISPLAY is not installed)";
+        resource.require(
+            nonempty(&resource)? == brings || name == "DISPLAY",
+            Data(rule),
+        )?;
         placed?;
         let candidate = |bundle: Field<'_>, of_trait| {
             let data = selected(bundle.clone().object()?, m, |candidate| {
@@ -1206,6 +1210,46 @@ impl ModuleLevel {
         }
         Ok(())
     }
+}
+
+#[test]
+fn a3_wscoot_display_neither_installs_nor_supplies_the_talent_prefab() {
+    let file = Path::new("data").join(MODULE_LEVELS);
+    let key = "uniequip_002_wscoot";
+    let mut module = Log::load(|log| crate::read::Table::new(file.clone()).get(log, key))
+        .unwrap()
+        .unwrap();
+    let member = Member {
+        card: 1,
+        character: "char_445_wscoot".into(),
+        phase: 2,
+        level: 40,
+        favor: 0,
+        potential: 0,
+        skill: -1,
+        skill_level: 0,
+        module: None,
+    };
+    let read = |value: &Value| {
+        Log::load(|log| {
+            let mut row = Field::root(log, &file, value).object()?;
+            row.int("equipLevel")?;
+            ModuleLevel::read(row, &member, Ok(()), (key, 0), &Conversion::default())
+        })
+    };
+    let phase = &mut module["phases"][0];
+    let level = read(phase).unwrap();
+    assert!(level.prefabs.trait_ability.is_none() && level.trait_candidate.is_none());
+    assert_eq!(level.prefabs.talents.len(), 1);
+    assert_eq!(level.prefabs.talents[0].key, phase["parts"][0]["resKey"]);
+    phase["parts"][1]["resKey"] = Value::Null;
+    assert!(
+        read(phase)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("parts[1].resKey")
+    );
 }
 
 #[test]

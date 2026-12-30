@@ -247,6 +247,70 @@ impl ActionNode for Bleeding {
     }
 }
 
+/// FetchHpToBlackboard.Execute 3236890. The board supplies the desired HP, not a destination.
+#[derive(Debug)]
+struct FetchHp {
+    target: Target,
+    key: String,
+    buff: Option<String>,
+    ratio: bool,
+    flags: u32,
+}
+pub(in crate::parts) fn fetch_hp(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    n.ignore(Unused::Native, &["_damageType"]);
+    Ok(Box::new(FetchHp {
+        target: target(n, "_targetType")?,
+        key: n.string("_blackboardStr")?.into(),
+        buff: optional_key(n, "_buffNameOfBlackboard")?,
+        ratio: n.bool("_isHpRatio")?,
+        flags: flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?,
+    }))
+}
+impl ActionNode for FetchHp {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        1 // 3236814 DAMAGE
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.target) else {
+            return false;
+        };
+        let board = match &self.buff {
+            None => board,
+            Some(key) => b
+                .enabled_buffs(id, key, crate::engine::By::Anyone)
+                .next()
+                .and_then(|first| b.unit(id).buffs.board(first.uid)),
+        };
+        let Some(value) = b.board(board).number(&self.key).map(Fp::from_float) else {
+            return false;
+        };
+        let change = if self.ratio {
+            (value - crate::parts::target::sort::hp_ratio(b, id)) * b.unit(id).max_hp()
+        } else {
+            value - b.unit(id).hp
+        };
+        if change == Fp::default() {
+            return false;
+        }
+        // 3236B38: preserve the event pair even when the recipient is the buff owner.
+        let mut hp = Modifier::hp(change, ObjectPtr::new(b, id));
+        hp.source = s.source.map(|id| ObjectPtr::new(b, id));
+        hp.target = s.target.map(|id| ObjectPtr::new(b, id));
+        hp.flags |= self.flags;
+        b.apply_modifier(id, &mut hp, false)
+    }
+}
+
 #[derive(Debug)]
 struct Equalize {
     source: Target,
@@ -903,6 +967,63 @@ impl ActionNode for Vampire {
             let ptr = ObjectPtr::new(b, id);
             let mut heal = Modifier::heal(amount, Some(ptr), ptr);
             b.apply_modifier(id, &mut heal, false);
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct HealViaDamage {
+    owner: Target,
+    ability: String,
+    scale: String,
+}
+
+pub(in crate::parts) fn heal_via_damage(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(HealViaDamage {
+        owner: target(n, "_owner")?,
+        ability: n.string("_healAbilityName")?.into(),
+        scale: n.string("_scaleKey")?.into(),
+    }))
+}
+
+impl ActionNode for HealViaDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        2
+    }
+    // 325FD08, 2735C0C: calculate on the owner, but cast from the snapshot source.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if s.modifier.is_cancelled() {
+            return false;
+        }
+        let owner = b.action_target(s, self.owner);
+        let Some(id) = owner.filter(|_| s.modifier.is_damage()) else {
+            return true;
+        };
+        let atk = s.modifier.value() * b.fp(board, &self.scale, 0.);
+        if atk.at_most(Fp::default()) {
+            return true;
+        }
+        let info = AttackInfo::new(atk, DamageType::Heal, Fp::from(1));
+        let value = b.unit(id).calculate(&info, None);
+        if let Some(a) = s.source.and_then(|id| b.named_ability(id, &self.ability)) {
+            let dest = b.ability(&a).board.clone();
+            b.write(
+                Some(&dest),
+                "value",
+                BlackboardValue::Number(value.as_float()),
+            );
+            b.cast_direct(&a, None, true);
         }
         true
     }

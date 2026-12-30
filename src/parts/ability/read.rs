@@ -861,6 +861,16 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     r.passive(buffs);
     Ok(Arc::new(passive::Passive))
 }
+pub(in crate::parts) fn boomberang_trait(r: &mut Row<'_>) -> Result<Class> {
+    passive(r)?;
+    Ok(Arc::new(super::boomberang::Boomberang {
+        skin: r.word("_skinKey")?.unwrap_or_default().into(),
+        buffs: r.buffs("_activeBuffsWhenProjectileComeback")?, // 30BE13C
+    }))
+}
+pub(in crate::parts) fn boomberang_behaviour(_: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(super::boomberang::OnCast))
+}
 pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
     passive(r)?;
     for key in ["init_atk_scale", "delta_atk_scale", "max_atk_scale"] {

@@ -105,6 +105,10 @@
       648389,
       "65c5f9e75e34843bc72ba4ebc1b2c9e25d14321478947d99f7536fe8cc85dad4"
     ],
+    "battle/prefabs/effects/hdbell.a695e7.ab": [
+      442139,
+      "abe083bcef5c9e1d973c5a6dec1f22f25483f1f09825ed55c756d4ce7c7661be"
+    ],
     "battle/prefabs/effects/hodrer.7430cc.ab": [
       800403,
       "79d8f73ac06c5e6252633954d983c7cdf95784171aaf369d13f12d6821012eff"
@@ -844,6 +848,14 @@
       ],
       "children": []
     },
+    "common_spring_water_hit": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
     "common_waterElementExplosion": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
@@ -1328,6 +1340,54 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "enemy_dhtb_attack_1_hit_1": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "ParticleEffect",
+        "EffectRandomRotate"
+      ],
+      "children": [],
+      "steps": [
+        {
+          "$type": "EffectRandomRotate",
+          "_ignoreOwnerValid": false,
+          "_rotateYFlipLOrR": true,
+          "_rotateAlongXAxis": false,
+          "_minRotateAngleAlongXAxis": 0.0,
+          "_maxRotateAngleAlongXAxis": 360.0,
+          "_rotateAlongYAxis": true,
+          "_minRotateAngleAlongYAxis": 0.0,
+          "_maxRotateAngleAlongYAxis": 360.0,
+          "_rotateAlongZAxis": false,
+          "_minRotateAngleAlongZAxis": 0.0,
+          "_maxRotateAngleAlongZAxis": 360.0
+        }
+      ]
+    },
+    "enemy_dhtb_attack_2_hit_1": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "ParticleEffect",
+        "EffectRandomRotate"
+      ],
+      "children": [],
+      "steps": [
+        {
+          "$type": "EffectRandomRotate",
+          "_ignoreOwnerValid": false,
+          "_rotateYFlipLOrR": true,
+          "_rotateAlongXAxis": false,
+          "_minRotateAngleAlongXAxis": 0.0,
+          "_maxRotateAngleAlongXAxis": 360.0,
+          "_rotateAlongYAxis": true,
+          "_minRotateAngleAlongYAxis": 0.0,
+          "_maxRotateAngleAlongYAxis": 360.0,
+          "_rotateAlongZAxis": false,
+          "_minRotateAngleAlongZAxis": 0.0,
+          "_maxRotateAngleAlongZAxis": 360.0
+        }
+      ]
     },
     "enemy_dsbish_blood_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
@@ -2874,6 +2934,13 @@
       ],
       "children": []
     },
+    "hdbell_skill_trail_01_end": {
+      "bundle": "battle/prefabs/effects/hdbell.a695e7.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "hodrer_skill_01_buff_01": {
       "bundle": "battle/prefabs/effects/hodrer.7430cc.ab",
       "scripts": [
@@ -4114,6 +4181,14 @@
       "children": []
     },
     "token_10030_mlyss_wtrman_c3_to_c0": {
+      "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "token_bstalk_die_02": {
       "bundle": "pkgrps/btl_pfb_fx_token_0.70f7f7.ab",
       "scripts": [
         "FxDelay",
