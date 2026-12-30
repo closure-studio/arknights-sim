@@ -30,6 +30,7 @@ enum Condition {
         threshold: String,
         default: f32,
     },
+    RemainTime(f32),
     EnemyLevel(Target, i32),
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
@@ -256,6 +257,12 @@ pub(in crate::parts) fn remaining_time(o: &mut Object<'_>, _: &mut Site<'_, '_>)
         threshold: o.string("_checkTimeKey")?.into(),
         default: o.float("_checkTime")?,
     }))
+}
+
+pub(in crate::parts) fn remain_time(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RemainTime(
+        o.float("_checkRemainTime")?,
+    )))
 }
 
 pub(in crate::parts) fn available(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -794,7 +801,8 @@ impl ActionNode for Condition {
             | Self::SkillIndex(..)
             | Self::HasSp(..)
             | Self::AttackCount(..)
-            | Self::AttackState(..) => BUFF,
+            | Self::AttackState(..)
+            | Self::RemainTime(_) => BUFF,
             _ => ALL,
         }
     }
@@ -855,6 +863,11 @@ impl ActionNode for Condition {
                         compare.test(buff.remaining, Fp::from_float(time))
                     })
             }
+            // 32D15D8: requires snapshot.buff and MathUtil.LE(remainingTime, FP(_checkRemainTime)).
+            Self::RemainTime(limit) => s
+                .buff
+                .and_then(|p| b.unit(p.target).buffs.state(p.uid))
+                .is_some_and(|buff| buff.remaining.at_most(Fp::from_float(*limit))),
             // 32EEEF4 / 2A555F0 counts charges without checking whether the skill can start.
             Self::Available(who, cmp, default) => {
                 let (Some(id), Some(_)) =

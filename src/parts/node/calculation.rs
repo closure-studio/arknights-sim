@@ -33,6 +33,7 @@ enum Op {
     Heal,
     Scale(Option<String>),
     Sp(Target, String, bool),
+    SpCost(Target, String),
     Hp(Target, String),
     RecordHp(Target, Option<String>, HpRecord, bool),
     Blocked(Target, String),
@@ -156,6 +157,12 @@ pub(in crate::parts) fn sp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
 }
 pub(in crate::parts) fn hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Hp(
+        target(o, "_targetType")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+    )))
+}
+pub(in crate::parts) fn sp_cost(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::SpCost(
         target(o, "_targetType")?,
         o.word("_blackboardKey")?.unwrap_or_default(),
     )))
@@ -360,6 +367,19 @@ impl ActionNode for Op {
                     return false;
                 }
                 b.write(src, key, Value::Number(b.unit(id).block.list.len() as f32));
+                true
+            }
+            // 31AB6B8: returns true without writing when the character has no mainSkill.
+            Self::SpCost(who, key) => {
+                let Some(id) = b
+                    .action_target(s, *who)
+                    .filter(|&id| b.is_character(id) && !key.is_empty())
+                else {
+                    return false;
+                };
+                if b.has_skill(id) {
+                    b.write(src, key, Value::Number(b.skill(id).config.cost as f32));
+                }
                 true
             }
             // 31A0B7C / 31A1EB4 / 31A1278: FetchHost is virtual; current HP overrides GetValue.
