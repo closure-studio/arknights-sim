@@ -54,8 +54,8 @@ pub(super) struct FighterData {
     // MultiSpineAnimator.Init 26AEBD0 starts at zero, SwitchSpine 26AE844 selects one row.
     spine_index: usize,
     skeletons: Vec<Skeleton>,
-    /// Down key -> (attack path, key used for its clock, required projectile mounts).
-    down_attacks: BTreeMap<String, (i64, String, Vec<MountKind>)>,
+    /// Down key -> (attack path, key used for its clock, target-facing down check, required projectile mounts).
+    down_attacks: BTreeMap<String, (i64, String, bool, Vec<MountKind>)>,
     down_skin: Option<PathBuf>,
 }
 
@@ -550,6 +550,7 @@ impl FighterData {
             self.enemy = Some(Faults::read(|f| enemy::read(f, h)));
         } else {
             // 306C6FC–306C83C: a target-facing attack uses faceDirection instead of direction.
+            // 3116A40–3116A98: ThreePartOneshotAnimation chooses by its own _faceToTarget.
             for mode in &graph.modes {
                 let Some(a) = &mode.attack else { continue };
                 if mode.combat.is_some() {
@@ -572,7 +573,11 @@ impl FighterData {
                 let attack = if ranged {
                     let Some(c) = child() else { continue };
                     c
-                } else if attack.name == "Torappu.Battle.Abilities.MeleeAttack" {
+                } else if matches!(
+                    attack.name,
+                    "Torappu.Battle.Abilities.MeleeAttack"
+                        | "Torappu.Battle.Abilities.RangedAttack"
+                ) {
                     attack
                 } else {
                     continue;
@@ -590,7 +595,9 @@ impl FighterData {
                     continue;
                 };
                 let shots = shot_mounts(d);
+                let mut entry = None;
                 if !down.is_empty()
+                    && (ranged || attack.name == "Torappu.Battle.Abilities.MeleeAttack")
                     && d.is("_waitForAttackEvent", 1)
                     && d.is("_timeMode", 0)
                     && d.bits("_maxAnimScale").ok() == Some(1f32.to_bits())
@@ -598,19 +605,61 @@ impl FighterData {
                     && d.is("_faceToTarget", i32::from(ranged))
                     && shots.is_empty() != ranged
                 {
-                    let own = &h.components[&h.ids[&mode.path_id]].data;
-                    let Ok(Some(Hook(hooks))) = Faults::read(|f| Ok(Hook::read(f, h, own))) else {
-                        continue;
-                    };
-                    if hooks
-                        .iter()
-                        .any(|hook| hook.key(base) != Some(base) || hook.key(down) != Some(down))
-                    {
-                        continue;
+                    entry = Some((base.to_owned(), down.to_owned(), ranged));
+                } else if !ranged
+                    && down.is_empty()
+                    && base.is_empty()
+                    && d.is("_waitForAttackEvent", 1)
+                    && d.is("_timeMode", 0)
+                    && turns.iter().all(|key| d.is(key, 0))
+                {
+                    let mut oneshots = h.components.values().filter(|c| {
+                        c.owner == attack.owner
+                            && c.name == "Torappu.Battle.Abilities.ThreePartOneshotAnimation"
+                    });
+                    if let (Some(oneshot), None) = (oneshots.next(), oneshots.next()) {
+                        let o = &oneshot.data;
+                        let targeted = if o.is("_faceToTarget", 1) {
+                            Some(true)
+                        } else if o.is("_faceToTarget", 0) {
+                            Some(false)
+                        } else {
+                            None
+                        };
+                        if let (Some(targeted), Ok(bundle)) = (targeted, o.get("_down")) {
+                            let same_ends = o.value("_beginAnim") == bundle.value("beginAnim")
+                                && o.value("_endAnim") == bundle.value("endAnim");
+                            if o.is("m_Enabled", 1)
+                                && o.is("_overrideDownAnimation", 1)
+                                && (!targeted || same_ends)
+                            {
+                                if let (Some(base), Some(down)) = (
+                                    o.value("_oneshotAnim").and_then(Value::as_str),
+                                    bundle.value("oneshotAnim").and_then(Value::as_str),
+                                ) {
+                                    if !base.is_empty() && !down.is_empty() {
+                                        entry = Some((base.to_owned(), down.to_owned(), targeted));
+                                    }
+                                }
+                            }
+                        }
                     }
-                    self.down_attacks
-                        .insert(down.into(), (attack.id, base.into(), shots));
                 }
+                let Some((base, down, targeted)) = entry else {
+                    continue;
+                };
+                let own = &h.components[&h.ids[&mode.path_id]].data;
+                let Ok(Some(Hook(hooks))) = Faults::read(|f| Ok(Hook::read(f, h, own))) else {
+                    continue;
+                };
+                if hooks
+                    .iter()
+                    .any(|hook| hook.key(&base) != Some(&base) || hook.key(&down) != Some(&down))
+                {
+                    continue;
+                }
+                self.down_attacks
+                    .insert(down, (attack.id, base, targeted, shots));
             }
         }
         self.check(|this, f| {
