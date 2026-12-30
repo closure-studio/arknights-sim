@@ -669,7 +669,6 @@ impl BattleController {
         if let Some(skill) = &d.skill {
             unit.start_sp(&skill.config);
         }
-        let ground = b.dummy || !self.tile(b.tile).highland;
         let now = self.fixed_play_time();
         self.place_character(
             id,
@@ -701,7 +700,8 @@ impl BattleController {
                 tile: b.tile,
                 born_remaining: Fp::default(),
                 born_override: d.deployment.override_born,
-                height: if ground { 0. } else { run.highland },
+                height: 0.,
+                last_tile_height: -1.,
                 skill: d.skill.clone(),
             },
         );
@@ -710,6 +710,8 @@ impl BattleController {
     /// _BuildAtInternal 2B5ED40.
     fn init_build(&mut self, id: Id, b: Build) {
         if !b.dummy {
+            // 2B5F054: after overlap callbacks, before the new token's placement rewrite.
+            self.character_mut(id).height = self.tile(b.tile).locate_height();
             let (x, y) = b.tile.center();
             self.record(Event::Deploy {
                 uid: self.instance_uid(id),

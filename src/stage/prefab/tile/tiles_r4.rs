@@ -54,16 +54,7 @@ fn stairs_add_the_height_offset_only_once() {
 }
 
 fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str) {
-    place_definition(run, data, g, key, sample(key, &[]).unwrap());
-}
-
-fn place_definition(
-    run: &mut crate::stage::Run,
-    data: &GameData,
-    g: Grid,
-    key: &str,
-    def: Definition,
-) {
+    let def = sample(key, &[]).unwrap();
     let mut effects = crate::stage::effects::Effects::default();
     let terrain = Log::load(|log| {
         effects.terrain(
@@ -90,30 +81,24 @@ fn place_definition(
 fn creep_only_spreads_to_default_neighbours_after_protection_and_without_a_blocker() {
     let key = "tile_creep";
     let field = "_creepDirectionEffects";
-    let why = sample(key, &[]).err().unwrap();
+    let mut groups = Shipped::sample("tile/tile_creep", &[], |_, _, h| {
+        let c = h.components.values().find(|c| c.name == CREEP).unwrap();
+        c.data.get(field).unwrap().field.value.clone()
+    });
+    groups[2][1][1][0] = json!("missing_direction_effect");
+    let why = sample(key, &[(field, groups)]).err().unwrap();
     assert!(
         why.iter()
             .any(|(path, _)| path.contains(field) && path.ends_with("effect")),
         "{why:?}"
     );
-    // Isolate the tile from the unindexed OnFinishEmitter, preserving all gameplay fields.
-    let mut groups = Shipped::sample("tile/tile_creep", &[], |_, _, h| {
-        let c = h.components.values().find(|c| c.name == CREEP).unwrap();
-        c.data.get(field).unwrap().field.value.clone()
-    });
-    for group in groups.as_array_mut().unwrap() {
-        for effect in group[1].as_array_mut().unwrap() {
-            effect[0] = json!("trap_stmpq_01");
-        }
-    }
     let data = GameData::open(Path::new("data")).unwrap();
     let source = Grid { row: 3, col: 5 };
     let next = Grid { row: 4, col: 5 };
     let far = Grid { row: 4, col: 6 };
     let (mut b, _, _) = edited_neighbours(|run| {
         for g in [source, next, far] {
-            let def = sample(key, &[(field, groups.clone())]).unwrap();
-            place_definition(run, &data, g, key, def);
+            place(run, &data, g, key);
         }
         let bb = &mut run.stage.map.tile_mut(source).board;
         bb.put("mode", Number(1.));

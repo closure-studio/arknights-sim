@@ -53,8 +53,10 @@ impl B {
         self.terrain = Tiles::default();
         let high = self.game().unwrap().run.highland;
         for (i, g) in self.all_tiles().enumerate() {
-            let t = self.tile(g);
-            let z = if t.highland { -high } else { 0. };
+            // 29990EC–F8: heightType seeds m_baseHeight once, before the tile behaviours.
+            let t = self.tile_mut(g);
+            t.height = if t.highland { high } else { 0. };
+            let z = -t.height;
             if t.class.ticking() || t.behaviours.iter().any(|v| v.ticking()) {
                 self.terrain.active.push(g);
             }
@@ -86,7 +88,7 @@ impl B {
             }
             class.init(self, g);
             // 2999208 fixes the transform after ImportInit, before any token overwrites.
-            self.live(g).z -= self.tile(g).height;
+            self.live(g).z = -self.tile(g).locate_height();
         }
     }
     pub(crate) fn tile_point(&self, g: Grid) -> [f32; 3] {

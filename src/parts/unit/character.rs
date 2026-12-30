@@ -31,6 +31,33 @@ impl CharacterClass {
         }
     }
 
+    /// 2B68CAC–D68: sample after the common tick, not when a tile option changes.
+    fn update_tile_height(b: &mut BattleController, id: InstanceId) {
+        let c = b.character(id);
+        let mut height = b.tile(c.tile).locate_height();
+        let token = c.unit.class.token_data();
+        // 2BC08A4: the token subtracts its own mode's rewrite, not the current overlap.
+        if let Some(own) = token.and_then(|_| c.unit.combat.modes[c.unit.mode].tile?.height) {
+            height -= own;
+        }
+        let last = c.last_tile_height;
+        if last == height {
+            return;
+        }
+        // 2BC3274–B4: tagged traps ignore SetHeight after initialization, not the sample.
+        let locked = token.is_some_and(|t| {
+            t.trap
+                && t.filter_tags
+                    .iter()
+                    .any(|tag| tag == "is_height_unchangeable_trap")
+        });
+        let c = b.character_mut(id);
+        if !locked || (last + 1.).abs() <= crate::math::EPS {
+            c.height = height;
+        }
+        c.last_tile_height = height;
+    }
+
     fn located(battle: &mut BattleController, id: InstanceId) {
         battle.locate_unit(id);
         let next = battle
@@ -139,6 +166,7 @@ impl UnitClass for CharacterClass {
         if !battle.alive(id) {
             return;
         }
+        Self::update_tile_height(battle, id);
         // 2B68DA4-CC follow the flags, not the state.
         if battle.unit(id).blocks_none() {
             battle.clear_blockees(id);

@@ -70,11 +70,10 @@ struct Skeleton {
 struct Hook(Vec<crate::entity::AnimationHook>);
 impl Hook {
     fn read(f: &Faults<'_>, h: &Hierarchy<'_>, mode: &Slot<'_, '_>) -> Option<Self> {
-        let id = mode.value("_animatorHooker")?[1].as_i64()?;
-        if id == 0 {
+        let Some(link) = mode.get("_animatorHooker").ok()?.target(&h.ids).ok()? else {
             return Some(Self::default());
-        }
-        let c = h.components.get(h.ids.get(&id)?)?;
+        };
+        let c = h.components.get(&link)?;
         let simple = |c: &Component<'_>, when| {
             if c.name != "Torappu.Battle.SimpleUnitAnimatorHooker" {
                 return None;
@@ -113,6 +112,7 @@ impl Hook {
         if c.name != "Torappu.Battle.ToggleableAnimatorHooker" {
             return Some(Self(vec![simple(c, None)?]));
         }
+        // 26F0A28–AB8: first live checker wins, even if its hook has no replacement.
         let mut hooks = Vec::new();
         for p in c.data.get("_checkerHookerPairs").ok()?.elements().ok()? {
             let linked = |name| h.components.get(&p.get(name).ok()?.target(&h.ids).ok()??);
@@ -126,7 +126,10 @@ impl Hook {
                 r.whole("_level").ok()?,
             );
             condition.data.close(f);
-            hooks.push(simple(linked("hooker")?, Some(Arc::new(when)))?);
+            let mut hook = simple(linked("hooker")?, Some(Arc::new(when)))?;
+            // ToggleableAnimatorHooker always allows the transition (26F0B68).
+            hook.disabled.clear();
+            hooks.push(hook);
         }
         c.data.close(f);
         Some(Self(hooks))
@@ -731,6 +734,21 @@ impl FighterData {
         Ok(())
     }
 
+    pub(super) fn bake(&mut self, h: &Hierarchy<'_>, record: Field<'_>) -> Checked<()> {
+        let multi = turning(h).filter(|c| c.name == ANIMATORS[3]);
+        if let Some(c) = multi {
+            let count = c
+                .data
+                .value("_faces")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            self.animations
+                .bake_selected(record, Some((self.spine_index, count)))
+        } else {
+            self.animations.bake(record)
+        }
+    }
+
     pub(super) fn graphic(
         &mut self,
         h: &Hierarchy<'_>,
@@ -786,7 +804,7 @@ impl FighterData {
             Ok(Some((points, mesh, scene))) => {
                 self.scene_animator = scene;
                 self.animations.mesh = mesh;
-                self.animations.faces = Some(&[]);
+                self.animations.faces = Some(0);
                 self.animations.fixed = points.map(|point| point.map(|point| [point; 2]));
                 return;
             }
@@ -904,7 +922,7 @@ impl FighterData {
     }
 
     pub(super) fn has_faces(&self) -> bool {
-        self.skeletons.len() == self.animations.faces.map_or(0, <[_]>::len)
+        self.skeletons.len() == self.animations.faces.unwrap_or(0)
             && self.skeletons.iter().enumerate().all(|(i, s)| {
                 s.file == 0 && s.loaded && self.skeletons[..i].iter().all(|p| p.asset != s.asset)
             })
@@ -937,7 +955,7 @@ impl FighterData {
             if animator.is_some_and(|own| own.id == c.id) {
                 if self.local_graphic && c.name == ANIMATORS[0] && self.animations.faces.is_none() {
                     self.animations.local_spine = true;
-                    self.animations.faces = Some(&["Default"]);
+                    self.animations.faces = Some(1);
                 }
                 if c.name == ANIMATORS[2] {
                     let Ok(rules) = super::animation::Three::read(&mut Raw(f, &c.data)) else {
@@ -1364,9 +1382,20 @@ impl PrefabData {
                 }
             }
             let used = &mut parts.played;
-            used.extend(animation::STATES.into_iter().filter_map(play));
-            for names in parts.animations.values() {
-                used.extend(names.iter().filter_map(|(key, _)| play(key)));
+            for key in animation::STATES.into_iter().chain(
+                parts
+                    .animations
+                    .values()
+                    .flatten()
+                    .map(|(key, _)| key.as_ref()),
+            ) {
+                used.extend(play(key));
+                used.extend(
+                    mode.animations
+                        .iter()
+                        .filter(|h| h.when.is_some())
+                        .filter_map(|h| h.key(key).map(str::to_owned)),
+                );
             }
             let mut pending: Vec<_> = mode.attack.into_iter().chain(mode.combat).collect();
             let mut seen = BTreeSet::new();
@@ -1383,7 +1412,13 @@ impl PrefabData {
                 for (key, timed) in keys {
                     let Some(name) = play(key) else { continue };
                     if *timed {
-                        clips.check(f, &name, &shot_mounts(&c.data));
+                        let mounts = shot_mounts(&c.data);
+                        for hook in mode.animations.iter().filter(|h| h.when.is_some()) {
+                            if let Some(to) = hook.key(key) {
+                                clips.check(f, to, &mounts);
+                            }
+                        }
+                        clips.check(f, &name, &mounts);
                     }
                 }
             }
@@ -1884,6 +1919,58 @@ fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
 }
 
 #[test]
+fn r4_b1_toggleable_reads_both_modes_and_evaluates_level_at_playback() {
+    use crate::engine::{
+        BattleController,
+        env::{Component, Manager, Part},
+    };
+    struct Level(i32);
+    impl Component for Level {}
+    impl Manager for Level {
+        fn firework_level(&self, _: &BattleController, _: Part) -> Option<i32> {
+            Some(self.0)
+        }
+    }
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    let key = "env_020_act38side";
+    shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
+        let modes = h
+            .components
+            .values()
+            .filter(|c| short(c.name) == "TrapMode");
+        assert_eq!(modes.clone().count(), 2);
+        for m in modes {
+            let Hook(hooks) = Faults::read(|f| Ok(Hook::read(f, h, &m.data).unwrap())).unwrap();
+            b.unit_mut(id).modes[0].animations = hooks.into();
+            for (level, attack, idle) in [
+                (0, "Attack_1", "Idle"),
+                (1, "Attack_2", "Idle_2"),
+                (2, "Attack_3", "Idle_3"),
+            ] {
+                b.create_env(
+                    Arc::new(crate::parts::env::Env {
+                        key: key.into(),
+                        side: crate::entity::BattleSide::Neutral,
+                        defaults: Default::default(),
+                        input: Default::default(),
+                        managers: vec![Arc::new(Level(level))],
+                        executors: vec![],
+                        release: None,
+                    }),
+                    None,
+                );
+                assert_eq!(
+                    Clips::resolve_key("Attack_1", b.unit(id), &b, None),
+                    Some(attack)
+                );
+                assert_eq!(Clips::resolve_key("Idle", b.unit(id), &b, None), Some(idle));
+                b.remove_env(key);
+            }
+        }
+    });
+}
+
+#[test]
 fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
     let key = "trap_186_cnvfwks";
     let p = &*shipped::LEVEL_INPUTS;
@@ -1916,6 +2003,27 @@ fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
 }
 
 #[test]
+fn a_muzzle_on_the_animator_is_baked_relative_to_the_unit_root() {
+    let (clips, body, _) = shipped::LEVEL_INPUTS
+        .stand(&Log::default(), "enemy_1191_krgrg")
+        .unwrap();
+    let (mut b, _, _) = crate::engine::edited_neighbours(|_| {});
+    let id = b.enemies().next().unwrap().0;
+    b.unit_mut(id).body = Some(body);
+    b.unit_mut(id).clips = Arc::new(clips);
+    b.enemy_mut(id).holder = (0., -0.2);
+    let [x, y, z] = b.root_position(id);
+    let (ax, ay) = b.map().anchor();
+    let expected = [x + ax - ax, y - 0.2 + ay - ay, z - 0.06];
+    b.play_at_speed(id, "Attack", 1.).unwrap();
+    b.tick_animation(id, 0.1);
+    assert_eq!(b.mount_point(id, MountKind(2)), expected);
+    b.unit_mut(id).mount_sample = None;
+    b.unit_mut(id).playback = None;
+    assert_eq!(b.mount_point(id, MountKind(2)), expected);
+}
+
+#[test]
 fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
     use shipped::{LEVEL_INPUTS, Shipped};
     let p = &*LEVEL_INPUTS;
@@ -1926,8 +2034,12 @@ fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
         let (clips, body, _) = p.stand(&Log::default(), key).unwrap();
         assert!(!clips.0["Attack"].mounts.contains_key(&MountKind(2)));
         assert_eq!(body.mounts[2], Some([[0.; 3]; 2]));
-        assert!(body.frame(MountKind(2)).unwrap().below.is_empty());
-        assert!(!body.frame(MountKind(0)).unwrap().below.is_empty());
+        assert!(
+            matches!(body.frame(MountKind(2)), Some(Graphic::Animator { below, .. }) if below.is_empty())
+        );
+        assert!(
+            matches!(body.frame(MountKind(0)), Some(Graphic::Animator { below, .. }) if !below.is_empty())
+        );
         let (mut b, _, _) = crate::engine::edited_neighbours(|_| {});
         let id = b.enemies().next().unwrap().0;
         b.unit_mut(id).body = Some(body);
