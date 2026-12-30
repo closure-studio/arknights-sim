@@ -196,6 +196,37 @@ impl Summons {
 }
 
 #[test]
+fn b3_rift_an_unnamed_event_returns_the_summon_result_but_a_direct_trigger_does_not() {
+    use super::tests::{managers, neighbours, node, run};
+    use crate::engine::BlackboardValue as V;
+    let env = managers("env_v073_mainline17_ctrl", &[]).unwrap();
+    let (mut b, source, _) = neighbours(env, |_| {});
+    // No available tiles: the event writes zero instead of the incoming success value.
+    let event = node("trap_rift_t", "TriggerEnvSystem", &[]).unwrap();
+    let direct = node(
+        "trap_rift_t",
+        "TriggerEnvSystem",
+        &[("_triggerWithEvent", false.into())],
+    )
+    .unwrap();
+    let input = [("max_cnt", V::Number(0.)), ("value", V::Number(1.))];
+    let (ok, board) = run(&mut b, source, &event, &input);
+    assert!(!ok);
+    assert_eq!(board.number("value"), Some(0.));
+    let (ok, board) = run(&mut b, source, &direct, &input);
+    assert!(ok);
+    assert_eq!(board.number("value"), Some(1.));
+    assert!(
+        node(
+            "trap_rift_t",
+            "TriggerEnvSystem",
+            &[("_eventName", 1.into())]
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn b3_mainline17_reserves_the_spawn_tile_until_finish_and_keeps_the_cap() {
     use super::tests::{managers, neighbours};
     use crate::engine::{BlackboardValue as V, Reason};
