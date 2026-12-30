@@ -23,6 +23,7 @@ enum Live {
     Prd(String, String, String),
     Cost(String, bool, [bool; 3]),
     Progress(Target, String, [bool; 3]),
+    Collect(Target),
     Resource(Target, bool),
     Placed(Target),
     Rewrite {
@@ -101,6 +102,9 @@ pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
         o.string("_levelProgressKey")?.into(),
         one_of(o, "_condType", &COMPARE, Data("require CompareType"))?,
     )))
+}
+pub(in crate::parts) fn collect(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::Collect(target(o, "_target")?)))
 }
 pub(in crate::parts) fn resource(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Live::Resource(
@@ -356,6 +360,10 @@ impl ActionNode for Live {
                 };
                 compare(cond, ratio, threshold)
             }
+            // 3294BE8, 3002054
+            Self::Collect(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| Sandbox::collect(b, id)),
             Self::Resource(who, full) => b
                 .action_target(s, *who)
                 .is_some_and(|id| Sandbox::has_resource(b, id, *full)),

@@ -213,7 +213,10 @@ pub(in crate::parts) fn vacant(
     tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
 }
 
-/// 2B33C50–DC4, 2BFEF30: retain the origin, but not diagonals on the forward side.
+#[derive(Clone, Copy, Debug)]
+struct FixedDistance(usize);
+
+/// 2B33C50–DC4 / 2B33DE0–F54, 2BFEF30: retain the origin, but not diagonals on the forward side.
 pub(in crate::parts) fn forward(
     b: &mut BattleController,
     s: &SelectorRef,
@@ -242,6 +245,44 @@ pub(in crate::parts) fn forward(
         u * u + v * v
     };
     tiles.sort_by(|&a, &c| distance(c).total_cmp(&distance(a)));
+    // 2B33F58–88: count from the near end, falling back to the farthest available.
+    if let Some(fixed) = selector.own.find::<FixedDistance>() {
+        tiles.drain(..tiles.len().saturating_sub(fixed.0 + 1));
+    }
+    tiles.truncate(selector.given.most);
+}
+
+/// 2B3160C/2B3452C: shrink before the general shuffle, but only with a facing character.
+pub(in crate::parts) fn front_first(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    use crate::math::{DIRECTIONS, EPS};
+    use crate::parts::node::r3_w3::fear::angle;
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+        return;
+    };
+    let Some(&face) = DIRECTIONS.get(usize::from(b.unit(owner).direction)) else {
+        return;
+    };
+    let (x, y) = b.ability_position(owner);
+    let rank = |tile: GridPosition| {
+        let (u, v) = tile.center();
+        let (dx, dy) = (u - x, v - y);
+        (angle(face, (dx, dy)), dx * dx + dy * dy)
+    };
+    // 2B3C8CC/2B3F6B4: tolerant comparisons need not be transitive.
+    for end in (1..tiles.len()).rev() {
+        for i in 0..end {
+            let (a, d) = rank(tiles[i]);
+            let (other, dist) = rank(tiles[i + 1]);
+            if a > other + EPS || (a >= other - EPS && d < dist - EPS) {
+                tiles.swap(i, i + 1);
+            }
+        }
+    }
     tiles.truncate(selector.given.most);
 }
 
@@ -566,6 +607,7 @@ struct Tiles {
     targets: Arc<OptionsData>,
     check_hit: bool,
     characters: Option<Arc<CharacterFilter>>,
+    fixed: Option<FixedDistance>,
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
     excludes_own: bool,
@@ -720,10 +762,22 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             exclude_camouflaged,
         })
     });
+    let fixed = if filter.number == 18 {
+        let distance = f.whole("_fixedDistance")?;
+        if !(0..i32::MAX).contains(&distance) {
+            return Err(f.reject(
+                "_fixedDistance",
+                Scope("require a nonnegative distance plus one within Int32"),
+            ));
+        }
+        Some(FixedDistance(distance as usize))
+    } else {
+        f.ignore(Unused::Native, &["_fixedDistance"]);
+        None
+    };
     f.ignore(
         Unused::Native,
         &[
-            "_fixedDistance",
             "_blackboardKey",
             "_chrBuffKey",
             "_enemyBuffKey",
@@ -771,6 +825,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         most: if limited? { most } else { MOST },
         filter,
         characters,
+        fixed,
         blacklist: blacklist?,
         excludes_own: excludes_own?,
         nearest_first: always_sort && by_distance,
@@ -780,27 +835,43 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
 }
 
 #[derive(Debug)]
-struct TargetRoot {
+struct TargetRelated {
     base: Tiles,
     tiles: bool,
     validate: bool,
-    outside: bool,
-    duplicates: bool,
+    projection: Projection,
+}
+
+#[derive(Debug)]
+enum Projection {
+    Root { outside: bool, duplicates: bool },
+    Bobb,
 }
 
 pub(in crate::parts) fn target_root(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let projection = Projection::Root {
+        outside: f.truth("_allowOutRangeTile")?,
+        duplicates: f.truth("_allowDuplicatedRootTile")?,
+    };
+    related(f, projection)
+}
+
+pub(in crate::parts) fn bobb(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    related(f, Projection::Bobb)
+}
+
+fn related(f: &mut dyn Fields, projection: Projection) -> Result<Arc<dyn SelectorClass>> {
     let mut base = read_tiles(f, None)?;
     // 2B3A344 shrinks inside _DoFilter, before OnPostFilter can shuffle.
     base.shuffles = false;
-    Ok(Arc::new(TargetRoot {
+    Ok(Arc::new(TargetRelated {
         base,
         tiles: f.truth("_selectorIsTile")?,
         validate: f.truth("_useValidate")?,
-        outside: f.truth("_allowOutRangeTile")?,
-        duplicates: f.truth("_allowDuplicatedRootTile")?,
+        projection,
     }))
 }
-impl SelectorClass for TargetRoot {
+impl SelectorClass for TargetRelated {
     fn read_board(&self, board: &Blackboard) -> Given {
         self.base.read_board(board)
     }
@@ -838,15 +909,22 @@ impl SelectorClass for TargetRoot {
         at: crate::math::Vec2,
     ) -> Vec<GridPosition> {
         let child = b.selector(s).children[0].clone();
-        let mut found = if self.tiles {
-            b.find_tiles_at(&child, at)
-        } else {
+        let targets = |b: &mut BattleController| {
             let input = b
                 .selector(s)
                 .ability
                 .as_ref()
                 .and_then(|a| b.input_target(a));
-            let targets = b.find_targets_at(&child, at, input).unwrap_or_default();
+            b.find_targets_at(&child, at, input).unwrap_or_default()
+        };
+        let mut found = if self.tiles {
+            b.find_tiles_at(&child, at)
+        } else if let Projection::Root {
+            outside,
+            duplicates,
+        } = self.projection
+        {
+            let targets = targets(b);
             let Some(center) = b.selector_position(s) else {
                 return Vec::new();
             };
@@ -855,9 +933,9 @@ impl SelectorClass for TargetRoot {
                 .into_iter()
                 .filter(|&id| b.instance_uid(id) != 0)
                 .filter_map(|id| b.root_tile(id))
-                .filter(|t| self.outside || candidates.contains(t))
+                .filter(|t| outside || candidates.contains(t))
                 .collect();
-            if !self.duplicates {
+            if !duplicates {
                 // 673073C: fill a duplicate from the tail, then advance past the replacement.
                 let mut i = 0;
                 while i < roots.len() {
@@ -872,6 +950,20 @@ impl SelectorClass for TargetRoot {
                 }
             }
             roots
+        } else {
+            // BobbTileSelector._GetRelatedTile 2B26420 projects only the first target.
+            let first = targets(b).first().copied();
+            let owner = b.selector_owner(b.selector(s)).and_then(|r| r.id);
+            let Some((id, owner)) = first.zip(owner) else {
+                return Vec::new();
+            };
+            let mut tile = b.grid(owner);
+            match b.unit(owner).direction {
+                0 | 2 => tile.row = b.grid(id).row,
+                1 | 3 => tile.col = b.grid(id).col,
+                _ => return Vec::new(),
+            }
+            vec![tile]
         };
         if self.validate {
             found.retain(|&tile| self.validates_tile(b, b.selector(s), tile));
@@ -945,6 +1037,12 @@ impl SelectorClass for Tiles {
                 current: most,
                 reset: most,
             });
+        }
+        if let Some(fixed) = self
+            .fixed
+            .filter(|_| selector.own.find::<FixedDistance>().is_none())
+        {
+            selector.own.add(fixed);
         }
         if let Some(filter) = &self.characters {
             let state = &mut b.selector_mut(s).own;

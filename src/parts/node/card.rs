@@ -26,6 +26,7 @@ enum Action {
     AdditionalBuild(i32, i32, bool),
     IdleLock(String, bool, bool),
     Refund(bool),
+    DontOccupy(bool),
     Root(i32, bool),
     Withdraw(bool, bool),
     WithdrawTokens(bool, bool, Option<String>),
@@ -127,6 +128,12 @@ pub(in crate::parts) fn idle_lock(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
 }
 pub(in crate::parts) fn allow_refund(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     command(target(v, "_targetType")?, Action::Refund(v.bool("_value")?))
+}
+pub(in crate::parts) fn dont_occupy(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    command(
+        target(v, "_targetType")?,
+        Action::DontOccupy(!v.bool("_isUnset")?),
+    )
 }
 pub(in crate::parts) fn additional_build(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     command(
@@ -403,6 +410,8 @@ impl ActionNode for Command {
                 }
             }
             Action::Refund(on) => b.character_mut(id).allow_refund = *on,
+            // 3346264 → 2B6EB50 stores only; no player count adjustment here.
+            Action::DontOccupy(on) => b.character_mut(id).dont_occupy = *on,
             Action::AdditionalBuild(kind, mask, add) => {
                 // 2B46E60: replacing the additional bits never removes the prefab's bits.
                 let base = if *add {

@@ -1925,6 +1925,13 @@ impl shipped::Shipped {
         let (clips, ..) = Log::load(|log| shipped::LEVEL_INPUTS.stand(log, key)).unwrap();
         Arc::new(clips)
     }
+    /// The same as if no legacy clip had been exported.
+    pub(crate) fn clips_without_legacy(key: &str) -> Arc<Clips> {
+        let mut own = PrefabData::open(Path::new("prefab_data")).unwrap();
+        own.legacy = Arc::default();
+        let (clips, ..) = Log::load(|log| own.stand(log, key)).unwrap();
+        Arc::new(clips)
+    }
 }
 
 #[test]
@@ -2188,6 +2195,7 @@ fn a_single_skeleton_shares_each_clips_muzzle_with_its_back_timeline() {
         .unwrap();
     assert!(body.mounts[2].is_none());
     let pose = |back| crate::entity::Pose {
+        holder: None,
         left: false,
         back,
         turn: None,
@@ -2212,6 +2220,7 @@ fn a_second_skeleton_does_not_borrow_a_front_only_muzzle() {
     let down = &clips.0["Attack_Down"];
     assert!(down.faces[1].is_none());
     let back = crate::entity::Pose {
+        holder: None,
         left: false,
         back: true,
         turn: None,
@@ -2224,6 +2233,7 @@ fn a_second_skeleton_does_not_borrow_a_front_only_muzzle() {
 #[test]
 fn mounted_points_go_through_the_nodes_of_devices_and_of_single_faces() {
     let pose = crate::entity::Pose {
+        holder: None,
         left: false,
         back: false,
         turn: None,

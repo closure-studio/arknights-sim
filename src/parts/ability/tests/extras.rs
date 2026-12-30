@@ -48,6 +48,40 @@ pub(super) fn plain(key: &str) -> Value {
     serde_json::from_str(&row.replace("KEY", key)).unwrap()
 }
 
+#[test]
+fn bryota_marks_until_cast_end_only_when_configured() {
+    let source = (
+        Skill,
+        "skchr_bryota_2",
+        "GlobalUniqueBuffToTargetsBySelectorAbility",
+    );
+    let keep = changed(source, source.2, &[("_removeBuffWhenCastEnd", json!(0))]);
+    for (shipped, stays) in [(&*SHIPPED, 0), (&keep, 1)] {
+        let (mut b, one, other) = two();
+        deployed(&mut b, other);
+        let a = attach_of(shipped, &mut b, one, source, &[("duration", 10.)]);
+        let marks = |b: &BattleController| buffs(b, other, "bryota_s_2_ally");
+        assert_eq!(marks(&b), 0);
+        cast(&mut b, &a, other);
+        pass(&mut b, &a, 1);
+        assert_eq!(marks(&b), 0);
+        let marker = Buff {
+            key: "bryota_mark".into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        };
+        b.add_buff(other, None, marker).unwrap().unwrap();
+        pass(&mut b, &a, 2);
+        assert_eq!(marks(&b), 1);
+        b.finish_cast(&a, crate::entity::FinishReason::Normal, true);
+        pass(&mut b, &a, 1);
+        assert_eq!(marks(&b), stays);
+        b.detach_ability(&a);
+        assert_eq!(marks(&b), 0);
+    }
+}
+
 const UNIQUE: &str = "GloballUniqueBuffAbility";
 /// 3091184: from its cast on enemy_5054_dqxi marks the nearest operator that it can target, and takes the mark from the
 /// last one. Without any, the last one keeps it, unless `_removeBuffsIfNoValidTarget` is set.

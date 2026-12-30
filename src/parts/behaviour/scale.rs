@@ -14,16 +14,21 @@ pub(crate) struct TraitAttack {
 }
 #[derive(Clone, Copy, Default)]
 struct Factor(Fp);
-/// SetAtkScaleAsHostBasedFixed 314A798–9C0 only asks for the host at SPELL_ON.
+/// 314A37C samples the host at cast start; Fixed (314A798) waits for SPELL_ON.
 #[derive(Debug)]
-pub(crate) struct HostAttack;
-impl BehaviourClass for HostAttack {
+pub(crate) struct HostAttack<const ON_CAST: bool>;
+impl<const ON_CAST: bool> BehaviourClass for HostAttack<ON_CAST> {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Factor::default())
     }
     fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
         let factor = b.fp(Some(&b.ability(a).board), "atk_scale", 1.);
         b.behaviour_mut::<Factor>(a, i).0 = factor;
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        if ON_CAST {
+            self.apply(b, a, i);
+        }
     }
     fn event(
         &self,
@@ -32,7 +37,14 @@ impl BehaviourClass for HostAttack {
         i: usize,
         event: crate::entity::AbilityEvent,
     ) {
-        if event != crate::entity::AbilityEvent::SpellOn || b.damage_node(a).is_none() {
+        if !ON_CAST && event == crate::entity::AbilityEvent::SpellOn {
+            self.apply(b, a, i);
+        }
+    }
+}
+impl<const ON_CAST: bool> HostAttack<ON_CAST> {
+    fn apply(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        if b.damage_node(a).is_none() {
             return;
         }
         let id = b.ability_owner(a);

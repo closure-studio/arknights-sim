@@ -604,6 +604,10 @@ impl BattleController {
         let (unit, mut tweens) = self.unit_and_tweens(id);
         unit.stop_turn(&mut tweens);
         self.unregister_unit(id);
+        // 2BCFC8C → 2BCFD68: reset after unregister, before the pool can reuse the unit.
+        if self.unit(id).holder_position.is_some() {
+            self.set_graphic_holder_height(id, Fp::from(0), Fp::from(0));
+        }
         // ClearOnRecycle 275A1D4. Those that still listen to the unit do so until the next time (27BF9A4).
         let uid = self.instance_uid(id);
         for (buff, derived) in self.unit(id).buffs.unmarked() {

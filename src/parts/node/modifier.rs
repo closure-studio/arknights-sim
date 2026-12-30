@@ -23,6 +23,8 @@ enum OnModifier {
     Ensure(Option<String>),
     Cancel(CancelReason),
     IgnoreCancel(u32),
+    IgnoreMiss(u32),
+    HpScale(Fp),
     CancelledBy(CancelReason),
     HpFloor,
     IsDamage,
@@ -85,6 +87,16 @@ pub(in crate::parts) fn ignore_cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) 
     )))
 }
 
+pub(in crate::parts) fn ignore_miss(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mask = one_of(n, "_ignoreMissFlag", &MASKS, Data(MASK))?;
+    Ok(Box::new(OnModifier::IgnoreMiss(mask)))
+}
+
+pub(in crate::parts) fn hp_scale(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let start = Fp::from_float(n.float("_startHpRatio")?);
+    Ok(Box::new(OnModifier::HpScale(start)))
+}
+
 pub(in crate::parts) fn cancelled_by(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(OnModifier::CancelledBy(cancel_reason(n)?)))
 }
@@ -139,6 +151,20 @@ impl ActionNode for OnModifier {
             Self::Delta(target, op) => {
                 return m.target_type() == *target
                     && crate::parts::target::tile::compare(m.real_delta, *op, Fp::default());
+            }
+            // 327854C / 29D1138: isOr is false even with an existing flag.
+            Self::IgnoreMiss(mask) => m.ignore_miss = *mask,
+            // 32195F8: the two MathUtil.LE guards skip the increase, not subsequent nodes.
+            Self::HpScale(start) => {
+                let Some(ratio) = super::condition::hp_ratio(b, s, ActionTargetType::Target) else {
+                    return false;
+                };
+                let gap = *start - ratio;
+                let step = b.fp(board, "hp_ratio_drop", 0.);
+                let up = b.fp(board, "atk_scale_up", 0.);
+                if !gap.at_most(Fp::default()) && !step.at_most(Fp::default()) {
+                    s.atk_info.atk_scale = s.atk_info.atk_scale + gap * up / step;
+                }
             }
             // 3278648, 29D1150: NONE leaves the existing mask intact and still succeeds.
             Self::IgnoreCancel(mask) => m.ignore_cancel |= mask,
@@ -715,6 +741,64 @@ impl ActionNode for BlockDamage {
             }
         }
         hit.set_value(rest);
+        true
+    }
+}
+
+/// BlockElementDamage 322A00C: the shield belongs to the selected buff, not the action list.
+#[derive(Debug)]
+struct BlockElement {
+    other: Option<(ActionTargetType, String)>,
+    key: String,
+}
+
+pub(in crate::parts) fn block_element(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let external = n.bool("_shieldByAnotherSource")?;
+    let key = optional_key(n, "_sourceBuffKey")?;
+    let source = target(n, "_shieldSource")?;
+    Ok(Box::new(BlockElement {
+        other: key.filter(|_| external).map(|key| (source, key)),
+        key: n.string("_shieldBlackboardKey")?.into(),
+    }))
+}
+
+impl ActionNode for BlockElement {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if s.modifier.is_cancelled() || !s.modifier.is_element_damage() {
+            return false;
+        }
+        let shield = match &self.other {
+            None => s.buff,
+            Some((who, key)) => b
+                .action_target(s, *who)
+                .filter(|&id| b.instance_uid(id) != 0 && b.alive(id))
+                .and_then(|id| b.enabled_buffs(id, key, crate::engine::By::Anyone).next()),
+        };
+        let board = shield.and_then(|buff| b.unit(buff.target).buffs.board(buff.uid));
+        let Some(board) = board
+            .filter(|h| !b.board(Some(h)).entries().is_empty())
+            .cloned()
+        else {
+            return false;
+        };
+        let zero = Fp::from(0);
+        let left = b.fp(Some(&board), &self.key, 0.) - s.modifier.value().max(zero);
+        b.write(
+            Some(&board),
+            &self.key,
+            BlackboardValue::Number(left.max(zero).as_float()),
+        );
+        s.modifier.set_value(-left.min(zero));
         true
     }
 }

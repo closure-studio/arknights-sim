@@ -84,6 +84,18 @@ pub(in crate::parts) fn hp_ratio_not_full_asc(
     ratio.below(Fp::from(1)).then(|| plain(ratio)).flatten()
 }
 
+/// 2B03F8C: flight here is the character's block mode, not its movement.
+pub(in crate::parts) fn hp_fly_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let mut weights = hp_ratio_not_full_asc(b, id, source)?;
+    let fly = b.is_character(id) && b.unit(id).block.mode == crate::stage::map::MotionMode::Fly;
+    weights.prior = Fp::from(i32::from(!fly));
+    Some(weights)
+}
+
 /// 2B08888: HP is the prior weight, and a recovering gauge counts as full.
 pub(in crate::parts) fn hp_then_ep(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     let prior = hp_ratio(b, id);
@@ -224,6 +236,32 @@ pub(in crate::parts) fn elite(b: &mut BattleController, id: InstanceId, _: &Refe
     by_hatred(b, id, Fp::from(i32::from(!preferred)))
 }
 
+/// 2B0A4E4: a live blocker implies combat (2B7BBE8).
+pub(in crate::parts) fn blocked_by_owner(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let own = b.is_enemy(id) && b.in_combat(id) && b.blocker(id) == source.id;
+    by_hatred(b, id, Fp::from(i32::from(!own)))
+}
+
+/// 2B0794C: exclude combo immunity, not the current sleep state.
+pub(in crate::parts) fn exclude_sleep_immune(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    if b.unit(id)
+        .attributes
+        .flags
+        .combo_immune(crate::entity::Spared::SLEEP.combos)
+    {
+        return None;
+    }
+    hatred_des(b, id, source)
+}
+
 pub(super) fn sleeping(b: &BattleController, id: InstanceId) -> bool {
     // 270063C: SLEEPING (combo 0) includes nightmares, unlike a single flag.
     b.unit(id).attributes.flags.combo(1, false)
@@ -251,9 +289,21 @@ pub(in crate::parts) fn sleeping_mass(
 }
 
 // 27557AC locks listed entries, not just enabled ones.
-fn has_resistable(b: &BattleController, id: InstanceId) -> bool {
+pub(in crate::parts) fn has_resistable(b: &BattleController, id: InstanceId) -> bool {
     let buffs = &b.unit(id).buffs;
     buffs.listed().any(|uid| buffs.resistable(uid))
+}
+
+/// 2B0B028: keep even a full-health candidate with no resistable buff.
+pub(in crate::parts) fn resistable_even_full(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(!has_resistable(b, id))),
+        weight: hp_ratio(b, id),
+    })
 }
 
 /// 2B07A9C: only a listed resistable buff admits a full-health candidate.

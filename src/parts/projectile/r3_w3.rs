@@ -25,6 +25,45 @@ fn play_attack(b: &mut BattleController, owner: InstanceId, key: &str) -> Aim {
 }
 
 #[test]
+fn tinman_caches_the_ability_owners_attack_and_only_grows_when_enabled() {
+    let key = "projectile_chr_tinman_s1";
+    let mut shipped = Shipped::open();
+    let (b, owner, other) = edited_neighbours(|_| {});
+    for (increase, expected) in [(false, 1.), (true, 2.)] {
+        if increase {
+            shipped.set(
+                AssetKind::Projectile,
+                key,
+                ("CacheAtkToBBBehaviour", "_increaseByTime"),
+                json!(1),
+            );
+        }
+        let mut b = b.clone();
+        let data = shipped.projectile(key).unwrap();
+        let a = b.unit(owner).modes[0].attack.clone().unwrap();
+        let original = b.ability(&a).board.clone();
+        b.write(Some(&original), "atk_scale", BlackboardValue::Number(1.));
+        b.write(Some(&original), "value", BlackboardValue::Number(2.));
+        let id = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Unit(other, a),
+                start: Aim::Fixed([3., 3., 0.]),
+                target: Aim::Fixed([5., 3., 0.]),
+            })
+            .unwrap();
+        let board = b.shot(id).payload.board.clone();
+        let h = Some(&board);
+        assert_eq!(b.fp(h, "cached_atk", 0.), b.unit(owner).atk());
+        b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        assert_eq!(b.board(h).number("atk_scale"), Some(expected));
+        assert_eq!(b.board(Some(&original)).number("atk_scale"), Some(1.));
+        b.stop_shot(id);
+        assert_eq!(b.board(h).number("atk_scale"), Some(1.));
+    }
+}
+
+#[test]
 fn b3_sector_uses_the_source_unless_a_constant_direction_is_requested() {
     let key = "projectile_enemy_murad";
     let mut shipped = Shipped::open();
@@ -304,6 +343,38 @@ fn dkmage_resets_the_chain_range_even_when_the_parent_ignores_scale() {
             .to_string()
             .contains("_rangeToLoad")
     );
+}
+
+#[test]
+fn a1_snsant_delta_force_only_pulls_the_tagged_mount() {
+    let data = Shipped::open().projectile("projectile_snsant_s1").unwrap();
+    let (mut b, owner, _) = edited_neighbours(|run| {
+        run.templates.entry("empty".into()).or_default();
+    });
+    let target = enemy(&b);
+    b.release_from_blocker(target);
+    b.set_position(target, (2., 3.));
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let board = b.ability(&attack).board.clone();
+    let weak = -3 - b.force_level(owner, target, 0);
+    b.write(Some(&board), "force", BlackboardValue::Number(weak as f32));
+    b.write(Some(&board), "delta_force", BlackboardValue::Number(1.));
+    for (tag, pulled) in [("infection", true), ("other", false)] {
+        let mut b = b.clone();
+        b.enemy_mut(target).tags = [tag.to_owned()].into();
+        let id = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(attack.clone()),
+                start: Aim::Fixed(b.root_position(target)),
+                target: b.aim_at(target, MountKind::HIT),
+            })
+            .unwrap();
+        b.reach(id);
+        b.on_tick(|_, _| {});
+        b.on_tick(|_, _| {});
+        assert_eq!(b.is_pulled(target), pulled);
+    }
 }
 
 #[test]
