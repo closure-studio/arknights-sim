@@ -336,7 +336,16 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
         b.running_game().stage.map.tile_mut(PASS).buildable = 3;
         b.running_game().players.deploy_delta = -4;
         let c = b.find_card(LOCAL, 2).unwrap();
+        let from = b.trace().unwrap().len();
         let result = b.spawn_card(c, PASS, 1, Spawn::default());
+        let rows = &b.trace().unwrap()[from..];
+        let Event::Allocate { uid, .. } = rows[0].event else {
+            panic!("expected a new allocation");
+        };
+        let recycled = rows
+            .iter()
+            .filter(|r| r.event == Event::CharRecycle { uid });
+        assert_eq!(recycled.count(), usize::from(!allowed));
         assert_eq!((b.bottom(PASS).is_some(), open(&b)), (allowed, !allowed));
         assert_eq!(b.tile(PASS).cost, if allowed { 1000 } else { 1 });
         if !allowed {
