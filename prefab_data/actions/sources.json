@@ -29,6 +29,10 @@
       77016,
       "d53cc69f01c725b753aab44e9088b3a1a8f2bb0b275601fe9d632aa097c4c481"
     ],
+    "battle/prefabs/effects/blkngt.4294c5.ab": [
+      83016,
+      "d3db9e2869ad20ddd248a62322594c218959c6e1d4d255229a9aa502073fe900"
+    ],
     "battle/prefabs/effects/botany.cf34bd.ab": [
       454859,
       "ce62d76a4a1efdd7c08c860f4f4d20c0899789fcfe5ea72b953fd3c86ca46bfe"
@@ -341,6 +345,10 @@
       197939,
       "5af6c8fb77d866e60ad04f0ba5e753a8d4b4db8549cd742f0a52d9c0322f4145"
     ],
+    "battle/prefabs/effects/texas.83b908.ab": [
+      91528,
+      "4631c6960a0f9dc93d53e8e735942af5fa679dc58e49b36b357f13af23aed05f"
+    ],
     "battle/prefabs/effects/thumpy.df6a95.ab": [
       980004,
       "95a241dbb87e05afc153414dedfed375d4e9d9efe3d5cb240a07ef7c9f1156b3"
@@ -603,6 +611,13 @@
     },
     "battery_buff_01_hit": {
       "bundle": "battle/prefabs/effects/battery.4aa963.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "blkngt_skill_02_range": {
+      "bundle": "battle/prefabs/effects/blkngt.4294c5.ab",
       "scripts": [
         "ParticleEffect"
       ],
@@ -1190,6 +1205,25 @@
       "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
       "scripts": [
         "FxDelay",
+        "ParticleEffect",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "enemy_cjfish_line": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
+      "scripts": [
+        "ParticleEffect",
+        "LineEffectEmitterDynamic"
+      ],
+      "children": [
+        "enemy_cjfish_line_end",
+        "enemy_cjfish_line_end"
+      ]
+    },
+    "enemy_cjfish_line_end": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_1.945ca1.ab",
+      "scripts": [
         "ParticleEffect",
         "FxUVRotation"
       ],
@@ -3781,6 +3815,13 @@
       ],
       "children": []
     },
+    "odda_skill_02_hit_01": {
+      "bundle": "battle/prefabs/effects/odda.392bbd.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "pallas_buff_01_start": {
       "bundle": "battle/prefabs/effects/pallas.494ff2.ab",
       "scripts": [
@@ -4226,6 +4267,27 @@
     },
     "tanya_skill2_range_01": {
       "bundle": "battle/prefabs/effects/tanya.bfe750.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "texas_skill_01_hit": {
+      "bundle": "battle/prefabs/effects/texas.83b908.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "texas_skill_01_range": {
+      "bundle": "battle/prefabs/effects/texas.83b908.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "texas_skill_01_start": {
+      "bundle": "battle/prefabs/effects/texas.83b908.ab",
       "scripts": [
         "ParticleEffect"
       ],
@@ -4762,6 +4824,20 @@
       ],
       "children": []
     },
+    "trap_dsjhye_end_smoke_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_dsjtzd_start_00": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "trap_dsjtzd_start_01": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
@@ -4897,6 +4973,20 @@
       "children": []
     },
     "trap_skzth_range_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_spblls_hit_01": {
+      "bundle": "battle/prefabs/effects/trap.c45186.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "trap_spblls_hit_02": {
       "bundle": "battle/prefabs/effects/trap.c45186.ab",
       "scripts": [
         "ParticleEffect"
