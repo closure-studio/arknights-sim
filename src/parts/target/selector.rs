@@ -375,6 +375,7 @@ enum Filter {
     OwnerTile(Option<(super::Comparison, i32)>),
     Enemy(EnemyOptions),
     Height(bool),
+    NoVisionBehind,
     Abnormal {
         flags: Vec<crate::entity::Flag>,
         exclude: bool,
@@ -566,6 +567,9 @@ pub(in crate::parts) fn owner_tile(f: &mut dyn Fields) -> Result<Arc<dyn Selecto
     };
     Ok(Arc::new(Plain(Advanced::read(f)?, Filter::OwnerTile(mass))))
 }
+pub(in crate::parts) fn no_vision_behind(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::NoVisionBehind)))
+}
 pub(in crate::parts) fn height(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let high = f.member(
         "_heightType",
@@ -677,6 +681,18 @@ impl SelectorClass for Plain {
                         })
                 });
             }
+        }
+        // 2ABFF48 / 2AC00A4: offset the live position before rounding to a grid.
+        if let Filter::NoVisionBehind = self.1 {
+            found.retain(|&id| {
+                let (x, y) = battle.ability_position(id);
+                let (dx, dy) = crate::math::DIRECTIONS
+                    .get(battle.unit(id).direction as usize)
+                    .copied()
+                    .unwrap_or_default();
+                let rear = crate::stage::GridPosition::from_vector_position(x - dx, y - dy);
+                !battle.on_map(rear) || battle.tile(rear).conditions & 8 != 0
+            });
         }
         if let Filter::Height(high) = self.1 {
             found.retain(|&id| {

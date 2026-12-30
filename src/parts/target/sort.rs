@@ -141,6 +141,14 @@ pub(in crate::parts) fn hp_asc(b: &mut BattleController, id: InstanceId, _: &Ref
 pub(in crate::parts) fn max_hp_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(b, id, -b.unit(id).max_hp())
 }
+/// 2B06864: current HP doesn't affect the priority.
+pub(in crate::parts) fn max_hp_asc(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, b.unit(id).max_hp())
+}
+/// 2B06114, 2B061D8: epArray[1], even during recovery.
+pub(in crate::parts) fn sanity_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).ep.left(crate::entity::Element::Sanity))
+}
 pub(in crate::parts) fn hp_ratio_des(
     b: &mut BattleController,
     id: InstanceId,

@@ -136,9 +136,12 @@ impl ActionNode for BleedingReset {
 #[derive(Debug)]
 struct Bleeding {
     damage: String,
-    base: String,
+    base: Option<String>,
     duration: Option<String>,
     kind: DamageType,
+    attack: u8,
+    ratio: bool,
+    flags: u32,
     ignore_sp: bool,
 }
 
@@ -147,8 +150,8 @@ pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     if !matches!(kind, DamageType::Pure | DamageType::Element) {
         return Err(n.reject("_damageType", Data("require PURE or ELEMENT")));
     }
-    if attack != BUFF_ATTACK {
-        return Err(n.reject("_attackType", Data("require BUFF")));
+    if !matches!(attack, BUFF_ATTACK | crate::entity::NORMAL) {
+        return Err(n.reject("_attackType", Data("require BUFF or NORMAL")));
     }
     if n.string("_elementDamageType")? != "NONE" {
         return Err(n.reject("_elementDamageType", Data("require NONE")));
@@ -163,30 +166,38 @@ pub(in crate::parts) fn bleeding(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         }
         n.ignore(Unused::Native, &["_durationToIncreaseKey"]);
     }
-    for flag in ["_isRatioToMaxHp", "_isEnvDamage", "_skipModifierEvent"] {
-        if n.bool(flag)? {
-            return Err(n.reject(flag, Data("require false")));
-        }
+    if n.bool("_isEnvDamage")? {
+        return Err(n.reject("_isEnvDamage", Data("require false")));
     }
-    let mut key = |field| {
-        let key = optional_key(n, field)?
-            .ok_or_else(|| n.reject(field, Data("require a nonempty damage parameter key")))?;
-        if site
-            .board
-            .number(&key)
+    let mut required = |field| {
+        optional_key(n, field)?
+            .ok_or_else(|| n.reject(field, Data("require a nonempty damage parameter key")))
+    };
+    let damage = required("_damageKey")?;
+    let duration = increasing
+        .then(|| required("_durationToIncreaseKey"))
+        .transpose()?;
+    let base = optional_key(n, "_baseDamageKey")?;
+    for (field, key) in [
+        ("_damageKey", Some(&damage)),
+        ("_baseDamageKey", base.as_ref()),
+        ("_durationToIncreaseKey", duration.as_ref()),
+    ] {
+        if key
+            .and_then(|k| site.board.number(k))
             .is_some_and(|v| !crate::parts::buff::in_range(v))
         {
             return Err(n.reject(field, Data("require binary32 within FP range")));
         }
-        Ok(key)
-    };
+    }
     Ok(Box::new(Bleeding {
-        damage: key("_damageKey")?,
-        base: key("_baseDamageKey")?,
-        duration: increasing
-            .then(|| key("_durationToIncreaseKey"))
-            .transpose()?,
+        damage,
+        base,
+        duration,
         kind,
+        attack,
+        ratio: n.bool("_isRatioToMaxHp")?,
+        flags: flag(n, "_skipModifierEvent", Modifier::SKIP_MODIFIER_EVENT)?,
         ignore_sp: n.bool("_ignoreForSp")?,
     }))
 }
@@ -222,6 +233,10 @@ impl ActionNode for Bleeding {
             b.write(board, "dynamic", BlackboardValue::Number(0.));
         }
         let mut damage = b.fp(board, &self.damage, 0.);
+        // 3231D58: scale before the ramp, not after adding base damage.
+        if self.ratio {
+            damage = damage * b.unit(target).max_hp();
+        }
         if let Some(duration) = &self.duration {
             elapsed = elapsed + period;
             // 4351278 rounds the saved value to float, not the current tick's ratio.
@@ -232,10 +247,13 @@ impl ActionNode for Bleeding {
             );
             damage = damage * (elapsed / b.fp(board, duration, 0.)).clamp(Fp::from(0), Fp::from(1));
         }
-        let atk = (damage + b.fp(board, &self.base, 0.)) * period;
-        let info = AttackInfo::new(atk, self.kind, Fp::from(1));
+        if let Some(base) = &self.base {
+            damage = damage + b.fp(board, base, 0.);
+        }
+        let info = AttackInfo::new(damage * period, self.kind, Fp::from(1));
         let mut hit = b.damage_by_atk(None, target, info, false);
-        hit.attack_type = BUFF_ATTACK;
+        hit.attack_type = self.attack; // 3231F78
+        hit.flags |= self.flags; // 3231FF4
         hit.ignore_for_sp = self.ignore_sp; // 3231F8C–3231F9C.
         if b.board(board)
             .truth("environment_dmage_flag")
