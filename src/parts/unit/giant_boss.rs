@@ -50,7 +50,7 @@ impl GiantBoss {
         d.ignore(Unused::Battle, shown);
         // _DoBorn 2BA3584: without the effect it looks at no tile.
         let token = if d.word("_locateTileEffectKey")?.is_some() {
-            token(d)?
+            token(d, "favorBattlePhase")?
         } else {
             d.ignore(Unused::Native, &["_tokenToSpawn"]);
             None
@@ -63,28 +63,31 @@ impl GiantBoss {
 }
 
 /// An AdvancedCharacterInst, unless it names nobody (get_isValid 4429B6C).
-pub(in crate::parts) fn token(d: &mut (impl Fields + ?Sized)) -> Result<Option<Member>> {
+pub(in crate::parts) fn token(
+    d: &mut (impl Fields + ?Sized),
+    favor: &'static str,
+) -> Result<Option<Member>> {
     let mut own = None;
     d.below("_tokenToSpawn", &mut |d| {
         let mut inst = None;
         d.below("inst", &mut |d| {
             let Some(character) = d.word("characterKey")? else {
-                let others = &["level", "phase", "favorBattlePhase", "potentialRank"];
+                let others = &["level", "phase", favor, "potentialRank"];
                 d.ignore(Unused::Native, others);
                 return Ok(());
             };
-            if d.whole("favorBattlePhase")? != 0 {
-                d.reject("favorBattlePhase", Enemies("require a token without trust"));
+            if d.whole(favor)? != 0 {
+                d.reject(favor, Enemies("require a token without trust"));
             }
-            let mut number = |name| {
-                let rule = Enemies("require a nonnegative number");
-                u32::try_from(d.whole(name)?).map_err(|_| d.reject(name, rule))
-            };
-            let (phase, potential) = (number("phase")?, number("potentialRank")?);
+            let phase = d.number("phase", &[("PHASE_0", 0), ("PHASE_1", 1), ("PHASE_2", 2)])?;
+            let nonnegative = Enemies("require a nonnegative number");
+            let phase = usize::try_from(phase).map_err(|_| d.reject("phase", nonnegative))?;
+            let potential = u32::try_from(d.whole("potentialRank")?)
+                .map_err(|_| d.reject("potentialRank", nonnegative))?;
             inst = Some(Member {
                 card: 0,
                 character,
-                phase: phase as usize,
+                phase,
                 level: d.whole("level")?,
                 favor: 0,
                 potential,

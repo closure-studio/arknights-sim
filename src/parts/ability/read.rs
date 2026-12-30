@@ -58,6 +58,7 @@ pub(crate) trait AbilityRow: Fields {
         timed: bool,
     );
     fn buffs(&mut self, name: &'static str) -> Result<BuffList>;
+    fn extra_buffs(&mut self) -> Result<Vec<BuffList>>;
     /// The one BuffData in the field `name`, for its owner or for others.
     fn buff(&mut self, name: &'static str, own: bool) -> Result<Arc<BuffData>>;
     /// The entry `key` of buff_table.json, which the class itself asks for because of the field `name`.
@@ -85,6 +86,8 @@ pub(crate) trait AbilityRow: Fields {
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
+    /// Host path of the unique counter addressed by `_linkedBehaviour`.
+    fn linked_counter(&self) -> Result<Option<i64>>;
     /// The charge reactor's slot in the trait group; None for a direct charge trait.
     fn charge_slot(&mut self) -> Result<Option<usize>>;
     fn children(&self) -> usize;
@@ -493,7 +496,7 @@ pub(in crate::parts) fn tile_actions(r: &mut Row<'_>) -> Result<Class> {
     let action = tile_action(r)?;
     tiles(r, action.base.force_face, action)
 }
-pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
+fn read_tile_projectile(r: &mut Row<'_>) -> Result<tile::Projectile> {
     let attack = r.attack(true);
     let own = Shooting {
         shot: r.shot()?,
@@ -515,12 +518,36 @@ pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
         own,
         kind: ranged::Plain,
     };
-    let projectile = tile::Projectile {
+    Ok(tile::Projectile {
         base,
         keep: r.truth("_notClearProjectileOnCastStart")?,
         clear: r.truth("_finishProjectileWhenCastStart")?,
-    };
+    })
+}
+pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
+    let projectile = read_tile_projectile(r)?;
     tiles(r, projectile.base.base.base.force_face, projectile)
+}
+pub(in crate::parts) fn tile_projectile_actions(r: &mut Row<'_>) -> Result<Class> {
+    let base = read_tile_projectile(r)?;
+    let force = base.base.base.base.force_face;
+    // GatherProjectiles 305725C includes the keys used by extra nodes.
+    for key in r.words("_extraProjectileKeys")? {
+        if !key.is_empty() {
+            r.projectile("_extraProjectileKeys", &key)?;
+        }
+    }
+    let event = projectile_event(r, "_extraActionEvent")?;
+    let actions = r.actions("_extraActions")?;
+    // 30571DC/218: unlike RangedAttackWithExtraActions, only replace a hit with a nonempty hit list.
+    let alone = r.truth("_overwriteHitObjectActions")? && event == 0 && !actions.is_empty();
+    let projectile = ranged::WithActions {
+        base,
+        event,
+        actions,
+        alone,
+    };
+    tiles(r, force, projectile)
 }
 fn spawned_buffs(r: &mut Row<'_>) -> Result<BuffList> {
     if r.truth("_addBuffsToSpawnedToken")? {
@@ -536,7 +563,7 @@ pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
     if r.truth("_spawnSelf")? {
         return Err(r.reject("_spawnSelf", Abilities("require a serialized instance")));
     }
-    let member = crate::parts::unit::token(r)?;
+    let member = crate::parts::unit::token(r, "favorBattlePhase")?;
     if let Some(token) = &member {
         r.instance(token);
     }
@@ -594,7 +621,11 @@ pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
     tiles(r, token.base.base.force_face, token)
 }
 pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(scale::HostAttack))
+    Ok(Arc::new(scale::HostAttack::<false>))
+}
+pub(in crate::parts) fn host_on_cast(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.check_fp_override("atk_scale")?;
+    Ok(Arc::new(scale::HostAttack::<true>))
 }
 pub(in crate::parts) fn melee(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(melee_attack(r)?))
@@ -770,10 +801,21 @@ fn repeated(r: &mut Row<'_>, read: AbilityReader, ranged: bool) -> Result<attack
     })
 }
 
+pub(in crate::parts) fn active_one_of(r: &mut Row<'_>) -> Result<Class> {
+    let base = read_active(r)?;
+    let extra = r.extra_buffs()?;
+    if extra.is_empty() {
+        return Err(r.reject("_extraBuffs", Data("require a list for subsequent spells")));
+    }
+    Ok(Arc::new(buff::OneOf { base, extra }))
+}
 pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(read_active(r)?))
+}
+fn read_active(r: &mut Row<'_>) -> Result<buff::ActiveBuff> {
     let buffs = r.buffs("_passiveBuffs")?;
     r.passive(buffs);
-    Ok(Arc::new(buff::ActiveBuff {
+    Ok(buff::ActiveBuff {
         base: r.easy()?,
         buffs: r.buffs("_buffs")?,
         casting: r.truth("_waitForCasting")?,
@@ -783,7 +825,7 @@ pub(in crate::parts) fn active(r: &mut Row<'_>) -> Result<Class> {
         duration: r.truth("_enableUpdateCooldown")?,
         pre: Fp::from_float(r.real("_preDelay")?),
         escape: Fp::from_float(r.real("_escapeTime")?),
-    }))
+    })
 }
 pub(in crate::parts) fn wrapper(r: &mut Row<'_>) -> Result<Class> {
     r.add_children("_wrappedAbilities")?;
@@ -1280,6 +1322,9 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
         once: r.truth("_onlyRunOnce")?,
         buffs: r.buffs("_buffs")?,
     }))
+}
+pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(counter::Link(r.linked_counter()?)))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(event_counter(r)?))
@@ -1930,6 +1975,19 @@ pub(in crate::parts) fn adjacent(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         reverse: r.truth("_reverseToggle")?,
     }))
 }
+pub(in crate::parts) fn certain_character(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    let key = if r.truth("_chooseMyToken")? {
+        r.ignore(Unused::Native, &["_charKey"]);
+        None
+    } else {
+        Some(r.text("_charKey")?)
+    };
+    Ok(Arc::new(checker::CertainCharacter {
+        key,
+        inverse: r.truth("_inverse")?,
+        least: r.whole("_minCnt")?,
+    }))
+}
 pub(in crate::parts) fn professions(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     // Every shipped one leaves it out. With it an unchanged toggle would start again.
     r.flags(Abilities, &[("_forceToggleFlag", 0)]);
@@ -2081,6 +2139,14 @@ pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>>
         exclude: r.truth("_excludeBuff")?,
     }))
 }
+pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_markOnTargetSignal"]);
+    Ok(Arc::new(unique::UniqueSet {
+        buff: r.buff("_uniqueBuff", false)?,
+        base: r.animated()?,
+        clear_on_end: r.truth("_removeBuffWhenCastEnd")?,
+    }))
+}
 pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {
     // No shipped one has another selector than of tiles for it (3091308).
     r.flags(Abilities, &[("_useTileSelectorForSearchCharacter", 0)]);
@@ -2091,13 +2157,16 @@ pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {
         clears: r.truth("_removeBuffsIfNoValidTarget")?,
     }))
 }
-pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
-    let field = "_actionEvent";
-    let event = u8::try_from(r.whole(field)?).ok();
-    let event = event.filter(|&event| usize::from(event) < ProjectileEvent::ALL.len());
+fn projectile_event(r: &mut Row<'_>, field: &'static str) -> Result<u8> {
     let rule = Data("require a projectile event from 0 to 6");
+    u8::try_from(r.whole(field)?)
+        .ok()
+        .filter(|&event| usize::from(event) < ProjectileEvent::ALL.len())
+        .ok_or_else(|| r.reject(field, rule))
+}
+pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(ranged::WithActions {
-        event: event.ok_or_else(|| r.reject(field, rule))?,
+        event: projectile_event(r, "_actionEvent")?,
         actions: r.actions("_actions")?,
         alone: r.truth("_overwriteAbilityActions")?,
         base: shooter(r, Ok(ranged::Plain))?,

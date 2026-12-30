@@ -39,6 +39,24 @@ pub(crate) struct MountGroup {
     pub random: bool,
     pub points: Vec<MountKind>,
 }
+impl MountGroup {
+    /// GetNextMountPoint 27C8628: the caller owns the cursor, including across casts.
+    pub(crate) fn next(&self, b: &mut BattleController, turn: &mut usize) -> MountKind {
+        match self.points.as_slice() {
+            [] => MountKind(0),
+            [only] => *only,
+            points if self.random => {
+                *turn = b.random_imp().range_int(0, points.len() as i32) as usize;
+                points[*turn]
+            }
+            points => {
+                let point = points[*turn];
+                *turn = (*turn + 1) % points.len();
+                point
+            }
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub(crate) struct Shooting {
     pub shot: Arc<ProjectileData>,
@@ -176,29 +194,14 @@ impl Shooting {
     }
     /// RebuildMountPointCacheIfNeeded 30350B0: one for each target. One point needs no draw.
     fn mounts(&self, b: &mut BattleController, a: &AbilityRef) {
-        let Some(MountGroup { random, points }) = &self.group else {
+        let Some(group) = &self.group else {
             return;
         };
         let count = b.ability(a).cast.targets.len();
-        let mut mounts = Vec::with_capacity(count);
-        for _ in 0..count {
-            let turn = flying(b, a).turn;
-            mounts.push(match points.as_slice() {
-                [] => MountKind(0),
-                [only] => *only,
-                points if *random => {
-                    let turn = b.random_imp().range_int(0, points.len() as i32) as usize;
-                    flying(b, a).turn = turn;
-                    points[turn]
-                }
-                points => {
-                    flying(b, a).turn = (turn + 1) % points.len();
-                    points[turn]
-                }
-            });
-        }
+        let mut turn = flying(b, a).turn;
+        let mounts = (0..count).map(|_| group.next(b, &mut turn)).collect();
         let own = flying(b, a);
-        (own.mounts, own.next) = (mounts, 0);
+        (own.mounts, own.next, own.turn) = (mounts, 0, turn);
     }
 }
 
@@ -314,21 +317,21 @@ impl AbilityClass for NoTarget {
     }
 }
 
-/// RangedAttackWithExtraActions
+/// RangedAttackWithExtraActions and ProjectileToTileWithExtraActionsAbility.
 #[derive(Debug)]
-pub(crate) struct WithActions {
-    pub base: Ranged<Plain>,
+pub(crate) struct WithActions<T> {
+    pub base: T,
     /// `_actionEvent`, of the projectile.
     pub event: u8,
     pub actions: ActionList,
     /// `_overwriteAbilityActions`
     pub alone: bool,
 }
-impl AbilityClass for WithActions {
+impl<T: AbilityClass + 'static> AbilityClass for WithActions<T> {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)
     }
-    /// 3036BCC
+    /// 3036BCC / 30573F4
     fn shot_actions(
         &self,
         b: &mut BattleController,
@@ -336,7 +339,7 @@ impl AbilityClass for WithActions {
         event: u8,
     ) -> Option<ActionList> {
         let own = (event == 0 && !self.alone).then(|| b.basic_actions(a));
-        let more = (event == self.event).then_some(&self.actions);
+        let more = (event == self.event && !self.actions.is_empty()).then_some(&self.actions);
         let actions = match (own.flatten(), more) {
             (Some(own), Some(more)) => own.joined(more),
             (own, more) => own.or_else(|| more.cloned())?,
@@ -344,8 +347,16 @@ impl AbilityClass for WithActions {
         b.prepare_shot(a, &actions);
         Some(actions)
     }
-    /// 3036DF0
+    /// AbilityStandard.GeneratePurposeMask 2694E6C only asks about the object hit.
     fn purpose(&self, b: &BattleController, a: &AbilityRef) -> u8 {
+        if b.ability(a).class.targets_tiles() {
+            if self.alone {
+                return self.actions.purpose();
+            }
+            if self.event != 0 {
+                return self.base.purpose(b, a);
+            }
+        }
         self.base.purpose(b, a) | self.actions.purpose()
     }
 }

@@ -19,7 +19,10 @@ use crate::stage::{
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
+mod a2;
 mod a3;
+mod a4;
+mod a6;
 mod aim;
 mod b1;
 mod b3;
@@ -117,6 +120,94 @@ fn moving_enemy(b: &mut Battle) -> InstanceId {
         assert!(b.fixed_frame_cnt() < 1500);
         b.on_tick(|_, _| {});
     }
+}
+
+#[test]
+fn a1_taraxa_requeries_after_exclusion_and_keeps_the_original_ability() {
+    use crate::engine::{Buff, ability::Channel};
+    use crate::stage::prefab::shipped::{Shipped, shipped_selector};
+    let key = "projectile_chr_taraxa_s2_1";
+    let list = node(
+        "taraxa_s2[second_heal]",
+        "EmitProjectileUseAbilitySelector",
+        "_emitCount",
+    );
+    let (mut b, id, other) = edited_neighbours(|run| {
+        run.shots
+            .insert(key.into(), Shipped::open().projectile(key).unwrap());
+    });
+    let original = b.channel(other, Channel::Attack).unwrap();
+    let lender = b.channel(id, Channel::Attack).unwrap();
+    let mut searches = crate::entity::Searches::default();
+    let slot = shipped_selector(
+        "character/char_4222_taraxa",
+        -8824842318984447812,
+        &mut searches,
+    );
+    b.unit_mut(id).searches = searches.into();
+    b.set_up_searches(id);
+    let selector = b.unit(id).selectors[slot.0].clone();
+    let mut targeting = b.targeting(&lender);
+    targeting.range.id = Some("x-4".into());
+    b.reset_selector(&selector, &targeting, None);
+    b.ability_mut(&lender).selector = Some(selector.clone());
+    let parent = Buff {
+        key: "heal".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    let mut s = b.snapshot();
+    s.buff = b.give_ability_buff(&original, id, &std::sync::Arc::new(parent.into()));
+    let board = b.boards.insert(Blackboard::default());
+    let name = b.ability(&lender).meta.name.to_string();
+    b.write(Some(&board), "ability_name", V::String(name));
+    b.write(Some(&board), "emit_count", V::Number(2.));
+    b.unit_mut(id).hp = b.unit(id).max_hp();
+    b.unit_mut(other).hp = Fp::from(1);
+    s.target = Some(other);
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert_eq!(b.find_targets(&selector).unwrap(), [other]);
+    s.target = Some(id);
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    let shots: Vec<_> = b
+        .shots()
+        .into_iter()
+        .filter_map(|p| p.lock(&b))
+        .filter(|&p| &*b.shot(p).data.key == key)
+        .collect();
+    assert_eq!(shots.len(), 2);
+    for shot in shots {
+        assert_eq!(b.shot_source(shot), Some(id));
+        assert_eq!(b.shot_target(shot), Some(other));
+        assert_eq!(
+            b.shot(shot).ability.as_ref().unwrap().lock(&b),
+            Some(&original)
+        );
+    }
+}
+
+#[test]
+fn a1_taraxa_flight_overrides_block_mode_until_reset() {
+    let events = &template("taraxa_fly_mode")["eventToActions"];
+    let start = load(events["ON_BUFF_START"].clone()).unwrap();
+    let finish = load(events["ON_BUFF_FINISH"].clone()).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let default = b.unit(id).block.mode;
+    assert_eq!(default, MotionMode::Walk);
+    assert!(b.run_actions(&start, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, MotionMode::Fly);
+    b.write(Some(&board), "block_mode", V::Number(0.));
+    assert!(b.run_actions(&start, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, default);
+    b.write(Some(&board), "block_mode", V::Number(1.));
+    assert!(b.run_actions(&start, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, MotionMode::Fly);
+    assert!(b.run_actions(&finish, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, default);
+    s.buff = None;
+    assert!(!b.run_actions(&start, Some(&board), BUFF, &mut s));
 }
 
 #[test]

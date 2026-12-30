@@ -30,7 +30,7 @@ pub(crate) fn skill_behaviour(
             .find_map(|c| Some((c, find(SKILL_BEHAVIOURS, common::short(c.name))?)))
             .unwrap();
         let mut buffs = Vec::new();
-        let part = Faults::read(|f| skill::behaviour(f, c, reader, &mut buffs)).unwrap();
+        let part = Faults::read(|f| skill::behaviour(f, h, c, reader, &mut buffs)).unwrap();
         (part, buffs.len())
     })
 }
@@ -316,7 +316,7 @@ fn shipped_skill_components_and_nodes() {
                             name,
                             Faults::read(|f| {
                                 let mut requests = Vec::new();
-                                let part = skill::behaviour(f, c, reader, &mut requests)?;
+                                let part = skill::behaviour(f, h, c, reader, &mut requests)?;
                                 assert_class(name, &part);
                                 Ok(())
                             }),

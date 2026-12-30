@@ -64,7 +64,7 @@ fn shipped_component_readers() {
         .chain(BEHAVIOURS.iter().map(|x| x.0))
         .chain(CHECKERS.iter().map(|x| x.0))
         // `shipped.rs` loads those of projectiles.
-        .filter(|name| !name.contains("Proj") || *name == "ProjectileToTileAbility")
+        .filter(|name| !name.contains("Proj") || name.starts_with("ProjectileToTile"))
         .collect();
     let mut failures = Vec::new();
     for (name, key, id) in [
@@ -116,6 +116,11 @@ fn shipped_component_readers() {
             338931503518903152,
         ),
         (
+            "ExistCertainCharacterToggleChecker",
+            "otter_equip_1_1_p1",
+            -3177735667122169993,
+        ),
+        (
             "ProfessionCntToggleChecker",
             "char_340_shwaz",
             5660739853082749808,
@@ -153,6 +158,7 @@ fn shipped_component_readers() {
             164623443379256591,
         ),
         ("MultiMeleeHeal", "char_1016_agoat2", 298229981973768067),
+        ("BehaviourLink", "char_4213_skybx", 3994000615512210703),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
             "AroundTargetRangedAttack",
@@ -197,6 +203,11 @@ fn shipped_component_readers() {
             "ProjectileToTileAbility",
             "enemy_1537_mhrors",
             -935584263901804391,
+        ),
+        (
+            "ProjectileToTileWithExtraActionsAbility",
+            "enemy_10257_dsjtsz",
+            -6246642720565642605,
         ),
         (
             "SpawnTokenOnTileAbility",
@@ -262,6 +273,11 @@ fn shipped_component_readers() {
         ),
         ("ActiveBuffAbility", "char_4016_kazema", 459317470513039462),
         (
+            "ActiveOneOfBuffAbility",
+            "skchr_buildr_2",
+            8683009067381623145,
+        ),
+        (
             "AnimatedActionToOwnerAbility",
             "char_4016_kazema",
             -2305547045859915674,
@@ -270,6 +286,11 @@ fn shipped_component_readers() {
             "BuffAfterAffecting",
             "char_4016_kazema",
             -5354781700799494042,
+        ),
+        (
+            "SetAtkScaleAsHostBased",
+            "sktok_motter_2",
+            -7183103180124967959,
         ),
         (
             "SetAtkScaleAsHostBasedFixed",
@@ -522,6 +543,11 @@ fn shipped_component_readers() {
             5892870981107375641,
         ),
         (
+            "GlobalUniqueBuffToTargetsBySelectorAbility",
+            "skchr_bryota_2",
+            -6953814720423788158,
+        ),
+        (
             "GloballUniqueBuffAbility",
             "enemy_5054_dqxi",
             8031359943629071614,
@@ -654,6 +680,7 @@ fn shipped_component_readers() {
                             | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileAbility"
+                            | "ProjectileToTileWithExtraActionsAbility"
                             | "SpawnTokenOnTileAbility"
                             | "SpawnTokenOnTileByIDAbility"
                     ) {
@@ -687,19 +714,7 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if name == "BurstAttackGroup" {
-            let expected = ["Torappu.Battle.Abilities.BehaviourLink"];
-            let refusal = result.unwrap_err();
-            let classes = refusal
-                .failures()
-                .iter()
-                .map(|e| match e {
-                    crate::read::Failure::Unregistered { class, .. } => class.as_str(),
-                    _ => panic!("{e}"),
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(classes, expected);
-        } else if name == "MultiMeleeAttackWithSplashDmg" {
+        if name == "MultiMeleeAttackWithSplashDmg" {
             let refusal = result.unwrap_err().to_string();
             assert!(
                 refusal

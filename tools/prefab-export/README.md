@@ -51,18 +51,17 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/actions <新目录>/prefab_data/actions
 ```
 
-键多时从记录里取，例如重做整份索引：
+现有索引用 `--all` 导出：收集预制体导出和 `data/`（buff 表、`battle/`、`levels/`）里所有是特效键的字符串，连同子特效一起导出。只指定键时，遇到不能核对的特效就整批报错；`--all` 跳过它，在标准输出按原因列出，影响最多的在前。已有的行仍须原样重现，否则报错。单进程约 80 分钟，内存约 0.7 GB。
 
 ```sh
-mapfile -t keys < <(python3 -c 'import json; print(*json.load(open("prefab_data/actions/sources.json"))["effects"], sep="\n")')
-/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data "${keys[@]}"
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --all data
 ```
 
 只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或没有随机角度和延迟的 `ProjectileEffect`；根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、即时的 `OnPlayEmitter`、结束时发出全部子特效的 `OnFinishEmitter`、`RandomEmitter`、`LineEffectEmitterDynamic` 和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
 
 补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
-版本 `26-12-23-16-37-55-81331393`：普查里动作、模板、地块、技能和能力引用的键及其子键，共 512 键。仍拒绝 8 键，组件没有核对过：看不见时暂停（`etlchi_skill_02_hit_01`）、镜头特效（`screen_V075_cam_poison_03`）、随机旋转（`enemy_dhtb_attack_1_hit_1`、`enemy_dhtb_attack_2_hit_1`）、按黑板或皮肤换子特效（`trap_archook_line_03`、`yu_skill3_range_01_source`）、可换向特效（`trap_mjcsdw_idle_01`）、随增益切换（`enemy_dirctr_A_hit_01`）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
+版本 `26-12-23-16-37-55-81331393`：共 14,311 键；554 键被跳过，用到它们的单位照旧拒绝运行。影响最多的组件是 `SwitchableBackEffect`（180）、`SwitchableRightEffect`（37）、`PauseEffectWithAnimation`（32）、`CameraEffect`（23）和 `FollowTileHeight`（22）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
 ## 补导骨架混合时长
 
@@ -88,11 +87,11 @@ diff -r prefab_data/legacy <新目录>/prefab_data/legacy
 
 安装包和拉取目录都没有正确版本的包，逐行报为 `to pull: <包名> (<字节数> …)`。缺少所选记录的包时不写任何输出。只缺敌人骨架时照常导出，并在 manifest 的 `absent` 中列出。
 
-`pull.py` 把 `--all` 需要的包一次拉齐：先在测试服务器上 `adb pull` 到临时目录，再用 12 条 `rsync` 并行取回，最后删掉临时目录。对设备只读。已有的包跳过，中断后重跑即可；设备上没有或版本不对的列为 `still missing`。拉取目录里的资源清单和索引会换成设备当前的版本。需要本机有 `sshpass` 和 `rsync`，服务器地址和密码从环境变量读取：
+`pull.py` 把 `export.py --all` 需要的包一次拉齐，给出 `prefab_data` 目录时还包括全部特效和旧动画的包：先在测试服务器上 `adb pull` 到临时目录（设备没有下载的，从设备上已装的安装包里取），再用 12 条 `rsync` 并行取回，最后删掉临时目录。对设备只读。已有的包跳过，中断后重跑即可；设备上没有或版本不对的列为 `still missing`。拉取目录里的资源清单和索引会换成设备当前的版本。需要本机有 `sshpass` 和 `rsync`，服务器地址和密码从环境变量读取：
 
 ```sh
 (set -a; . /root/closure-hook/.env; set +a
- /tmp/prefab-venv/bin/python tools/prefab-export/pull.py <安装包> <拉取目录>)
+ /tmp/prefab-venv/bin/python tools/prefab-export/pull.py <安装包> <拉取目录> prefab_data)
 ```
 
 只缺几个包时也可以手工拉，只用 `adb pull`，不写设备：

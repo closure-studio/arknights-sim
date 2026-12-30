@@ -701,6 +701,19 @@ impl AbilityRow for Row<'_, '_, '_> {
                 );
         self.resolved(name, buffs, own)
     }
+    fn extra_buffs(&mut self) -> Checked<Vec<BuffList>> {
+        let mut groups = Vec::new();
+        self.each("_extraBuffs", &mut |group| {
+            let mut buffs = Vec::new();
+            group.each("buffDatas", &mut |data| {
+                buffs.push(crate::parts::buff::component_request(data)?);
+                Ok(())
+            })?;
+            groups.push(buffs);
+            Ok(())
+        })?;
+        every(groups.iter().map(|g| self.resolved("_extraBuffs", g, true)))
+    }
     fn buff(&mut self, name: &'static str, own: bool) -> Checked<Arc<BuffData>> {
         let missing = |_| self.f.reject(name, Data("require BuffData"));
         let data = self.c.data.get(name).map_err(missing)?;
@@ -725,9 +738,11 @@ impl AbilityRow for Row<'_, '_, '_> {
         // BslimeTalent_1 and RangedAttackWithExtraActions preprocess the list for their projectile (30BF68C, 3036D90).
         let preprocess = match (class(self.c), name) {
             (Some("BslimeTalent_1"), "_projectileActions") => Preprocess::Carrier,
-            (Some("RangedAttackWithExtraActions"), _) | (_, "_projectileActions") => {
-                Preprocess::Shared
-            }
+            (
+                Some("RangedAttackWithExtraActions" | "ProjectileToTileWithExtraActionsAbility"),
+                _,
+            )
+            | (_, "_projectileActions") => Preprocess::Shared,
             _ => Preprocess::None,
         };
         component_actions(
@@ -950,6 +965,36 @@ impl AbilityRow for Row<'_, '_, '_> {
         Ok(selections)
     }
     // 302BF84: modes point into the one trait assigned separately by Character, not copies of it.
+    fn linked_counter(&self) -> Checked<Option<i64>> {
+        let field = "_linkedBehaviour";
+        let h = self.sources.hierarchy;
+        let Some(key) = reference(self.f, h, &self.c.data, field)? else {
+            return Ok(None);
+        };
+        let invalid = || {
+            self.f
+                .reject(field, Data("require one AbilityEventCounter on an ability"))
+        };
+        let linked = h.components.get(&key).ok_or_else(invalid)?;
+        let beside = h.components.values().filter(|c| c.owner == linked.owner);
+        if class(linked) != Some("AbilityEventCounter")
+            || beside.clone().any(|c| {
+                c.id != linked.id
+                    && matches!(
+                        class(c),
+                        Some("AbilityEventCounter" | "BuffTriggerEventCounter")
+                    )
+            })
+        {
+            return Err(invalid());
+        }
+        let mut hosts = beside.filter(|c| modes::is_ability(c));
+        let host = hosts.next().ok_or_else(invalid)?;
+        if hosts.next().is_some() {
+            return Err(invalid());
+        }
+        Ok(Some(host.id))
+    }
     fn charge_slot(&mut self) -> Checked<Option<usize>> {
         let grouped = self.truth("_useChargeableGroup")?;
         let h = self.sources.hierarchy;

@@ -623,7 +623,7 @@ fn a_skin_key_is_not_a_path_and_the_animator_decides_what_the_pool_keeps() {
 fn mesh_enemies(key: &str) -> BattleController {
     use crate::stage::prefab::shipped::Shipped;
     let mut run = load("main_00-01", &[]);
-    let clips = Shipped::clips(key);
+    let clips = Shipped::clips_without_legacy(key);
     for enemy in &mut run.enemies {
         enemy.combat.clips = (*clips).clone();
     }

@@ -20,6 +20,7 @@ enum Condition {
     RouteMotion(Target, MotionMode),
     RootMask(Target, i32),
     Linked(Target, Target),
+    OtherTokens(i32),
     Equal(Target, Target, bool),
     Available(Target, Comparison, i32),
     RemainingTime {
@@ -83,6 +84,8 @@ enum Condition {
     Hp(Target, Comparison, Threshold),
     Attribute(Target, Attribute, Comparison, Value),
     SpRatio(Target, Comparison, f32),
+    EpRatio(Target, Comparison, f32),
+    Resistable(Target),
     Zero(String),
     Text {
         key: String,
@@ -260,6 +263,10 @@ pub(in crate::parts) fn available(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
         Comparison::read(o, "_condType")?,
         o.int("_count")?,
     )))
+}
+
+pub(in crate::parts) fn other_tokens(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::OtherTokens(o.int("_minCnt")?)))
 }
 
 pub(in crate::parts) fn linked(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -663,6 +670,18 @@ pub(in crate::parts) fn attribute(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
     )))
 }
 
+pub(in crate::parts) fn ep_ratio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::EpRatio(
+        target(o, "_targetType")?,
+        Comparison::read(o, "_condType")?,
+        o.float("_epRatio")?,
+    )))
+}
+
+pub(in crate::parts) fn resistable(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Resistable(target(o, "_targetType")?)))
+}
+
 pub(in crate::parts) fn sp_ratio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::SpRatio(
         target(o, "_targetType")?,
@@ -746,7 +765,7 @@ fn board_check(
     }))
 }
 
-fn hp_ratio(b: &BattleController, s: &Snapshot, who: Target) -> Option<Fp> {
+pub(super) fn hp_ratio(b: &BattleController, s: &Snapshot, who: Target) -> Option<Fp> {
     let u = b.unit(b.action_target(s, who)?);
     Some((u.hp / u.max_hp()).clamp(Fp::from(0), Fp::from(1)))
 }
@@ -756,6 +775,7 @@ impl ActionNode for Condition {
         match self {
             Self::Height(..) => BUFF | crate::engine::action::FROM_ABILITY,
             Self::Linked(..)
+            | Self::OtherTokens(_)
             | Self::Born(..)
             | Self::SkillIndex(..)
             | Self::HasSp(..)
@@ -840,6 +860,28 @@ impl ActionNode for Condition {
                         .number("cnt")
                         .map_or(Fp::from(*default), Fp::from_float),
                 )
+            }
+            // 32CA660: count all sides by the source's forward link, excluding this instance.
+            Self::OtherTokens(min) => {
+                let Some(owner) = b.operator(s, Target::BuffOwner) else {
+                    return false;
+                };
+                let data = b.character_data(owner);
+                if data.linked == 0 || !data.is_token() {
+                    return false;
+                }
+                let Some(host) = b.operator(s, Target::BuffSource) else {
+                    return false;
+                };
+                let host = b.character_data(host);
+                if host.is_token() {
+                    return false;
+                }
+                let least = b.board(board).int("cnt").unwrap_or(*min);
+                let others = b.tables().all().iter().filter(|&&id| {
+                    id != owner && crate::parts::checker::live_card(b, id, host.linked)
+                });
+                others.count() as i32 >= least
             }
             // 32CAC0C / 2BF823C: both links must exist; only one has to match a card.
             Self::Linked(host, token) => {
@@ -1152,6 +1194,24 @@ impl ActionNode for Condition {
                 cmp.test(b.unit(id).get(*attr), rhs)
             }),
             // 32D2CD4
+            // 32D77AC → 27B89FC → 27557AC.
+            Self::Resistable(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| crate::parts::target::sort::has_resistable(b, id)),
+            // 32D22A0: recovery counts as full, even with a depleted gauge.
+            Self::EpRatio(who, compare, fallback) => b.action_target(s, *who).is_some_and(|id| {
+                let max = b.max_ep(id);
+                if max <= Fp::from(0) {
+                    return false;
+                }
+                let ep = &b.unit(id).ep;
+                let ratio = if ep.recovering {
+                    Fp::from(1)
+                } else {
+                    ep.minimum(max) / max
+                };
+                compare.test(ratio, b.fp(board, "ep_ratio", *fallback))
+            }),
             Self::SpRatio(who, compare, fallback) => b
                 .action_target(s, *who)
                 .is_some_and(|id| compare.test(b.sp_ratio(id), b.fp(board, "sp_ratio", *fallback))),

@@ -59,6 +59,18 @@ fn finlpp_rolls_before_discarding_the_full_health_candidates() {
 }
 
 #[test]
+fn nowell_prefers_a_resistable_buff_without_excluding_full_health() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_nowell_2", -3323107940199800840);
+    b.unit_mut(a).hp = b.unit(a).max_hp() / Fp::from(2);
+    b.unit_mut(c).hp = b.unit(c).max_hp();
+    assert_eq!(pick(&mut b, &s, &[c]), [c]);
+    assert_eq!(pick(&mut b, &s, &[c, a]), [a]);
+    mark(&mut b, c, "frozen", vec![Flag::Frozen]);
+    assert_eq!(pick(&mut b, &s, &[c, a]), [c]);
+}
+
+#[test]
 fn whispr_prefers_a_resistable_buff_even_at_full_health() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "skill/skchr_whispr_1", -3560029752054722970);

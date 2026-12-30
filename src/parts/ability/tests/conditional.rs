@@ -10,10 +10,7 @@ const HORN: (AssetKind, &str, &str) = (
 #[test]
 fn a_conditional_shot_checks_its_owner_at_launch_not_its_victim_at_impact() {
     let (mut b, id, target) = both();
-    let mut own = Shipped::open();
-    // The behaviour linked to this attack is a separate, unregistered component.
-    own.drop(HORN.0, HORN.1, "BehaviourLink");
-    let a = attach_of(&own, &mut b, id, HORN, &[("s2.magic_atk_scale", 0.5)]);
+    let a = attach(&mut b, id, HORN, &[("s2.magic_atk_scale", 0.5)]);
     let mark = Arc::new(
         Buff {
             key: "horn_s_2[overload_mark]".into(),

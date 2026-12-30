@@ -566,6 +566,25 @@ pub(super) fn set_field(
 
 /// 3054DA8–3054F28: force clears the occupant, not the blacklist or build checks.
 #[test]
+fn a6_ftxsr_preloads_the_tree_and_its_birth_buff_from_the_settle_template() {
+    let own = Shipped::open();
+    let name = "enemy_ftxsr[settle]";
+    let board = Blackboard::default();
+    own.reads_with(vec![wanted(name)], &[], &board, |_, user, templates| {
+        let to = crate::parts::node::Subject { own: true };
+        templates.read(&[(name, to)], &board, user)?;
+        let [(member, _)] = templates.instances.as_slice() else {
+            panic!("expected one runtime instance")
+        };
+        assert_eq!(member.character, "trap_218_fttree");
+        assert_eq!((member.phase, member.skill, member.skill_level), (0, 0, 1));
+        assert!(templates.read.contains_key("fttree_born[log]"));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn tile_spawn_checks_the_ground_and_gives_the_spawned_token_its_side_and_buff() {
     use crate::engine::{BattleController, By, Fp, scheduler::MAIN};
     use crate::entity::BattleSide;
@@ -745,7 +764,9 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
         json!(1),
     );
     decode_unit(&mut own.prefabs, enemy).animations.mesh =
-        Shipped::clips("enemy_1236_bouncy").mesh().cloned();
+        Shipped::clips_without_legacy("enemy_1236_bouncy")
+            .mesh()
+            .cloned();
     let canoe = "trap_040_canoe";
     let clips = Shipped::clips(canoe);
     let die = &clips.mesh().unwrap().clips["Die"];
@@ -760,6 +781,7 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     check_die(&own.prefabs).unwrap();
     own.prefabs.legacy = Arc::default();
     decode_unit(&mut own.prefabs, canoe);
+    decode_unit(&mut own.prefabs, flame);
     assert!(
         check_die(&own.prefabs)
             .unwrap_err()
@@ -964,6 +986,12 @@ pub(super) const CARD_QUERIES: &[(&str, &str, &str)] = &[
         "skill/skchr_aphris_2",
         "SingleId",
     ),
+    ("CrossTileRange", "enemy/enemy_2157_shadvr", "Cross {"),
+    (
+        "CrossTileRangeWithDist",
+        "enemy/enemy_10258_dsjccs",
+        "distance: Some(Distance",
+    ),
     ("AphrisRange", "skill/skchr_aphris_2", "Aphris {"),
     ("CastTokenSkill", "skill/skchr_doroth_1", "Token"),
 ];
@@ -983,6 +1011,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
 ];
 /// What each entry of the two tables becomes.
 const BUILT: &[(&str, &str)] = &[
+    ("CacheAtkToBBBehaviour", "CacheAtk"),
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -1000,6 +1029,7 @@ const BUILT: &[(&str, &str)] = &[
     ("RotateAroundMovement", "Movement/Orbit"),
     ("CoolDownAfterHitBehaviour", "Cooldown"),
     ("HarpoonMovement", "Movement/Harpoon"),
+    ("SnsantChangeForceBehaviour", "ChangeForce"),
     ("ChangeStateWithHighlandBehaviour", "Highland"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
     ("AttachToTarget", "Movement/AttachTo"),
@@ -1029,8 +1059,7 @@ const BUILT: &[(&str, &str)] = &[
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 7] = [
-    ("projectile_chr_dminon_dead", &["CacheAtkToBBBehaviour"]),
+const LATER: [(&str, &[&str]); 6] = [
     (
         "projectile_chr_aglna2_s3_aura",
         &["StopOnSourceSkillInactiveBehaviour"],
@@ -1213,6 +1242,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_logic",
         "projectile_amiya_s2_logic",
         "projectile_bombd",
+        "projectile_chr_dminon_dead",
         "projectile_chr_cetsyr_talent",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
@@ -1254,6 +1284,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_trap_acarm076",
         "projectile_yuki_s2",
         "projectile_rope_s1",
+        "projectile_snsant_s1",
         "projectile_chr_chen2_s2",
         "projectile_chr_chen3_s3",
         "projectile_chr_lemuen_s3",
@@ -1310,7 +1341,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
             let class = object[1].as_str().unwrap();
             let name = short(class);
             let is_part = class.starts_with("Torappu.Battle.Projectiles.")
-                || name == "ProjectileTileMarkBehaviour";
+                || name == "ProjectileTileMarkBehaviour"
+                || name == "CacheAtkToBBBehaviour";
             if is_part || name.ends_with("Projectile") {
                 let entry = BUILT.iter().find(|(own, _)| *own == name);
                 let (_, becomes) = entry.unwrap_or_else(|| panic!("{key}: {name}"));
