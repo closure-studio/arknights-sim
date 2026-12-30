@@ -121,6 +121,24 @@ fn etlchi_summons_on_the_named_selector_with_two_different_buff_sources() {
 }
 
 #[test]
+fn etlchi_tests_the_modifier_targets_prop_class_and_current_mode() {
+    let mut raw = row("etlchi_t_1[steal]", "IsPropLikeEnemy");
+    let checked = checked_node(raw.clone(), "_CheckIsInPropLikeState");
+    raw["_CheckIsInPropLikeState"] = json!(false);
+    let class_only = load(json!([raw])).unwrap();
+    let (mut b, _, _, mut s) = owner();
+    let id = moving_enemy(&mut b);
+    s.modifier.target = Some(ObjectPtr::new(&b, id));
+    assert!(!b.run_actions(&class_only, None, BUFF, &mut s));
+    b.unit_mut(id).class = crate::stage::prefab::shipped::enemy_class("enemy/enemy_1292_duskld");
+    for mode in [0, 1] {
+        b.unit_mut(id).mode = mode;
+        assert!(b.run_actions(&class_only, None, BUFF, &mut s));
+        assert_eq!(b.run_actions(&checked, None, BUFF, &mut s), mode == 1);
+    }
+}
+
+#[test]
 fn cliff_timer_only_reset_requires_the_active_skill() {
     use crate::stage::{GameData, PrefabData, Run};
     let action = node(
@@ -166,6 +184,13 @@ fn cliff_timer_only_reset_requires_the_active_skill() {
         assert_eq!(b.enemy(id).skills[i].timer.ready(), on);
         assert_eq!(b.enemy(id).skills[i].used, 2);
     }
+    let mut raw = row("enemy_cliff_blink", "ReInitEnemySkillCoolDown");
+    raw["_onlyResetCD"] = json!(false);
+    let init = load(json!([raw])).unwrap();
+    assert!(b.run_actions(&init, Some(&h), BUFF, &mut s));
+    let skill = &b.enemy(id).skills[i];
+    assert_eq!(skill.used, 0);
+    assert_eq!(skill.timer.remaining, Fp::from_float(skill.spec.initial));
 }
 
 #[test]
