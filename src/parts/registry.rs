@@ -932,6 +932,8 @@ nodes! {
     ("TriggerAbility", |v,_| trigger_ability(v,false)),
     ("TriggerAttackRangeUpdate", trigger_range_update),
     ("TriggerAbilityMergeBB", |v,_| trigger_ability(v,true)),
+    ("DurBusAbilityCheckPassengers", super::node::enemy::check_passengers),
+    ("DurBusAbilityKillPassengers", super::node::enemy::kill_passengers),
     ("DurBusAbilityReleasePassenger", super::node::enemy::passengers),
     ("TriggerSpecifiedAbility", super::node::steal::give_back),
     ("TriggerBuffsByKeys", trigger_buffs),
@@ -1014,6 +1016,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("AdvancedSelectorWithinHpRatio", selector::within_hp_ratio),
     ("AdvancedSelectorWithTagAndBuffWithinHpRatio", selector::tagged_ratio),
     ("AdvancedSelectorWithNoVisionBehind", selector::no_vision_behind),
+    ("AdvancedSelectorWithMassRange", selector::mass),
     ("AdvancedSelectorWithTileHeightType", selector::height),
     ("AdvancedSelectorWithAbnormalFlag", selector::abnormal),
     (
@@ -1057,7 +1060,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
     "AdvancedSelectorWithBuildableType", "AdvancedSelectorWithElementBreak",
     "AdvancedSelectorWithGroupTag", "AdvancedSelectorWithInstanceUid",
-    "AdvancedSelectorWithMassRange", "AdvancedSelectorWithNoObstacleToTarget",
+    "AdvancedSelectorWithNoObstacleToTarget",
     "AdvancedSelectorWithOffsetFromTileBind",
     "AdvancedSelectorWithTagAndBuffKeyAndSecondarySort", "AdvancedSelectorWithTagAndBuffKeyIgnoredHitRange",
     "AdvancedSelectorWithTagFilteredWithCreatedTime", "AdvancedSelectorWithTrapSheltr",
@@ -1631,6 +1634,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 32,
         shorten: tile::equipment,
+    },
+    TileFilter {
+        number: 33,
+        shorten: tile::enemy_with_buff,
     },
     TileFilter {
         number: 42,

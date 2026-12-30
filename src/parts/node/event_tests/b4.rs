@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn b4_cnnon_checks_its_named_bus_and_kills_only_the_last_hidden_passenger() {
+    use crate::parts::ability::read::durbus::cannon;
+    use crate::stage::{AssetKind::Projectile, prefab::shipped::Shipped};
+    let (mut b, owner, _, mut s) = owner();
+    let id = moving_enemy(&mut b);
+    cannon(&mut b, owner, id, &Shipped::open());
+    let check = node(
+        "cnnon_t[death]",
+        "DurBusAbilityCheckPassengers",
+        "_abilityName",
+    );
+    let board = b.boards.insert(Blackboard::default());
+    let mut wrong = b.clone();
+    wrong.write(Some(&board), "ability_name", V::String("missing".into()));
+    assert!(!wrong.run_actions(&check, Some(&board), BUFF, &mut s));
+    assert!(b.run_actions(&check, Some(&board), BUFF, &mut s));
+    let mut raw = token_projectile::prefab_node(
+        Projectile,
+        "projectile_trap_cnnon_small_death",
+        "DurBusAbilityKillPassengers",
+    );
+    let kill = checked_node(raw.clone(), "_killLastPassenger");
+    raw["_killLastPassenger"] = json!(false);
+    let skip = load(json!([raw])).unwrap();
+    assert!(b.run_actions(&skip, Some(&board), BUFF, &mut s));
+    assert!(b.alive(id));
+    assert!(b.run_actions(&kill, Some(&board), BUFF, &mut s));
+    assert!(!b.alive(id));
+    assert!(!b.run_actions(&check, Some(&board), BUFF, &mut s));
+    assert!(b.run_actions(&kill, Some(&board), BUFF, &mut s));
+}
+
+#[test]
 fn b4_quicksand_shadow_requires_a_unit() {
     let list = node(
         "tile_quicksand[trigger_falldown]",
