@@ -1409,6 +1409,11 @@ pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 
+pub(in crate::parts) fn collider_controller(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_playCustomTriggerAudioEvent"]);
+    r.add_children("_abilitiesToRefresh")?;
+    Ok(Arc::new(action::ColliderController))
+}
 /// 30E8B08/70, 30E9090–30E9510: only writes end-of-battle statistics.
 pub(in crate::parts) fn creep_log(r: &mut Row<'_>) -> Result<Class> {
     r.ignore(Unused::Battle, &["_tileMode"]);
