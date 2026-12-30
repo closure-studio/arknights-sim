@@ -1287,7 +1287,7 @@ mod tests {
         let mut errors = Vec::new();
         for (key, skill, pair, refusal) in [
             ("token_10002_kalts_mon3tr", 0, None, None),
-            ("token_10014_bstalk_crab", 0, None, Some("_mixSettings")),
+            ("token_10014_bstalk_crab", 0, None, None),
             ("trap_001_crate", -1, None, None),
             ("trap_001_crate", 0, None, None),
             ("trap_207_mufrwl", -1, None, Some("ON_STAGE_END")),
@@ -1419,7 +1419,6 @@ mod tests {
                         let blockers: &[&str] = match key {
                             "char_249_mlyss" => &[
                                 expected,
-                                "CreateBuffToToken",
                                 "SetTilesEnableOverlap",
                                 "CreateCardBuffToAllCard",
                                 "FilterSubProfessionAttackType",

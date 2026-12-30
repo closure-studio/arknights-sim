@@ -219,11 +219,16 @@ impl Modifier {
     pub(crate) fn is_element_damage(&self) -> bool {
         self.target_type == TargetType::Ep && self.delta == DeltaType::Minus
     }
+    /// isElementHeal 29CF4B4: ADD counts even when the value is zero.
+    pub(crate) fn is_element_heal(&self) -> bool {
+        self.target_type == TargetType::Ep && self.delta == DeltaType::Add
+    }
     /// The elements that it changes: each, if it adds (27C26A8, 27C28D8-8FC).
     pub(crate) fn elements(&self) -> Vec<Element> {
-        match self.delta {
-            DeltaType::Add => ELEMENTS.into(),
-            _ => self.element.into_iter().collect(),
+        if self.is_element_heal() {
+            ELEMENTS.into()
+        } else {
+            self.element.into_iter().collect()
         }
     }
     /// The amount, without its direction.

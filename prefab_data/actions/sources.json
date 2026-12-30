@@ -125,6 +125,10 @@
       1391177,
       "b5c27d24cb4f17caebbe7a59c349f49d8f642d948da270995e55e7094cef599b"
     ],
+    "battle/prefabs/effects/humus.5d00cf.ab": [
+      153478,
+      "efedd3893a00f4c2a07448805d278122d4dfea5f5b9cc488fa0e286a0ae52225"
+    ],
     "battle/prefabs/effects/ifrit.6322e3.ab": [
       1303308,
       "67367b3c50d335aaa95de0cf7049682145419e7591b4e99b189a841bbf79fb64"
@@ -3067,6 +3071,20 @@
         "FxUVTweener",
         "FxUVTweener",
         "FxUVTweener"
+      ],
+      "children": []
+    },
+    "humus_buff_01": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "humus_buff_02": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "ParticleEffect"
       ],
       "children": []
     },

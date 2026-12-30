@@ -28,14 +28,17 @@ struct CharacterFilter {
     by_distance: bool,
 }
 
-// _CheckCharacter 2B3BCA8. An enemy on the tile is not its Character.
-fn character(b: &BattleController, selector: &Selector, at: GridPosition) -> Option<InstanceId> {
+/// _CheckCharacter 2B3BCA8.
+fn checks_character(b: &BattleController, selector: &Selector, id: InstanceId) -> bool {
     let filter = selector.own.get::<Arc<CharacterFilter>>();
-    b.bottom(at).filter(|&id| {
-        filter.all
-            || selector.options.as_ref().is_some_and(|o| o.verify(b, id))
-                && !(filter.exclude_camouflaged && b.is_camouflaged(id))
-    })
+    filter.all
+        || selector.options.as_ref().is_some_and(|o| o.verify(b, id))
+            && !(filter.exclude_camouflaged && b.is_camouflaged(id))
+}
+
+// An enemy on the tile is not its Character.
+fn character(b: &BattleController, selector: &Selector, at: GridPosition) -> Option<InstanceId> {
+    b.bottom(at).filter(|&id| checks_character(b, selector, id))
 }
 
 /// _DoFilter 2B2FD24.
@@ -46,6 +49,42 @@ pub(in crate::parts) fn without_character(
 ) {
     let selector = b.selector(s);
     tiles.retain(|&at| character(b, selector, at).is_none());
+}
+
+/// 2B30B48, 2B319E4: collect around the owner's rally points, preserving candidate order until shuffle.
+pub(in crate::parts) fn around_rally(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let owner = selector.owner.lock(b);
+    let points: Vec<_> = tiles
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&at| {
+            b.bottom(at).is_some_and(|id| {
+                b.is_rally(id)
+                    && checks_character(b, selector, id)
+                    && owner.is_some()
+                    && b.fetch_host(id) == owner
+            })
+        })
+        .collect();
+    tiles.retain(|&at| {
+        let [x, y, z] = b.tile_point(at);
+        points.iter().any(|&point| {
+            let [u, v, w] = b.tile_point(point);
+            let d2 = (x - u) * (x - u) + (y - v) * (y - v) + (z - w) * (z - w);
+            // 2B31A28/2B3C5E4: compare the squared 3D distance itself with 1.5.
+            point != at && d2 < 1.5 - crate::math::EPS
+        })
+    });
+    let most = selector.given.most;
+    let count = tiles.len();
+    b.random_imp().shuffle(tiles, count);
+    tiles.truncate(most);
 }
 
 /// _DoFilter 2B2F794: rank the living characters, then swap the blocker's tile to the front.
@@ -160,6 +199,38 @@ pub(in crate::parts) fn vacant(
 ) {
     let selector = b.selector(s);
     tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
+}
+
+/// 2B33C50–DC4, 2BFEF30: retain the origin, but not diagonals on the forward side.
+pub(in crate::parts) fn forward(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    use crate::math::{DIRECTIONS, EPS, is_zero};
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+        return;
+    };
+    let Some(&(dx, dy)) = DIRECTIONS.get(usize::from(b.unit(owner).direction)) else {
+        return;
+    };
+    let (x, y) = b.ability_position(owner);
+    let offset = |tile: GridPosition| {
+        let (u, v) = tile.center();
+        (u - x, v - y)
+    };
+    tiles.retain(|&tile| {
+        let (u, v) = offset(tile);
+        is_zero((u, v)) || (dx * v - dy * u).abs() <= EPS && dx * u + dy * v > EPS
+    });
+    // 2B3FBA8: farthest first before the general shuffle.
+    let distance = |tile| {
+        let (u, v) = offset(tile);
+        u * u + v * v
+    };
+    tiles.sort_by(|&a, &c| distance(c).total_cmp(&distance(a)));
+    tiles.truncate(selector.given.most);
 }
 
 /// 2B318B4: shrink before the general shuffle in OnPostFilter, even when unsorted.
@@ -611,13 +682,13 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             false
         }
     };
-    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 26) {
+    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 9 | 26) {
         f.truth("_excludeCamouflagCharacter")?
     } else {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 2 | 8 | 26 | 27).then(|| {
+    let characters = matches!(filter.number, 2 | 8 | 9 | 26 | 27).then(|| {
         Arc::new(CharacterFilter {
             all,
             keys,

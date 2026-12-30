@@ -2,7 +2,7 @@
 use super::{Site, one_of, optional_key, target};
 use crate::engine::{
     BattleController, Fp,
-    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType, Snapshot},
 };
 use crate::read::{Object, Result, Rule::Data, Unused};
@@ -107,7 +107,7 @@ fn fp_text(value: Fp) -> String {
     text
 }
 
-fn add(b: &mut BattleController, name: String, addition: i32) {
+pub(in crate::parts) fn add(b: &mut BattleController, name: String, addition: i32) {
     if b.mode_state.find::<ExtraStats>().is_none() {
         b.mode_state.add(ExtraStats::default());
     }
@@ -130,6 +130,45 @@ fn key<'a>(
         b.board(board).text("key").unwrap_or(fallback)
     } else {
         fallback
+    }
+}
+
+#[derive(Debug)]
+struct LogExtraBattleInfoForTile(String);
+
+pub(in crate::parts) fn tile(n: &mut Object<'_>) -> Result<Box<dyn ActionNode>> {
+    let info = n.get("_infoType")?;
+    info.require(
+        info.string()? == "DYNAMIC_BUFF_TILE_MODE",
+        Data("require DYNAMIC_BUFF_TILE_MODE"),
+    )?;
+    Ok(Box::new(LogExtraBattleInfoForTile(
+        optional_key(n, "_key")?.unwrap_or_default(),
+    )))
+}
+
+impl ActionNode for LogExtraBattleInfoForTile {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        // 31952A8–31953EC: only DynamicBuffTileFixed, not every tile with modes.
+        let Some(mode) = s
+            .tile
+            .filter(|&g| b.tile(g).class.is_fixed_dynamic())
+            .and_then(|g| b.tile_mode(g))
+        else {
+            return false;
+        };
+        add(b, format!("SIMPLE,{},{}", self.0, mode as i32), 1);
+        true
     }
 }
 
@@ -257,9 +296,7 @@ impl ActionNode for LogExtra {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{
-        Blackboard, BlackboardValue, BuffEvent, Reason, action::BUFF, edited_neighbours,
-    };
+    use crate::engine::{Blackboard, BlackboardValue, BuffEvent, Reason, edited_neighbours};
     use crate::entity::BuffTemplate;
     use crate::parts::{
         NODES,
@@ -330,6 +367,56 @@ mod tests {
         other.finish_me(id, Reason::Withdraw);
         assert_eq!(b.mode_state.get::<ExtraStats>().0[&name], 2);
         assert_eq!(other.mode_state.get::<ExtraStats>().0[&name], 1);
+    }
+
+    #[test]
+    fn tile_logger_requires_a_fixed_dynamic_tile_even_from_a_buff() {
+        let row = template("log_killed", |events| {
+            events["ON_OWNER_KILLED"] = serde_json::json!([{
+                "$type": "Torappu.Battle.Action.Nodes+LogExtraBattleInfoForTile",
+                "_infoType": "DYNAMIC_BUFF_TILE_MODE", "_key": "from_buff"
+            }]);
+        })
+        .unwrap();
+        let list = &row.lists[&BuffEvent::OwnerKilled];
+        assert_eq!(list.shared(0).allowed_source(), BUFF);
+        let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+        let stage = crate::stage::Stage::load(&data, "act16d5_02", &LEVEL_INPUTS).unwrap();
+        let at = crate::stage::GridPosition { row: 4, col: 3 };
+        let (mut b, _, _) = edited_neighbours(|run| {
+            *run.stage.map.tile_mut(at) = stage.map.tile(at).clone();
+        });
+        let mut s = b.snapshot();
+        assert!(!b.run_actions(list, None, BUFF, &mut s));
+        assert_eq!(b.tile_mode(at), Some(1));
+        s.tile = Some(at);
+        assert!(!b.run_actions(list, None, BUFF, &mut s));
+        assert!(b.mode_state.find::<ExtraStats>().is_none());
+    }
+
+    #[test]
+    fn reed_settlement_counts_the_current_mode_once_per_tile() {
+        use crate::engine::GameResult;
+        use crate::stage::{GameData, Input, Run};
+        let data = GameData::open(Path::new("data")).unwrap();
+        let run = Run::load(&data, "act22side_02", &LEVEL_INPUTS, &Input::default()).unwrap();
+        let mut b = BattleController::new(0);
+        b.start_game(run.into());
+        let at = b
+            .all_tiles()
+            .find(|&g| &*b.tile(g).key == "tile_reedf")
+            .unwrap();
+        assert!(b.switch_tile(at, 2));
+        let count = |b: &BattleController, key: &str| {
+            b.mode_state
+                .find::<ExtraStats>()
+                .and_then(|s| s.0.get(key))
+                .copied()
+        };
+        assert_eq!(count(&b, "SIMPLE,tile_reed_mode,0"), None);
+        b.finish_game(GameResult::Lose, false, None);
+        assert_eq!(count(&b, "SIMPLE,tile_reed_mode,0"), Some(10));
+        assert_eq!(count(&b, "SIMPLE,tile_reed_mode,2"), Some(1));
     }
 
     #[test]

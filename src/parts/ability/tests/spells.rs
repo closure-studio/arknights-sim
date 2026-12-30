@@ -28,6 +28,60 @@ pub(super) fn refusal(
 }
 
 #[test]
+fn r4_a1_chestnut_repeats_the_input_target_until_a_change_or_reset() {
+    let from = (Character, "char_4041_chnut", "ContinuouslyRangedHeal");
+    let (mut b, owner, other) = two();
+    b.unit_mut(owner).clips = Shipped::clips(from.1);
+    b.unit_mut(owner).trait_board = None;
+    b.overwrite_raw(owner, Attribute::Atk, Fp::from(24), true);
+    let a = attach(
+        &mut b,
+        owner,
+        from,
+        &[("heal_scale", 0.5), ("heal_continuously_scale", 2.)],
+    );
+    for (id, reset, repeated) in [
+        (other, false, false),
+        (other, false, true),
+        (other, false, true),
+        (owner, false, false),
+        (owner, false, true),
+        (owner, true, false),
+    ] {
+        b.interrupt_ability(&a);
+        if reset {
+            b.reset(&a);
+        }
+        b.unit_mut(id).hp = Fp::from(1);
+        b.unit_mut(id).ep.set(Element::Fire, Fp::from(1));
+        let start = b.trace().unwrap().len();
+        casts::strike(&mut b, &a, id);
+        let key = if repeated {
+            "projectile_chr_chnut_3"
+        } else {
+            "projectile_chr_chnut_2"
+        };
+        assert!(
+            b.trace().unwrap()[start..]
+                .iter()
+                .any(|r| matches!(&r.event,
+            Event::Launch { key: k, .. } if k == key))
+        );
+        let shot = b
+            .shots()
+            .into_iter()
+            .filter_map(|p| p.lock(&b))
+            .find(|&p| &*b.shot(p).data.key == key);
+        if let Some(shot) = shot {
+            assert!(b.hit_with(shot, id, true));
+        }
+        let expected = Fp::from(if repeated { 25 } else { 13 });
+        assert_eq!(b.unit(id).hp, expected);
+        assert_eq!(b.unit(id).ep.left(Element::Fire), expected);
+    }
+}
+
+#[test]
 fn agoat2_multi_melee_heal_is_bound_to_s3_mode_two() {
     let data = GameData::open(Path::new("data")).unwrap();
     let input = Input {

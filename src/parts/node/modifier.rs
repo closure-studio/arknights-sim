@@ -799,6 +799,106 @@ impl ActionNode for IsConsumer {
     }
 }
 
+/// HealToken 3260C24; PreprocessForProjectile 3261310 does nothing.
+#[derive(Debug)]
+struct HealToken {
+    source: ActionTargetType,
+    forced: bool,
+    ratio: bool,
+    modes: Option<Vec<i32>>,
+    effect: Option<Arc<crate::parts::effect::Index>>,
+}
+
+pub(in crate::parts) fn heal_token(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let modes = if n.bool("_filterTokenMode")? {
+        Some(every(n.get("_tokenModes")?.indexed()?.map(|m| m.int()))?)
+    } else {
+        n.ignore(Unused::Native, &["_tokenModes"]);
+        None
+    };
+    let effect = if n.bool("_createEffect")? {
+        let key = site.board.text("effect").unwrap_or_default();
+        Some(super::damage::effect_index(
+            n,
+            site,
+            key,
+            "blackboard[effect]",
+        )?)
+    } else {
+        None
+    };
+    Ok(Box::new(HealToken {
+        source: target(n, "_sourceTarget")?,
+        forced: n.bool("_ignoreHealFree")?,
+        ratio: n.bool("_healByRatio")?,
+        modes,
+        effect,
+    }))
+}
+
+impl ActionNode for HealToken {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        OptionsData::HEAL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.operator(s, self.source) else {
+            return false;
+        };
+        let scale = b.fp(board, "heal_scale", 1.);
+        let ratio = b.fp(board, "hp_ratio", 1.);
+        let effect = self.effect.as_ref().map(|index| {
+            (
+                index,
+                b.board(board).text("effect").unwrap_or_default().to_owned(),
+            )
+        });
+        let tokens: Vec<_> = b.token_or_host(source).take(128).collect();
+        // 3260F50–70 guards the entire list, not just the current modifier's target.
+        if s.modifier
+            .target
+            .and_then(|p| p.lock(b))
+            .is_some_and(|id| tokens.contains(&id))
+        {
+            return false;
+        }
+        let mut applied = false;
+        for id in tokens {
+            if self
+                .modes
+                .as_ref()
+                .is_some_and(|modes| !modes.contains(&(b.unit(id).mode as i32)))
+            {
+                continue;
+            }
+            let amount = if self.ratio {
+                b.unit(id).max_hp() * ratio
+            } else {
+                b.unit(source).atk() * scale
+            };
+            let mut heal = Modifier::heal(
+                amount,
+                Some(ObjectPtr::new(b, source)),
+                ObjectPtr::new(b, id),
+            );
+            applied |= b.apply_modifier(id, &mut heal, self.forced);
+            if let Some((index, key)) = &effect {
+                super::damage::create_effect(index, b, key, Some(source), id);
+            }
+        }
+        applied
+    }
+}
+
 /// HealViaMaxHpRatio 3260210.
 #[derive(Debug)]
 struct HealViaMaxHpRatio {

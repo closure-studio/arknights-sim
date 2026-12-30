@@ -4,8 +4,11 @@ use super::*;
 use crate::engine::OptionsData;
 use crate::parts::tile::{
     BEHAVIOURS, TileClass,
+    ice::{CORNER, Ice},
     trigger::{BUTTON, CAST},
 };
+#[cfg(test)]
+mod tiles_r4;
 mod trigger;
 #[cfg(test)]
 mod w2_r3;
@@ -71,11 +74,13 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
                 "_updateEffectOnCharacterLeave",
             ],
         );
-        base.data.flags(
-            f,
-            Levels,
-            &[("_isObstacleLike", 0), ("_pathCostCategory", 0)],
-        );
+        if base.name != crate::parts::tile::EXTRA {
+            base.data.flags(
+                f,
+                Levels,
+                &[("_isObstacleLike", 0), ("_pathCostCategory", 0)],
+            );
+        }
     }
     if base.name == "ReedTile" && groups.len() != 4 {
         return Err(f.reject("_dynamicBuffs", Data("require three reed modes")));
@@ -112,11 +117,22 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         };
         let own = &f.below(&format!(" {}.", short(base.name)));
         let extra = trigger::range(own, h, base)?;
+        // 299129C reads the referenced child transform, not its name or the tile key.
+        let orbit = if base.name == CORNER {
+            let key = "_orbitCenter";
+            let c = ability::reference(own, h, &base.data, key)?
+                .and_then(|i| h.components.get(&i))
+                .filter(|c| c.name == "Transform" && h.nodes[c.owner].parent == Some(base.owner))
+                .ok_or_else(|| own.reject(key, Levels("require a child Transform of the tile")))?;
+            Some(c.owner)
+        } else {
+            None
+        };
         if base.name != "ReedTile"
             && h.nodes.iter().enumerate().any(|(i, node)| {
                 i != base.owner
                     && Some(i) != extra.as_ref().map(|(owner, _)| *owner)
-                    && (node.name != "EffectHolder"
+                    && ((node.name != "EffectHolder" && Some(i) != orbit)
                         || h.components
                             .values()
                             .any(|c| c.owner == i && c.name != "Transform"))
@@ -168,21 +184,10 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
                 c.data.close(own);
                 continue;
             }
-            if range.is_some() && c.name == "Torappu.Battle.RunActionsForTile" {
-                // The exported reed reports its final mode. Do not mask other actions in the same list.
-                for name in ["_actionsOnGameStart", "_actionsOnGameOver"] {
-                    let bad = || own.reject(name, Levels("require only tile logging actions"));
-                    let slot = c.data.get(name).map_err(|_| bad())?;
-                    let body = slot.field.value[0].as_str().ok_or_else(bad)?;
-                    let actions: Option<Vec<Value>> =
-                        serde_json::from_str(body).map_err(|_| bad())?;
-                    if actions.iter().flatten().any(|a| {
-                        a["$type"] != "Torappu.Battle.Action.Nodes+LogExtraBattleInfoForTile"
-                    }) {
-                        return Err(bad());
-                    }
-                }
-                c.data.close(own);
+            if c.name == "Torappu.Battle.RunActionsForTile" {
+                let part = &f.below(" RunActionsForTile.");
+                behaviours.push(trigger::run_actions(part, c)?);
+                c.data.close(part);
                 continue;
             }
             if let Some(read) = crate::parts::find(BEHAVIOURS, c.name) {
@@ -216,7 +221,13 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
                     .declares("_targetOptions")
                     .then(|| grants(own, base))
                     .transpose()?;
-                (class(&mut Raw(own, &base.data))?, grants)
+                let class: Arc<dyn TileClass> = if let Some(child) = orbit {
+                    let (frame, _) = h.frame(child, base.owner, |_| None);
+                    Arc::new(Ice(Some(frame.origin)))
+                } else {
+                    class(&mut Raw(own, &base.data))?
+                };
+                (class, grants)
             }
         };
         base.data.close(own);

@@ -57,6 +57,68 @@ fn yukari_can_give_levitate_from_a_shot_without_a_parent_buff() {
 }
 
 #[test]
+fn r4_a1_humus_uses_both_indexed_peak_effects_and_rejects_unknown_ones() {
+    // 31B21B0: each peak supplies its own effect through the parent board.
+    let (mut b, id, _) = w3_r3::deployed("char_491_humus", 1, 3);
+    let cost = Fp::from(b.unit(id).sp.max);
+    b.unit_mut(id).sp.set(cost);
+    assert!(b.op_trig_skill(id, false, false));
+    for _ in 0..15 {
+        b.on_tick(|_, _| {});
+    }
+    for key in ["humus_buff_01", "humus_buff_02"] {
+        assert!(b.unit(id).buffs.effects.contains_key(key), "{key}");
+    }
+    let mut board = Blackboard::default();
+    board.put("effect", V::String("not_indexed".into()));
+    let error = templates(&["peak_performance", "empty"], &board)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("blackboard[effect]") && error.contains("effect_index.json"),
+        "{error}"
+    );
+}
+
+#[test]
+fn r4_a1_humus_caps_new_stacks_at_block_capacity_and_finishes_at_zero() {
+    use crate::engine::{Attribute, Buff, BuffData};
+    use crate::entity::OverrideType;
+    use std::sync::Arc;
+    let key = "humus_trait[heal_fake]";
+    let check = load(json!([row(key, "SetStackCountViaBlockNum")])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let mut data = BuffData::from(Buff {
+        key: key.into(),
+        flags: vec![],
+        modifiers: vec![],
+        lifetime: None,
+    });
+    data.alone = false;
+    data.limits.kind = OverrideType::Stack;
+    data.limits.most = -1;
+    let data = Arc::new(data);
+    let add =
+        |b: &mut Battle| b.create_buff((id, Some(id)), &data, Blackboard::default(), None, None);
+    let buff = add(&mut b).unwrap();
+    s.target = Some(id);
+    s.buff = Some(buff);
+    for capacity in [0, 1, 2] {
+        let mut b = b.clone();
+        b.unit_mut(id)
+            .overwrite(Attribute::BlockCnt, Fp::from(capacity));
+        assert!(b.run_actions(&check, None, BUFF, &mut s));
+        if capacity == 0 {
+            assert!(b.unit(id).buffs.is_marked(buff.uid));
+        } else {
+            add(&mut b);
+            add(&mut b);
+            assert_eq!(b.stack_of(id, key, By::Anyone, false), capacity);
+        }
+    }
+}
+
+#[test]
 fn ltniak_gives_the_last_registered_operator_the_first_hit() {
     use crate::trace::Event;
     let key = "enemy_ltniak[AOE_dmg_s2]";

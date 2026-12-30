@@ -146,6 +146,37 @@ impl ActionNode for ClearAllBuffs {
 type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
+struct AssignToShot(Vec<String>);
+pub(in crate::parts) fn to_shot(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(AssignToShot(v.words("_blackboardKeys")?)))
+}
+impl ActionNode for AssignToShot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31A7C10: assign existing entries to the live payload; do not replace the board.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = s.projectile.filter(|_| !self.0.is_empty()) else {
+            return false;
+        };
+        let to = b.shot(id).payload.board.clone();
+        for key in &self.0 {
+            if let Some(value) = b.board(board).get(key).cloned() {
+                b.write(Some(&to), key, value);
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
 struct AssignFromShot(String, String, bool);
 pub(in crate::parts) fn from_shot(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     v.ignore(Unused::Native, &["_targetType"]);
@@ -876,6 +907,84 @@ impl ActionNode for ContainsDerived {
                     .and_then(|u| u.buffs.data(child.uid))
                     .is_some_and(|data| self.0.as_ref().is_none_or(|key| *key == data.key))
             })
+    }
+}
+
+/// CreateBuffToToken.Execute 31B9AC4, GatherBuffs 31BA040.
+#[derive(Debug)]
+struct BuffToToken {
+    source: ActionTargetType,
+    target: ActionTargetType,
+    exclude_target: bool,
+    exclude_key: Option<String>,
+    first: bool,
+    derived: Option<bool>,
+    data: Arc<BuffData>,
+}
+
+pub(in crate::parts) fn to_token(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let exclude_key = if n.bool("_excludeByBuffKey")? {
+        Some(n.string("_excludeBuffKey")?.into())
+    } else {
+        n.ignore(Unused::Native, &["_excludeBuffKey"]);
+        None
+    };
+    let child = n.get("_buffData")?.object()?;
+    Ok(Box::new(BuffToToken {
+        source: target(n, "_sourceType")?,
+        target: target(n, "_targetType")?,
+        exclude_target: n.bool("_excludeTarget")?,
+        exclude_key,
+        first: n.bool("_onlyToFirstTarget")?,
+        derived: derived(n)?,
+        data: new_buff(n, child, None, site)?,
+    }))
+}
+
+impl ActionNode for BuffToToken {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.operator(s, self.source) else {
+            return false;
+        };
+        let target = b.action_target(s, self.target);
+        let tokens: Vec<_> = b.token_or_host(source).take(128).collect();
+        for id in tokens {
+            if self
+                .exclude_key
+                .as_ref()
+                .is_some_and(|key| b.enabled_buffs(id, key, By::Anyone).next().is_some())
+                || self.exclude_target && target == Some(id)
+            {
+                continue;
+            }
+            // 31B9D88: copy after exclusions, once per token (an earlier addition may reenter).
+            let given = self.data.join(b.board(board));
+            let ability = s.buff.and_then(|parent| b.buff_ability(parent));
+            let new = b.create_buff(
+                (id, Some(source)),
+                &self.data,
+                given,
+                ability.as_ref(),
+                None,
+            );
+            if let (Some(new), Some(parent), Some(ends)) = (new, s.buff, self.derived) {
+                b.derive(new, parent, ends);
+            }
+            if self.first {
+                break;
+            }
+        }
+        true
     }
 }
 

@@ -292,8 +292,8 @@ impl Talents {
             let board = Arc::new(plan.trait_board.clone());
             combat.trait_board = Some(board.clone());
             let data = Assignment {
-                family: Family::General,
-                signal: None, // 2B6D824
+                family: Family::Attack, // 2B6D820 leaves Options.familyGroup at zero.
+                signal: None,           // 2B6D824
                 range: match plan.trait_range.as_deref() {
                     Some(id) => reach(Some(id), -1.)?,
                     None => RangeOptions {

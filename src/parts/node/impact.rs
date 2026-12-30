@@ -24,12 +24,14 @@ enum Impact {
     },
     Recovering(Target, Option<Element>),
     ElementDamage(Option<Element>),
+    ElementHeal,
     ZeroScale,
     AttackType(Option<DamageType>),
     Deadly(Target, DamageType),
     IgnoreSp,
     Hp(Target, Comparison, Fp),
     Share(u32),
+    Es(Target, String),
     Value(String, bool),
     Damage {
         owner: Target,
@@ -116,6 +118,9 @@ pub(in crate::parts) fn filtered(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 pub(in crate::parts) fn damage(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::ElementDamage(None)))
 }
+pub(in crate::parts) fn heal(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::ElementHeal))
+}
 pub(in crate::parts) fn zero_scale(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::ZeroScale))
 }
@@ -154,6 +159,12 @@ pub(in crate::parts) fn share(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
         Data("require a supported SharedFlagIndex"),
     )?;
     Ok(Box::new(Impact::Share(bit)))
+}
+pub(in crate::parts) fn es(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Es(
+        target(o, "_targetType")?,
+        o.string("_blackboardKey")?.into(),
+    )))
 }
 pub(in crate::parts) fn value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Impact::Value(
@@ -206,7 +217,7 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
 }
 impl ActionNode for Impact {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self, Self::Value(..)) {
+        if matches!(self, Self::Value(..) | Self::Es(..)) {
             crate::engine::action::BUFF
         } else {
             ALL
@@ -249,6 +260,8 @@ impl ActionNode for Impact {
             Self::ElementDamage(kind) => {
                 m.is_element_damage() && (kind.is_none() || m.element == *kind)
             }
+            // 3276364: check the direction, even for an amount of zero.
+            Self::ElementHeal => m.is_element_heal(),
             // 32DC1B8: disabling the check does not switch it to the modifier.
             // 322940C: no minimum damage or other steps of the regular damage calculation.
             Self::Deadly(who, kind) => {
@@ -290,6 +303,11 @@ impl ActionNode for Impact {
                 s.modifier.flags |= *bit;
                 true
             }
+            // 319D0A0 / 4351278: Blackboard.Assign converts current ES to float.
+            Self::Es(who, key) => b.action_target(s, *who).is_some_and(|id| {
+                b.write(board, key, Number(b.unit(id).es.as_float()));
+                true
+            }),
             // 3198334: this is the current value, even before a real delta exists.
             Self::Value(key, filter) => {
                 if *filter && m.is_cancelled() {
