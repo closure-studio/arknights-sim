@@ -92,10 +92,6 @@ impl TileClass for Reset {
 #[derive(Debug)]
 struct Woodrd;
 impl Woodrd {
-    // 298E2EC, 298E254.
-    fn hole_like(b: &B, g: Grid) -> bool {
-        b.tile_mode(g) == Some(0)
-    }
     // 298E634–690 / 298EA5C–AC8. FallDown checks the current motion and root.
     fn fall(b: &mut B, g: Grid, id: InstanceId) {
         let mode = if super::buff(b, id, "lpeopl_fly_a[mark]") {
@@ -107,12 +103,16 @@ impl Woodrd {
     }
 }
 impl TileClass for Woodrd {
+    // 298E2EC, 298E254.
+    fn hole_like(&self, b: &B, g: Grid) -> bool {
+        b.tile_mode(g) == Some(0)
+    }
     // 298DF04–E0CC: only initialization overwrites the live options.
     fn init(&self, b: &mut B, g: Grid) {
         if b.tile(g).board.int("dynamic").unwrap_or(0) == 0 {
             self.switched(b, g, 0);
         }
-        let hole = Self::hole_like(b, g);
+        let hole = self.hole_like(b, g);
         let mut tile = b.tile(g).clone();
         tile.conditions = if hole { 32 } else { 1 };
         tile.cost = self.move_cost(hole);
@@ -128,7 +128,7 @@ impl TileClass for Woodrd {
         crate::parts::node::log::add(b, key.into(), 1);
     }
     fn triggerable(&self, b: &B, g: Grid, _: i32) -> bool {
-        Self::hole_like(b, g)
+        self.hole_like(b, g)
     }
     // 298E384–690: the base trigger has run; don't check mode again.
     fn trigger(&self, b: &mut B, g: Grid, _: i32) {
@@ -139,7 +139,7 @@ impl TileClass for Woodrd {
     }
     // 298E95C.
     fn entered(&self, b: &mut B, g: Grid, id: InstanceId) {
-        if Self::hole_like(b, g) {
+        if self.hole_like(b, g) {
             Self::fall(b, g, id);
         }
     }

@@ -3,10 +3,7 @@ use super::{Advanced, Call, Motion, Moving, Vec3};
 use crate::engine::{BattleController as Battle, BlackboardValue, Fp, projectile::ProjectilePart};
 use crate::entity::{Aim, PartRef, States, parse_direction};
 use crate::math::{DIRECTIONS, Vec2};
-use crate::stage::{
-    GridPosition as Grid,
-    map::{MotionMode::Walk, TileMap},
-};
+use crate::stage::{GridPosition as Grid, map::MotionMode::Walk};
 
 #[derive(Clone, Copy)]
 struct Axis {
@@ -73,13 +70,14 @@ impl Sweep {
         }
     }
     // 2EDC6F8: latch departure before the two distinct offset tests.
-    fn blocked(&mut self, map: &TileMap, offsets: &Conditional, progress: f32) -> bool {
+    fn blocked(&mut self, b: &Battle, offsets: &Conditional, progress: f32) -> bool {
+        let map = b.map();
         let (x, y) = self.axis.point(progress);
         let (dx, dy) = DIRECTIONS[self.axis.direction as usize];
         let at = |offset| Grid::from_vector_position(x + dx * offset, y + dy * offset);
         self.left |= Grid::from_vector_position(x, y) != self.axis.initial;
         let hole = at(offsets.hole);
-        if self.left && map.contains(hole) && map.tile(hole).class.is_hole() {
+        if self.left && map.contains(hole) && map.tile(hole).class.hole_like(b, hole) {
             return true;
         }
         let grid = at(offsets.highland);
@@ -94,23 +92,17 @@ impl Sweep {
             && map.tile(previous).goes[Walk as usize] & (1 << self.axis.direction) == 0
     }
     // 2EDC41C/5E0: sample every forward half tile, then the end even when moving back.
-    fn hit(
-        &mut self,
-        map: &TileMap,
-        offsets: &Conditional,
-        from: Vec3,
-        next: Vec3,
-    ) -> Option<Vec3> {
+    fn hit(&mut self, b: &Battle, offsets: &Conditional, from: Vec3, next: Vec3) -> Option<Vec3> {
         let axis = self.axis;
         let end = axis.progress(next);
         let mut p = axis.progress(from);
         let hit = loop {
             let step = p + 0.5;
             if !(step < end && step > p) {
-                break self.blocked(map, offsets, end).then_some(end);
+                break self.blocked(b, offsets, end).then_some(end);
             }
             p = step;
-            if self.blocked(map, offsets, p) {
+            if self.blocked(b, offsets, p) {
                 break Some(p);
             }
         };
@@ -141,7 +133,7 @@ impl Moving for Conditional {
     fn commit(&self, b: &mut Battle, c: Call<'_>, next: Vec3) -> bool {
         let mut state = *b.shot_part::<Option<Sweep>>(c.me);
         if let Some(sweep) = state.as_mut().filter(|_| b.game().is_some()) {
-            let at = sweep.hit(b.map(), self, c.position(b), next);
+            let at = sweep.hit(b, self, c.position(b), next);
             *b.shot_part_mut(c.me) = state;
             if let Some(at) = at {
                 c.place(b, at);
