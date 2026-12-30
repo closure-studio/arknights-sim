@@ -11,6 +11,59 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Debug)]
+pub(crate) struct DivideByTargets {
+    pub event: AbilityEvent,
+    pub key: String,
+}
+
+impl BehaviourClass for DivideByTargets {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(0f32)
+    }
+
+    // 31403E8: repeated casts divide the assigned value, not the last quotient.
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        if self.key != "atk_scale" {
+            let initial = b
+                .board(Some(&b.ability(a).board))
+                .number(&self.key)
+                .unwrap_or_default();
+            *b.behaviour_mut::<f32>(a, i) = initial;
+        }
+    }
+
+    // 31404C0/3140568/3140784: count live locked targets at the configured event.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if self.event != event {
+            return;
+        }
+        let count = b
+            .ability(a)
+            .cast
+            .targets
+            .iter()
+            .filter(|p| p.lock(b).is_some_and(|id| b.alive(id)))
+            .count();
+        if count == 0 {
+            return;
+        }
+        if self.key == "atk_scale" {
+            if b.damage_node(a).is_some() {
+                // 3018258/3018328: merge in place, keeping the node.
+                b.scale_attack(a, Fp::from_float(1. / count as f32), false);
+            }
+        } else {
+            let value = *b.behaviour::<f32>(a, i) / count as f32;
+            b.write(
+                Some(&b.ability(a).board.clone()),
+                &self.key,
+                crate::engine::BlackboardValue::Number(value),
+            );
+        }
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct TraitAttack {
     /// `_talentKey` of an UpdateAtkScaleByTalentData.
     pub talent: Option<String>,
