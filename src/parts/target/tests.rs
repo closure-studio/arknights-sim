@@ -205,6 +205,27 @@ fn b5_sandbox_transfer_does_not_read_sort_18_and_outset_only_keeps_nearest() {
 }
 
 #[test]
+fn b4_shpkg_prefers_lowland_before_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "enemy/enemy_1545_shpkg", 3064962061187171104);
+    let at = b.root_tile(a).unwrap();
+    let other = b.root_tile(c).unwrap();
+    b.tile_mut(at).highland = false;
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert!(b.hatred(c) > b.hatred(a));
+    for (high, expected) in [(false, c), (true, a)] {
+        b.tile_mut(other).highland = high;
+        let mut found = vec![a, c];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+    }
+}
+
+#[test]
 fn b1_fyshp_prefers_lowland_before_creation_and_ymcnon_height_before_hatred() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let owner = b.enemies().next().unwrap().0;
