@@ -1,7 +1,7 @@
 use super::{ALLY, MOST, basic_options, range_options};
 use crate::engine::{
-    BattleController, Blackboard, Given, InstanceId, OptionsData, Selector, SelectorClass,
-    SelectorRef,
+    BattleController, Blackboard, Checks, Given, InstanceId, OptionsData, Selector, SelectorClass,
+    SelectorRef, TargetOptions, Validator,
 };
 use crate::math::{EPS, Vec2};
 use crate::parts::target::options::PROFESSIONS;
@@ -172,10 +172,19 @@ struct FilteredChain {
     count: i32,
     prefix: bool,
     extra: bool,
+    free: Option<Validator>,
+    filter: Option<Validator>,
     sort: &'static crate::engine::Sort,
 }
 
 pub(in crate::parts) fn filtered_chain(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    chain_with_validators(f, None, None)
+}
+pub(crate) fn chain_with_validators(
+    f: &mut dyn Fields,
+    free: Option<Validator>,
+    filter: Option<Validator>,
+) -> Result<Arc<dyn SelectorClass>> {
     let mut options = range_options(f)?;
     let data = Arc::make_mut(&mut options);
     data.ignore_heal_free = f.truth("_ignoreHealFree")?;
@@ -188,13 +197,53 @@ pub(in crate::parts) fn filtered_chain(f: &mut dyn Fields) -> Result<Arc<dyn Sel
     })?;
     Ok(Arc::new(FilteredChain {
         options,
+        free,
+        filter,
         sort,
         count: f.whole("_maxTarget")?,
         prefix: f.truth("_useChainPrefix")?,
         extra: f.truth("_useAdditionalTargetCount")?,
     }))
 }
+impl FilteredChain {
+    // 2AFBDB0: lazy binding uses the ability board, not the projectile's copy.
+    fn takes(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        v: &Validator,
+        id: InstanceId,
+    ) -> bool {
+        if b.selector(s).own.find::<Checks>().is_none() {
+            let empty = Blackboard::default();
+            let board = b
+                .selector(s)
+                .ability
+                .as_ref()
+                .map_or(&empty, |a| b.board(Some(&b.ability(a).board)));
+            let mut checks = Checks::new();
+            for v in self.free.iter().chain(&self.filter) {
+                v.set_data(board, &mut checks);
+            }
+            b.selector_mut(s).own.add(checks);
+        }
+        let owner = b.selector(s).owner.lock(b);
+        let bind = |b: &BattleController, data| Some(TargetOptions::bind(data, b, owner?));
+        let mut checks = std::mem::take(b.selector_mut(s).own.get_mut::<Checks>());
+        let result = b.checks_take(v, &mut checks, &bind, owner, id, false);
+        *b.selector_mut(s).own.get_mut() = checks;
+        result
+    }
+    // 2AFCA38
+    fn cost(&self, b: &mut BattleController, s: &SelectorRef, id: InstanceId) -> usize {
+        usize::from(!self.free.as_ref().is_some_and(|v| self.takes(b, s, v, id)))
+    }
+}
 impl SelectorClass for FilteredChain {
+    fn set_data(&self, own: &mut crate::entity::States, board: &Blackboard) -> Given {
+        *own = Default::default(); // 2AFC39C
+        self.read_board(board)
+    }
     fn read_board(&self, board: &Blackboard) -> Given {
         let (key, extra) = if self.prefix {
             ("chain.max_target", "chain.extra_value")
@@ -208,13 +257,16 @@ impl SelectorClass for FilteredChain {
             0
         };
         Given {
-            most: count.wrapping_add(extra).max(1) as usize,
+            most: count.wrapping_add(extra).max(0) as usize,
             options: Some(self.options.clone()),
             ratios: (None, None),
         }
     }
     fn validates(&self, b: &mut BattleController, s: &SelectorRef, id: InstanceId) -> bool {
-        b.common_validates(s, id) && !b.selector(s).taken.contains(&id)
+        // 2AFCE90: the extra validator runs before base validity and duplicate suppression.
+        self.filter.as_ref().is_none_or(|v| self.takes(b, s, v, id))
+            && b.common_validates(s, id)
+            && !b.selector(s).taken.contains(&id)
     }
     fn find_targets(
         &self,
@@ -231,7 +283,9 @@ impl SelectorClass for FilteredChain {
         };
         let by = b.selector_owner(b.selector(s))?;
         b.selector_mut(s).taken.push(last);
-        while b.selector(s).taken.len() < b.selector(s).given.most {
+        // 2AFC67C / 2AFC780: each distinct target costs zero or one, including the seed.
+        let mut spent = self.cost(b, s, last);
+        while spent < b.selector(s).given.most {
             let mut candidates = b
                 .search_range(s, b.ability_position(last))
                 .unwrap_or_default();
@@ -239,6 +293,7 @@ impl SelectorClass for FilteredChain {
             let Some(&next) = candidates.first() else {
                 break;
             };
+            spent += self.cost(b, s, next);
             b.selector_mut(s).taken.push(next);
             last = next;
         }

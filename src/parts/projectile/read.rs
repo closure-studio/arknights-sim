@@ -766,7 +766,6 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
             ("_finishIfNoTarget", 0),
         ],
     );
-    r.unset(Projectiles, &["_freeJumpValidator", "_atkScaleUpValidator"]);
     let mut own = r.choice(false)?;
     r.below("_rangeToLoad", &mut |ptr| {
         let file = ptr.whole("m_FileID")?;
@@ -796,6 +795,16 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
         factor: r.real("_atkScale")?,
         prefix: r.truth("_useChainPrefix")?,
     };
+    let free = r.validator("_freeJumpValidator")?;
+    let boost = r.validator("_atkScaleUpValidator")?;
+    if free.is_some() || boost.is_some() {
+        let kind = selector::ValidatedChain {
+            base: kind,
+            free,
+            boost,
+        };
+        return Ok(Arc::new(Selected { own, kind }));
+    }
     Ok(Arc::new(Selected { own, kind }))
 }
 

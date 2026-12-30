@@ -1613,6 +1613,7 @@ static SORTS: &[Sort] = &[
     kind(64, sort::linked_hp),
     kind(65, sort::sp_loss_hp),
     kind(75, sort::hp_fly_first),
+    kind(78, sort::hp_then_distance),
 ];
 
 const fn kind(

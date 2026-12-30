@@ -14,6 +14,24 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn turdus_skill_prefers_low_hp_before_distance_even_at_full_hp() {
+    let (mut b, far, near) = edited_neighbours(|_| {});
+    let s = selector(&mut b, near, "skill/skchr_turdus_2", 5396064924380344434);
+    let targeting = b.targeting(b.unit(near).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    b.unit_mut(near).hp = b.unit(near).max_hp();
+    for (loss, expected) in [(0, near), (1, far)] {
+        b.unit_mut(far).hp = b.unit(far).max_hp() - Fp::from(loss);
+        let mut found = vec![far, near];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+    }
+}
+
+#[test]
 fn b3_lrwzrd_excludes_diagonal_even_with_greater_hatred() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     for _ in 0..30 {

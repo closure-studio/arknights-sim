@@ -65,6 +65,18 @@ pub(in crate::parts) fn hp_ratio(battle: &BattleController, id: InstanceId) -> F
     (unit.hp / unit.max_hp()).clamp(Fp::from(0), Fp::from(1))
 }
 
+/// HP_RATIO_ASC_DIST_TO_SOURCE_ASC 2B04340: full HP remains eligible.
+pub(in crate::parts) fn hp_then_distance(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: hp_ratio(b, id),
+        ..dist_to_source_asc(b, id, source)?
+    })
+}
+
 /// HP_RATIO_ASC 2B04164.
 pub(in crate::parts) fn hp_ratio_asc(
     battle: &mut BattleController,
