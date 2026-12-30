@@ -123,23 +123,21 @@ pub(crate) fn turned_up((x, y): Vec2, direction: u8) -> Vec2 {
 /// A row of range_table.json, as it lies for a unit that faces up.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RangeRow {
+    /// 2AACE94 appends grids in serialized order; only box construction sorts a scratch list (44395C8).
     pub tiles: Vec<GridPosition>,
     /// ConstructBoundingBoxes 44392F0 of the tiles.
     pub boxes: Arc<[Shape]>,
 }
 
 impl RangeRow {
-    pub fn new(mut tiles: Vec<GridPosition>) -> Self {
-        tiles.sort_by_key(|tile| (tile.row, tile.col));
+    pub fn new(tiles: Vec<GridPosition>) -> Self {
         let has = |row, col| tiles.contains(&GridPosition { row, col });
         let mut left = tiles.clone();
+        left.sort_by_key(|tile| (tile.row, tile.col));
         let mut boxes = Vec::new();
         // _TryFindBoundingBox 4439984: each tile that no box has yet grows to the right and then up, over
         // those of others too.
-        for &GridPosition { row, col } in &tiles {
-            if !left.contains(&GridPosition { row, col }) {
-                continue;
-            }
+        while let Some(&GridPosition { row, col }) = left.first() {
             let right = (col..).take_while(|&col| has(row, col)).last();
             let right = right.expect("it has the first");
             let full = |&row: &i32| (col..=right).all(|col| has(row, col));
