@@ -152,8 +152,9 @@ impl ActionNode for FinishBuffsById {
                 remove(battle, target);
             }
         } else {
+            let characters = battle.tables().of_type(false).to_vec();
             // 333974C: a missing source stops the enumeration but still succeeds.
-            for id in battle.tables().of_type(false).to_vec() {
+            for id in characters {
                 if !remove(battle, id) {
                     break;
                 }
