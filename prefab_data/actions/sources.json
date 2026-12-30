@@ -341,6 +341,14 @@
       197939,
       "5af6c8fb77d866e60ad04f0ba5e753a8d4b4db8549cd742f0a52d9c0322f4145"
     ],
+    "battle/prefabs/effects/texas.83b908.ab": [
+      91528,
+      "4631c6960a0f9dc93d53e8e735942af5fa679dc58e49b36b357f13af23aed05f"
+    ],
+    "battle/prefabs/effects/texas2.b6018c.ab": [
+      1868214,
+      "e55111ca3ed9b1706eedf285122e6e8fe23bca157b2790cc93ecee59fc7dd300"
+    ],
     "battle/prefabs/effects/thumpy.df6a95.ab": [
       980004,
       "95a241dbb87e05afc153414dedfed375d4e9d9efe3d5cb240a07ef7c9f1156b3"
@@ -4226,6 +4234,23 @@
     },
     "tanya_skill2_range_01": {
       "bundle": "battle/prefabs/effects/tanya.bfe750.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "texas2_skill_03_hit_02": {
+      "bundle": "battle/prefabs/effects/texas2.b6018c.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxUVTweenerAdvance",
+        "FxUVTweener",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
+    "texas_skill_01_hit": {
+      "bundle": "battle/prefabs/effects/texas.83b908.ab",
       "scripts": [
         "ParticleEffect"
       ],

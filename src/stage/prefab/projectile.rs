@@ -297,6 +297,58 @@ impl<'a> Row<'_, 'a, '_> {
             _ => Err(self.f.reject(name, Data("require an OuterAdjustable"))),
         }
     }
+    // 2EA4CC8: without a global index, prove every effect of a delayed shot is draw-free.
+    fn check_delay_effects(&self, main: Option<&str>) -> Checked<()> {
+        let missing = || {
+            let key = main.unwrap_or("EffectBehaviour");
+            self.f.reject(
+                &format!("_randomDelayToBorn {key}"),
+                Projectiles("require effect_index.json"),
+            )
+        };
+        let index = self
+            .prefabs
+            .action_effects
+            .as_ref()
+            .filter(|_| main.is_none())
+            .ok_or_else(missing)?;
+        for c in self
+            .h
+            .components
+            .values()
+            .filter(|c| c.mono && c.id != self.c.id)
+        {
+            if c.name != "Torappu.Battle.Projectiles.EffectBehaviour" {
+                return Err(missing());
+            }
+            let mut row = Raw(self.f, &c.data);
+            if row.truth("_replaceMainEffectWhenReach")? {
+                return Err(missing());
+            }
+            for field in [
+                "_effectsWhenStart",
+                "_effectsWhenReached",
+                "_effectsWhenHit",
+                "_effectsToTargetWhenStart",
+                "_effectsToTileWhenStart",
+                "_effectsWhenStop",
+                "_effectOnTrigger",
+                "_repalceEffectsWhenHit",
+            ] {
+                for key in row.words(field)? {
+                    if !key.is_empty() && !index.visual_on_any_unit(&key) {
+                        return Err(self.f.reject(
+                            &format!("EffectBehaviour.{field}.{key}"),
+                            Projectiles(
+                                "require a purely visual effect in actions/effect_index.json",
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     fn base(&mut self) -> Checked<BaseFields> {
         let (delay, delay_key) = (
             self.raw().real("_randomDelayToBorn"),
@@ -306,11 +358,7 @@ impl<'a> Row<'_, 'a, '_> {
         let (delay, delay_key) = (delay?, delay_key?);
         match &self.prefabs.effects {
             None if delay > 0. || delay_key.is_some() => {
-                let key = effect.as_deref().unwrap_or("EffectBehaviour");
-                return Err(self.f.reject(
-                    &format!("_randomDelayToBorn {key}"),
-                    Projectiles("require effect_index.json"),
-                ));
+                self.check_delay_effects(effect.as_deref())?
             }
             Some(index) => {
                 if let Some(key) = effect.as_ref().filter(|key| !index.knows(key)) {

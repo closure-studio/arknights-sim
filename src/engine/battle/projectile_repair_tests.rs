@@ -884,6 +884,42 @@ fn a_key_that_nobody_has_read_launches_nothing() {
     }
 }
 
+#[test]
+fn a_delayed_shot_with_only_visual_effects_draws_once_from_the_replay_stream() {
+    let mut own = Shipped::open();
+    let key = "projectile_sword_rain";
+    for name in [
+        key,
+        "projectile_chr_texas2_s3",
+        "projectile_chr_texas2_s3_sword_rain",
+    ] {
+        let shot = own.projectile(name).unwrap();
+        let (mut b, a, [one, ..]) = field(shot.clone());
+        let before = (b.random_imp().drawn, b.random_trivial().drawn);
+        let id = fire(&mut b, &a, &shot, one);
+        assert!(!b.borned(id));
+        assert_eq!(b.random_imp().drawn, before.0);
+        assert_eq!(b.random_trivial().drawn, before.1 + 1);
+        advance_until(&mut b, |b| b.borned(id));
+        assert_eq!(b.random_trivial().drawn, before.1 + 1);
+    }
+    let field = "_effectsToTargetWhenStart";
+    for effect in ["unindexed", "enemy_dhtb_attack_1_hit_1"] {
+        own.set(SHOT, key, ("EffectBehaviour", field), json!([effect]));
+        let why = own.projectile(key).unwrap_err().to_string();
+        assert!(why.contains(field) && why.contains(effect), "{why}");
+    }
+    own.set(SHOT, key, ("EffectBehaviour", field), json!([]));
+    own.set(
+        SHOT,
+        key,
+        ("SimpleProjectile", "_mainEffect"),
+        json!("common_empty"),
+    );
+    let why = own.projectile(key).unwrap_err().to_string();
+    assert!(why.contains("common_empty"), "{why}");
+}
+
 /// 29E6084: a limit below zero is zero, and a zero draws nothing (29E49C4).
 #[test]
 fn only_a_delay_above_zero_draws() {

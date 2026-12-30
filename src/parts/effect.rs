@@ -202,6 +202,15 @@ impl Index {
             .get(key)
             .is_some_and(|steps| steps.as_ref().is_none_or(Vec::is_empty))
     }
+    pub(crate) fn visual_on_any_unit(&self, key: &str) -> bool {
+        self.visual_only(key)
+            && (self.whitelist.is_empty() || self.visual_only("common_empty"))
+            && self
+                .replace
+                .values()
+                .filter_map(|m| m.get(key))
+                .all(|k| k.is_empty() || self.visual_only(k))
+    }
     pub fn replaced<'a>(&'a self, b: &B, key: &'a str, source: Option<Id>) -> &'a str {
         source
             .filter(|&id| b.is_character(id))
