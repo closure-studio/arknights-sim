@@ -68,7 +68,9 @@ impl ProjectilePart for Cooldown {
             Touch::Enter(id) => (id, 1000),
             Touch::Stay(id) => (id, 0),
         };
-        if clock.options.as_ref().unwrap().admits(b.unit(id).side) {
+        if b.unit(id)
+            .in_layer_mask(clock.options.as_ref().unwrap().side_mask)
+        {
             b.queue_touch(me, what, id, weight);
         }
     }

@@ -289,7 +289,7 @@ fn field(places: [Vec2; 2]) -> (BattleController, InstanceId, [InstanceId; 2]) {
     let (mut b, [operator, _], enemies) = four();
     b.unit_mut(operator).direction = 0;
     for (id, at) in enemies.into_iter().zip(places) {
-        b.unit_mut(id).side = BattleSide::Enemy;
+        b.unit_mut(id).update_side_and_layer(BattleSide::Enemy);
         place(&mut b, id, at);
     }
     assert_eq!(b.character(operator).tile.center(), (5., 3.));

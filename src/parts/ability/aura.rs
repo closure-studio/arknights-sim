@@ -111,11 +111,6 @@ struct Overlaps {
     seen: Vec<ObjectPtr>,
 }
 impl Aura {
-    fn admits(&self, b: &BattleController, a: &AbilityRef, target: InstanceId) -> bool {
-        let owner = b.ability_owner(a);
-        let options = TargetOptions::bind(self.grants.check.options.clone(), b, owner);
-        options.admits(b.unit(target).side)
-    }
     /// 30710A8. After the layer gate, the validator ignores side (3070028).
     fn enter(
         &self,
@@ -198,10 +193,6 @@ impl AbilityClass for Aura {
     ) {
         Passive.set_data(b, a, owner, data);
         b.set_validator(a, &self.grants.check);
-        // 2B4CA70: the validator binds the mask on assignment, not on restart.
-        let options = TargetOptions::bind(self.grants.check.options.clone(), b, owner);
-        b.ability_mut(a).own.get_mut::<AuraMask>().0 =
-            options.sides().fold(0, |mask, s| mask | s.bit());
         let range = b.ability(a).collider.clone().expect("an aura has a range");
         b.reset_range(&range, &data.range, &b.targeting(a).board);
         b.aura_colliders(owner, &range, b.ability(a).attached, true);
@@ -216,11 +207,14 @@ impl AbilityClass for Aura {
         let range = b.ability(a).collider.clone().expect("an aura has a range");
         b.watch_range(a, owner, &range);
         Passive.attach(b, a, owner, dummy);
+        // 307018C–1A0: bind once per attachment, before reactivating the colliders.
+        let options = TargetOptions::bind(self.grants.check.options.clone(), b, owner);
+        b.ability_mut(a).own.get_mut::<AuraMask>().0 = options.side_mask;
         b.aura_colliders(owner, &range, true, false);
         *b.ability_mut(a).own.get_mut::<Overlaps>() = Overlaps::default();
         // 307035C: INCLUDE on attachment bypasses the advanced validator, not motion or category.
         if self.grants.own == SelfOption::Include
-            && self.admits(b, a, owner)
+            && b.unit(owner).in_layer_mask(options.side_mask)
             && self.grants.check.options.motion_and_category(b, owner)
         {
             self.grants.grant(b, a, owner);
@@ -232,7 +226,8 @@ impl AbilityClass for Aura {
         b.ability(a).attached
             && owner.is_some_and(|owner| {
                 (self.fake_death || b.alive(owner))
-                    && self.admits(b, a, id)
+                    && b.unit(id)
+                        .in_layer_mask(b.ability(a).own.get::<AuraMask>().0)
                     && b.unit(owner).map_layer == b.unit(id).map_layer
             })
             && match entered {

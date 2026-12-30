@@ -27,7 +27,7 @@ pub(super) static DATA: LazyLock<(GameData, PrefabData)> = LazyLock::new(|| {
     )
 });
 
-/// Loading rejects non-enemy units, so tests change the imported side of a loaded run.
+/// The decoy fixture supplies both the initial side and the matching root layer.
 pub(super) fn load(
     squad: &[(&str, GridPosition)],
     ops: &[(u32, u8, u32)],
@@ -83,6 +83,7 @@ pub(super) fn load(
     let decoy_index = template(&run, DECOY);
     let spec = &mut run.enemies[decoy_index];
     spec.side = decoy;
+    spec.combat.root_layer = decoy.layer();
     spec.panel.set(Attribute::TauntLevel, Fp::from(1));
     run
 }
@@ -194,7 +195,7 @@ fn melee_keeps_a_side_changed_target_only_until_release() {
 
     // The blocker list bypasses side selection (2AC5EC0, 2B2608C).
     let id = find(&battle, DECOY).unwrap();
-    battle.unit_mut(id).side = BattleSide::Ally;
+    battle.unit_mut(id).update_side_and_layer(BattleSide::Ally);
     let melee = operators[0];
     let before = targets(&battle, melee).len();
     advance_until(&mut battle, |b| targets(b, melee).len() > before);
@@ -319,7 +320,9 @@ fn an_operator_blocks_enemies_whatever_side_it_attacks() {
     // On the side of the enemies its selector finds the decoy and not them. It takes the side as it is
     // reset (2B2513C).
     let ids: Vec<_> = battle.operators().map(|(id, _)| id).collect();
-    battle.unit_mut(ids[0]).side = BattleSide::Enemy;
+    battle
+        .unit_mut(ids[0])
+        .update_side_and_layer(BattleSide::Enemy);
     battle.set_up_searches(ids[0]);
     let unit = battle.unit(ids[0]);
     let trigger = unit.combat.modes[unit.mode].trigger.unwrap();
@@ -433,7 +436,9 @@ fn a_side_written_mid_battle_keeps_uid_and_order_and_steers_the_next_search() {
     advance_until(&mut battle, |b| targets(b, source).len() == 2);
     let order = |b: &BattleController| b.units().map(|(id, _)| id).collect::<Vec<_>>();
     let before = order(&battle);
-    battle.unit_mut(decoy).side = BattleSide::Enemy;
+    battle
+        .unit_mut(decoy)
+        .update_side_and_layer(BattleSide::Enemy);
     assert_eq!(
         (order(&battle), battle.instance_uid(decoy)),
         (before, decoy_uid)
@@ -442,7 +447,9 @@ fn a_side_written_mid_battle_keeps_uid_and_order_and_steers_the_next_search() {
     advance_until(&mut battle, |b| leaked(b, decoy_uid));
     assert_eq!(targets(&battle, source), [decoy_uid; 2]);
     // Back on the other side it is found again.
-    other.unit_mut(decoy).side = BattleSide::Ally;
+    other
+        .unit_mut(decoy)
+        .update_side_and_layer(BattleSide::Ally);
     advance_until(&mut other, |b| targets(b, source).len() == 3);
 }
 
@@ -484,8 +491,8 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
                 for id in [operator, other, enemy] {
                     b.unit_mut(id).hp = Fp::from(i32::from(id == target));
                 }
-                b.unit_mut(decoy).side = source;
-                b.unit_mut(target).side = side;
+                b.unit_mut(decoy).update_side_and_layer(source);
+                b.unit_mut(target).update_side_and_layer(side);
                 let found = one(&b, decoy, &circle(100.));
                 assert_eq!(found, admitted.then_some(target), "{source:?} {side:?}");
                 let found = one(&b, decoy, &same);
@@ -520,7 +527,7 @@ fn a_search_admits_targets_by_side_motion_and_reach_whatever_their_type() {
     assert_eq!(one(&b, enemy, &all), Some(decoy));
 
     // Only the class decides whether flyers come first.
-    b.unit_mut(decoy).side = Enemy;
+    b.unit_mut(decoy).update_side_and_layer(Enemy);
     b.unit_mut(operator).hp = Fp::from(1);
     set_taunt(&mut b, enemy, 1);
     let shapes = vec![Shape::Box {
@@ -547,7 +554,7 @@ fn a_search_leaves_out_who_is_invincible_and_a_heal_who_is_heal_free() {
         for id in [operator, other, enemy] {
             b.unit_mut(id).hp = Fp::from(1);
         }
-        b.unit_mut(decoy).side = BattleSide::Enemy;
+        b.unit_mut(decoy).update_side_and_layer(BattleSide::Enemy);
         for &id in on {
             b.add_buff(id, None, flagged("flag", flag)).unwrap();
         }
@@ -805,7 +812,7 @@ fn of_two_enemies_in_one_step_of_distance_the_older_comes_first() {
             // A neutral bystander searches: the second decoy has not come yet.
             let source = searcher.allocate(PlayerSide::Default, None, "Enemy");
             let mut unit = searcher.enemy(decoy).clone();
-            unit.unit.side = BattleSide::Neutral;
+            unit.unit.update_side_and_layer(BattleSide::Neutral);
             searcher.born(source, |b, id| b.place_enemy(id, unit));
             nearer.push(one(&searcher, source, &circle(100.)).unwrap());
         }
@@ -858,9 +865,7 @@ fn battle_side_is_independent_and_never_inherited() {
     let uid = battle.instance_uid(decoy);
     // 2BCF8AC-D4.
     for (id, side) in [(decoy, BattleSide::Ally), (operator, BattleSide::Neutral)] {
-        battle.unregister_unit(id);
-        battle.unit_mut(id).side = side;
-        battle.register_unit(id);
+        battle.switch_side(id, side);
     }
     assert!(battle.is_enemy(decoy) && !battle.is_enemy(operator));
     assert_eq!(battle.instance_uid(decoy), uid);
@@ -888,15 +893,20 @@ fn battle_side_is_independent_and_never_inherited() {
             .all(|id| active.contains(id))
     );
 
-    // Redeploy and the pooled second spawn of the same template take their configured side.
+    // 273BC60 reinitializes allegiance, not the pooled object's layer.
     advance_until(&mut battle, |b| deployed(b).is_none());
     advance_until(&mut battle, |b| deployed(b).is_some());
     let redeployed = deployed(&battle).unwrap();
     assert_eq!(side(&battle, redeployed), BattleSide::Ally);
+    assert_eq!(
+        battle.unit(redeployed).root_layer,
+        BattleSide::Neutral.layer()
+    );
     advance_until(&mut battle, |b| b.instance_uid(decoy) == 0);
     advance_until(&mut battle, |b| find(b, DECOY).is_some());
     let respawned = find(&battle, DECOY).unwrap();
     assert_eq!(side(&battle, respawned), BattleSide::Neutral);
+    assert_eq!(battle.unit(respawned).root_layer, BattleSide::Ally.layer());
 
     // Reusing the recycled object sets both facts anew.
     let panel = battle.unit(respawned).attributes.raw;

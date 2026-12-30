@@ -66,7 +66,7 @@ impl OptionsData {
 pub(crate) struct TargetOptions {
     pub data: Arc<OptionsData>,
     /// m_targetSideMask.
-    sides: u8,
+    pub side_mask: u8,
     /// m_sourceSide.
     from: Option<BattleSide>,
     source: ObjectPtr,
@@ -89,7 +89,7 @@ impl TargetOptions {
     ) -> Self {
         let from = from.into();
         Self {
-            sides: match data.any_side {
+            side_mask: match data.any_side {
                 true => BattleSide::ALL,
                 false => from.map_or(data.side, |side| side.convert(data.side)),
             },
@@ -109,14 +109,12 @@ impl TargetOptions {
 
     /// The sides of m_targetSideMask, in the order of the tables of the units.
     pub fn sides(&self) -> impl Iterator<Item = BattleSide> + use<> {
-        let mask = self.sides;
-        let sides = [BattleSide::Ally, BattleSide::Enemy, BattleSide::Neutral];
-        sides.into_iter().filter(move |side| mask & side.bit() != 0)
+        BattleSide::in_mask(self.side_mask)
     }
 
     /// Whether m_targetSideMask has the side.
     pub fn admits(&self, side: BattleSide) -> bool {
-        self.sides & side.bit() != 0
+        self.side_mask & side.bit() != 0
     }
 
     /// VerifyTarget 2B18F14.

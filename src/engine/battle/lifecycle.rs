@@ -149,7 +149,7 @@ impl BattleController {
     pub(crate) fn switch_side(&mut self, id: InstanceId, side: BattleSide) {
         self.unregister_unit(id);
         // Entity.SwitchSide 27BAF30.
-        self.unit_mut(id).side = side;
+        self.unit_mut(id).update_side_and_layer(side);
         self.emit(UnitEvent::SideSwitch, id, Arg::Nothing);
         self.emit(BattleEvent::UnitSwitchSide, id, Arg::Nothing);
         self.register_unit(id);

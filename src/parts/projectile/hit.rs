@@ -174,7 +174,7 @@ impl<K: Dealing> ProjectilePart for Hits<K> {
             .around
             .shapes(b, b.shot_part::<Hitting>(me).range.as_ref())
     }
-    /// 2EAC564, 2EAC870, 2EAF588. The layers are those of the sides.
+    /// 2EAC564, 2EAC870, 2EAF588.
     fn touch(&self, b: &mut BattleController, me: PartRef, what: Touch) {
         let quiet = self.hit.on_reach || self.hit.on_stop;
         let (id, weight) = match what {
@@ -189,7 +189,7 @@ impl<K: Dealing> ProjectilePart for Hits<K> {
             Touch::Stay(id) if self.kind.stays() => (id, 0),
             Touch::Exit(_) | Touch::Stay(_) => return,
         };
-        if Hit::options(b, me).admits(b.unit(id).side) {
+        if b.unit(id).in_layer_mask(Hit::options(b, me).side_mask) {
             b.queue_touch(me, what, id, weight);
         }
     }
