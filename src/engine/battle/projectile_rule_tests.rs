@@ -625,6 +625,41 @@ fn a_collider_hits_whom_it_enters_and_ends_at_the_border() {
     assert!(far > width + 1.);
 }
 
+#[test]
+fn a_shot_gets_one_exit_with_zero_uid_when_the_target_is_recycled() {
+    use super::lifecycle::Reason;
+    use crate::engine::Phase;
+
+    let shot = Arc::new(made("test", piercing(5.), vec![hits(hit(0.2))]));
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed([9., 2., 0.]));
+    b.shot_mut(id).position = b.root_position(one);
+    let (uid, target) = (b.instance_uid(id), b.instance_uid(one));
+    run_for(&mut b, 1);
+    assert!(b.was_hit(id, one));
+    b.finish_me(one, Reason::HpZero);
+    super::side_tests::advance_until(&mut b, |b| b.instance_uid(one) == 0);
+    run_for(&mut b, 1);
+    let rows = b.trace().unwrap();
+    let recycled = rows
+        .iter()
+        .find(|r| matches!(r.event, Event::Recycle { uid } if uid == target))
+        .unwrap();
+    let exits: Vec<_> = rows
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::Untouch {
+                uid: own, target, ..
+            } if own == uid => Some((r.frame, r.phase, target)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        exits,
+        [(recycled.frame, Some(Phase::CoroutineSimulateTick), 0)]
+    );
+}
+
 /// TrigOrQueueFixedPtrEvent: the UID of the target, then that of the part, then the weight, the heavier first.
 #[test]
 fn contacts_come_by_the_target_then_the_part_then_the_weight() {

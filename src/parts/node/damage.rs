@@ -28,7 +28,7 @@ fn shared(n: &mut Object<'_>, field: &str) -> Result<u32> {
     )
 }
 
-fn ignore_cancel(n: &mut Object<'_>) -> Result<u32> {
+pub(super) fn ignore_cancel(n: &mut Object<'_>) -> Result<u32> {
     let field = n.get("_ignoreCancelReasonMask")?;
     field.string()?.split(',').try_fold(0, |mask, part| {
         let bit = match part.trim() {

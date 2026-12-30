@@ -521,6 +521,7 @@ nodes! {
     ("IgnoreAllButMoveCp", super::node::spatial::moves_only),
     ("SetBodyDirection", super::node::spatial::turn),
     ("FaceToTarget", super::node::spatial::face_to),
+    ("ForceCharacterFaceDefaultDirection", super::node::spatial::face_default),
     ("SwitchSourceDirection", super::node::spatial::switch),
     ("ModifyAnimatorHookerReplacePair", super::node::effect::replace_pairs),
     ("SetSpineSkin", super::node::effect::skin),
@@ -548,6 +549,7 @@ nodes! {
     ("AssignModifierValueIntoBlackboard", super::node::impact::value),
     ("AssignDamageValueToBlackboard", super::node::impact::assign),
     ("FilterElementDamageModifer", super::node::impact::filtered),
+    ("IsAtkScaleZero", super::node::impact::zero_scale),
     ("IsElementDamage", super::node::impact::damage),
     ("FilterByTargetHpRatio",super::node::condition::hp),
     ("FilterDeathReason",super::node::condition::death),
@@ -559,6 +561,7 @@ nodes! {
     ("FilterModifierByRealDelta", super::node::modifier::real_delta),
     ("FilterModifierCancelReason", super::node::modifier::cancelled_by),
     ("EnsureDmgOrHeal", super::node::modifier::ensure),
+    ("SetIgnoreCancelReasonMask", super::node::modifier::ignore_cancel),
     ("CancelModifier", super::node::modifier::cancel),
     ("HpNoLessThanCertainPercentModifier", super::node::modifier::hp_floor),
     ("BlockDamage", block_damage),
@@ -959,6 +962,7 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
 
 /// `Torappu.Battle.Abilities.<class>`, and `Torappu.Battle.EmptyAbility`.
 pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
+    ("AbilityChargeableGroup", Ability(ability::charge_group)),
     ("AbilityFirstSucceedGroup", Ability(ability::first_succeed)),
     ("AbilityParallelGroup", Ability(ability::parallel)),
     ("AbilityRandomGroup", Ability(ability::random)),
@@ -982,6 +986,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AuraAbility", Ability(ability::contacts)),
     ("AuraAbilityRealCheck", Ability(ability::real_check)),
     ("RandomAuraAbility", Ability(ability::random_aura)),
+    (
+        "ChargeRangedAttack",
+        Scaled(ability::charge_reactor, "atk_scale"),
+    ),
     ("EliminateProjectileAbility", Ability(ability::eliminate)),
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
@@ -991,6 +999,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     (
         "MultiMeleeHeal",
         Scaled(ability::multi_melee_heal, "heal_scale"),
+    ),
+    (
+        "MultiChargeRangedAttack",
+        Scaled(ability::multi_charge, "atk_scale"),
     ),
     ("MeleeAttack", Scaled(ability::melee, "atk_scale")),
     (
@@ -1213,6 +1225,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("ChainLightningEffectBehaviour", Shown),
     ("AttachToTarget", Acts(projectile::attach)),
     ("AuraHitBehaviour", Shaped(projectile::aura)),
+    ("ForcerSkill2HitBehaviour", Shaped(projectile::forcer)),
     (
         "RespawnProjectileAuraBehaviour",
         Shaped(projectile::respawn),
@@ -1326,6 +1339,7 @@ static SORTS: &[Sort] = &[
     kind(29, sort::sleeping_first),
     kind(34, sort::newest),
     kind(37, sort::hp_then_ep),
+    kind(38, sort::ep_then_hp),
     kind(39, sort::hp_then_newest),
     kind(42, sort::block_count),
     kind(43, sort::resistable),
@@ -1333,6 +1347,7 @@ static SORTS: &[Sort] = &[
     kind(45, sort::hp_ratio_des),
     kind(53, sort::elite),
     kind(56, sort::nearest_blocker),
+    kind(57, sort::not_recovering),
     kind(64, sort::linked_hp),
 ];
 

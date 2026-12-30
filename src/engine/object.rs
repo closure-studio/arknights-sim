@@ -615,9 +615,10 @@ impl BattleController {
     }
 
     fn recycle_slot(&mut self, id: InstanceId) {
-        self.places.recycle(id);
+        let old = ObjectPtr::new(self, id);
         self.unregister_b_object(id);
         self.object_manager.instances[id.0].instance_uid = None;
+        self.recycle_colliders(id, old);
         self.object_manager.recycled.push(id);
     }
 

@@ -210,6 +210,24 @@ impl Respawn {
     }
 }
 
+/// ForcerSkill2HitBehaviour.OnTick 2EA7680: run the aura before checking balance.
+#[derive(Debug)]
+pub(crate) struct Forcer(pub AuraHit);
+impl ProjectilePart for Forcer {
+    fn base(&self) -> Option<&dyn ProjectilePart> {
+        Some(&self.0)
+    }
+    fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        self.0.tick(b, me, dt);
+        let Some(id) = b.shot_target(me.projectile).filter(|&id| b.alive(id)) else {
+            return;
+        };
+        if !b.is_enemy(id) || b.enemy(id).state() != Some(crate::engine::EnemyState::Unbalance) {
+            b.stop_shot(me.projectile);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AuraHit {
     pub options: Arc<OptionsData>,
