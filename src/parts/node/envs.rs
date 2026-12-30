@@ -105,7 +105,9 @@ impl ActionNode for Rope {
             Burn::Damage(_) => b.fp(board, "atk_scale", 1.),
             Burn::Element(_) => Fp::from(1),
         };
-        for to in targets.to_vec() {
+        // Applying a modifier can finish a unit and mutate the manager.
+        let targets = targets.to_vec();
+        for to in targets {
             if !b.alive(to) {
                 continue;
             }
