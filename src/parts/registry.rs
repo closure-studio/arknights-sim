@@ -620,6 +620,8 @@ nodes! {
     ("EnemyReconstructRouteToBlackboardGrid",super::node::enemy::grid),
     ("AssignSpecialEndPointOrRevert",super::node::enemy::endpoint),
     ("EnemySkipWaitCheckPoint",super::node::enemy::skip_wait),
+    ("Act38SideCheckFunLevelLost", super::node::envs::carnival::check_loss),
+    ("Act38SideFilterFireworkCondition", super::node::envs::carnival::filter),
     ("Act38SideTryGetRouteAndCacheOrigin",super::node::enemy::swap),
     ("TryRemoveRuntimeRoute",super::node::enemy::remove),
     ("InterruptEnemyCombat",super::node::enemy::interrupt),

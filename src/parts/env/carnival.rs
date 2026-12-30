@@ -338,9 +338,48 @@ impl Manager for Carnival {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{managers, neighbours};
+    use super::super::tests::{managers, neighbours, node, run};
     use super::*;
     const KEY: &str = "env_020_act38side";
+    #[test]
+    fn r4_b1_only_a_fun_level_loses_on_owner_finish() {
+        let list = node("trap_cnvfwks[mark]", "Act38SideCheckFunLevelLost", &[]).unwrap();
+        for fun in [false, true] {
+            let board = [("skill_level", BlackboardValue::Number(u8::from(fun) as f32))];
+            let (mut b, id, _) = neighbours(managers(KEY, &board).unwrap(), |_| {});
+            assert!(run(&mut b, id, &list, &[]).0);
+            assert_eq!(
+                b.game().unwrap().result(),
+                fun.then_some(crate::engine::GameResult::Lose)
+            );
+        }
+    }
+    #[test]
+    fn r4_b1_firework_type_precedes_the_level_test() {
+        use serde_json::json;
+        let check = |fields: &[(&str, serde_json::Value)]| {
+            node(
+                "trap_cnvfwks[attack]",
+                "Act38SideFilterFireworkCondition",
+                fields,
+            )
+            .unwrap()
+        };
+        let red = check(&[]);
+        let both = check(&[("_checkLevel", json!(true)), ("_fireworkLevel", json!(1))]);
+        let level = check(&[("_checkType", json!(false)), ("_checkLevel", json!(true))]);
+        for (side, expected) in [(0., true), (1., false)] {
+            let (mut b, id, _) = neighbours(
+                managers(KEY, &[("side", BlackboardValue::Number(side))]).unwrap(),
+                |_| {},
+            );
+            assert_eq!(run(&mut b, id, &red, &[]).0, expected);
+            assert_eq!(run(&mut b, id, &both, &[]).0, expected);
+            assert!(run(&mut b, id, &level, &[]).0);
+            b.remove_env(KEY);
+            assert!(!run(&mut b, id, &level, &[]).0);
+        }
+    }
     #[test]
     fn r4_b1_carnival_uses_the_shipped_pattern_and_board_override() {
         for (board, expected) in [
