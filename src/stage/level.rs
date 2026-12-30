@@ -1061,7 +1061,7 @@ fn read_tile(
         blockable: board.truth("tile_blockable"),
         board,
         terrain,
-        // No option says that it is an obstacle, which only a token brings (`overrideObstacleLikeMoveCost`).
+        // The class can override the default obstacle cost during preprocessing.
         behaviours: def.behaviours.clone(),
         cost: class.move_cost(false),
         class,

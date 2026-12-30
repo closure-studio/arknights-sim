@@ -19,21 +19,10 @@ fn extra_options_are_part_of_the_restore_point_and_trench_profile() {
     let (b, id, _) = edited_neighbours(|_| {});
     let at = b.grid(id);
     let prepare = |key, changes: &[(&str, Value)]| {
-        Shipped::sample(&format!("tile/{key}"), changes, |_, _, h| {
-            let base = h
-                .components
-                .values()
-                .find(|c| matches!(c.kind, Kind::Tile { .. }))
-                .unwrap();
-            let Kind::Tile { class, .. } = base.kind else {
-                unreachable!()
-            };
+        sample(key, changes).map(|def| {
             let mut tile = b.tile(at).clone();
-            Faults::read(|f| {
-                grants(f, base)?;
-                class(&mut Raw(f, &base.data))?.preprocess(&mut tile);
-                Ok(tile)
-            })
+            def.class.preprocess(&mut tile);
+            tile
         })
     };
     let sea = prepare("tile_deepsea", &[]).unwrap();
@@ -64,9 +53,11 @@ fn stairs_add_the_height_offset_only_once() {
     }
 }
 
-fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str, def: Definition) {
+fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str) {
+    let def = sample(key, &[]).unwrap();
+    let mut effects = crate::stage::effects::Effects::default();
     let terrain = Log::load(|log| {
-        Arc::make_mut(&mut run.stage.effects).terrain(
+        effects.terrain(
             data,
             &LEVEL_INPUTS,
             crate::parts::node::User {
@@ -79,10 +70,72 @@ fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str, def: 
         )
     })
     .unwrap();
+    run.templates.extend(effects.templates);
     let tile = run.stage.map.tile_mut(g);
     tile.class = def.class;
     tile.behaviours = def.behaviours;
     tile.terrain = Some(terrain);
+}
+
+#[test]
+fn deepsea_resets_on_last_departure_unless_excluded() {
+    let g = Grid { row: 3, col: 5 };
+    let key = "tile_deepsea";
+    let data = GameData::open(Path::new("data")).unwrap();
+    let (mut b, _, _) = edited_neighbours(|run| {
+        place(run, &data, g, key);
+        run.stage.map.tile_mut(g).board.put("dynamic", Number(1.));
+    });
+    let id = b.bottom(g).unwrap();
+    let mask = b.tile(g).conditions;
+    assert_eq!(b.tile_mode(g), Some(1));
+    b.tile_mut(g).board.put("dynamic", Number(0.));
+    b.tile_mut(g).conditions = 2;
+    assert!(b.switch_tile(g, 2));
+    for (field, value, options, mode) in [
+        ("_excludeKeys", json!([b.unit_key(id)]), 2, 2),
+        ("_resetTileOptions", json!(0), 2, 1),
+        ("_resetTileMode", json!(0), mask, 2),
+    ] {
+        let mut changed = b.clone();
+        changed.tile_mut(g).behaviours = sample(key, &[(field, value)]).unwrap().behaviours;
+        changed.leave_character_tiles(id);
+        assert_eq!(
+            (changed.tile(g).conditions, changed.tile_mode(g)),
+            (options, Some(mode)),
+            "{field}"
+        );
+    }
+    let mut stacked = b.clone();
+    let other = stacked.bottom(Grid { row: 4, col: 5 }).unwrap();
+    stacked.leave_character_tiles(other);
+    stacked.character_mut(other).tile = g;
+    assert!(stacked.locate_on_tile(other, false, true));
+    stacked.leave_character_tiles(id);
+    assert_eq!(
+        (stacked.tile(g).conditions, stacked.tile_mode(g)),
+        (2, Some(2))
+    );
+    stacked.leave_character_tiles(other);
+    assert_eq!(
+        (stacked.tile(g).conditions, stacked.tile_mode(g)),
+        (mask, Some(1))
+    );
+
+    b.exclude_from_tile_reset(id, true);
+    b.exclude_from_tile_reset(id, true);
+    let mut allowed = b.clone();
+    allowed.exclude_from_tile_reset(id, false);
+    allowed.leave_character_tiles(id);
+    assert_eq!(
+        (allowed.tile(g).conditions, allowed.tile_mode(g)),
+        (mask, Some(1))
+    );
+    b.leave_character_tiles(id);
+    assert_eq!((b.tile(g).conditions, b.tile_mode(g)), (2, Some(2)));
+    assert!(b.locate_on_tile(id, false, true));
+    b.leave_character_tiles(id);
+    assert_eq!((b.tile(g).conditions, b.tile_mode(g)), (mask, Some(1)));
 }
 
 #[test]
@@ -91,7 +144,7 @@ fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
     let key = "tile_woodrd";
     let data = GameData::open(Path::new("data")).unwrap();
     let (mut b, _, _) = edited_neighbours(|run| {
-        place(run, &data, g, key, sample(key, &[]).unwrap());
+        place(run, &data, g, key);
         run.stage.map.tile_mut(g).board.put("dynamic", Number(0.));
     });
     assert_eq!((b.tile(g).conditions, b.tile(g).cost), (32, 1000));
@@ -131,17 +184,7 @@ fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
 fn ice_rechecks_on_friction_and_unsubscribes_on_leave() {
     let g = Grid { row: 0, col: 0 };
     let data = GameData::open(Path::new("data")).unwrap();
-    let (mut b, _, _) = edited_neighbours(|run| {
-        let key = "tile_icestr";
-        // Supply Frozen directly instead of waiting for two cold buffs.
-        place(
-            run,
-            &data,
-            g,
-            key,
-            sample(key, &[("_buffs", json!([]))]).unwrap(),
-        );
-    });
+    let (mut b, _, _) = edited_neighbours(|run| place(run, &data, g, "tile_icestr"));
     let id = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;
     let old = b.grid(id);
     b.set_position(id, g.center());
@@ -180,13 +223,7 @@ fn ice_corners_reflect_at_the_exit_and_pull_only_in_the_middle_band() {
     };
     let (mut b, _, _) = edited_neighbours(|run| {
         for (i, (key, _, _)) in corners.iter().enumerate() {
-            place(
-                run,
-                &data,
-                grid(i),
-                key,
-                sample(key, &[("_buffs", json!([]))]).unwrap(),
-            );
+            place(run, &data, grid(i), key);
         }
     });
     let id = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;

@@ -35,6 +35,61 @@ impl TileClass for Extra {
 }
 
 #[derive(Debug)]
+struct Reset {
+    excluded: Vec<String>,
+    options: bool,
+    mode: bool,
+}
+#[derive(Clone)]
+struct ResetState {
+    origin: Option<usize>,
+    excluded: std::collections::HashSet<InstanceId>,
+}
+impl TileClass for Reset {
+    // 2984D48 / 298ADE4: remember the initial mode, not the board on departure.
+    fn init(&self, b: &mut B, g: Grid) {
+        let t = b.tile(g);
+        let origin = t
+            .terrain
+            .as_ref()
+            .filter(|d| d.groups.len() > 1)
+            .map(|d| t.class.initial_mode(t, d.mode));
+        b.cell_state(g).add(ResetState {
+            origin,
+            excluded: Default::default(),
+        });
+    }
+    // 29851CC / 2985354: repeated requests are not reference counted.
+    fn exclude_from_reset(&self, b: &mut B, g: Grid, id: InstanceId, add: bool) {
+        let excluded = &mut b.cell_state(g).get_mut::<ResetState>().excluded;
+        if add {
+            excluded.insert(id);
+        } else {
+            excluded.remove(&id);
+        }
+    }
+    // 2984E18 / 2985078: the departing character is still in the build slots.
+    fn crossing(&self, b: &mut B, g: Grid, id: InstanceId, entered: bool) {
+        if entered
+            || !b.is_character(id)
+            || self.excluded.iter().any(|key| key == b.unit_key(id))
+            || b.occupants(g).nth(1).is_some()
+        {
+            return;
+        }
+        if b.cell_state(g).get_mut::<ResetState>().excluded.remove(&id) {
+            return;
+        }
+        if self.options {
+            b.restore_tile(g);
+        }
+        if let Some(origin) = b.cell(g).get::<ResetState>().origin.filter(|_| self.mode) {
+            b.switch_tile(g, origin);
+        }
+    }
+}
+
+#[derive(Debug)]
 struct Woodrd;
 impl Woodrd {
     // 298E2EC, 298E254.
@@ -77,7 +132,8 @@ impl TileClass for Woodrd {
     }
     // 298E384–690: the base trigger has run; don't check mode again.
     fn trigger(&self, b: &mut B, g: Grid, _: i32) {
-        for id in b.enemies_on(g).to_vec() {
+        let enemies = b.enemies_on(g).to_vec();
+        for id in enemies {
             Self::fall(b, g, id);
         }
     }
@@ -263,6 +319,13 @@ impl TileClass for Pairs {
 pub(crate) const BEHAVIOURS: &[(&str, New)] = &[
     (super::trigger::UNIFORM, |r| {
         super::trigger::uniform(r, || Ok(Arc::default()))
+    }),
+    ("Torappu.Battle.ResetTileWhenCharacterLeave", |r| {
+        Ok(Arc::new(Reset {
+            excluded: r.words("_excludeKeys")?,
+            options: r.truth("_resetTileOptions")?,
+            mode: r.truth("_resetTileMode")?,
+        }))
     }),
     ("Torappu.Battle.TileBlackboard", |r| {
         Ok(Arc::new(Pairs(crate::parts::buff::data_pairs(
