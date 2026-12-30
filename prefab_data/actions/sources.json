@@ -1325,6 +1325,54 @@
       ],
       "children": []
     },
+    "enemy_dhtb_attack_1_hit_1": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "ParticleEffect",
+        "EffectRandomRotate"
+      ],
+      "children": [],
+      "steps": [
+        {
+          "$type": "EffectRandomRotate",
+          "_ignoreOwnerValid": false,
+          "_rotateYFlipLOrR": true,
+          "_rotateAlongXAxis": false,
+          "_minRotateAngleAlongXAxis": 0.0,
+          "_maxRotateAngleAlongXAxis": 360.0,
+          "_rotateAlongYAxis": true,
+          "_minRotateAngleAlongYAxis": 0.0,
+          "_maxRotateAngleAlongYAxis": 360.0,
+          "_rotateAlongZAxis": false,
+          "_minRotateAngleAlongZAxis": 0.0,
+          "_maxRotateAngleAlongZAxis": 360.0
+        }
+      ]
+    },
+    "enemy_dhtb_attack_2_hit_1": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "ParticleEffect",
+        "EffectRandomRotate"
+      ],
+      "children": [],
+      "steps": [
+        {
+          "$type": "EffectRandomRotate",
+          "_ignoreOwnerValid": false,
+          "_rotateYFlipLOrR": true,
+          "_rotateAlongXAxis": false,
+          "_minRotateAngleAlongXAxis": 0.0,
+          "_maxRotateAngleAlongXAxis": 360.0,
+          "_rotateAlongYAxis": true,
+          "_minRotateAngleAlongYAxis": 0.0,
+          "_maxRotateAngleAlongYAxis": 360.0,
+          "_rotateAlongZAxis": false,
+          "_minRotateAngleAlongZAxis": 0.0,
+          "_maxRotateAngleAlongZAxis": 360.0
+        }
+      ]
+    },
     "enemy_dsbish_blood_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
       "scripts": [

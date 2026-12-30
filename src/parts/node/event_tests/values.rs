@@ -3,6 +3,55 @@ use crate::engine::{Attribute, Buff};
 use crate::entity::{AbilityPtr, BuffData, Terms};
 
 #[test]
+fn dhtl_restores_hp_from_dynamic_only_for_a_nonzero_change() {
+    let list = node("trap_dhtl_s", "FetchHpToBlackboard", "_isHpRatio");
+    let (mut b, id, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let hp = Fp::from(100);
+    b.unit_mut(id).hp = hp;
+    for (delta, applied) in [(0, false), (-10, true)] {
+        let wanted = hp + Fp::from(delta);
+        b.write(Some(&board), "dynamic", V::Number(wanted.as_float()));
+        assert_eq!(b.run_actions(&list, Some(&board), BUFF, &mut s), applied);
+        assert_eq!(b.unit(id).hp, wanted);
+    }
+}
+
+#[test]
+fn dhtbgj_hit_rotation_draws_once_only_with_a_target() {
+    for key in ["enemy_dhtbgj_damage", "enemy_dhtbgj_damage_2"] {
+        let list = node(key, "CreateEffect", "_targetType");
+        let (mut b, _, _, mut s) = owner();
+        let before = b.random_trivial().drawn;
+        assert!(b.run_actions(&list, None, BUFF, &mut s));
+        assert_eq!(b.random_trivial().drawn - before, 1);
+        s.target = None;
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+        assert_eq!(b.random_trivial().drawn - before, 1);
+    }
+}
+
+#[test]
+fn surfer_accepts_compact_category_flags_but_not_unknown_members() {
+    let asset = LEVEL_INPUTS
+        .asset_record(crate::stage::AssetKind::Module, "surfer_equip_1_3_p2")
+        .unwrap();
+    let record: Value = serde_json::from_str(asset).unwrap();
+    let actions: Value = serde_json::from_str(record[3][2][11][0].as_str().unwrap()).unwrap();
+    let mut options = pick(&actions, "CreateBuffInCircleRange").unwrap()["_targetOptions"].clone();
+    let read = |value: &Value| {
+        Log::load(|log| {
+            let mut o = Field::root(log, Path::new("surfer_equip_1_3_p2"), value).object()?;
+            o.serialized();
+            crate::parts::target::options::target_options(&mut o)
+        })
+    };
+    assert_eq!(read(&options).unwrap().category, 1);
+    options["targetCategory"] = json!("NONE,UNKNOWN");
+    assert!(read(&options).is_err());
+}
+
+#[test]
 fn dupilr_and_dusk_treat_two_empty_targets_differently() {
     let same = node("trap_dupilr_trait[ondead]", "IfTargetEqual", "_target2");
     let equal = node("dusk_token_t", "CheckEntityEquals", "_lhsType");

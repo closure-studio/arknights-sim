@@ -130,6 +130,29 @@ fn nasti_checks_the_first_attack_only_with_a_trigger() {
 }
 
 #[test]
+fn mgcshp_requires_its_enable_buff_but_searches_without_it() {
+    super::shipped::LEVEL_INPUTS
+        .admit_enemy("enemy_1350_mgcshp")
+        .unwrap();
+    let (mut b, a, _) = edited_neighbours(|_| {});
+    let owner = enemy(&b);
+    b.set_position(owner, b.ability_position(a));
+    let mut searches = Searches::default();
+    let slot = Shipped::sample("enemy/enemy_1350_mgcshp", &[], |_, _, h| {
+        Faults::read(|f| Ok(super::any_trigger(f, h, 1895182204892208679)?.set_up(&mut searches)))
+            .unwrap()
+    });
+    b.unit_mut(owner).searches = searches.into();
+    b.set_up_searches(owner);
+    let t = b.unit(owner).triggers[slot.0].clone();
+    b.reset_trigger(&t, &targeting());
+    assert!(!b.search_trigger(&t, true));
+    assert!(b.trigger_target(&t).is_some());
+    mark(&mut b, owner, "enemy_mgcshp_enable_skill", vec![]);
+    assert!(b.search_trigger(&t, true));
+}
+
+#[test]
 fn oxi_failed_condition_still_searches_and_advances_the_ticker() {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let id = enemy(&b);
