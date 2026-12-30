@@ -17,8 +17,13 @@ type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
 enum Assign {
+    Existing(String),
+    Funnel {
+        reset: bool,
+    },
     Decay,
     Dynamic(Target, Attribute, Option<String>),
+    RandomValue(String, String, String),
     Random {
         key: String,
         min: String,
@@ -42,6 +47,16 @@ enum Assign {
     },
 }
 
+pub(in crate::parts) fn existing(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Existing(
+        o.string("_extraDurationKey")?.into(),
+    )))
+}
+pub(in crate::parts) fn funnel(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Funnel {
+        reset: o.bool("_resetToOne")?,
+    }))
+}
 pub(in crate::parts) fn decay(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::Decay))
 }
@@ -50,6 +65,13 @@ pub(in crate::parts) fn dynamic(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         target(o, "_targetType")?,
         attribute(o)?,
         optional_key(o, "_scaleVar")?,
+    )))
+}
+pub(in crate::parts) fn random_value(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::RandomValue(
+        optional_key(o, "_targetKey")?.unwrap_or_default(),
+        optional_key(o, "_minValueKey")?.unwrap_or_default(),
+        optional_key(o, "_maxValueKey")?.unwrap_or_default(),
     )))
 }
 pub(in crate::parts) fn random(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -128,7 +150,7 @@ pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 
 impl ActionNode for Assign {
     fn allowed_source(&self) -> SourceType {
-        if matches!(self, Self::Remaining { .. }) {
+        if matches!(self, Self::Remaining { .. } | Self::Existing(_)) {
             BUFF
         } else {
             ALL
@@ -145,6 +167,27 @@ impl ActionNode for Assign {
         let zero = Fp::from(0);
         let one = Fp::from(1);
         match self {
+            // 3197F80 / 273DBCC / 4351278: accumulated time, including on finish.
+            Self::Existing(key) => {
+                let Some(own) = s.buff else { return false };
+                let Some(buff) = b.unit(own.target).buffs.state(own.uid) else {
+                    return false;
+                };
+                b.write(board, key, Value::Number(buff.existing.as_float()));
+            }
+            // 332E760: only the source's MultiFunnelTrait qualifies.
+            Self::Funnel { reset } => {
+                use crate::parts::ability::funnel;
+                let Some(a) = s.source.and_then(|id| funnel::remote::talent(b, id)) else {
+                    return false;
+                };
+                let scale = if *reset {
+                    1.
+                } else {
+                    b.board(board).number("scale").unwrap_or(1.)
+                };
+                funnel::update_max(b, &a, scale);
+            }
             // 3255AEC–B74: both the buff and the unit must exist.
             Self::UiScale(who) => {
                 return s.buff.is_some()
@@ -175,6 +218,15 @@ impl ActionNode for Assign {
                 let value =
                     b.unit(id).get(*attr) * scale.as_ref().map_or(one, |key| b.fp(board, key, 1.));
                 b.write(board, "dynamic", Value::Number(value.as_float()));
+            }
+            // 31AAF08: missing bounds are zero; only missing names suppress the draw.
+            Self::RandomValue(key, min, max) => {
+                if key.is_empty() || min.is_empty() || max.is_empty() {
+                    return false;
+                }
+                let (lo, hi) = (b.fp(board, min, 0.), b.fp(board, max, 0.));
+                let value = b.random_imp().range_fp(lo, hi);
+                b.write(board, key, Value::Number(value.as_float()));
             }
             // 3286920: equal bounds still draw; missing bounds never do.
             Self::Random {

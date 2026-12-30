@@ -19,6 +19,7 @@ pub(crate) struct Pose {
     pub left: bool,
     pub back: bool,
     pub turn: Option<Turn>,
+    pub holder: Option<[f32; 3]>,
 }
 
 /// `v` turned by a quaternion as Transform.GetPosition does it (2D388C, 2D392C-2D3944), whose order
@@ -160,7 +161,7 @@ impl Graphic {
         let (at, [g, h]) = *holder;
         let tilt = [h * c - g * d, 0., 0., h * d + g * c];
         let held = moved(rotate(tilt, sized(below, *size)), *offset);
-        moved(rotate([g, 0., 0., h], held), at)
+        moved(rotate([g, 0., 0., h], held), pose.holder.unwrap_or(at))
     }
 }
 
@@ -344,6 +345,7 @@ fn an_enemy_turns_below_its_scale() {
     ] {
         let pose = Pose {
             left: !first,
+            holder: None,
             back: false,
             turn: Some(Turn {
                 from: first.then_some((false, false)),
@@ -365,6 +367,7 @@ fn a_muzzle_launches_from_all_three_axes_of_its_track() {
         faces: [Some(Arc::new(track)), None, None],
     };
     let pose = Pose {
+        holder: None,
         left: false,
         back: false,
         turn: None,

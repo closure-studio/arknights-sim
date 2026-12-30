@@ -197,6 +197,37 @@ impl ProjectilePart for PullsTarget {
     }
 }
 
+/// SnsantChangeForceBehaviour.Init 2EC2220, after the projectile sets its base force.
+#[derive(Debug)]
+pub(crate) struct ChangeForce(pub String);
+
+impl ProjectilePart for ChangeForce {
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, target: &Aim) {
+        let shot = b.shot(me.projectile);
+        let Some(a) = shot.ability.as_ref().and_then(|p| p.lock(b)) else {
+            return;
+        };
+        let delta = b
+            .board(Some(&b.ability(a).board))
+            .int("delta_force")
+            .unwrap_or(0);
+        let Aim::Mount(target, _) = target else {
+            return;
+        };
+        let Some(id) = target.lock(b) else { return };
+        if !crate::parts::target::selector::has_tag(b, id, &self.0) {
+            return;
+        }
+        // SetPullForceLevel 29DF660 / 29D88DC writes the sum without clamping.
+        let own = &mut b.shot_mut(me.projectile).own;
+        if let Some(net) = own.find_mut::<Netted>() {
+            net.level = net.level.wrapping_add(delta);
+        } else if let Some(harpoon) = own.find_mut::<Destination>() {
+            harpoon.level = harpoon.level.wrapping_add(delta);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Harpoon {
     pub base: Link,

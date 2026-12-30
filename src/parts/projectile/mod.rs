@@ -3,6 +3,7 @@
 pub(crate) mod action;
 pub(crate) mod aura;
 pub(crate) mod bounce;
+pub(crate) mod cache_atk;
 pub(crate) mod class;
 pub(crate) mod extra;
 pub(crate) mod funnel;

@@ -14,9 +14,16 @@ pub struct Tween {
     end: Fp,
     duration: Fp,
     delay: Fp,
-    out_expo: bool,
+    ease: Ease,
     on_update: Callback<Fp>,
     on_stop: Option<Callback<()>>,
+}
+
+#[derive(Clone, Copy)]
+enum Ease {
+    Linear,
+    OutExpo,
+    OutQuad,
 }
 
 impl Tween {
@@ -37,7 +44,7 @@ impl Tween {
             end,
             duration,
             delay: Fp::from(0),
-            out_expo: false,
+            ease: Ease::Linear,
             on_update: Arc::new(on_update),
             on_stop: None,
         }
@@ -45,7 +52,12 @@ impl Tween {
 
     /// SetEase(easeOutExpo) 2ED59EC/2ED63D8, applied before the FP conversion at 3A52180.
     pub(crate) fn ease_out_expo(mut self) -> Self {
-        self.out_expo = true;
+        self.ease = Ease::OutExpo;
+        self
+    }
+
+    pub(crate) fn ease_out_quad(mut self) -> Self {
+        self.ease = Ease::OutQuad;
         self
     }
 
@@ -86,7 +98,7 @@ impl Running {
             end,
             duration,
             delay,
-            out_expo,
+            ease,
             ..
         } = &mut self.tween;
         if delay.above(Fp::from(0)) {
@@ -98,19 +110,25 @@ impl Running {
             *delay = Fp::from(0);
         }
         self.elapsed = self.elapsed + dt;
-        Some(if self.elapsed >= *duration {
-            (*end, true)
-        } else if *out_expo {
-            // Interpolator.easeOutExpo 9960F10.
-            let t = (self.elapsed / *duration).as_float();
-            let a = start.as_float();
-            (
-                Fp::from_float(a + (end.as_float() - a) * (1. - (-10. * t).exp2())),
-                false,
-            )
-        } else {
-            (*start + (*end - *start) * (self.elapsed / *duration), false)
-        })
+        if self.elapsed >= *duration {
+            return Some((*end, true));
+        }
+        let ratio = self.elapsed / *duration;
+        // Tween.Tick 3A5215C–180 converts to float before easing, then back to FP.
+        let value = match ease {
+            Ease::Linear => *start + (*end - *start) * ratio,
+            Ease::OutExpo => {
+                let a = start.as_float();
+                // Interpolator.easeOutExpo 9960F10.
+                Fp::from_float(a + (end.as_float() - a) * (1. - (-10. * ratio.as_float()).exp2()))
+            }
+            Ease::OutQuad => {
+                let (a, t) = (start.as_float(), ratio.as_float());
+                // Interpolator.easeOutQuad 9960B64.
+                Fp::from_float(a - (end.as_float() - a) * t * (t - 2.))
+            }
+        };
+        Some((value, false))
     }
 }
 

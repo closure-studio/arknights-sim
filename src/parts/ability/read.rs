@@ -86,6 +86,8 @@ pub(crate) trait AbilityRow: Fields {
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
+    /// Host path of the unique counter addressed by `_linkedBehaviour`.
+    fn linked_counter(&self) -> Result<Option<i64>>;
     /// The charge reactor's slot in the trait group; None for a direct charge trait.
     fn charge_slot(&mut self) -> Result<Option<usize>>;
     fn children(&self) -> usize;
@@ -595,7 +597,11 @@ pub(in crate::parts) fn tile_token(r: &mut Row<'_>) -> Result<Class> {
     tiles(r, token.base.base.force_face, token)
 }
 pub(in crate::parts) fn host_scale(_: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(scale::HostAttack))
+    Ok(Arc::new(scale::HostAttack::<false>))
+}
+pub(in crate::parts) fn host_on_cast(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.check_fp_override("atk_scale")?;
+    Ok(Arc::new(scale::HostAttack::<true>))
 }
 pub(in crate::parts) fn melee(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(melee_attack(r)?))
@@ -1292,6 +1298,9 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
         once: r.truth("_onlyRunOnce")?,
         buffs: r.buffs("_buffs")?,
     }))
+}
+pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(counter::Link(r.linked_counter()?)))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(event_counter(r)?))
@@ -2091,6 +2100,14 @@ pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>>
     Ok(Arc::new(checker::HasBuff {
         key: r.text("_buffKey")?,
         exclude: r.truth("_excludeBuff")?,
+    }))
+}
+pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_markOnTargetSignal"]);
+    Ok(Arc::new(unique::UniqueSet {
+        buff: r.buff("_uniqueBuff", false)?,
+        base: r.animated()?,
+        clear_on_end: r.truth("_removeBuffWhenCastEnd")?,
     }))
 }
 pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {

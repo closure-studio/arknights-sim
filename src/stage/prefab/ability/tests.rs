@@ -153,6 +153,7 @@ fn shipped_component_readers() {
             164623443379256591,
         ),
         ("MultiMeleeHeal", "char_1016_agoat2", 298229981973768067),
+        ("BehaviourLink", "char_4213_skybx", 3994000615512210703),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
             "AroundTargetRangedAttack",
@@ -275,6 +276,11 @@ fn shipped_component_readers() {
             "BuffAfterAffecting",
             "char_4016_kazema",
             -5354781700799494042,
+        ),
+        (
+            "SetAtkScaleAsHostBased",
+            "sktok_motter_2",
+            -7183103180124967959,
         ),
         (
             "SetAtkScaleAsHostBasedFixed",
@@ -527,6 +533,11 @@ fn shipped_component_readers() {
             5892870981107375641,
         ),
         (
+            "GlobalUniqueBuffToTargetsBySelectorAbility",
+            "skchr_bryota_2",
+            -6953814720423788158,
+        ),
+        (
             "GloballUniqueBuffAbility",
             "enemy_5054_dqxi",
             8031359943629071614,
@@ -692,19 +703,7 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if name == "BurstAttackGroup" {
-            let expected = ["Torappu.Battle.Abilities.BehaviourLink"];
-            let refusal = result.unwrap_err();
-            let classes = refusal
-                .failures()
-                .iter()
-                .map(|e| match e {
-                    crate::read::Failure::Unregistered { class, .. } => class.as_str(),
-                    _ => panic!("{e}"),
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(classes, expected);
-        } else if name == "MultiMeleeAttackWithSplashDmg" {
+        if name == "MultiMeleeAttackWithSplashDmg" {
             let refusal = result.unwrap_err().to_string();
             assert!(
                 refusal

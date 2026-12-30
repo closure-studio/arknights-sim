@@ -3,6 +3,41 @@ use crate::engine::{Arg, CancelReason, UnitEvent, ability::Channel, context::Att
 use crate::entity::{DamageType, FinishReason};
 
 #[test]
+fn tinman_random_delay_draws_with_a_missing_value_but_not_an_empty_name() {
+    let mut raw = row("tinman_s_1[creator]", "AssignRandomValueToBB");
+    let valid = checked_node(raw.clone(), "_targetKey");
+    raw["_minValueKey"] = json!("");
+    let empty = load(json!([raw])).unwrap();
+    let (mut b, _, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.write(h, "tinman_autochess_delay_max", V::Number(3.));
+    let mut reference = b.clone();
+    let expected = reference.random_imp().range_fp(Fp::from(0), Fp::from(3));
+    assert!(!b.run_actions(&empty, h, BUFF, &mut s));
+    assert!(!b.board(h).has("first_trigger_interval"));
+    assert!(b.run_actions(&valid, h, BUFF, &mut s));
+    assert_eq!(
+        b.board(h).number("first_trigger_interval"),
+        Some(expected.as_float())
+    );
+    assert_eq!(b.random_imp().next(), reference.random_imp().next());
+}
+
+#[test]
+fn tinman_hit_requires_a_verified_literal_and_buff_owner() {
+    let mut raw = row("tinman_s_2[buff]", "CreateEffectHookProjectileEffect");
+    let list = checked_node(raw.clone(), "_targetType");
+    let (mut b, _, _, mut s) = owner();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    s.buff = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    raw["_effectKey"] = json!("");
+    let error = load(json!([raw])).unwrap_err().to_string();
+    assert!(error.contains("_effectKey"), "{error}");
+}
+
+#[test]
 fn gravel_grants_the_held_buff_only_for_a_matching_card_tag() {
     let mut raw = row("gravel_e_t_10", "CreateCardBuffFilterByTag");
     let yes = checked_node(raw.clone(), "_tag");

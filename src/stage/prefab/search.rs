@@ -200,7 +200,7 @@ fn read_selector(
         });
     }
     let mut children = Vec::new();
-    if name == "TargetRootTileSelector" {
+    if matches!(name, "TargetRootTileSelector" | "BobbTileSelector") {
         if h.components
             .values()
             .any(|c| c.owner == 0 && c.data.declares("_actionController"))
