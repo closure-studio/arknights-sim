@@ -271,6 +271,12 @@ impl Row<'_> {
         self.attack(false)
     }
     fn attack(&mut self, tiles: bool) -> Result<BasicAttack> {
+        let kind = self
+            .damage("_damageType")?
+            .ok_or_else(|| self.reject("_damageType", Abilities("require a main damage type")))?;
+        self.attack_with(tiles, kind)
+    }
+    fn attack_with<D>(&mut self, tiles: bool, kind: D) -> Result<BasicAttack<D>> {
         let element = match self.whole("_elementDamageType")? {
             0 => None,
             n => Some(
@@ -283,9 +289,6 @@ impl Row<'_> {
                     })?,
             ),
         };
-        let kind = self
-            .damage("_damageType")?
-            .ok_or_else(|| self.reject("_damageType", Abilities("require a main damage type")))?;
         let ratio = self.real("_epDamageRatio")?;
         if let Some(element) = element {
             self.element_break(element, ratio)?;
@@ -719,6 +722,14 @@ fn shooting<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<C
     Ok(Arc::new(shooter(r, kind)?))
 }
 fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ranged<K>> {
+    let base = r.basic();
+    shooter_with(r, kind, base)
+}
+fn shooter_with<K, D>(
+    r: &mut Row<'_>,
+    kind: Result<K>,
+    base: Result<BasicAttack<D>>,
+) -> Result<Ranged<K, D>> {
     // Only the preloading asks for them (303185C).
     r.ignore(Unused::Battle, &["_extraProjectileKeys"]);
     let to = match r.whole("_projectileDestination")? {
@@ -748,7 +759,7 @@ fn shooter<K: ranged::RangedKind>(r: &mut Row<'_>, kind: Result<K>) -> Result<Ra
         r.real("_minPostDelayWhenProjectileInvalid")?,
     );
     // A missing projectile does not hide what else is refused.
-    let (base, shot) = (r.basic(), r.shot());
+    let shot = r.shot();
     let own = Shooting {
         shot: shot?,
         mount: r.mount()?,
@@ -2179,11 +2190,13 @@ fn projectile_event(r: &mut Row<'_>, field: &'static str) -> Result<u8> {
         .ok_or_else(|| r.reject(field, rule))
 }
 pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
+    let kind = r.damage("_damageType")?;
+    let base = r.attack_with(false, kind);
     Ok(Arc::new(ranged::WithActions {
         event: projectile_event(r, "_actionEvent")?,
         actions: r.actions("_actions")?,
         alone: r.truth("_overwriteAbilityActions")?,
-        base: shooter(r, Ok(ranged::Plain))?,
+        base: shooter_with(r, Ok(ranged::Plain), base)?,
     }))
 }
 pub(in crate::parts) fn ranged_controlled(r: &mut Row<'_>) -> Result<Class> {
