@@ -34,6 +34,7 @@ pub(in crate::parts) mod duo;
 pub(in crate::parts) mod durbus;
 pub(in crate::parts) mod emitters;
 pub(in crate::parts) mod rotating;
+pub(in crate::parts) mod summon_enemy_to_tile;
 
 type Class = Arc<dyn AbilityClass>;
 type Behaviour = Arc<dyn BehaviourClass>;
@@ -1568,12 +1569,14 @@ pub(in crate::parts) fn empty_animated(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.animated()?))
 }
 pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
-    let split = r.truth("_splitDamage")?;
     let attack = attack::MultiAttack {
         refresh_target: refresh_target(r, false)?,
         ..repeated(r, melee, false)?
     };
-    if !split {
+    split_attack(r, attack)
+}
+fn split_attack(r: &mut Row<'_>, attack: attack::MultiAttack) -> Result<Class> {
+    if !r.truth("_splitDamage")? {
         return Ok(Arc::new(attack));
     }
     r.check(
@@ -1588,7 +1591,7 @@ pub(in crate::parts) fn multi_melee(r: &mut Row<'_>) -> Result<Class> {
         "_selectTargetSource",
         Abilities("require a target for split damage"),
     );
-    Ok(Arc::new(attack::SplitMelee(attack)))
+    Ok(Arc::new(attack::SplitAttack(attack)))
 }
 pub(in crate::parts) fn multi_splash(r: &mut Row<'_>) -> Result<Class> {
     r.flags(Abilities, &[("_splitDamage", 0)]);
@@ -1633,8 +1636,8 @@ pub(in crate::parts) fn no_target(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(repeated(r, volley, true)?))
 }
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
-    r.flags(Abilities, &[("_splitDamage", 0)]);
-    Ok(Arc::new(repeated(r, several, true)?))
+    let attack = repeated(r, several, true)?;
+    split_attack(r, attack)
 }
 pub(in crate::parts) fn heals(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(r.heal(false)?))
@@ -1903,6 +1906,28 @@ pub(in crate::parts) fn blocked(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         max: r.whole("_blockMaxCnt")?,
         use_min: r.truth("_useBlockAsMin")?,
         buffs: r.buffs("_buffsToBlockee")?,
+    }))
+}
+fn visual_marker(r: &mut Row<'_>, field: &'static str) -> Result<()> {
+    let Some(key) = r.word(field)? else {
+        return Ok(());
+    };
+    if !r.unit_effect(field, &key)?.visual_only(&key) {
+        return Err(r.reject(field, Abilities("require a purely visual tile marker")));
+    }
+    Ok(())
+}
+/// 312FD30/312FF48/313026C/3130354: only create and finish the exit marker.
+pub(in crate::parts) fn air_lock(r: &mut Row<'_>) -> Result<Behaviour> {
+    visual_marker(r, "_tileEffect")?;
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+pub(in crate::parts) fn air_exit(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
+    Ok(Arc::new(checker::AirSupport {
+        initial: r.truth("_isInitToggled")?,
+        reached: r.truth("_toggleWhenReached")?,
+        delay: r.seconds("_restoreDelay")?,
     }))
 }
 pub(in crate::parts) fn compound(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {

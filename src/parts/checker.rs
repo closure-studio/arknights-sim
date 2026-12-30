@@ -207,6 +207,44 @@ impl Checker for Blocked {
     }
 }
 
+/// AirSupportReachExitChecker 30A41C8 / 30A427C / 30A42E4.
+#[derive(Debug)]
+pub(crate) struct AirSupport {
+    pub initial: bool,
+    pub reached: bool,
+    pub delay: Fp,
+}
+#[derive(Clone)]
+struct ExitDelay(Fp);
+impl Checker for AirSupport {
+    fn init(&self, own: &mut States) {
+        own.add(ExitDelay(Fp::default()));
+    }
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let delay = b.board(Some(&b.ability(a).board)).number("delay");
+        b.ability_mut(a).own.get_mut::<ExitDelay>().0 = delay.map_or(self.delay, Fp::from_float);
+    }
+    fn initial(&self, _: &BattleController, _: &AbilityRef) -> bool {
+        self.initial
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        let id = b.ability(a).owner.lock(b)?;
+        if b.is_enemy(id)
+            && toggle::toggled(b, a) != self.reached
+            && toggle::due(b, a)
+            && super::cursor::route_reached(b, b.main_cursor(id))
+        {
+            toggle::turn(b, a, self.reached);
+        }
+        None
+    }
+    fn restore_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        b.ability(a).own.get::<ExitDelay>().0
+    }
+}
+
 /// AdvancedCompoundToggleChecker (309A4D8)
 #[derive(Debug)]
 pub(crate) struct Compound {

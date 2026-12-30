@@ -17,17 +17,22 @@ pub(crate) struct Predicted {
     pub(crate) reached: bool,
 }
 
+/// Route.CheckReached 2982CAC/2982CB8, independent of pending checkpoints.
+pub(super) fn route_reached(battle: &BattleController, at: At) -> bool {
+    let end = battle.cursor(at).data.end;
+    let locator = battle.locator(at);
+    cell(battle.map(), locator) == Some(end) && within(end.center(), locator, REACH)
+}
+
 /// DirectionCursor with the steps that others replace.
 pub(crate) trait CursorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
     /// CheckReached 2975A64: whether it is at the end of its route.
     fn reached(&self, battle: &BattleController, at: At) -> bool {
         let cursor = battle.cursor(at);
-        let (route, end) = (&cursor.data, cursor.data.end);
-        if route.every_checkpoint && cursor.index < cursor.points.len() {
+        if cursor.data.every_checkpoint && cursor.index < cursor.points.len() {
             return false;
         }
-        let locator = battle.locator(at);
-        cell(battle.map(), locator) == Some(end) && within(end.center(), locator, REACH)
+        route_reached(battle, at)
     }
 
     /// PredictReached 297A2B0. It looks past the points that nobody moves to and leaves the cursor where
