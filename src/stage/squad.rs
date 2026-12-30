@@ -115,6 +115,8 @@ pub(crate) struct CharacterData {
     /// What its talents do from each deployment on, in this order.
     pub talents: Vec<TalentSpec>,
     pub own_trait: Vec<ComponentKey>,
+    /// 2B47E30–2B47F08: the first talent with the trait's nonempty prefab key.
+    pub trait_as_talent: Option<usize>,
     /// What share of the price it paid a withdrawal gives back.
     pub refund: f32,
     /// What a global aura asks for.
@@ -422,6 +424,12 @@ impl Loader<'_> {
             token,
             deployment,
             skill,
+            trait_as_talent: parameters
+                .trait_candidate
+                .as_ref()
+                .and_then(|c| c.prefab_key.as_deref())
+                .filter(|key| !key.is_empty())
+                .and_then(|key| talents.active.iter().position(|t| t.key.as_ref() == key)),
             talents: talents.active,
             own_trait: talents.own_trait,
             refund: p.refund(&m.character),
@@ -741,7 +749,10 @@ pub(super) fn fighters(
     let dynamics = rules
         .dynamic_inputs()
         .filter_map(|(key, _)| prefabs.dynamic_record(log, key).ok());
-    let launchers = launchers.chain(foes).chain(dynamics);
+    let launchers = launchers
+        .chain(foes)
+        .chain(dynamics)
+        .map(|row| prefabs.named(row));
     let own = rows.iter().filter_map(|(_, row, ..)| row.as_ref().ok());
     let assigned = rows
         .iter()
@@ -873,7 +884,9 @@ pub(super) fn fighters(
             data,
             std::iter::empty(),
             prefabs,
-            prefabs.launchers(log, &m.character, &row.parameters, &row.prefabs),
+            prefabs
+                .launchers(log, &m.character, &row.parameters, &row.prefabs)
+                .map(|record| prefabs.named(record)),
             row.parameters.boards(),
         )?;
         let mut nested = Loader {

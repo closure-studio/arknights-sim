@@ -197,7 +197,8 @@ class Check:
     def action_sources(index, sources, resource):
         rows, pins = sources['effects'], sources['pins']
         expect(resource == sources['resource'] and rows and set(index) == {'effects', 'whitelist'}
-               and index['effects'] == {key: [] for key in rows}, 'actions: version or effect list differs')
+               and index['effects'] == {k: r.get('steps', []) for k, r in rows.items()},
+               'actions: version or effect list differs')
         expect({name for name in pins if not name.endswith('.idx')} == {r['bundle'] for r in rows.values()}
                and sum(k.endswith('.idx') for k in pins) == 1, 'actions: missing or unused source')
         for name, (size, digest) in pins.items():
@@ -206,10 +207,22 @@ class Check:
             scripts, children = row['scripts'], row['children']
             # Only a LineEffectEmitterDynamic can be without a child.
             named = sum(s in ('OnPlayEmitter', 'RandomEmitter') for s in scripts)
-            expect(key and isinstance(children, list) and all(k in rows for k in children)
+            steps = row.get('steps', [])
+            expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
+                   [s for s in scripts if s == 'EffectRandomRotate']
+                   and (not steps or 'ParticleEffect' in scripts and not children),
+                   f'actions: rotation steps differ for {key}')
+            for step in steps:
+                flags = ['_ignoreOwnerValid', '_rotateYFlipLOrR'] + [f'_rotateAlong{a}Axis' for a in 'XYZ']
+                angles = [f'_{m}RotateAngleAlong{a}Axis' for a in 'XYZ' for m in ('min', 'max')]
+                expect(set(step) == {'$type', *flags, *angles} and all(type(step[f]) is bool for f in flags)
+                       and all(type(step[f]) is float and math.isfinite(step[f]) for f in angles),
+                       f'actions: invalid rotation fields for {key}')
+            expect(key and isinstance(children, list) and all(k in rows and not rows[k].get('steps') for k in children)
                    and named <= len(children) and bool(children) <= bool(EMITTERS & set(scripts))
                    and sum(s in ROOTS for s in scripts) == 1
-                   and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer'},
+                   and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer',
+                                                                       'EffectRandomRotate'},
                    f'actions: unverified component or missing child of {key}')
         TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
 

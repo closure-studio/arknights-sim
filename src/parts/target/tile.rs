@@ -36,17 +36,19 @@ fn checks_character(b: &BattleController, selector: &Selector, id: InstanceId) -
             && !(filter.exclude_camouflaged && b.is_camouflaged(id))
 }
 
-/// _DoFilter 2B2FD24. An enemy on the tile is not its Character.
+// An enemy on the tile is not its Character.
+fn character(b: &BattleController, selector: &Selector, at: GridPosition) -> Option<InstanceId> {
+    b.bottom(at).filter(|&id| checks_character(b, selector, id))
+}
+
+/// _DoFilter 2B2FD24.
 pub(in crate::parts) fn without_character(
     b: &mut BattleController,
     s: &SelectorRef,
     tiles: &mut Vec<GridPosition>,
 ) {
     let selector = b.selector(s);
-    tiles.retain(|&at| {
-        !b.bottom(at)
-            .is_some_and(|id| checks_character(b, selector, id))
-    });
+    tiles.retain(|&at| character(b, selector, at).is_none());
 }
 
 /// 2B30B48, 2B319E4: collect around the owner's rally points, preserving candidate order until shuffle.
@@ -83,6 +85,38 @@ pub(in crate::parts) fn around_rally(
     let count = tiles.len();
     b.random_imp().shuffle(tiles, count);
     tiles.truncate(most);
+}
+
+/// _DoFilter 2B2F794: rank the living characters, then swap the blocker's tile to the front.
+pub(in crate::parts) fn blocker_then_hatred(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let mut ranked = Vec::new();
+    tiles.retain(|&at| {
+        let Some(id) = character(b, selector, at) else {
+            return false;
+        };
+        if b.alive(id) {
+            // 2B3D808: weight rejection does not remove the tile.
+            ranked.push((at, -b.hatred(id)));
+        }
+        true
+    });
+    rank_tiles(b, tiles, ranked);
+    let blocker = selector
+        .owner
+        .lock(b)
+        .filter(|&id| b.is_enemy(id))
+        .and_then(|id| b.blocker(id))
+        .filter(|&id| b.alive(id))
+        .and_then(|id| b.root_tile(id));
+    if let Some(i) = blocker.and_then(|tile| tiles.iter().position(|&t| t == tile)) {
+        tiles.swap(0, i); // 2B35008, before the limit and any final shuffle.
+    }
+    tiles.truncate(selector.given.most);
 }
 
 /// 2B2FC7C, 2B31950, 2B327C0. Both branches shuffle before testing the preferred keys.
@@ -238,6 +272,21 @@ pub(in crate::parts) fn around_input(
 ) {
     around(b, b.selector(s), tiles, true);
 }
+// FilterTileWithinSliceInplace 2B01268 puts weighted tiles first by swapping, not removing.
+fn rank_tiles(
+    b: &BattleController,
+    tiles: &mut [GridPosition],
+    mut ranked: Vec<(GridPosition, Fp)>,
+) {
+    ranked.sort_by(|&(a, x), &(c, y)| {
+        Weights::compare(x, y, Fp::EN3).then_with(|| b.tile_uid(a).cmp(&b.tile_uid(c)))
+    });
+    for (i, (at, _)) in ranked.into_iter().enumerate() {
+        let j = tiles.iter().position(|&t| t == at).unwrap();
+        tiles.swap(i, j);
+    }
+}
+
 fn around(b: &BattleController, s: &Selector, tiles: &mut Vec<GridPosition>, input: bool) {
     tiles.retain(|&at| b.bottom(at).is_none());
     let Some(owner) = s.owner.lock(b) else { return };
@@ -267,14 +316,8 @@ fn around(b: &BattleController, s: &Selector, tiles: &mut Vec<GridPosition>, inp
             ranked.push((at, weight));
         }
     }
-    ranked.sort_by(|&(a, x), &(c, y)| {
-        Weights::compare(x, y, Fp::EN3).then_with(|| b.tile_uid(a).cmp(&b.tile_uid(c)))
-    });
     let count = ranked.len();
-    for (i, (at, _)) in ranked.into_iter().enumerate() {
-        let j = tiles.iter().position(|&t| t == at).unwrap();
-        tiles.swap(i, j);
-    }
+    rank_tiles(b, tiles, ranked);
     if count < tiles.len().min(s.given.most) {
         let direction = usize::from(b.unit(owner).direction);
         // Jump tables 9ED5D28/30: forward, backward, left, right.
@@ -639,13 +682,13 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             false
         }
     };
-    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 9) {
+    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 9 | 26) {
         f.truth("_excludeCamouflagCharacter")?
     } else {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 2 | 8 | 9 | 27).then(|| {
+    let characters = matches!(filter.number, 2 | 8 | 9 | 26 | 27).then(|| {
         Arc::new(CharacterFilter {
             all,
             keys,

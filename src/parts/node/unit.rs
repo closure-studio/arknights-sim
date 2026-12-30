@@ -44,6 +44,7 @@ impl ActionNode for Manhattan {
 #[derive(Debug)]
 pub(in crate::parts) enum CharacterAction {
     Trait(bool),
+    BoomberangLimit(bool),
     SearchBlockee,
     AssignSkill { from: String, to: String },
 }
@@ -99,6 +100,15 @@ impl ActionNode for OnCharacter {
                 );
             }
             CharacterAction::SearchBlockee => b.search_blockee_at_once(id),
+            // 335903C: the non-reset path alone reads cnt.
+            CharacterAction::BoomberangLimit(reset) => {
+                use crate::parts::ability::boomberang;
+                let Some(a) = boomberang::component(b, id) else {
+                    return false;
+                };
+                let limit = (!reset).then(|| b.board(board).int("cnt").unwrap_or(1));
+                boomberang::change_limit(b, &a, limit);
+            }
             CharacterAction::Trait(true) => b.attach_trait(id),
             CharacterAction::Trait(false) => {
                 for key in b.character_data(id).own_trait.clone() {

@@ -274,7 +274,8 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let beside: Vec<_> = extra.iter().chain(&retrigger).map(|own| own.0).collect();
     let mut other_roots = Vec::new();
     for other in roots {
-        if !beside.contains(&other.id) {
+        // AttachOrDetachSkill.Awake (2A52E3C) takes every root ability in component order.
+        if name != "AttachOrDetachSkill" && !beside.contains(&other.id) {
             return Err(own.reject(
                 &format!("_abilities.{}", other.name),
                 Data("require one unambiguous main ability"),

@@ -69,6 +69,28 @@ fn shipped_component_readers() {
     let mut failures = Vec::new();
     for (name, key, id) in [
         (
+            "AbilityChargeableGroup",
+            "char_297_hamoni",
+            -622562832898567667,
+        ),
+        (
+            "ChargeRangedAttack",
+            "char_297_hamoni",
+            -7033500973103558131,
+        ),
+        (
+            "MultiChargeRangedAttack",
+            "char_469_indigo",
+            -2528835743334388222,
+        ),
+        ("CammouTrait", "char_328_cammou", 3344138887319431462),
+        (
+            "FunnelNormalAttack",
+            "char_328_cammou",
+            -8074322430056552154,
+        ),
+        ("FunnelRemoteAttack", "char_328_cammou", 8288788782615603494),
+        (
             "ChannelingMeleeAttack",
             "skchr_hsguma_3",
             2692682237758107493,
@@ -377,6 +399,8 @@ fn shipped_component_readers() {
             "char_4236_tmslot",
             3716932862936759501,
         ),
+        ("BoomberangTrait", "char_4100_caper", -6432310474686629787),
+        ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
@@ -627,8 +651,15 @@ fn shipped_component_readers() {
             })
             .map_err(|why| log.broken(&file, name, &why))
         });
-        if name == "BurstAttackGroup" {
-            let expected = ["Torappu.Battle.Abilities.BehaviourLink"];
+        if matches!(
+            name,
+            "BurstAttackGroup" | "AbilityChargeableGroup" | "MultiChargeRangedAttack"
+        ) {
+            let expected = [if name == "BurstAttackGroup" {
+                "Torappu.Battle.Abilities.BehaviourLink"
+            } else {
+                "Torappu.Battle.Abilities.MultiChargeUberEffectEmitter"
+            }];
             let refusal = result.unwrap_err();
             let classes = refusal
                 .failures()

@@ -80,6 +80,37 @@ impl TriggerClass for Selects {
 }
 
 #[derive(Debug)]
+struct Boomberang(Selects);
+
+pub(in crate::parts) fn boomberang(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(Boomberang(Selects::read(f)?)))
+}
+impl TriggerClass for Boomberang {
+    fn period(&self) -> u32 {
+        self.0.period
+    }
+    fn extends(&self) -> bool {
+        true
+    }
+    // 2B4263C: cache the trait before binding the base selector.
+    fn reset(&self, b: &mut BattleController, t: &TriggerRef, ability: &Targeting) {
+        let owner = b.trigger(t).owner.lock(b);
+        if let Some(a) = owner.and_then(|id| crate::parts::ability::boomberang::component(b, id)) {
+            b.trigger_mut(t).own.add(a);
+        }
+        self.0.reset(b, t, ability);
+    }
+    // 2B428A4: an outstanding shot blocks even forced searches without advancing the ticker.
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, force: bool) -> bool {
+        b.trigger(t)
+            .own
+            .find::<crate::entity::AbilityRef>()
+            .is_none_or(|a| crate::parts::ability::boomberang::ready(b, a))
+            && self.0.search(b, t, force)
+    }
+}
+
+#[derive(Debug)]
 struct Conditional {
     base: Selects,
     buffs: Vec<String>,

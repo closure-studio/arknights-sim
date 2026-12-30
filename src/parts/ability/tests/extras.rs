@@ -225,6 +225,34 @@ fn a_shot_can_bring_more_actions() {
     }
 }
 
+/// 2A52058 / 2A51174: both attack attachments belong to the same skill activation.
+#[test]
+fn frostleaf_attaches_both_roots_only_while_s2_is_active() {
+    let mut b = super::funnels::posted("char_193_frostl", 1, 1, ((3, 5), 3));
+    frames(&mut b, 90);
+    let id = b.operators().next().unwrap().0;
+    let main = b.main_skill(id);
+    let [key] = b.skill(id).other_roots[..] else {
+        panic!("expected a second root")
+    };
+    let second = b.unit(id).parts[key.0].clone();
+    let attached = |b: &BattleController| {
+        (0..)
+            .map_while(|i| b.unit(id).attachment(Family::Attack, i))
+            .filter(|entry| entry.by == main || entry.by == second)
+            .map(|entry| entry.by.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(attached(&b).is_empty());
+    b.change_own_sp(id, Fp::from(100), true);
+    assert!(b.op_trig_skill(id, false, false));
+    frames(&mut b, 30);
+    assert_eq!(attached(&b), [main.clone(), second.clone()]);
+    let left = b.skill(id).state.remaining;
+    b.tick_skill(id, left);
+    assert!(attached(&b).is_empty());
+}
+
 const EXTRA: &str = "ExtraAbilities";
 /// 3142200 and 31423CC: the passive of skchr_svash2_2 is there as long as the attack beside it is attached, and has its
 /// board.

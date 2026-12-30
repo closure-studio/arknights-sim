@@ -89,7 +89,12 @@ pub(super) fn posted(
 /// 110%. Another enemy starts again.
 #[test]
 fn a_funnel_hits_the_same_enemy_harder_each_time() {
-    let mut b = posted(ROCKR, 0, 0, ((4, 5), 2));
+    check_streak(ROCKR);
+    check_streak("char_328_cammou");
+}
+
+fn check_streak(character: &str) {
+    let mut b = posted(character, 0, 0, ((4, 5), 2));
     let mut met = Vec::new();
     while met.len() < 2 {
         assert!(b.fixed_frame_cnt() < 9000);
@@ -232,9 +237,8 @@ fn a_funnel_trait_refuses_out_of_range_scales() {
     refusal(from, from.2, "_initAtkScale", json!("7f7fffff"));
 }
 
-/// The first pair has reached a stationary target before overload.
-fn tmslot() -> (BattleController, InstanceId, InstanceId, AbilityRef) {
-    let mut b = posted("char_4236_tmslot", 1, 1, ((4, 5), 2));
+fn start_remote(character: &str) -> (BattleController, InstanceId, InstanceId) {
+    let mut b = posted(character, 1, 1, ((4, 5), 2));
     while !b.operators().any(|(id, _)| b.unit(id).located)
         || !b.enemies().any(|(id, _)| b.moves_by_itself(id))
     {
@@ -252,6 +256,42 @@ fn tmslot() -> (BattleController, InstanceId, InstanceId, AbilityRef) {
     assert!(b.op_trig_skill(id, false, false));
     let (x, y) = b.grid(id).center();
     b.set_position(target, (x, y - 1.));
+    (b, id, target)
+}
+
+/// 3027210, 2EA7DBC, 2EA8310: a single launch keeps hitting until its target is lost.
+#[test]
+fn cammou_reuses_the_remote_funnel_until_it_stops() {
+    use crate::engine::{Flag, ability::Channel};
+    use crate::entity::Provider;
+    let (mut b, id, target) = start_remote("char_328_cammou");
+    let from = b.trace().unwrap().len();
+    for _ in 0..120 {
+        frames(&mut b, 1);
+        if !funnel_hits(&b, id, target, from).is_empty() {
+            break;
+        }
+    }
+    near(&funnel_hits(&b, id, target, from), &[0.2]);
+    let attack = b.channel(id, Channel::Attack).unwrap();
+    let child = b.ability(&attack).children[0].0.clone();
+    assert!(b.ability(&child).cast.active);
+    let mut lost = b.clone();
+    lost.give_flags(target, Provider::Skill, &[Flag::TargetFree], true);
+    frames(&mut lost, 3);
+    assert!(!lost.ability(&child).cast.active);
+    frames(&mut b, 3);
+    assert!(b.ability(&child).cast.active);
+    lost.give_flags(target, Provider::Skill, &[Flag::TargetFree], false);
+    frames(&mut lost, 60);
+    assert!(lost.ability(&child).cast.active);
+    frames(&mut b, 57);
+    near(&funnel_hits(&b, id, target, from), &[0.2, 0.35]);
+}
+
+/// The first pair has reached a stationary target before overload.
+fn tmslot() -> (BattleController, InstanceId, InstanceId, AbilityRef) {
+    let (mut b, id, target) = start_remote("char_4236_tmslot");
     for _ in 0..120 {
         let from = b.trace().unwrap().len();
         frames(&mut b, 1);

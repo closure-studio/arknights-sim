@@ -191,24 +191,18 @@ fn palsy_resistance_restarts_decay_at_the_current_rate() {
     }
 }
 
-fn db_buff(b: &mut BattleController, id: InstanceId, key: &str) -> BuffId {
+fn db_buff(b: &mut BattleController, id: InstanceId, key: &str, board: &Blackboard) -> BuffId {
     let data = Log::load(|log| {
         let user = User {
             log,
             file: Path::new(FILE),
             path: key,
         };
-        BuffTable::new(Path::new("data")).entry(user, key, &Blackboard::default(), |_, _| {})
+        BuffTable::new(Path::new("data")).entry(user, key, board, |_, _| {})
     })
     .unwrap();
-    b.create_buff(
-        (id, Some(id)),
-        &data,
-        data.join(&Blackboard::default()),
-        None,
-        None,
-    )
-    .unwrap()
+    b.create_buff((id, Some(id)), &data, data.join(board), None, None)
+        .unwrap()
 }
 
 /// 32D82A0: the newly applied buff is the main buff, not the listener.
@@ -221,8 +215,31 @@ fn palsy_notices_status_resistance_applied_after_the_break() {
             .count()
     };
     assert_eq!(count(&b), 0);
-    db_buff(&mut b, id, "status_resistance[inf]");
+    db_buff(&mut b, id, "status_resistance[inf]", &Blackboard::default());
     assert_eq!(count(&b), 1);
+}
+
+/// 31BDEC8: a second Cold can trigger the first one, but not itself or a spent one.
+#[test]
+fn cold_needs_another_triggerable_buff() {
+    let key = "c2e_cold";
+    let row = template(key);
+    let check = &row["eventToActions"]["ON_BUFF_ENABLE"][5];
+    let list = actions(&json!([check]), false).unwrap();
+    // Run just the check, not the following TriggerBuffsByKeys which consumes both.
+    let (mut b, id, _) = edited_neighbours(|run| {
+        run.templates.insert(key.into(), Default::default());
+    });
+    let mut board = Blackboard::default();
+    board.put("cold", Number(2.));
+    let mut s = b.snapshot();
+    s.buff = Some(db_buff(&mut b, id, key, &board));
+    let ready = |b: &mut BattleController| b.run_actions(&list, None, BUFF, &mut s.clone());
+    assert!(!ready(&mut b));
+    let other = db_buff(&mut b, id, key, &board);
+    assert!(ready(&mut b));
+    b.trigger_buff(other);
+    assert!(!ready(&mut b));
 }
 
 /// 32864E0, 3B38F08: the actual aura supplies the chance; the stack rolls the complement once.

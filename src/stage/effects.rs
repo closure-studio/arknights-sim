@@ -317,7 +317,8 @@ impl Effects {
             data,
             std::iter::empty(),
             p,
-            std::iter::empty(),
+            // EnvActionToUnit.GatherActionNodes 27FFFC0 → CreateNoSourceBuff.GatherBuffs 31C51A8.
+            std::iter::once(f.value.clone()),
             std::iter::once(bb),
         )?;
         let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
