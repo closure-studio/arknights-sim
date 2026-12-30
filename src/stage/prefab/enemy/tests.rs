@@ -211,7 +211,7 @@ fn a_point_goes_through_the_nodes_of_its_animator() {
             let own = all
                 .find(|c| short(c.name) == "SingleSpineAnimator")
                 .unwrap();
-            spine(f, h, own, ([0.; 3], [0., 1.]))
+            spine(f, h, own, ([0.; 3], [0., 1.]), 0)
         };
         within(record, read).unwrap()
     };
