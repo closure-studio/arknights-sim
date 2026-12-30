@@ -207,6 +207,26 @@ pub(super) fn impacts(b: &BattleController, own: u32) -> Vec<(u32, u8, u8)> {
 }
 
 #[test]
+fn splash_except_flying_characters_checks_block_mode_at_the_hit() {
+    let splash = Hit {
+        options: asks(7, (true, true)),
+        on_reach: true,
+        except_fliers: true,
+        ..hit(0.1)
+    };
+    let shot = Arc::new(made("test", piercing(5.), vec![hits(splash)]));
+    let (mut b, a, [enemy, ..]) = field(shot.clone());
+    let target = b.ability(&a).owner.lock(&b).unwrap();
+    for (mode, count) in [(Some(crate::stage::map::MotionMode::Fly), 0), (None, 1)] {
+        let id = fire(&mut b, &a, &shot, enemy);
+        b.shot_mut(id).position = b.root_position(target);
+        b.change_block_mode(target, mode);
+        b.reach(id);
+        assert_eq!(impacts(&b, b.instance_uid(id)).len(), count);
+    }
+}
+
+#[test]
 fn an_arrival_a_late_one_and_one_in_the_end_come_in_their_own_order() {
     let log = Log::default();
     let run = |class: class::Simple, speed| {

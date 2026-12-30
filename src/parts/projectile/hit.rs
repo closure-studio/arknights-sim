@@ -6,6 +6,7 @@ use crate::engine::{
     RangeOptions, RangeRef, Shape, TargetOptions,
 };
 use crate::entity::{Aim, PartRef, States};
+use crate::stage::map::MotionMode;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
@@ -79,7 +80,7 @@ impl Hit {
     fn deal(&self, b: &mut BattleController, me: PartRef, target: InstanceId) {
         let id = me.projectile;
         let trace = b.shot_target(id) == Some(target);
-        let flies = || !b.is_enemy(target) && !b.on_ground(target);
+        let flies = || b.is_character(target) && b.block_mode(target) == MotionMode::Fly;
         let refuses = !self.takes_camouflaged && b.is_camouflaged(target)
             || self.except_source && b.shot_source(id) == Some(target)
             || self.only_trace && !trace
