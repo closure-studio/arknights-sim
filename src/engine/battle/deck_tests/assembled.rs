@@ -582,7 +582,7 @@ fn a_mesh_birth_without_a_clip_length_still_waits_for_its_normalized_second() {
     for (key, born) in [("trap_218_fttree", true), ("enemy_1236_bouncy", false)] {
         let mut r = two();
         r.squad[0].deployment.real_born = false;
-        r.squad[0].combat.clips = (*Shipped::clips(key)).clone();
+        r.squad[0].combat.clips = (*Shipped::clips_without_legacy(key)).clone();
         let mut b = start(r);
         let id = deploy(&mut b, 1, ROAD);
         assert_eq!(b.clip_time(id, "Born"), None);
