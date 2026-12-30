@@ -201,6 +201,65 @@ fn b2_rockfl_stops_before_a_wall_and_replaces_only_the_last_offset() {
 }
 
 #[test]
+fn b2_cledub_inserts_a_random_move_before_its_cleared_wait() {
+    let raw = &template("cledub_s3[ridicule_lpeopl]")["eventToActions"]["ON_BUFF_START"];
+    let wait = checked_node(raw[0].clone(), "_clearRouteBeforeInsert");
+    let walk = checked_node(raw[1].clone(), "_type");
+    let (mut b, host, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, host));
+    let at = b.main_cursor(enemy);
+    assert!(b.run_actions(&wait, None, BUFF, &mut s));
+    assert_eq!(b.cursor(at).data.checkpoints.len(), 1);
+    s.source = None;
+    assert!(!b.run_actions(&walk, None, BUFF, &mut s));
+    assert_eq!(b.cursor(at).data.checkpoints.len(), 1);
+    s.source = Some(host);
+    assert!(b.run_actions(&walk, None, BUFF, &mut s));
+    let points = &b.cursor(at).data.checkpoints;
+    assert_eq!(points.len(), 2);
+    assert_eq!((points[0].kind, points[1].kind), (0, 1));
+    assert_eq!(points[0].position, b.grid(host));
+    assert!(points[0].random_offset);
+    assert_eq!(points[0].reach_offset, (0.3, 0.3));
+    assert_eq!(points[1].time, 1_000_000.);
+}
+
+#[test]
+fn b2_vtarsn_only_draws_after_a_tile_hit_and_spawns_without_a_host() {
+    let raw = row("enemy_vtarsn_die", "SummonRandomEnemyWithRuntimeRoute");
+    let keys = raw["_randomEnemys"].as_array().unwrap();
+    let list = checked_node(raw.clone(), "_randomEnemys");
+    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let run =
+        crate::stage::Run::load(&data, "act37side_05", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let host = moving_enemy(&mut b);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, host, host));
+    let before = b.random_imp().drawn;
+    let expected = b
+        .random_imp()
+        .clone()
+        .uniform(keys)
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    assert_eq!(b.random_imp().drawn, before);
+    s.tile = Some(b.grid(host));
+    let index = b.tables().of_type(true).len();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    let id = b.tables().of_type(true)[index];
+    assert_eq!(b.enemy(id).prefab_key(), expected);
+    assert_ne!(b.enemy(id).host_uid, b.instance_uid(host));
+    let route = &b.cursor(b.main_cursor(id)).data;
+    assert_eq!(route.start, s.tile.unwrap());
+    assert_eq!(route.end.center(), (0., 0.));
+}
+
+#[test]
 fn vtarsn_discards_checkpoints_only_with_a_buff_source() {
     let list = node(
         "trap_vtarsn_s_changeRoute[work]",

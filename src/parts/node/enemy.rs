@@ -10,9 +10,11 @@ use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
 mod blink;
 mod enemy_force_trace_position;
+mod insert_checkpoint_in_runtime_route;
 pub(super) use blink::location;
 pub(in crate::parts) use blink::read as blink;
 pub(in crate::parts) use enemy_force_trace_position::read as force_trace;
+pub(in crate::parts) use insert_checkpoint_in_runtime_route::read as insert;
 #[cfg(test)]
 mod tests;
 
