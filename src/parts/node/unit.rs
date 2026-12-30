@@ -1653,6 +1653,57 @@ impl ActionNode for InstantKill {
 
 /// SetDisappear 334D858.
 #[derive(Debug)]
+struct HolderHeight {
+    target: ActionTargetType,
+    offset: f32,
+    offset_key: String,
+    duration: f32,
+    duration_key: String,
+}
+
+pub(in crate::parts) fn holder_height(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    if n.bool("_useGlobalPos")? {
+        return Err(n.reject("_useGlobalPos", Data("require local graphic holder height")));
+    }
+    n.ignore(Unused::Battle, &["_audioSignalOnStop"]);
+    Ok(Box::new(HolderHeight {
+        target: target(n, "_target")?,
+        offset: n.float("_offset")?,
+        offset_key: n.string("_OffsetKey")?.into(),
+        duration: n.float("_duration")?,
+        duration_key: n.string("_durationKey")?.into(),
+    }))
+}
+
+impl ActionNode for HolderHeight {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 3353644: resolve both values from the live board, then dispatch to the holder.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.target) else {
+            return false;
+        };
+        b.set_graphic_holder_height(
+            id,
+            b.fp(board, &self.offset_key, self.offset),
+            b.fp(board, &self.duration_key, self.duration),
+        );
+        true
+    }
+}
+
+#[derive(Debug)]
 struct SetDisappear {
     target: ActionTargetType,
     on: bool,
