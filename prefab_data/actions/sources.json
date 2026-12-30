@@ -6120,6 +6120,18 @@
       ],
       "children": []
     },
+    "archet_skill_01_start_02": {
+      "bundle": "battle/prefabs/effects/archet.b5d481.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweener"
+      ],
+      "children": [
+        "archet_skill_01_start_02_B"
+      ]
+    },
     "archet_skill_01_start_02_B": {
       "bundle": "battle/prefabs/effects/archet.b5d481.ab",
       "scripts": [
@@ -6258,6 +6270,13 @@
         "ParticleEffect",
         "FollowMountPoint",
         "FxUVTweener"
+      ],
+      "children": []
+    },
+    "archet_skill_03_trail": {
+      "bundle": "battle/prefabs/effects/archet.b5d481.ab",
+      "scripts": [
+        "ProjectileEffect"
       ],
       "children": []
     },
@@ -40524,6 +40543,22 @@
       "bundle": "pkgrps/btl_pfb_fx_enemy_6.e4fd34.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_lrmm_center_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_6.e4fd34.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SyncEffectScaleWithAuraRangeRadius"
+      ],
+      "children": []
+    },
+    "enemy_lrmm_range_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_6.e4fd34.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SyncEffectScaleWithAuraRangeRadius"
       ],
       "children": []
     },

@@ -28,12 +28,12 @@ COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'Fx
             'FinishEffectIf', 'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PauseEffectIfNotMove',
             'PlayAnimationBehaviour', 'FlyToPredefinedLocation'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
-# ProjectileEffect 33B7CEC: a rotation; a random angle or a delay is refused when it is exported.
+# ProjectileEffect 33B7FD8 draws from UnityEngine.Random (9A1EA44); its play delay uses WaitForSeconds (33807E0, 784F1B4).
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
 ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
 # What gives an effect its children.
 EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect',
-            'EmitterRandomGroup'}
+            'EmitterRandomGroup', 'SwitchableBackEffect'}
 
 
 def fnv1a64(data):
@@ -233,10 +233,12 @@ class Check:
                 expect(set(step) == {'$type', *flags, *angles} and all(type(step[f]) is bool for f in flags)
                        and all(type(step[f]) is float and math.isfinite(step[f]) for f in angles),
                        f'actions: invalid rotation fields for {key}')
+            # 33B30B0/32B4 read the aura radius; 33B310C/31F4/3318 write only the effect's local scale.
             expect(key and isinstance(children, list) and all(k in rows and not rows[k].get('steps') for k in children)
                    and named <= len(children) and bool(children) <= bool(EMITTERS & set(scripts))
                    and sum(s in ROOTS for s in scripts) == 1
                    and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer',
+                                                                       'SyncEffectScaleWithAuraRangeRadius',
                                                                        'EffectRandomRotate'},
                    f'actions: unverified component or missing child of {key}')
         TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
