@@ -364,6 +364,21 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
 }
 
 #[test]
+fn only_a_real_mode_switch_copies_the_raw_advanced_mask() {
+    let run = super::super::ability_tests::load("main_09-08", &[]);
+    let mut b = start(run);
+    let id = b.predefined_character("trap_043_dupilr#4").unwrap();
+    let at = b.grid(id);
+    assert_eq!(b.tile(at).conditions, 1);
+    assert!(b.switch_ability_mode(id, 0, true, false, false));
+    assert_eq!(b.tile(at).conditions, 1);
+    assert!(b.switch_ability_mode(id, 2, false, false, false));
+    assert_eq!(b.tile(at).conditions, 0);
+    b.finish_me(id, Reason::Other);
+    assert_eq!(b.tile(at).conditions, 0);
+}
+
+#[test]
 fn restoring_a_tile_uses_the_first_token_in_priority_order() {
     let mut r = device("Trap", json!({"_rewriteTileOptions":true}));
     r.squad[0].class = r.squad[1].class.clone();

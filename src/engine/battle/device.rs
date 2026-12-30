@@ -96,7 +96,7 @@ impl BattleController {
         if let Some(change) = u.combat.modes[u.mode].tile {
             // 299B568 restores only the fields that the departing token took over.
             let current = self.tile(at);
-            if change.advanced.is_none() {
+            if !change.rewrite_advanced {
                 tile.conditions = current.conditions;
             }
             if change.passable.is_none() {
@@ -135,7 +135,10 @@ impl BattleController {
             tile.buildable = change.buildable.unwrap_or(tile.buildable);
             tile.passable = change.passable.unwrap_or(tile.passable);
             tile.cost = tile.class.move_cost(change.obstacle);
-            tile.conditions = change.advanced.unwrap_or(tile.conditions);
+            // 2BAD8CC–924: mode switches skip the placement override at 29987A0.
+            if switching || change.rewrite_advanced {
+                tile.conditions = change.advanced;
+            }
         }
         tile.highland = change.highland.unwrap_or(tile.highland);
         if let Some(h) = change.height {
