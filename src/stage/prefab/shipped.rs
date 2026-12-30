@@ -1061,6 +1061,7 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
 /// What each entry of the two tables becomes.
 const BUILT: &[(&str, &str)] = &[
     ("CacheAtkToBBBehaviour", "CacheAtk"),
+    ("ScaleAtkScaleViaTimeRatioBehaviour", "TimeScale"),
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -1307,6 +1308,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_ines_guard_back",
         "projectile_chr_lemuen_s3_attack",
         "projectile_chr_lumen_s1",
+        "projectile_chr_melnte_s2",
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s3",
@@ -1390,7 +1392,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
             let name = short(class);
             let is_part = class.starts_with("Torappu.Battle.Projectiles.")
                 || name == "ProjectileTileMarkBehaviour"
-                || name == "CacheAtkToBBBehaviour";
+                || name == "CacheAtkToBBBehaviour"
+                || name == "ScaleAtkScaleViaTimeRatioBehaviour";
             if is_part || name.ends_with("Projectile") {
                 let entry = BUILT.iter().find(|(own, _)| *own == name);
                 let (_, becomes) = entry.unwrap_or_else(|| panic!("{key}: {name}"));

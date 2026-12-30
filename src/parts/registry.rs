@@ -1456,6 +1456,10 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("ParacurveMovement", Acts(projectile::paracurve)),
     ("PositionBasedLineRenderer", Shown),
     ("CacheAtkToBBBehaviour", Acts(projectile::cache_atk)),
+    (
+        "ScaleAtkScaleViaTimeRatioBehaviour",
+        Acts(super::projectile::time_scale::read),
+    ),
     ("ProjectileActionBehaviour", Acts(projectile::adds)),
     ("PullHitTargetBehaviour", Acts(projectile::pulls)),
     #[cfg(test)]
