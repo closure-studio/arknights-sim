@@ -118,6 +118,27 @@ pub(in crate::parts) fn ep_then_hp(
     })
 }
 
+/// LOWLAND_FIRST_CREATED_TIME_DES 2B05318.
+pub(in crate::parts) fn lowland_newest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(b.tile(b.root_tile(id)?).highland)),
+        ..newest(b, id, source)?
+    })
+}
+
+/// TILE_HEIGHT_DES 2B09144 / 2993734 includes dynamic and overlap heights.
+pub(in crate::parts) fn height_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(
+        b,
+        id,
+        Fp::from_float(-b.tile(b.root_tile(id)?).locate_height()),
+    )
+}
+
 /// 2B0A048: recovery lowers priority without excluding the candidate.
 pub(in crate::parts) fn not_recovering(
     b: &mut BattleController,

@@ -35,6 +35,7 @@ enum Action {
     StopTrace,
     ForceTrace(enemy_force_trace_position::Trace),
     Release,
+    ReleasePassengers(Option<String>),
     KillToken(Option<String>),
     Height {
         key: String,
@@ -55,6 +56,23 @@ enum Action {
     Skill(Trigger),
     Blink(blink::Blink),
 }
+pub(in crate::parts) fn passengers(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    super::require(
+        v,
+        Data,
+        super::wants! {
+            "_releaseLastOnly": "false",
+            "_releaseMarkedOnly": "false",
+            "_releaseOnProjectileTracePos": "false",
+            "_releaseOnProjectileCurrentPos": "false",
+        },
+    );
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::ReleasePassengers(super::optional_key(v, "_abilityName")?),
+    )))
+}
+
 pub(in crate::parts) fn grid(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
         target(v, "_target")?,
@@ -331,6 +349,15 @@ impl ActionNode for Command {
                     return false;
                 };
                 b.reconstruct_route(enemy, end, Vec::new());
+            }
+            // DurBusAbilityReleasePassenger 32FE61C: lookup is on the unit, not the snapshot ability.
+            Action::ReleasePassengers(name) => {
+                let name = bb().text("ability_name").or(name.as_deref());
+                let ability = name
+                    .filter(|n| !n.is_empty() && b.any_unit(id).is_some())
+                    .and_then(|n| b.named_ability(id, n));
+                return ability
+                    .is_some_and(|a| crate::parts::ability::read::durbus::release_all(b, &a));
             }
             _ if !b.is_enemy(id) => return false,
             // 32DFD00: slot 227, including the trace ability override (2B7DA1C).
