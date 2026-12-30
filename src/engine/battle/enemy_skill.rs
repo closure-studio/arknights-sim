@@ -79,7 +79,7 @@ impl BattleController {
     }
 
     /// EnemySkill.Init 27ABB3C.
-    fn init_enemy_skill(&mut self, id: InstanceId, i: usize) {
+    pub(crate) fn init_enemy_skill(&mut self, id: InstanceId, i: usize) {
         let own = self.enemy_skill(id, i);
         let (trigger, spec) = (own.trigger.clone(), Arc::clone(&own.spec));
         if let Some(trigger) = trigger {

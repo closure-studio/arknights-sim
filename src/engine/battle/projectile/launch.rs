@@ -224,6 +224,8 @@ impl BattleController {
                 eliminatable: false,
             },
         );
+        // 273BCA0: OnInit precedes the _InitInline entry recorded as launch (29E3F50).
+        data.class.init(self, id);
         self.record(Event::Launch {
             uid,
             source: source.cached_uid(),
@@ -248,7 +250,6 @@ impl BattleController {
     /// _InitInline 29E4678.
     fn set_up_shot(&mut self, id: InstanceId, start: &Aim, target: &Aim) -> Option<()> {
         let class = self.shot(id).data.class.clone();
-        class.init(self, id);
         let life = class.life(self, id);
         self.shot_mut(id).life = life;
         let limit = class.limit(self, id);

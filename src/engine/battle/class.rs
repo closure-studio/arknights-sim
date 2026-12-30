@@ -51,6 +51,9 @@ macro_rules! steps {
             fn is_football(&self) -> bool {
                 false
             }
+            fn is_prop_like(&self, mode: usize, check_state: bool) -> bool {
+                self.base().is_some_and(|b| b.is_prop_like(mode, check_state))
+            }
             /// Token card data belong to the concrete class, not its profession mask.
             fn token_data(&self)->Option<&crate::entity::card::TokenData>{self.base().and_then(|b|b.token_data())}
             /// Entity.alive 27AEE6C.

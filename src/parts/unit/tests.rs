@@ -76,6 +76,9 @@ fn a_thing_loses_one_hp_for_each_hit() {
         (THING, fields(true, Some(1), false), [common; 3]),
     ] {
         let (mut b, id) = battle(UNITS, name, &fields);
+        let class = &b.unit(id).class;
+        assert_eq!(class.is_prop_like(0, false), name == THING);
+        assert_eq!(class.is_prop_like(0, true), expected != [common; 3]);
         let hits = [Physical, Arts, Pure].map(|damage| hit(&mut b, id, damage));
         assert_eq!(hits, expected, "{fields}");
     }
