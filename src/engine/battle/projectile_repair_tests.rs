@@ -1531,6 +1531,34 @@ fn an_enemy_has_no_managed_shots_to_emit_from() {
     assert!(ptr.lock(&b).is_none());
 }
 
+#[test]
+fn a_shot_keeps_its_unrounded_start_separate_from_source_and_flight() {
+    let data = Arc::new(made("test", piercing(5.), vec![]));
+    let (mut b, a, _) = field(data.clone());
+    let start = [2.123456, 1.654321, 0.];
+    let id = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(a),
+            start: Aim::Fixed(start),
+            target: Aim::None,
+        })
+        .unwrap();
+    assert_ne!(b.shot(id).position, start);
+    b.shot_mut(id).position = [4., 3., 0.];
+    assert_eq!(b.shot(id).start_at, (start[0], start[1]));
+    assert_ne!(b.shot(id).source_at, b.shot(id).start_at);
+    let child = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Projectile(id),
+            start: Aim::None,
+            target: Aim::None,
+        })
+        .unwrap();
+    assert_eq!(b.shot(child).start_at, (4., 3.));
+}
+
 /// 29E55A4: a child takes the side of its parent as that is, and its source as it is now.
 #[test]
 fn a_child_has_the_side_of_its_parent_and_the_place_of_its_source() {

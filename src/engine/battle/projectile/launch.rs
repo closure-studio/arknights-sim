@@ -154,7 +154,7 @@ impl BattleController {
                 self.sides(source).expect("a unit has launched it")
             }
         };
-        let position = self.aim_point(&start).ok()?.unwrap_or_default().map(round4);
+        let [x, y, z] = self.aim_point(&start).ok()?.unwrap_or_default();
         let (parts, own, host) = match spare {
             Some(spare) => {
                 self.set_coroutine_host_active(spare.host, true);
@@ -195,6 +195,7 @@ impl BattleController {
                     let [x, y, _] = self.root_position(id);
                     (x, y)
                 }),
+                start_at: (x, y),
                 ability,
                 missed,
                 trace: None,
@@ -211,7 +212,7 @@ impl BattleController {
                 forced: false,
                 count: 0,
                 hits: Vec::new(),
-                position,
+                position: [0.; 3],
                 facing: (1., 0.),
                 tilt: 1.,
                 host,
@@ -223,6 +224,9 @@ impl BattleController {
                 eliminatable: false,
             },
         );
+        // 29E3F3C: Entity.Init takes its position from the start, not the source.
+        let shot = self.shot_mut(id);
+        shot.position = [shot.start_at.0, shot.start_at.1, z].map(round4);
         self.record(Event::Launch {
             uid,
             source: source.cached_uid(),
