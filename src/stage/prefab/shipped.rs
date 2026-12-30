@@ -745,7 +745,7 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
         json!(1),
     );
     decode_unit(&mut own.prefabs, enemy).animations.mesh =
-        Shipped::clips("enemy_1236_bouncy").mesh().cloned();
+        Shipped::clips("trap_032_mound").mesh().cloned();
     let canoe = "trap_040_canoe";
     let clips = Shipped::clips(canoe);
     let die = &clips.mesh().unwrap().clips["Die"];
