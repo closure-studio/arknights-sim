@@ -47,6 +47,28 @@ pub(super) fn copy(record: &mut Value, from: i64, id: i64) {
     add(record, component, id, owner);
 }
 
+/// The GameObject of the component `id`.
+fn owner(record: &mut Value, id: i64) -> i64 {
+    let component = object(record, id);
+    field(component, "m_GameObject")[1].as_i64().unwrap()
+}
+
+/// Adds an empty GameObject `id`, with its Transform `id + 1`, beside the GameObject `other`.
+fn twin(record: &mut Value, other: i64, id: i64) -> i64 {
+    let mut host = object(record, other).clone();
+    (host[0], host[2][0]) = (json!(id), json!([]));
+    let mut objects = record.as_array().unwrap().iter();
+    let place = objects.find(|o| o[1] == "Transform" && o[2][0][1] == other);
+    let mut place = place.unwrap().clone();
+    *field(&mut place, "m_Children") = json!([]);
+    let father = field(&mut place, "m_Father")[1].as_i64().unwrap();
+    record.as_array_mut().unwrap().push(host);
+    add(record, place, id + 1, id);
+    let children = field(object(record, father), "m_Children");
+    children.as_array_mut().unwrap().push(json!([0, id + 1]));
+    id
+}
+
 /// Adds a second mode with these `_combat`, `_attack` and `_attackTrigger`.
 fn add_mode(record: &mut Value, slots: [i64; 3]) {
     let first = mode0(record)[0].as_i64().unwrap();
@@ -93,18 +115,19 @@ fn switch(b: &mut BattleController, uid: u32, mode: usize) -> bool {
 /// `character` with a second mode: the attack, trigger, selector and range of Spot.
 fn with_melee(character: &str, edit: impl Fn(&mut Value)) -> (Root, PrefabData) {
     let mut r = record("character", character);
-    // A trigger takes the first selector on its own GameObject; the attack's has none.
-    let mode = mode0(&mut r);
-    let attack = field(mode, "_attack")[1].as_i64().unwrap();
-    let host = field(object(&mut r, attack), "m_GameObject")[1]
-        .as_i64()
-        .unwrap();
+    let [attack, trigger] = ["_attack", "_attackTrigger"].map(|slot| {
+        let id = field(mode0(&mut r), slot)[1].as_i64().unwrap();
+        owner(&mut r, id)
+    });
+    // As below an Attack of char_4173_nowell each trigger has an object of its own. A range on
+    // the attack itself would load later and switch off the boxes of the trigger below (2A9448C).
+    let beside = twin(&mut r, trigger, 6);
     let spot = record("character", SPOT);
-    for (class, id) in [
-        (MELEE, COPIES[1]),
-        ("Torappu.Battle.SelectorTrigger", COPIES[2]),
-        ("Torappu.Battle.BlockedOrAdvancedSelector", 4),
-        ("Torappu.Battle.AutoLoadBoxRange", 5),
+    for (class, id, host) in [
+        (MELEE, COPIES[1], attack),
+        ("Torappu.Battle.SelectorTrigger", COPIES[2], beside),
+        ("Torappu.Battle.BlockedOrAdvancedSelector", 4, beside),
+        ("Torappu.Battle.AutoLoadBoxRange", 5, beside),
     ] {
         let mut objects = spot.as_array().unwrap().iter();
         let component = objects.find(|o| o[1] == class).unwrap();
