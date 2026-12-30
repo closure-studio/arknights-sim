@@ -187,6 +187,39 @@ fn b5_sandbox_transfer_does_not_read_sort_18_and_outset_only_keeps_nearest() {
 }
 
 #[test]
+fn b1_fyshp_prefers_lowland_before_creation_and_ymcnon_height_before_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = b.enemies().next().unwrap().0;
+    let at = b.root_tile(a).unwrap();
+    let other = b.root_tile(c).unwrap();
+    b.tile_mut(at).highland = false;
+    b.tile_mut(other).highland = false;
+    b.unit_mut(a).created = Fp::from(1);
+    b.unit_mut(c).created = Fp::from(2);
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(1));
+    let pick = |b: &mut BattleController, s: &SelectorRef| {
+        let mut found = vec![a, c];
+        b.selector(s).class.clone().post_filter(b, s, &mut found);
+        found[0]
+    };
+    let s = selector(&mut b, owner, "enemy/enemy_1347_fyshp", 1447437310707100248);
+    assert_eq!(pick(&mut b, &s), c);
+    b.tile_mut(other).highland = true;
+    assert_eq!(pick(&mut b, &s), a);
+
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1301_ymcnon",
+        2442571700413935880,
+    );
+    b.tile_mut(other).height = b.tile(at).height;
+    assert_eq!(pick(&mut b, &s), a);
+    b.tile_mut(other).rise += 0.5;
+    assert_eq!(pick(&mut b, &s), c);
+}
+
+#[test]
 fn a1_ctrail_prefers_only_its_own_blockee() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let id = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
