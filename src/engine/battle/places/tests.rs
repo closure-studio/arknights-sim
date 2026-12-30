@@ -74,6 +74,35 @@ fn pushed_contacts(pusher: &str, level: i32, skill: i32, frame: u32, exit: bool)
 }
 
 #[test]
+fn a_static_non_trigger_aura_wakes_a_sleeping_trap_only_when_it_moves() {
+    use crate::trace::Event;
+    let mut b = start(load("act26side_04", &[]));
+    run_to(&mut b, 300);
+    let rock = find(&b, "enemy_1343_ltrock").unwrap();
+    let owner = b.instance_uid(rock);
+    let host = b.enemy(rock).host_uid;
+    let trap = b
+        .units()
+        .find(|&(id, _)| b.instance_uid(id) == host)
+        .unwrap()
+        .0;
+    let first = |mut b: crate::engine::BattleController, target| {
+        run_to(&mut b, 302);
+        b.trace().unwrap().iter().find_map(|r| match r.event {
+            Event::Touch {
+                uid, target: hit, ..
+            } if uid == owner && hit == target => Some(r.frame),
+            _ => None,
+        })
+    };
+    assert_eq!(first(b.clone(), owner), Some(301));
+    let mut awake = b.clone();
+    awake.wake_sleeping_root(trap);
+    assert_eq!(first(awake, host), Some(301));
+    assert_eq!(first(b, host), Some(302));
+}
+
+#[test]
 fn a_box_root_is_found_touched_and_reactivated_as_a_box() {
     use super::super::projectile_rule_tests::{hit, hits, impacts, piercing};
     use super::super::projectile_tests::{fire, made};
