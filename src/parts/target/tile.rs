@@ -28,21 +28,61 @@ struct CharacterFilter {
     by_distance: bool,
 }
 
-/// _DoFilter 2B2FD24 and _CheckCharacter 2B3BCA8. An enemy on the tile is not its Character.
+/// _CheckCharacter 2B3BCA8.
+fn checks_character(b: &BattleController, selector: &Selector, id: InstanceId) -> bool {
+    let filter = selector.own.get::<Arc<CharacterFilter>>();
+    filter.all
+        || selector.options.as_ref().is_some_and(|o| o.verify(b, id))
+            && !(filter.exclude_camouflaged && b.is_camouflaged(id))
+}
+
+/// _DoFilter 2B2FD24. An enemy on the tile is not its Character.
 pub(in crate::parts) fn without_character(
     b: &mut BattleController,
     s: &SelectorRef,
     tiles: &mut Vec<GridPosition>,
 ) {
     let selector = b.selector(s);
-    let filter = selector.own.get::<Arc<CharacterFilter>>();
     tiles.retain(|&at| {
-        !b.bottom(at).is_some_and(|id| {
-            filter.all
-                || selector.options.as_ref().is_some_and(|o| o.verify(b, id))
-                    && !(filter.exclude_camouflaged && b.is_camouflaged(id))
+        !b.bottom(at)
+            .is_some_and(|id| checks_character(b, selector, id))
+    });
+}
+
+/// 2B30B48, 2B319E4: collect around the owner's rally points, preserving candidate order until shuffle.
+pub(in crate::parts) fn around_rally(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let owner = selector.owner.lock(b);
+    let points: Vec<_> = tiles
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&at| {
+            b.bottom(at).is_some_and(|id| {
+                b.is_rally(id)
+                    && checks_character(b, selector, id)
+                    && owner.is_some()
+                    && b.fetch_host(id) == owner
+            })
+        })
+        .collect();
+    tiles.retain(|&at| {
+        let [x, y, z] = b.tile_point(at);
+        points.iter().any(|&point| {
+            let [u, v, w] = b.tile_point(point);
+            let d2 = (x - u) * (x - u) + (y - v) * (y - v) + (z - w) * (z - w);
+            // 2B31A28/2B3C5E4: compare the squared 3D distance itself with 1.5.
+            point != at && d2 < 1.5 - crate::math::EPS
         })
     });
+    let most = selector.given.most;
+    let count = tiles.len();
+    b.random_imp().shuffle(tiles, count);
+    tiles.truncate(most);
 }
 
 /// 2B2FC7C, 2B31950, 2B327C0. Both branches shuffle before testing the preferred keys.
@@ -567,13 +607,13 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
             false
         }
     };
-    let exclude_camouflaged = if matches!(filter.number, 2 | 8) {
+    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 9) {
         f.truth("_excludeCamouflagCharacter")?
     } else {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 2 | 8 | 27).then(|| {
+    let characters = matches!(filter.number, 2 | 8 | 9 | 27).then(|| {
         Arc::new(CharacterFilter {
             all,
             keys,

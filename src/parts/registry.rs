@@ -597,6 +597,7 @@ nodes! {
     ("ClearCharacterSp", clear_sp),
     ("ConsumeTrySetHpZeroModifier", consume),
     ("CreateBuff", create_buff),
+    ("CreateBuffToToken", super::node::buff::to_token),
     ("CreateBuffAllowAll", super::node::give::allow_all),
     ("CreateBuffToCastedTargets", super::node::give::casted),
     ("CreateBuffToUnitInCurrentMapLayer", super::node::give::layer),
@@ -674,6 +675,8 @@ nodes! {
     ("FinishManagedProjectiles", finish_managed),
     ("FinishOneBuffById", finish_one),
     ("HealViaMaxHpRatio", heal),
+    ("HealToken", super::node::modifier::heal_token),
+    ("RandomAction", super::node::flow::random_action),
     ("IfConditions", super::node::flow::if_conditions),
     ("IfElse", if_else),
     ("Loop", super::node::flow::repeat),
@@ -1271,6 +1274,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 8,
         shorten: tile::preferred,
+    },
+    TileFilter {
+        number: 9,
+        shorten: tile::around_rally,
     },
     TileFilter {
         number: 11,

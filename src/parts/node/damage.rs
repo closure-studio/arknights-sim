@@ -1436,7 +1436,7 @@ pub(super) fn effect_index(
     }
     Ok(index.cloned().unwrap_or_default())
 }
-fn create_effect(
+pub(super) fn create_effect(
     index: &crate::parts::effect::Index,
     b: &mut BattleController,
     key: &str,
