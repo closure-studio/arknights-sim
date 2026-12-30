@@ -10,6 +10,7 @@ pub(super) mod change;
 pub(super) mod condition;
 pub(super) mod damage;
 pub(super) mod deck;
+pub(super) mod durcar;
 pub(super) mod effect;
 pub(super) mod element;
 pub(super) mod enemy;
