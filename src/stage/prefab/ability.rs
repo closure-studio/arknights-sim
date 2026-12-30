@@ -107,7 +107,9 @@ pub(in crate::stage) fn registered(name: &str) -> bool {
     let Some(name) = name.strip_prefix("Torappu.Battle.Abilities.") else {
         return matches!(
             name,
-            "Torappu.Battle.EmptyAbility" | "Torappu.Battle.EmptyActiveAbility"
+            "Torappu.Battle.EmptyAbility"
+                | "Torappu.Battle.EmptyActiveAbility"
+                | "Torappu.Battle.DummyRangeAbility"
         );
     };
     find(ABILITIES, name).is_some()
@@ -122,6 +124,7 @@ fn class<'a>(c: &Component<'a>) -> Option<&'a str> {
     match c.name {
         "Torappu.Battle.EmptyAbility" => Some("EmptyAbility"),
         "Torappu.Battle.EmptyActiveAbility" => Some("EmptyActiveAbility"),
+        "Torappu.Battle.DummyRangeAbility" => Some("DummyRangeAbility"),
         "Torappu.Battle.AbilityBehaviourEventLink" => Some("AbilityBehaviourEventLink"),
         name => name.strip_prefix("Torappu.Battle.Abilities."),
     }
@@ -521,7 +524,9 @@ impl Components {
                     "ProjectileProbElimateBehaviour" => {
                         part.data.visual_keys(user, t, &["_effectOnEliminatePos"])
                     }
-                    "SimpleEffectEmitter" => part.data.visual_keys(user, t, &["_effects"]),
+                    "SimpleEffectEmitter" | "ExtraAbilityPreloads" => {
+                        part.data.visual_keys(user, t, &["_effects"])
+                    }
                     "UberEffectEmitterInCertainMode" if row.sources.prefabs.effects.is_none() => {
                         part.data.effect_options(user, t)
                     }
@@ -542,6 +547,7 @@ impl Components {
                 }
             }
             // 3128270/84A4/8DA8/9B78: the charge emitter only reads the counter and manages effects.
+            // 3142598/3142724: ExtraAbilityPreloads only preloads effects and projectiles.
             if matches!(
                 name,
                 "UberEffectEmitter"
@@ -549,6 +555,7 @@ impl Components {
                     | "MultiExChargeUberEffectEmitter" // 313392C / 3133B3C / 3133D84
                     | "SimpleEffectEmitter"
                     | "SoundEmitter"
+                    | "ExtraAbilityPreloads"
             ) {
                 continue;
             }
@@ -952,19 +959,17 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(parts)
     }
-    fn check_effect(&self, name: &str, key: &str) -> Checked<()> {
-        if self
-            .sources
-            .prefabs
-            .effects
-            .as_ref()
-            .is_some_and(|index| index.knows(key))
-        {
-            Ok(())
-        } else {
-            Err(self
+    fn shared_effect(&self, name: &str, key: &mut String) -> Checked<()> {
+        let prefabs = self.sources.prefabs;
+        match &prefabs.effects {
+            Some(index) if index.knows(key) => Ok(()),
+            None if prefabs.visual_action(key) => {
+                key.clear();
+                Ok(())
+            }
+            _ => Err(self
                 .f
-                .reject(&format!("{name}.{key}"), Data("require effect_index.json")))
+                .reject(&format!("{name}.{key}"), Data("require effect_index.json"))),
         }
     }
     fn unit_effect(&self, name: &str, key: &str) -> Checked<Arc<crate::parts::effect::Index>> {

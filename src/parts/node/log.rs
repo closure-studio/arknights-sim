@@ -124,16 +124,19 @@ fn fp_text(value: Fp) -> String {
     text
 }
 
-pub(in crate::parts) fn add(b: &mut BattleController, name: String, addition: i32) {
+fn count(b: &mut BattleController, name: String) -> &mut i32 {
     if b.mode_state.find::<ExtraStats>().is_none() {
         b.mode_state.add(ExtraStats::default());
     }
-    let count = b
-        .mode_state
+    b.mode_state
         .get_mut::<ExtraStats>()
         .0
         .entry(name)
-        .or_default();
+        .or_default()
+}
+
+pub(in crate::parts) fn add(b: &mut BattleController, name: String, addition: i32) {
+    let count = count(b, name);
     *count = count.wrapping_add(addition);
 }
 
@@ -190,6 +193,74 @@ impl ActionNode for LogExtraBattleInfoForTile {
 }
 
 #[derive(Debug)]
+enum TimeLog {
+    Buff(String),
+    Play(ActionTargetType, String),
+}
+
+pub(in crate::parts) fn buff_time(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let info = n.get("_infoType")?;
+    info.require(
+        info.string()? == "EXISTING_TIME",
+        Data("require EXISTING_TIME"),
+    )?;
+    let key = optional_key(n, "_key")?.unwrap_or_default();
+    Ok(Box::new(TimeLog::Buff(format!(
+        "PLAY_TIME,{key},existing_time"
+    ))))
+}
+
+pub(in crate::parts) fn play_time(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(TimeLog::Play(
+        target(n, "_target")?,
+        optional_key(n, "_key")?.unwrap_or_default(),
+    )))
+}
+
+impl ActionNode for TimeLog {
+    fn allowed_source(&self) -> SourceType {
+        match self {
+            Self::Buff(_) => BUFF,
+            Self::Play(..) => ALL,
+        }
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let millis = |t: Fp| (t * Fp::from(1000)).as_int();
+        match self {
+            // 3194E4C / 3194F84: LogType 7, accumulated across buff instances.
+            Self::Buff(name) => {
+                let Some(buff) = s.buff.and_then(|id| b.unit(id.target).buffs.state(id.uid)) else {
+                    return false;
+                };
+                add(b, name.clone(), millis(buff.existing));
+            }
+            // 31954E4 / 3195728: the overwrite overload (27D4398).
+            Self::Play(who, key) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let name = format!("PLAY_TIME,{},{key}", b.unit_key(id));
+                *count(b, name) = millis(b.fixed_play_time());
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
 struct Global {
     prefix: String,
     key: String,
@@ -197,20 +268,36 @@ struct Global {
     addition: i32,
 }
 
+fn prefix(n: &mut Object<'_>, reserve_unit: bool) -> Result<String> {
+    let field = n.get("_logType")?;
+    match field.string()? {
+        // 3196840: only SIMPLE of WithNoTarget reserves an empty unit column.
+        "SIMPLE" if reserve_unit => Ok("SIMPLE,,".into()),
+        kind @ ("NONE" | "SIMPLE" | "DETAILED" | "ATTRIBUTE" | "CHARACTER_SKILL"
+        | "HIDDEN_WAVE_START" | "HIDDEN_WAVE_END" | "PLAY_TIME" | "RUNE") => Ok(format!("{kind},")),
+        _ => Err(field.reject(Data("require a LogType"))),
+    }
+}
+
+// 3194700: the key already contains any unit column.
+pub(in crate::parts) fn unsafe_log(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Global {
+        prefix: prefix(n, false)?,
+        key: optional_key(n, "_key")?.unwrap_or_default(),
+        from_board: false,
+        addition: 1,
+    }))
+}
+
 pub(in crate::parts) fn global(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let field = n.get("_logType")?;
-    // 3196840: only SIMPLE reserves an empty unit column.
-    let prefix = match field.string()? {
-        "SIMPLE" => "SIMPLE,,".into(),
-        kind @ ("NONE" | "DETAILED" | "ATTRIBUTE" | "CHARACTER_SKILL" | "HIDDEN_WAVE_START"
-        | "HIDDEN_WAVE_END" | "PLAY_TIME" | "RUNE") => format!("{kind},"),
-        _ => return Err(field.reject(Data("require a LogType"))),
-    };
     Ok(Box::new(Global {
-        prefix,
+        prefix: prefix(n, true)?,
         key: optional_key(n, "_key")?.unwrap_or_default(),
         from_board: n.bool("_loadKeyFromBlackBoard")?,
         addition: n.int("_additionValue")?,
@@ -355,6 +442,64 @@ mod tests {
             )?;
             Ok(t.read.remove(key).unwrap())
         })
+    }
+
+    #[test]
+    fn durcar_time_accumulates_but_garage_overwrites_play_time() {
+        use crate::parts::node::event_tests::{node, owner};
+        let age = node(
+            "enemy_durcar_suicide",
+            "LogExtraBattleInfoForBuff",
+            "_infoType",
+        );
+        let play = node(
+            "garage_s[log]",
+            "LogExtraBattleInfoForCurrentPlayTime",
+            "_target",
+        );
+        let (mut b, id, _, mut s) = owner();
+        let buff = s.buff.unwrap();
+        let elapsed = b.unit(id).buffs.state(buff.uid).unwrap().existing;
+        let age_ms = (elapsed * Fp::from(1000)).as_int();
+        assert!(age_ms > 0);
+        let play_key = format!("PLAY_TIME,{},last_cast", b.unit_key(id));
+        for n in 1..=2 {
+            assert!(b.run_actions(&age, None, BUFF, &mut s));
+            assert!(b.run_actions(&play, None, BUFF, &mut s));
+            let stats = &b.mode_state.get::<ExtraStats>().0;
+            assert_eq!(
+                stats["PLAY_TIME,enemy_1265_durcar,existing_time"],
+                n * age_ms
+            );
+            assert_eq!(
+                stats[&play_key],
+                (b.fixed_play_time() * Fp::from(1000)).as_int()
+            );
+        }
+        s.buff = None;
+        assert!(!b.run_actions(&age, None, BUFF, &mut s));
+        assert!(!b.run_actions(&play, None, BUFF, &mut s));
+    }
+
+    #[test]
+    fn durcar_unsafe_uses_the_literal_key_even_without_a_target() {
+        use crate::parts::node::event_tests::{checked_node, token_projectile::prefab_node};
+        let mut row = prefab_node(
+            AssetKind::Enemy,
+            "enemy_1265_durcar",
+            "LogExtraBattleInfoUnsafe",
+        );
+        let simple = checked_node(row.clone(), "_logType");
+        row["_logType"] = serde_json::json!("DETAILED");
+        let detailed = checked_node(row, "_logType");
+        let mut b = BattleController::new(0);
+        let mut s = b.snapshot();
+        for list in [&simple, &simple, &detailed] {
+            assert!(b.run_actions(list, None, BUFF, &mut s));
+        }
+        let stats = &b.mode_state.get::<ExtraStats>().0;
+        assert_eq!(stats["SIMPLE,enemy_1265_durcar,kill_others"], 2);
+        assert_eq!(stats["DETAILED,enemy_1265_durcar,kill_others"], 1);
     }
 
     #[test]

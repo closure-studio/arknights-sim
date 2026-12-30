@@ -317,7 +317,7 @@ pub(super) fn awakes(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) {
 
 /// What a body or a collider must have, besides what the check of its unit asks for, which has read the
 /// `solid` one of its own body. Those of an aura have no material (`search::touched`).
-pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>, solid: bool) {
+pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>, solid: bool, allow_offset: bool) {
     let own = &f.below(&format!("{}.", c.name));
     let d = &c.data;
     let unset = |name| {
@@ -335,7 +335,11 @@ pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>, solid: bool) {
     if matches!(c.kind, Kind::CircleCollider2D { .. }) {
         let offset = d.get("m_Offset").and_then(|v| v.vector(["x", "y"]));
         let rule = Abilities("require zero offset");
-        own.check(solid || offset.ok() == Some([0; 2]), "m_Offset", rule);
+        own.check(
+            solid || allow_offset || offset.ok() == Some([0; 2]),
+            "m_Offset",
+            rule,
+        );
     }
     if !solid {
         d.unset(own, Abilities, &["m_Material"]);
@@ -634,11 +638,18 @@ impl FighterData {
                 let mut beside = h.components.values().filter(|c| c.owner == n);
                 beside.any(|c| c.data.declares("_ignoreOwnerFakeDeath"))
             };
+            let physics_range = |n| {
+                let mut beside = h.components.values().filter(|c| c.owner == n);
+                beside.any(|c| c.name == "Torappu.Battle.PhysicsRange")
+            };
             for c in h.components.values() {
                 let solid = body.is_some_and(|own| own.id == c.id);
+                // 2AB1124, 2A9A938: PhysicsRange circles are read by search::colliders.
+                let handled = matches!(c.kind, Kind::CircleCollider2D { .. })
+                    && h.chain(c.owner).any(physics_range);
                 match c.kind {
                     Kind::Enemy(_) | Kind::BasicCharacter { .. } => c.data.close(f),
-                    _ => physical(f, c, solid),
+                    _ => physical(f, c, solid, handled),
                 }
                 // `BattleController::obstacles` has those of the bodies and of the auras.
                 if !character && !solid && enemy::is_solid(c) && !h.chain(c.owner).any(aura) {

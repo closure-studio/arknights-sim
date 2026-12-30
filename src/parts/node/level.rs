@@ -43,6 +43,9 @@ enum Fever {
     Full,
     Active,
 }
+#[derive(Clone)]
+struct Act20Score(i32);
+
 #[derive(Debug)]
 enum Node {
     Fever(String, Fever),
@@ -56,6 +59,7 @@ enum Node {
     FireRain,
     RemoveAlias,
     Mode(i32),
+    IncreaseScore(i32),
     MapTags(Vec<String>),
     SetTag(String, bool),
     HasEnv(String),
@@ -212,6 +216,12 @@ pub(in crate::parts) fn alias(
 ) -> Result<Box<dyn ActionNode>> {
     Ok(Box::new(Node::RemoveAlias))
 }
+pub(in crate::parts) fn increase_score(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Node::IncreaseScore(o.int("_value")?)))
+}
 pub(in crate::parts) fn mode(
     o: &mut Object<'_>,
     _: &mut Site<'_, '_>,
@@ -288,6 +298,30 @@ pub(in crate::parts) fn grade(
         o.word("_hitCountKey")?.unwrap_or_default(),
     )))
 }
+#[test]
+fn durcar_only_increases_the_act20_mode_score() {
+    use super::event_tests::{node, owner};
+    struct Act20;
+    impl crate::engine::GameMode for Act20 {
+        fn kind(&self) -> i32 {
+            6
+        }
+    }
+    let list = node(
+        "enemy_durcar_damage",
+        "Act20SideModeOnlyIncreaseScore",
+        "_value",
+    );
+    let (mut b, _, _, mut s) = owner();
+    assert!(!b.run_actions(&list, None, crate::engine::action::BUFF, &mut s));
+    assert!(b.mode_state.find::<Act20Score>().is_none());
+    b.mode = std::sync::Arc::new(Act20);
+    for score in 1..=2 {
+        assert!(b.run_actions(&list, None, crate::engine::action::BUFF, &mut s));
+        assert_eq!(b.mode_state.get::<Act20Score>().0, score);
+    }
+}
+
 impl ActionNode for Node {
     fn allowed_source(&self) -> SourceType {
         if matches!(self, Self::FireRain) {
@@ -342,6 +376,18 @@ impl ActionNode for Node {
             }
             Self::FireRain => return s.buff.is_some_and(|buff| b.has_fire_rain_slot(buff.target)),
             Self::Mode(mode) => return b.mode.kind() == *mode,
+            // 3259194 / 2D16A5C: the mode's score is independent of life and the time limit.
+            Self::IncreaseScore(value) => {
+                if b.mode.kind() != 6 {
+                    return false;
+                }
+                if b.mode_state.find::<Act20Score>().is_none() {
+                    b.mode_state.add(Act20Score(0));
+                }
+                let score = &mut b.mode_state.get_mut::<Act20Score>().0;
+                *score = score.wrapping_add(*value);
+                return true;
+            }
             Self::MapTags(tags) => return b.contains_map_tag(tags),
             Self::SetTag(tag, set) => {
                 if tag.is_empty() {

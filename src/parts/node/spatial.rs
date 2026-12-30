@@ -66,7 +66,7 @@ enum Spatial {
         fallback: i32,
     },
     FaceDirection(Target, i32),
-    DefaultDirection(Target, i32, Option<String>),
+    DefaultDirection(Target, i32, Option<String>, bool),
     DirectionOffset {
         source: Target,
         target: Target,
@@ -273,6 +273,12 @@ pub(in crate::parts) fn face_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>)
     )))
 }
 pub(in crate::parts) fn default_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    read_direction(o, false)
+}
+pub(in crate::parts) fn enemy_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    read_direction(o, true)
+}
+fn read_direction(o: &mut Object<'_>, enemy: bool) -> Node {
     let dir = cardinal(o, false)?;
     let key = if o.bool("_useBB")? {
         Some(o.string("_bbKey")?.into())
@@ -284,6 +290,7 @@ pub(in crate::parts) fn default_direction(o: &mut Object<'_>, _: &mut Site<'_, '
         target(o, "_target")?,
         dir,
         key,
+        enemy,
     )))
 }
 pub(in crate::parts) fn direction_offset(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -586,14 +593,19 @@ impl ActionNode for Spatial {
                 .action_target(s, *who)
                 .and_then(|id| b.any_unit(id))
                 .is_some_and(|u| i32::from(parse_direction(u.face_to, 0.)) == *dir),
-            // 32DC350: current direction, not faceTo.
-            Self::DefaultDirection(who, dir, key) => b.operator(s, *who).is_some_and(|id| {
-                let want = key
-                    .as_ref()
-                    .and_then(|k| b.board(board).int(k))
-                    .unwrap_or(*dir);
-                i32::from(b.unit(id).direction) == want
-            }),
+            // 32DC350 / 32DD8B0: current direction, not faceTo.
+            Self::DefaultDirection(who, dir, key, enemy) => {
+                b.action_target(s, *who).is_some_and(|id| {
+                    if b.is_enemy(id) != *enemy {
+                        return false;
+                    }
+                    let want = key
+                        .as_ref()
+                        .and_then(|k| b.board(board).int(k))
+                        .unwrap_or(*dir);
+                    i32::from(b.unit(id).direction) == want
+                })
+            }
             // 3277760 / 415620C: rotate the grid difference into the chosen body direction.
             Self::DirectionOffset {
                 source,

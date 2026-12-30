@@ -3590,6 +3590,17 @@
       ],
       "children": []
     },
+    "agoat2_skill_03_start_01": {
+      "bundle": "battle/prefabs/effects/agoat2.adab7d.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "agoat2_skill_03_weapon_01": {
       "bundle": "battle/prefabs/effects/agoat2.adab7d.ab",
       "scripts": [
@@ -3680,6 +3691,18 @@
       ],
       "children": []
     },
+    "aigis_attack_01_start_f_2": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "aigis_brith_01": {
       "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
       "scripts": [
@@ -3719,6 +3742,29 @@
       ],
       "children": []
     },
+    "aigis_skill_01_buff_01_f": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "OnPlayEmitter",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "aigis_skill_01_buff_01_b",
+        "aigis_skill_01_buff_02_f",
+        "aigis_skill_01_buff_03_f",
+        "aigis_skill_01_buff_04_f",
+        "aigis_skill_01_buff_05_f",
+        "aigis_skill_01_buff_06_f"
+      ]
+    },
     "aigis_skill_01_buff_02_b": {
       "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
       "scripts": [
@@ -3726,6 +3772,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "aigis_skill_01_buff_02_f": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aigis_skill_01_buff_02_b"
+      ]
     },
     "aigis_skill_01_buff_03_b": {
       "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
@@ -3735,6 +3792,28 @@
       ],
       "children": []
     },
+    "aigis_skill_01_buff_03_f": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aigis_skill_01_buff_03_b"
+      ]
+    },
+    "aigis_skill_01_buff_04_f": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "aigis_skill_01_buff_05_b": {
       "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
       "scripts": [
@@ -3743,6 +3822,17 @@
       ],
       "children": []
     },
+    "aigis_skill_01_buff_05_f": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aigis_skill_01_buff_05_b"
+      ]
+    },
     "aigis_skill_01_buff_06_b": {
       "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
       "scripts": [
@@ -3750,6 +3840,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "aigis_skill_01_buff_06_f": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aigis_skill_01_buff_06_b"
+      ]
     },
     "aigis_skill_01_buff_07": {
       "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
@@ -3980,6 +4081,18 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "aigis_skill_02_start_f_2": {
+      "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
     },
     "aigis_skill_02_trail_01": {
       "bundle": "battle/prefabs/effects/aigis.ed14bd.ab",
@@ -4744,6 +4857,18 @@
       ],
       "children": []
     },
+    "amiya2_skill_02_buff": {
+      "bundle": "battle/prefabs/effects/amiya2.798ef1.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweener"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "amiya2_skill_02_hit_01": {
       "bundle": "battle/prefabs/effects/amiya2.798ef1.ab",
       "scripts": [
@@ -5402,6 +5527,16 @@
       ],
       "children": []
     },
+    "angel2_skill_1_close_start_01": {
+      "bundle": "battle/prefabs/effects/angel2.157dd3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "angel2_skill_1_up_close_start_01"
+      ]
+    },
     "angel2_skill_1_close_trail_01": {
       "bundle": "battle/prefabs/effects/angel2.157dd3.ab",
       "scripts": [
@@ -5496,6 +5631,23 @@
       ],
       "children": []
     },
+    "angel2_skill_3_buff_01": {
+      "bundle": "battle/prefabs/effects/angel2.157dd3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "angel2_skill_3_buff_01_up"
+      ]
+    },
+    "angel2_skill_3_buff_01_up": {
+      "bundle": "battle/prefabs/effects/angel2.157dd3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "angel2_skill_3_down_loop_start_01": {
       "bundle": "battle/prefabs/effects/angel2.157dd3.ab",
       "scripts": [
@@ -5558,6 +5710,76 @@
       "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
       "scripts": [
         "ProjectileEffect"
+      ],
+      "children": []
+    },
+    "angle_skill_02_buff": {
+      "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "angle_skill_02_buff_start",
+        "angle_skill_02_buff_02",
+        "angle_skill_02_buff_back"
+      ]
+    },
+    "angle_skill_02_buff_02": {
+      "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "angle_skill_02_buff_back": {
+      "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
+    "angle_skill_02_buff_start": {
+      "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "angle_skill_03_buff": {
+      "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect",
+        "OnPlayEmitter",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "angle_skill_03_buff_02",
+        "angle_skill_03_buff_back"
+      ]
+    },
+    "angle_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "angle_skill_03_buff_back": {
+      "bundle": "battle/prefabs/effects/angle.d01f2d.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect",
+        "FollowDirection"
       ],
       "children": []
     },
@@ -5748,6 +5970,18 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "aphris_skill_03_buff_02_front": {
+      "bundle": "battle/prefabs/effects/aphris.80f09e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect",
+        "FollowMountPoint"
+      ],
+      "children": [
+        "aphris_skill_03_buff_02_back"
+      ]
     },
     "aphris_skill_03_charge_01_end": {
       "bundle": "battle/prefabs/effects/aphris.80f09e.ab",
@@ -5946,6 +6180,25 @@
       ],
       "children": []
     },
+    "aprot2_attack_start_01": {
+      "bundle": "battle/prefabs/effects/aprot2.1f1237.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aprot2_attack_start_01_B"
+      ]
+    },
+    "aprot2_attack_start_01_B": {
+      "bundle": "battle/prefabs/effects/aprot2.1f1237.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "aprot2_attack_start_02": {
       "bundle": "battle/prefabs/effects/aprot2.1f1237.ab",
       "scripts": [
@@ -5967,6 +6220,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "aprot2_skill_01_start_01": {
+      "bundle": "battle/prefabs/effects/aprot2.1f1237.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aprot2_skill_01_start_01_B"
+      ]
     },
     "aprot2_skill_01_start_01_B": {
       "bundle": "battle/prefabs/effects/aprot2.1f1237.ab",
@@ -6023,6 +6287,25 @@
       ],
       "children": []
     },
+    "aprot_attack_start_01": {
+      "bundle": "battle/prefabs/effects/aprot.e8d935.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aprot_attack_start_01_B"
+      ]
+    },
+    "aprot_attack_start_01_B": {
+      "bundle": "battle/prefabs/effects/aprot.e8d935.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "aprot_attack_start_02": {
       "bundle": "battle/prefabs/effects/aprot.e8d935.ab",
       "scripts": [
@@ -6042,6 +6325,25 @@
       "bundle": "battle/prefabs/effects/aprot.e8d935.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "aprot_skill_01_start_01": {
+      "bundle": "battle/prefabs/effects/aprot.e8d935.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "aprot_skill_01_start_01_B"
+      ]
+    },
+    "aprot_skill_01_start_01_B": {
+      "bundle": "battle/prefabs/effects/aprot.e8d935.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
       ],
       "children": []
     },
@@ -6204,6 +6506,23 @@
         "ProjectileEffect"
       ],
       "children": []
+    },
+    "archet_skill_03_buff": {
+      "bundle": "battle/prefabs/effects/archet.b5d481.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "OnPlayEmitter",
+        "SwitchableBackEffect",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "archet_skill_03_buff_02",
+        "archet_skill_03_buff_B"
+      ]
     },
     "archet_skill_03_buff_02": {
       "bundle": "battle/prefabs/effects/archet.b5d481.ab",
@@ -7589,6 +7908,17 @@
       ],
       "children": []
     },
+    "baslin_attack_start_01": {
+      "bundle": "battle/prefabs/effects/baslin.77bb77.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "baslin_skill_01_heal": {
       "bundle": "battle/prefabs/effects/baslin.77bb77.ab",
       "scripts": [
@@ -8654,6 +8984,46 @@
       ],
       "children": []
     },
+    "blemsh_attack_01_start": {
+      "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "blemsh_attack_01_start_B"
+      ]
+    },
+    "blemsh_attack_01_start_B": {
+      "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "blemsh_buff_01_start": {
+      "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "blemsh_buff_01_start_B"
+      ]
+    },
+    "blemsh_buff_01_start_B": {
+      "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "blemsh_skill_01_hit": {
       "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
       "scripts": [
@@ -8668,6 +9038,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "blemsh_skill_01_start": {
+      "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "blemsh_skill_01_start_B"
+      ]
     },
     "blemsh_skill_01_start_02": {
       "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
@@ -8767,6 +9148,17 @@
       ],
       "children": []
     },
+    "blemsh_skill_03_buff_03": {
+      "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "blemsh_skill_03_buff_03_B"
+      ]
+    },
     "blemsh_skill_03_buff_03_B": {
       "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
       "scripts": [
@@ -8800,6 +9192,18 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "blemsh_skill_03_start_02": {
+      "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "blemsh_skill_03_start_02_B"
+      ]
     },
     "blemsh_skill_03_start_02_B": {
       "bundle": "battle/prefabs/effects/blemsh.ec207a.ab",
@@ -8906,6 +9310,18 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "blitz_skill_02_buff_03": {
+      "bundle": "battle/prefabs/effects/blitz.b73d34.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "blitz_skill_02_buff_03_B"
+      ]
     },
     "blitz_skill_02_buff_03_B": {
       "bundle": "battle/prefabs/effects/blitz.b73d34.ab",
@@ -11046,6 +11462,27 @@
       ],
       "children": []
     },
+    "catap2_skill_2_begin_04": {
+      "bundle": "battle/prefabs/effects/catap2.300895.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "catap2_skill_2_begin_04_back"
+      ]
+    },
+    "catap2_skill_2_begin_04_back": {
+      "bundle": "battle/prefabs/effects/catap2.300895.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "catap2_skill_2_buff_01": {
       "bundle": "battle/prefabs/effects/catap2.300895.ab",
       "scripts": [
@@ -11423,6 +11860,18 @@
       ],
       "children": []
     },
+    "cello_skill_03_buff_front_02": {
+      "bundle": "battle/prefabs/effects/cello.550eca.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVRotation"
+      ],
+      "children": [
+        "cello_skill_03_buff_back_02"
+      ]
+    },
     "cello_skill_03_buff_range": {
       "bundle": "battle/prefabs/effects/cello.550eca.ab",
       "scripts": [
@@ -11476,6 +11925,17 @@
       ],
       "children": []
     },
+    "cement_skill_01_buff_02_F": {
+      "bundle": "battle/prefabs/effects/cement.67e352.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "cement_skill_01_buff_02_B"
+      ]
+    },
     "cement_skill_01_hit": {
       "bundle": "battle/prefabs/effects/cement.67e352.ab",
       "scripts": [
@@ -11498,6 +11958,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "cement_skill_02_buff_01_F": {
+      "bundle": "battle/prefabs/effects/cement.67e352.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "cement_skill_02_buff_01_B"
+      ]
     },
     "cement_skill_02_buff_02": {
       "bundle": "battle/prefabs/effects/cement.67e352.ab",
@@ -11892,6 +12363,17 @@
       ],
       "children": []
     },
+    "char_157_dagda_buff_01": {
+      "bundle": "battle/prefabs/effects/char.2c5b09.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "char_157_dagda_recover_01": {
       "bundle": "battle/prefabs/effects/char.2c5b09.ab",
       "scripts": [
@@ -12103,12 +12585,34 @@
       ],
       "children": []
     },
+    "chen2_skill_01_buff_01": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "chen2_skill_01_buff_01_B"
+      ]
+    },
     "chen2_skill_01_buff_01_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
       "scripts": [
         "ParticleEffect"
       ],
       "children": []
+    },
+    "chen2_skill_01_buff_02": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "FxUVTweener"
+      ],
+      "children": [
+        "chen2_skill_01_buff_02_B"
+      ]
     },
     "chen2_skill_01_buff_02_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
@@ -12125,6 +12629,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "chen2_skill_01_start_01": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "chen2_skill_01_start_01_B"
+      ]
     },
     "chen2_skill_01_start_01_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
@@ -12158,6 +12673,18 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "chen2_skill_02_buff_02": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "FxUVTweener"
+      ],
+      "children": [
+        "chen2_skill_02_buff_02_B"
+      ]
     },
     "chen2_skill_02_buff_02_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
@@ -12193,6 +12720,18 @@
       ],
       "children": []
     },
+    "chen2_skill_02_start_01": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweener"
+      ],
+      "children": [
+        "chen2_skill_02_start_01_B"
+      ]
+    },
     "chen2_skill_02_start_01_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
       "scripts": [
@@ -12211,12 +12750,36 @@
       ],
       "children": []
     },
+    "chen2_skill_03_buff_01": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVTweener"
+      ],
+      "children": [
+        "chen2_skill_03_buff_01_B"
+      ]
+    },
     "chen2_skill_03_buff_01_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
       "scripts": [
         "ParticleEffect"
       ],
       "children": []
+    },
+    "chen2_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "chen2_skill_03_buff_02_B"
+      ]
     },
     "chen2_skill_03_buff_02_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
@@ -12227,6 +12790,18 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "chen2_skill_03_buff_03": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "FxUVTweener"
+      ],
+      "children": [
+        "chen2_skill_03_buff_03_B"
+      ]
     },
     "chen2_skill_03_buff_03_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
@@ -12262,6 +12837,18 @@
       ],
       "children": []
     },
+    "chen2_skill_03_start_01": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweener"
+      ],
+      "children": [
+        "chen2_skill_03_start_01_B"
+      ]
+    },
     "chen2_skill_03_start_01_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
       "scripts": [
@@ -12270,6 +12857,17 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "chen2_skill_03_start_02": {
+      "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "chen2_skill_03_start_02_B"
+      ]
     },
     "chen2_skill_03_start_02_B": {
       "bundle": "battle/prefabs/effects/chen2.b49ed7.ab",
@@ -12379,6 +12977,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "chen3_skill_02_F_buff_02": {
+      "bundle": "battle/prefabs/effects/chen3.9b1576.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "chen3_skill_02_B_buff_02"
+      ]
     },
     "chen3_skill_02_buff_01": {
       "bundle": "battle/prefabs/effects/chen3.9b1576.ab",
@@ -13173,6 +13782,19 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "chyue_skill_03_buff": {
+      "bundle": "battle/prefabs/effects/chyue.773ff8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "chyue_skill_03_buff_back"
+      ]
     },
     "chyue_skill_03_buff_back": {
       "bundle": "battle/prefabs/effects/chyue.773ff8.ab",
@@ -15890,6 +16512,99 @@
       ],
       "children": []
     },
+    "ctrail_birth_01_B": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "ctrail_birth_01_F": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "OnPlayEmitter",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "ctrail_birth_01_B",
+        "ctrail_birth_02"
+      ]
+    },
+    "ctrail_birth_02": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "ctrail_idle_B": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "ctrail_idle_F": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "ctrail_idle_B"
+      ]
+    },
+    "ctrail_land_B": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "ctrail_land_F": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "ctrail_land_B"
+      ]
+    },
     "ctrail_skill_01_hit": {
       "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
       "scripts": [
@@ -15919,6 +16634,33 @@
         "ProjectileEffect"
       ],
       "children": []
+    },
+    "ctrail_takeoff_B": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "ctrail_takeoff_F": {
+      "bundle": "battle/prefabs/effects/ctrail.820bba.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "ctrail_takeoff_B"
+      ]
     },
     "curse_buff_01_start": {
       "bundle": "battle/prefabs/effects/curse.c87b48.ab",
@@ -16581,6 +17323,48 @@
       ],
       "children": []
     },
+    "demetr_attack_A_back_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
+    "demetr_attack_A_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "demetr_attack_A_back_start_01"
+      ]
+    },
+    "demetr_attack_B_back_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
+    "demetr_attack_B_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "demetr_attack_B_back_start_01"
+      ]
+    },
     "demetr_attack_hit_01": {
       "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
       "scripts": [
@@ -16595,12 +17379,33 @@
       ],
       "children": []
     },
+    "demetr_skill1_back_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
     "demetr_skill1_hit_01": {
       "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
       "scripts": [
         "ParticleEffect"
       ],
       "children": []
+    },
+    "demetr_skill1_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "demetr_skill1_back_start_01"
+      ]
     },
     "demetr_skill2_buff_01": {
       "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
@@ -16631,10 +17436,40 @@
       ],
       "children": []
     },
+    "demetr_skill3_A_back_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
     "demetr_skill3_A_hit_01": {
       "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "demetr_skill3_A_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "demetr_skill3_A_back_start_01"
+      ]
+    },
+    "demetr_skill3_B_back_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
       ],
       "children": []
     },
@@ -16644,6 +17479,18 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "demetr_skill3_B_start_01": {
+      "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "demetr_skill3_B_back_start_01"
+      ]
     },
     "demetr_skill3_back_01": {
       "bundle": "battle/prefabs/effects/demetr.bc4223.ab",
@@ -17905,6 +18752,25 @@
       ],
       "children": []
     },
+    "ebnhlz_attack_start_01": {
+      "bundle": "battle/prefabs/effects/ebnhlz.96509e.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "ebnhlz_attack_start_01_B"
+      ]
+    },
+    "ebnhlz_attack_start_01_B": {
+      "bundle": "battle/prefabs/effects/ebnhlz.96509e.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "ebnhlz_attack_start_02_orange": {
       "bundle": "battle/prefabs/effects/ebnhlz.96509e.ab",
       "scripts": [
@@ -18093,6 +18959,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "ebnhlz_skill_03_start_C": {
+      "bundle": "battle/prefabs/effects/ebnhlz.96509e.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "ebnhlz_skill_03_start_C_B"
+      ]
     },
     "ebnhlz_skill_03_start_C_B": {
       "bundle": "battle/prefabs/effects/ebnhlz.96509e.ab",
@@ -22607,6 +23484,13 @@
         "ParticleEffect",
         "FxUVRotation",
         "FxUVRotation"
+      ],
+      "children": []
+    },
+    "enemy_blksnk_skill01_trail": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_20.8e3c98.ab",
+      "scripts": [
+        "ProjectileEffect"
       ],
       "children": []
     },
@@ -69418,6 +70302,16 @@
       ],
       "children": []
     },
+    "erato_skill_01_start_F": {
+      "bundle": "battle/prefabs/effects/erato.e31fb3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "erato_skill_01_start_B"
+      ]
+    },
     "erato_skill_01_trail": {
       "bundle": "battle/prefabs/effects/erato.e31fb3.ab",
       "scripts": [
@@ -69425,6 +70319,17 @@
         "FxUVTweenerAdvance"
       ],
       "children": []
+    },
+    "erato_skill_02_buff_01": {
+      "bundle": "battle/prefabs/effects/erato.e31fb3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayEmitter"
+      ],
+      "children": [
+        "erato_skill_02_buff_02_F1",
+        "erato_skill_02_buff_02_F2"
+      ]
     },
     "erato_skill_02_buff_02_B1": {
       "bundle": "battle/prefabs/effects/erato.e31fb3.ab",
@@ -69441,6 +70346,28 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "erato_skill_02_buff_02_F1": {
+      "bundle": "battle/prefabs/effects/erato.e31fb3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "erato_skill_02_buff_02_B1"
+      ]
+    },
+    "erato_skill_02_buff_02_F2": {
+      "bundle": "battle/prefabs/effects/erato.e31fb3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "erato_skill_02_buff_02_B2"
+      ]
     },
     "erato_skill_02_hit": {
       "bundle": "battle/prefabs/effects/erato.e31fb3.ab",
@@ -69958,6 +70885,30 @@
       ],
       "children": []
     },
+    "f12yin_skill_02_buff": {
+      "bundle": "battle/prefabs/effects/f12yin.ffe6f2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "OnPlayEmitter"
+      ],
+      "children": [
+        "f12yin_skill_02_buff_B",
+        "f12yin_skill_02_buff_01"
+      ]
+    },
+    "f12yin_skill_02_buff_01": {
+      "bundle": "battle/prefabs/effects/f12yin.ffe6f2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint"
+      ],
+      "children": [
+        "f12yin_skill_02_buff_B_01"
+      ]
+    },
     "f12yin_skill_02_buff_02": {
       "bundle": "battle/prefabs/effects/f12yin.ffe6f2.ab",
       "scripts": [
@@ -70010,6 +70961,30 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "f12yin_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/f12yin.ffe6f2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "OnPlayEmitter"
+      ],
+      "children": [
+        "f12yin_skill_03_buff_02_B",
+        "f12yin_skill_03_buff_02_01"
+      ]
+    },
+    "f12yin_skill_03_buff_02_01": {
+      "bundle": "battle/prefabs/effects/f12yin.ffe6f2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint"
+      ],
+      "children": [
+        "f12yin_skill_03_buff_02_B_01"
+      ]
     },
     "f12yin_skill_03_buff_02_B": {
       "bundle": "battle/prefabs/effects/f12yin.ffe6f2.ab",
@@ -70081,6 +71056,27 @@
       ],
       "children": []
     },
+    "fang2_skill2_attack_01_B": {
+      "bundle": "battle/prefabs/effects/fang2.7f26bb.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
+    "fang2_skill2_attack_01_F": {
+      "bundle": "battle/prefabs/effects/fang2.7f26bb.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "fang2_skill2_attack_01_B"
+      ]
+    },
     "fang2_skill2_attack_01_FD": {
       "bundle": "battle/prefabs/effects/fang2.7f26bb.ab",
       "scripts": [
@@ -70131,6 +71127,25 @@
       "bundle": "battle/prefabs/effects/fartth.7bccb0.ab",
       "scripts": [
         "ProjectileEffect"
+      ],
+      "children": []
+    },
+    "fartth_attack_buff_01": {
+      "bundle": "battle/prefabs/effects/fartth.7bccb0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "fartth_attack_buff_01_B"
+      ]
+    },
+    "fartth_attack_buff_01_B": {
+      "bundle": "battle/prefabs/effects/fartth.7bccb0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
       ],
       "children": []
     },
@@ -70185,6 +71200,21 @@
       ],
       "children": []
     },
+    "fartth_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/fartth.7bccb0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "OnPlayEmitter",
+        "SwitchableBackEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "fartth_skill_03_buff_02_XZ",
+        "fartth_skill_03_buff_02_B"
+      ]
+    },
     "fartth_skill_03_buff_02_B": {
       "bundle": "battle/prefabs/effects/fartth.7bccb0.ab",
       "scripts": [
@@ -70213,6 +71243,17 @@
         "FollowDirection"
       ],
       "children": []
+    },
+    "fartth_skill_03_buff_04": {
+      "bundle": "battle/prefabs/effects/fartth.7bccb0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "fartth_skill_03_buff_04_B"
+      ]
     },
     "fartth_skill_03_buff_04_B": {
       "bundle": "battle/prefabs/effects/fartth.7bccb0.ab",
@@ -71956,6 +72997,20 @@
       ],
       "children": []
     },
+    "gdglow_skill_02_buff_front_01": {
+      "bundle": "battle/prefabs/effects/gdglow.5ac3c5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "gdglow_skill_02_buff_back_01"
+      ]
+    },
     "gdglow_skill_02_start_01": {
       "bundle": "battle/prefabs/effects/gdglow.5ac3c5.ab",
       "scripts": [
@@ -72223,6 +73278,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "ghost2_skill_02_buff_03": {
+      "bundle": "battle/prefabs/effects/ghost2.1a7b43.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
     },
     "ghost2_skill_03_buff_01": {
       "bundle": "battle/prefabs/effects/ghost2.1a7b43.ab",
@@ -73186,6 +74252,27 @@
       ],
       "children": []
     },
+    "greyy2_attack_start": {
+      "bundle": "battle/prefabs/effects/greyy2.b6d4ab.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection"
+      ],
+      "children": [
+        "greyy2_attack_start_B"
+      ]
+    },
+    "greyy2_attack_start_B": {
+      "bundle": "battle/prefabs/effects/greyy2.b6d4ab.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
     "greyy2_attack_trail": {
       "bundle": "battle/prefabs/effects/greyy2.b6d4ab.ab",
       "scripts": [
@@ -73204,6 +74291,26 @@
       "bundle": "battle/prefabs/effects/greyy2.b6d4ab.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "greyy2_skill_02_start": {
+      "bundle": "battle/prefabs/effects/greyy2.b6d4ab.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "greyy2_skill_02_start_B"
+      ]
+    },
+    "greyy2_skill_02_start_B": {
+      "bundle": "battle/prefabs/effects/greyy2.b6d4ab.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
       ],
       "children": []
     },
@@ -73771,6 +74878,25 @@
       ],
       "children": []
     },
+    "halo2_brith_01": {
+      "bundle": "battle/prefabs/effects/halo2.1396da.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "halo2_brith_01_B"
+      ]
+    },
+    "halo2_brith_01_B": {
+      "bundle": "battle/prefabs/effects/halo2.1396da.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
     "halo2_skill_01_buff_01": {
       "bundle": "battle/prefabs/effects/halo2.1396da.ab",
       "scripts": [
@@ -74284,6 +75410,13 @@
       ],
       "children": []
     },
+    "harold_attack_trail_01": {
+      "bundle": "battle/prefabs/effects/harold.969925.ab",
+      "scripts": [
+        "ProjectileEffect"
+      ],
+      "children": []
+    },
     "harold_skill_02_buff_01": {
       "bundle": "battle/prefabs/effects/harold.969925.ab",
       "scripts": [
@@ -74303,6 +75436,13 @@
       "bundle": "battle/prefabs/effects/harold.969925.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "harold_skill_02_trail_01": {
+      "bundle": "battle/prefabs/effects/harold.969925.ab",
+      "scripts": [
+        "ProjectileEffect"
       ],
       "children": []
     },
@@ -75172,6 +76312,13 @@
       ],
       "children": []
     },
+    "heyak_skill_02_trail_01": {
+      "bundle": "battle/prefabs/effects/heyak.950f3a.ab",
+      "scripts": [
+        "ProjectileEffect"
+      ],
+      "children": []
+    },
     "heyak_skill_03_buff_01": {
       "bundle": "battle/prefabs/effects/heyak.950f3a.ab",
       "scripts": [
@@ -75588,6 +76735,25 @@
       ],
       "children": []
     },
+    "horn_buff_01_start_back": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "horn_buff_01_start_front": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "horn_buff_01_start_back"
+      ]
+    },
     "horn_skill_01_hit": {
       "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
       "scripts": [
@@ -75642,6 +76808,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "horn_skill_01_start_02_02_front": {
+      "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "horn_skill_01_start_02_02_back"
+      ]
     },
     "horn_skill_01_trail_02": {
       "bundle": "battle/prefabs/effects/horn.d51c8e.ab",
@@ -76602,6 +77779,44 @@
       ],
       "children": []
     },
+    "humus_attack_start_02": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "humus_attack_start_02_B"
+      ]
+    },
+    "humus_attack_start_02_B": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "humus_attack_start_03": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "humus_attack_start_03_B"
+      ]
+    },
+    "humus_attack_start_03_B": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "humus_buff_01": {
       "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
       "scripts": [
@@ -76621,6 +77836,25 @@
       "scripts": [
         "ParticleEffect",
         "FxDelay"
+      ],
+      "children": []
+    },
+    "humus_buff_04": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "humus_buff_04_B"
+      ]
+    },
+    "humus_buff_04_B": {
+      "bundle": "battle/prefabs/effects/humus.5d00cf.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
       ],
       "children": []
     },
@@ -76746,6 +77980,44 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "iana_skill02_buff_01_B": {
+      "bundle": "battle/prefabs/effects/iana.e0ac23.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "iana_skill02_buff_01_F": {
+      "bundle": "battle/prefabs/effects/iana.e0ac23.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "iana_skill02_buff_01_B"
+      ]
+    },
+    "iana_skill02_buff_02_B": {
+      "bundle": "battle/prefabs/effects/iana.e0ac23.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "iana_skill02_buff_02_F": {
+      "bundle": "battle/prefabs/effects/iana.e0ac23.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint"
+      ],
+      "children": [
+        "iana_skill02_buff_02_B"
+      ]
     },
     "iana_skill02_buff_03": {
       "bundle": "battle/prefabs/effects/iana.e0ac23.ab",
@@ -77360,6 +78632,23 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "irene_attack_start_back_01": {
+      "bundle": "battle/prefabs/effects/irene.9ac48b.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "irene_attack_start_front_01": {
+      "bundle": "battle/prefabs/effects/irene.9ac48b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "irene_attack_start_back_01"
+      ]
     },
     "irene_skill_01_range_equipment_01": {
       "bundle": "battle/prefabs/effects/irene.9ac48b.ab",
@@ -78003,6 +79292,17 @@
       ],
       "children": []
     },
+    "jesca2_attack_start_01": {
+      "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "jesca2_attack_start_01_up"
+      ]
+    },
     "jesca2_attack_start_01_02": {
       "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
       "scripts": [
@@ -78012,6 +79312,14 @@
       "children": []
     },
     "jesca2_attack_start_01_down": {
+      "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "jesca2_attack_start_01_up": {
       "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
       "scripts": [
         "FxDelay",
@@ -78048,6 +79356,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "jesca2_skill_01_start_01": {
+      "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "jesca2_skill_01_start_01_up"
+      ]
     },
     "jesca2_skill_01_start_01_02": {
       "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
@@ -78115,6 +79434,17 @@
       ],
       "children": []
     },
+    "jesca2_skill_02_start_02": {
+      "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "jesca2_skill_02_start_02_up"
+      ]
+    },
     "jesca2_skill_02_start_02_down": {
       "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
       "scripts": [
@@ -78163,6 +79493,17 @@
       ],
       "children": []
     },
+    "jesca2_skill_03_start_01": {
+      "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "jesca2_skill_03_start_01_up"
+      ]
+    },
     "jesca2_skill_03_start_01_02": {
       "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
       "scripts": [
@@ -78186,6 +79527,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "jesca2_skill_03_start_02": {
+      "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "jesca2_skill_03_start_02_up"
+      ]
     },
     "jesca2_skill_03_start_02_down": {
       "bundle": "battle/prefabs/effects/jesca2.35efbe.ab",
@@ -78326,6 +79678,18 @@
       ],
       "children": []
     },
+    "ju_skill_01_buff_01": {
+      "bundle": "battle/prefabs/effects/ju.52d00b.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "ju_skill_01_hit": {
       "bundle": "battle/prefabs/effects/ju.52d00b.ab",
       "scripts": [
@@ -78366,6 +79730,17 @@
         "FollowDirection"
       ],
       "children": []
+    },
+    "ju_skill_02_buff_02": {
+      "bundle": "battle/prefabs/effects/ju.52d00b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
     },
     "ju_skill_02_hit_01": {
       "bundle": "battle/prefabs/effects/ju.52d00b.ab",
@@ -78948,6 +80323,25 @@
       "bundle": "battle/prefabs/effects/kalts2.03fff1.ab",
       "scripts": [
         "ProjectileEffect"
+      ],
+      "children": []
+    },
+    "kalts2_skill_03_buff_01": {
+      "bundle": "battle/prefabs/effects/kalts2.03fff1.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "kalts2_skill_03_buff_01_back_01"
+      ]
+    },
+    "kalts2_skill_03_buff_01_back_01": {
+      "bundle": "battle/prefabs/effects/kalts2.03fff1.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection"
       ],
       "children": []
     },
@@ -79568,6 +80962,18 @@
       ],
       "children": []
     },
+    "kjera_token_default": {
+      "bundle": "battle/prefabs/effects/kjera.989a91.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "kjera_token_B_01"
+      ]
+    },
     "kjera_token_hide_01": {
       "bundle": "battle/prefabs/effects/kjera.989a91.ab",
       "scripts": [
@@ -79734,6 +81140,13 @@
       ],
       "children": []
     },
+    "kroos2_skill_01_trail": {
+      "bundle": "battle/prefabs/effects/kroos2.ae41a4.ab",
+      "scripts": [
+        "ProjectileEffect"
+      ],
+      "children": []
+    },
     "kroos2_skill_02_buff_01": {
       "bundle": "battle/prefabs/effects/kroos2.ae41a4.ab",
       "scripts": [
@@ -79790,6 +81203,20 @@
       ],
       "children": []
     },
+    "kroos2_skill_02_trail_01": {
+      "bundle": "battle/prefabs/effects/kroos2.ae41a4.ab",
+      "scripts": [
+        "ProjectileEffect"
+      ],
+      "children": []
+    },
+    "kroos2_skill_02_trail_02": {
+      "bundle": "battle/prefabs/effects/kroos2.ae41a4.ab",
+      "scripts": [
+        "ProjectileEffect"
+      ],
+      "children": []
+    },
     "kroos_buff_01": {
       "bundle": "battle/prefabs/effects/kroos.443dd3.ab",
       "scripts": [
@@ -79808,6 +81235,35 @@
       "bundle": "battle/prefabs/effects/laios.218eb7.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "laios_attack_start_01": {
+      "bundle": "battle/prefabs/effects/laios.218eb7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "laios_attack_start_02"
+      ]
+    },
+    "laios_attack_start_02": {
+      "bundle": "battle/prefabs/effects/laios.218eb7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
       ],
       "children": []
     },
@@ -79854,6 +81310,21 @@
       ],
       "children": []
     },
+    "laios_skill_02_end_F": {
+      "bundle": "battle/prefabs/effects/laios.218eb7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "laios_skill_02_end_B"
+      ]
+    },
     "laios_skill_02_hit": {
       "bundle": "battle/prefabs/effects/laios.218eb7.ab",
       "scripts": [
@@ -79875,6 +81346,18 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "laios_skill_02_start_F": {
+      "bundle": "battle/prefabs/effects/laios.218eb7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection"
+      ],
+      "children": [
+        "laios_skill_02_start_B"
+      ]
     },
     "lasher_attack_start_01": {
       "bundle": "battle/prefabs/effects/lasher.5ffc2d.ab",
@@ -80220,6 +81703,18 @@
         "EmptyEffect"
       ],
       "children": []
+    },
+    "leizi2_skill_02_start": {
+      "bundle": "battle/prefabs/effects/leizi2.049aed.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "leizi2_skill_02_start_back"
+      ]
     },
     "leizi2_skill_02_start_back": {
       "bundle": "battle/prefabs/effects/leizi2.049aed.ab",
@@ -80739,6 +82234,14 @@
       ],
       "children": []
     },
+    "leto_attack_01_start_01_B": {
+      "bundle": "battle/prefabs/effects/leto.4b7c20.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "leto_attack_01_start_01_Down": {
       "bundle": "battle/prefabs/effects/leto.4b7c20.ab",
       "scripts": [
@@ -80746,6 +82249,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "leto_attack_01_start_01_F": {
+      "bundle": "battle/prefabs/effects/leto.4b7c20.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "leto_attack_01_start_01_B"
+      ]
     },
     "leto_attack_01_start_02": {
       "bundle": "battle/prefabs/effects/leto.4b7c20.ab",
@@ -81220,6 +82734,35 @@
       ],
       "children": []
     },
+    "ling_skill_03_buff_front_01": {
+      "bundle": "battle/prefabs/effects/ling.b7b7aa.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "ling_skill_03_buff_back_01"
+      ]
+    },
+    "ling_skill_03_buff_front_02": {
+      "bundle": "battle/prefabs/effects/ling.b7b7aa.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "ling_skill_03_buff_back_02"
+      ]
+    },
     "ling_skill_03_hit_01": {
       "bundle": "battle/prefabs/effects/ling.b7b7aa.ab",
       "scripts": [
@@ -81662,6 +83205,25 @@
       ],
       "children": []
     },
+    "logos_attack_start_02_B": {
+      "bundle": "battle/prefabs/effects/logos.5b7104.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "logos_attack_start_02_F": {
+      "bundle": "battle/prefabs/effects/logos.5b7104.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "logos_attack_start_02_B"
+      ]
+    },
     "logos_attack_start_03": {
       "bundle": "battle/prefabs/effects/logos.5b7104.ab",
       "scripts": [
@@ -81749,6 +83311,25 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "logos_skill2_buff_03_B": {
+      "bundle": "battle/prefabs/effects/logos.5b7104.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
+    "logos_skill2_buff_03_F": {
+      "bundle": "battle/prefabs/effects/logos.5b7104.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "logos_skill2_buff_03_B"
+      ]
     },
     "logos_skill2_line_01": {
       "bundle": "battle/prefabs/effects/logos.5b7104.ab",
@@ -82057,6 +83638,25 @@
       ],
       "children": []
     },
+    "lslime_skill_01_range": {
+      "bundle": "battle/prefabs/effects/lslime.a0d977.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "lslime_skill_01_range_back"
+      ]
+    },
+    "lslime_skill_01_range_back": {
+      "bundle": "battle/prefabs/effects/lslime.a0d977.ab",
+      "scripts": [
+        "FxLODSetting",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "lumen_attack_01_hit": {
       "bundle": "battle/prefabs/effects/lumen.250d8a.ab",
       "scripts": [
@@ -82305,6 +83905,25 @@
       ],
       "children": []
     },
+    "luton_skill02_02": {
+      "bundle": "battle/prefabs/effects/luton.42a210.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint"
+      ],
+      "children": [
+        "luton_skill02_02_B"
+      ]
+    },
+    "luton_skill02_02_B": {
+      "bundle": "battle/prefabs/effects/luton.42a210.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "luton_skill02_hit": {
       "bundle": "battle/prefabs/effects/luton.42a210.ab",
       "scripts": [
@@ -82449,6 +84068,31 @@
       ],
       "children": []
     },
+    "makoto_attack_b_start_01": {
+      "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection",
+        "FinishEffectViaOwnerBuff",
+        "FxUVRotation"
+      ],
+      "children": [
+        "makoto_attack_b_start_01_back"
+      ]
+    },
+    "makoto_attack_b_start_01_back": {
+      "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "FinishEffectViaOwnerBuff",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
     "makoto_change_01": {
       "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
       "scripts": [
@@ -82479,12 +84123,33 @@
       ],
       "children": []
     },
+    "makoto_skill_01_start_01": {
+      "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "makoto_skill_01_start_01_back"
+      ]
+    },
     "makoto_skill_01_start_01_back": {
       "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
       "scripts": [
         "ParticleEffect"
       ],
       "children": []
+    },
+    "makoto_skill_01_start_02": {
+      "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FinishEffectViaOwnerBuff"
+      ],
+      "children": [
+        "makoto_skill_01_start_02_back"
+      ]
     },
     "makoto_skill_01_start_02_back": {
       "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
@@ -82579,6 +84244,18 @@
       ],
       "children": []
     },
+    "makoto_skill_03_p1_start_A_01": {
+      "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect",
+        "FinishEffectViaOwnerBuff"
+      ],
+      "children": [
+        "makoto_skill_03_p1_start_A_01_back"
+      ]
+    },
     "makoto_skill_03_p1_start_A_01_back": {
       "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
       "scripts": [
@@ -82587,6 +84264,18 @@
         "FinishEffectViaOwnerBuff"
       ],
       "children": []
+    },
+    "makoto_skill_03_p1_start_B_01": {
+      "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect",
+        "FinishEffectViaOwnerBuff"
+      ],
+      "children": [
+        "makoto_skill_03_p1_start_B_01_back"
+      ]
     },
     "makoto_skill_03_p1_start_B_01_back": {
       "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
@@ -85232,6 +86921,44 @@
       ],
       "children": []
     },
+    "marcil_skill_02_buff_back_01": {
+      "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
+    "marcil_skill_02_buff_back_02": {
+      "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
+    "marcil_skill_02_buff_front_01": {
+      "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "marcil_skill_02_buff_back_01"
+      ]
+    },
+    "marcil_skill_02_buff_front_02": {
+      "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "marcil_skill_02_buff_back_02"
+      ]
+    },
     "marcil_skill_02_chant_01": {
       "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
       "scripts": [
@@ -85349,6 +87076,14 @@
       ],
       "children": []
     },
+    "marcil_skill_03_chant_back_01": {
+      "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint"
+      ],
+      "children": []
+    },
     "marcil_skill_03_chant_end_01": {
       "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
       "scripts": [
@@ -85356,6 +87091,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "marcil_skill_03_chant_front_01": {
+      "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "marcil_skill_03_chant_back_01"
+      ]
     },
     "marcil_skill_03_range_01": {
       "bundle": "battle/prefabs/effects/marcil.b4b083.ab",
@@ -85566,7 +87312,26 @@
       ],
       "children": []
     },
+    "mcnist_attack_01_start_01": {
+      "bundle": "battle/prefabs/effects/mcnist.e9a201.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "mcnist_attack_01_start_01_up"
+      ]
+    },
     "mcnist_attack_01_start_01_down": {
+      "bundle": "battle/prefabs/effects/mcnist.e9a201.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "mcnist_attack_01_start_01_up": {
       "bundle": "battle/prefabs/effects/mcnist.e9a201.ab",
       "scripts": [
         "FxDelay",
@@ -85590,6 +87355,17 @@
       ],
       "children": []
     },
+    "mcnist_skill_01_start_01": {
+      "bundle": "battle/prefabs/effects/mcnist.e9a201.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "mcnist_skill_01_start_01_up"
+      ]
+    },
     "mcnist_skill_01_start_01_down": {
       "bundle": "battle/prefabs/effects/mcnist.e9a201.ab",
       "scripts": [
@@ -85605,6 +87381,19 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "mcnist_skill_01_start_02": {
+      "bundle": "battle/prefabs/effects/mcnist.e9a201.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": [
+        "mcnist_skill_01_start_02_up"
+      ]
     },
     "mcnist_skill_01_start_02_down": {
       "bundle": "battle/prefabs/effects/mcnist.e9a201.ab",
@@ -86719,6 +88508,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "monstr_skill_02_buff_01_F": {
+      "bundle": "battle/prefabs/effects/monstr.c7e747.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint"
+      ],
+      "children": [
+        "monstr_skill_02_buff_01_B"
+      ]
     },
     "monstr_skill_02_buff_02": {
       "bundle": "battle/prefabs/effects/monstr.c7e747.ab",
@@ -88274,6 +90074,18 @@
       ],
       "children": []
     },
+    "ncdeer_skill_01_buff_02": {
+      "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FollowDirection"
+      ],
+      "children": [
+        "ncdeer_skill_01_buff_02_b"
+      ]
+    },
     "ncdeer_skill_01_buff_02_b": {
       "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
       "scripts": [
@@ -88282,6 +90094,18 @@
         "FollowDirection"
       ],
       "children": []
+    },
+    "ncdeer_skill_01_buff_03": {
+      "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FollowDirection"
+      ],
+      "children": [
+        "ncdeer_skill_01_buff_03_b"
+      ]
     },
     "ncdeer_skill_01_buff_03_b": {
       "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
@@ -88323,6 +90147,21 @@
       ],
       "children": []
     },
+    "ncdeer_skill_02_buff_02": {
+      "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FollowDirection",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "ncdeer_skill_02_buff_02_b"
+      ]
+    },
     "ncdeer_skill_02_buff_02_b": {
       "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
       "scripts": [
@@ -88335,6 +90174,17 @@
       ],
       "children": []
     },
+    "ncdeer_skill_02_buff_03": {
+      "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection"
+      ],
+      "children": [
+        "ncdeer_skill_02_buff_03_b"
+      ]
+    },
     "ncdeer_skill_02_buff_03_b": {
       "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
       "scripts": [
@@ -88343,6 +90193,19 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "ncdeer_skill_02_buff_04": {
+      "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FollowDirection",
+        "FxUVTweener"
+      ],
+      "children": [
+        "ncdeer_skill_02_buff_04_b"
+      ]
     },
     "ncdeer_skill_02_buff_04_b": {
       "bundle": "battle/prefabs/effects/ncdeer.c65f2b.ab",
@@ -88480,6 +90343,21 @@
       ],
       "children": []
     },
+    "nearl2_skill_03_buff_02_a": {
+      "bundle": "battle/prefabs/effects/nearl2.f1ee64.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "OnPlayEmitter",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "nearl2_skill_03_buff_02_b",
+        "nearl2_skill_03_buff_03_a"
+      ]
+    },
     "nearl2_skill_03_buff_02_b": {
       "bundle": "battle/prefabs/effects/nearl2.f1ee64.ab",
       "scripts": [
@@ -88489,6 +90367,26 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "nearl2_skill_03_buff_03_a": {
+      "bundle": "battle/prefabs/effects/nearl2.f1ee64.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "nearl2_skill_03_buff_03_b"
+      ]
     },
     "nearl2_skill_03_buff_03_b": {
       "bundle": "battle/prefabs/effects/nearl2.f1ee64.ab",
@@ -91262,6 +93160,44 @@
       ],
       "children": []
     },
+    "phatm2_attack_start_01": {
+      "bundle": "battle/prefabs/effects/phatm2.c653da.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "phatm2_attack_start_01_back"
+      ]
+    },
+    "phatm2_attack_start_01_back": {
+      "bundle": "battle/prefabs/effects/phatm2.c653da.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "phatm2_attack_start_02": {
+      "bundle": "battle/prefabs/effects/phatm2.c653da.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "phatm2_attack_start_02_back"
+      ]
+    },
+    "phatm2_attack_start_02_back": {
+      "bundle": "battle/prefabs/effects/phatm2.c653da.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "phatm2_birth_01": {
       "bundle": "battle/prefabs/effects/phatm2.c653da.ab",
       "scripts": [
@@ -91715,6 +93651,27 @@
       "scripts": [
         "ParticleEffect",
         "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "philae_attack_start": {
+      "bundle": "battle/prefabs/effects/philae.2c57a0.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVRotation"
+      ],
+      "children": [
+        "philae_attack_start_B"
+      ]
+    },
+    "philae_attack_start_B": {
+      "bundle": "battle/prefabs/effects/philae.2c57a0.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
         "FxUVRotation"
       ],
       "children": []
@@ -93258,7 +95215,26 @@
       ],
       "children": []
     },
+    "ray_attack_start_01": {
+      "bundle": "battle/prefabs/effects/ray.6d6638.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "ray_attack_start_01_up"
+      ]
+    },
     "ray_attack_start_01_down": {
+      "bundle": "battle/prefabs/effects/ray.6d6638.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "ray_attack_start_01_up": {
       "bundle": "battle/prefabs/effects/ray.6d6638.ab",
       "scripts": [
         "FxDelay",
@@ -93322,6 +95298,17 @@
       ],
       "children": []
     },
+    "ray_skill_02_buff_01_F": {
+      "bundle": "battle/prefabs/effects/ray.6d6638.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "ray_skill_02_buff_01_B"
+      ]
+    },
     "ray_skill_02_buff_02": {
       "bundle": "battle/prefabs/effects/ray.6d6638.ab",
       "scripts": [
@@ -93336,6 +95323,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "ray_skill_02_start_01": {
+      "bundle": "battle/prefabs/effects/ray.6d6638.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "ray_skill_02_start_01_up"
+      ]
     },
     "ray_skill_02_start_01_down": {
       "bundle": "battle/prefabs/effects/ray.6d6638.ab",
@@ -93386,6 +95384,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "ray_skill_03_start_01": {
+      "bundle": "battle/prefabs/effects/ray.6d6638.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "ray_skill_03_start_01_up"
+      ]
     },
     "ray_skill_03_start_01_down": {
       "bundle": "battle/prefabs/effects/ray.6d6638.ab",
@@ -93576,6 +95585,16 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "rdoc_skill_01_start_01_02": {
+      "bundle": "battle/prefabs/effects/rdoc.e30f29.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rdoc_b_skill_01_start_01_02"
+      ]
     },
     "rdoc_skill_01_start_02": {
       "bundle": "battle/prefabs/effects/rdoc.e30f29.ab",
@@ -93855,6 +95874,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "reed2_skill_03_buff_04": {
+      "bundle": "battle/prefabs/effects/reed2.1fb562.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "reed2_skill_03_buff_back_04"
+      ]
     },
     "reed2_skill_03_buff_back_04": {
       "bundle": "battle/prefabs/effects/reed2.1fb562.ab",
@@ -94367,6 +96397,17 @@
       ],
       "children": []
     },
+    "rmixer_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/rmixer.4e3a3a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rmixer_skill_03_buff_02_back"
+      ]
+    },
     "rmixer_skill_03_buff_02_back": {
       "bundle": "battle/prefabs/effects/rmixer.4e3a3a.ab",
       "scripts": [
@@ -94543,6 +96584,30 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "rockr_skill_02_buff_F_01_x": {
+      "bundle": "battle/prefabs/effects/rockr.ea62b0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection",
+        "FxUVTweener"
+      ],
+      "children": [
+        "rockr_skill_02_buff_B_01_x"
+      ]
+    },
+    "rockr_skill_02_buff_F_02_x": {
+      "bundle": "battle/prefabs/effects/rockr.ea62b0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection",
+        "FxUVTweener"
+      ],
+      "children": [
+        "rockr_skill_02_buff_B_02_x"
+      ]
     },
     "rockr_skill_02_hit_01": {
       "bundle": "battle/prefabs/effects/rockr.ea62b0.ab",
@@ -95278,6 +97343,16 @@
       ],
       "children": []
     },
+    "rosmon_attack_A_start": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rosmon_attack_A_start_B"
+      ]
+    },
     "rosmon_attack_A_start_02": {
       "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
       "scripts": [
@@ -95287,11 +97362,35 @@
       ],
       "children": []
     },
+    "rosmon_attack_A_start_B": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "rosmon_attack_B_hit_01": {
       "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
       "scripts": [
         "ParticleEffect",
         "FxUVTweener"
+      ],
+      "children": []
+    },
+    "rosmon_attack_B_start": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rosmon_attack_B_start_B"
+      ]
+    },
+    "rosmon_attack_B_start_B": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect"
       ],
       "children": []
     },
@@ -95334,6 +97433,16 @@
       ],
       "children": []
     },
+    "rosmon_skill_01_A_start": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rosmon_skill_01_A_start_B"
+      ]
+    },
     "rosmon_skill_01_A_start_02": {
       "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
       "scripts": [
@@ -95367,6 +97476,33 @@
       ],
       "children": []
     },
+    "rosmon_skill_02_buff": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "rosmon_skill_02_buff_B"
+      ]
+    },
+    "rosmon_skill_02_buff_01": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rosmon_skill_02_buff_01_B"
+      ]
+    },
     "rosmon_skill_02_buff_01_B": {
       "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
       "scripts": [
@@ -95374,6 +97510,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "rosmon_skill_02_buff_02": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rosmon_skill_02_buff_02_B"
+      ]
     },
     "rosmon_skill_02_buff_02_B": {
       "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
@@ -95506,6 +97653,17 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "rosmon_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "rosmon_skill_03_buff_02_B"
+      ]
     },
     "rosmon_skill_03_buff_02_B": {
       "bundle": "battle/prefabs/effects/rosmon.b169a8.ab",
@@ -95919,6 +98077,17 @@
         "FxUVRotation"
       ],
       "children": []
+    },
+    "sbell2_skill_03_buff_02": {
+      "bundle": "battle/prefabs/effects/sbell2.ebf282.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
     },
     "sbell2_skill_03_flow": {
       "bundle": "battle/prefabs/effects/sbell2.ebf282.ab",
@@ -96928,6 +99097,25 @@
       ],
       "children": []
     },
+    "siege2_attack_start_02": {
+      "bundle": "battle/prefabs/effects/siege2.dff9ca.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "siege2_attack_start_02_back"
+      ]
+    },
+    "siege2_attack_start_02_back": {
+      "bundle": "battle/prefabs/effects/siege2.dff9ca.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "siege2_buff_01": {
       "bundle": "battle/prefabs/effects/siege2.dff9ca.ab",
       "scripts": [
@@ -97483,6 +99671,27 @@
       ],
       "children": []
     },
+    "skybx_skill_02_start_F_Close_01": {
+      "bundle": "battle/prefabs/effects/skybx.78804b.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "skybx_skill_02_start_B_Close_01"
+      ]
+    },
+    "skybx_skill_02_start_F_Loop_01": {
+      "bundle": "battle/prefabs/effects/skybx.78804b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "skybx_skill_02_start_B_Loop_01"
+      ]
+    },
     "skybx_skill_02_start_Loop_Down_01": {
       "bundle": "battle/prefabs/effects/skybx.78804b.ab",
       "scripts": [
@@ -97654,6 +99863,29 @@
       ],
       "children": []
     },
+    "sleach_attack_start_01": {
+      "bundle": "battle/prefabs/effects/sleach.8e87f7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": [
+        "sleach_attack_start_01_back"
+      ]
+    },
+    "sleach_attack_start_01_back": {
+      "bundle": "battle/prefabs/effects/sleach.8e87f7.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FxUVTweener",
+        "FxUVTweener"
+      ],
+      "children": []
+    },
     "sleach_buff_01": {
       "bundle": "battle/prefabs/effects/sleach.8e87f7.ab",
       "scripts": [
@@ -97680,6 +99912,17 @@
         "FxUVTweener"
       ],
       "children": []
+    },
+    "sleach_skill_02_buff_02": {
+      "bundle": "battle/prefabs/effects/sleach.8e87f7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint"
+      ],
+      "children": [
+        "common_empty"
+      ]
     },
     "sleach_skill_02_ground_01": {
       "bundle": "battle/prefabs/effects/sleach.8e87f7.ab",
@@ -98571,6 +100814,23 @@
       ],
       "children": []
     },
+    "spuria_attack_start_01": {
+      "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "spuria_attack_start_02"
+      ]
+    },
+    "spuria_attack_start_02": {
+      "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "spuria_attack_start_03": {
       "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
       "scripts": [
@@ -98624,6 +100884,17 @@
       ],
       "children": []
     },
+    "spuria_skill_02_buff_wing_01_F": {
+      "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "spuria_skill_02_buff_wing_01_B"
+      ]
+    },
     "spuria_skill_02_buff_wing_02_B": {
       "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
       "scripts": [
@@ -98631,6 +100902,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "spuria_skill_02_buff_wing_02_F": {
+      "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "spuria_skill_02_buff_wing_02_B"
+      ]
     },
     "spuria_skill_02_buff_wing_03_B": {
       "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
@@ -98640,6 +100922,17 @@
       ],
       "children": []
     },
+    "spuria_skill_02_buff_wing_03_F": {
+      "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "spuria_skill_02_buff_wing_03_B"
+      ]
+    },
     "spuria_skill_02_buff_wing_04_B": {
       "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
       "scripts": [
@@ -98647,6 +100940,17 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "spuria_skill_02_buff_wing_04_F": {
+      "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "spuria_skill_02_buff_wing_04_B"
+      ]
     },
     "spuria_skill_02_drone_allay": {
       "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
@@ -98663,6 +100967,16 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "spuria_skill_02_start_01": {
+      "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "spuria_skill_02_start_02"
+      ]
     },
     "spuria_skill_02_start_02": {
       "bundle": "battle/prefabs/effects/spuria.2d37e2.ab",
@@ -99309,6 +101623,20 @@
       ],
       "children": []
     },
+    "surtr_skill_03_buff": {
+      "bundle": "battle/prefabs/effects/surtr.d5281a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "OnPlayEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "surtr_skill_03_buff_02",
+        "surtr_skill_03_buff_03",
+        "surtr_skill_03_buff_04"
+      ]
+    },
     "surtr_skill_03_buff_02": {
       "bundle": "battle/prefabs/effects/surtr.d5281a.ab",
       "scripts": [
@@ -99322,12 +101650,36 @@
       ],
       "children": []
     },
+    "surtr_skill_03_buff_03": {
+      "bundle": "battle/prefabs/effects/surtr.d5281a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweener"
+      ],
+      "children": [
+        "surtr_skill_03_buff_03_b"
+      ]
+    },
     "surtr_skill_03_buff_03_b": {
       "bundle": "battle/prefabs/effects/surtr.d5281a.ab",
       "scripts": [
         "ParticleEffect"
       ],
       "children": []
+    },
+    "surtr_skill_03_buff_04": {
+      "bundle": "battle/prefabs/effects/surtr.d5281a.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "FxUVTweener"
+      ],
+      "children": [
+        "surtr_skill_03_buff_04_b"
+      ]
     },
     "surtr_skill_03_buff_04_b": {
       "bundle": "battle/prefabs/effects/surtr.d5281a.ab",
@@ -99372,6 +101724,26 @@
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "svash2_attack_start_A_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "svash2_attack_start_A_01_back"
+      ]
+    },
+    "svash2_attack_start_A_01_back": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection"
       ],
       "children": []
     },
@@ -99540,6 +101912,28 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "svash2_skill_03_combat_start_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
+    "svash2_skill_03_combat_start_01_2": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
     },
     "svash2_skill_03_combat_start_02": {
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
@@ -99800,6 +102194,14 @@
       ],
       "children": []
     },
+    "swire2_skill_03_trail": {
+      "bundle": "battle/prefabs/effects/swire2.486fe2.ab",
+      "scripts": [
+        "ProjectileEffect",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
     "swire_attack_01_hit": {
       "bundle": "battle/prefabs/effects/swire.99601a.ab",
       "scripts": [
@@ -100008,6 +102410,18 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "tachak_skill_02_start": {
+      "bundle": "battle/prefabs/effects/tachak.647bb3.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "tachak_skill_02_start_B"
+      ]
     },
     "tachak_skill_02_start_B": {
       "bundle": "battle/prefabs/effects/tachak.647bb3.ab",
@@ -101179,6 +103593,20 @@
       ],
       "children": []
     },
+    "threye_skill_02_buff_01": {
+      "bundle": "battle/prefabs/effects/threye.b1c04f.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "OnPlayEmitter"
+      ],
+      "children": [
+        "common_empty",
+        "threye_skill_02_buff_02",
+        "threye_skill_02_buff_03"
+      ]
+    },
     "threye_skill_02_buff_02": {
       "bundle": "battle/prefabs/effects/threye.b1c04f.ab",
       "scripts": [
@@ -101795,6 +104223,29 @@
       ],
       "children": []
     },
+    "tippi_land_B": {
+      "bundle": "battle/prefabs/effects/tippi.4a880d.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "tippi_land_F": {
+      "bundle": "battle/prefabs/effects/tippi.4a880d.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "FxUVRotation"
+      ],
+      "children": [
+        "tippi_land_B"
+      ]
+    },
     "tippi_line_01_1": {
       "bundle": "battle/prefabs/effects/tippi.4a880d.ab",
       "scripts": [
@@ -101898,6 +104349,29 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "tippi_takeoff_B": {
+      "bundle": "battle/prefabs/effects/tippi.4a880d.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
+    "tippi_takeoff_F": {
+      "bundle": "battle/prefabs/effects/tippi.4a880d.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowMountPoint",
+        "FxUVRotation"
+      ],
+      "children": [
+        "tippi_takeoff_B"
+      ]
     },
     "titi_attack_hit_01": {
       "bundle": "battle/prefabs/effects/titi.bc7279.ab",
@@ -102615,6 +105089,16 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "toddi_skill_02_buff_02": {
+      "bundle": "battle/prefabs/effects/toddi.ffcad0.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "toddi_skill_02_buff_02_back"
+      ]
     },
     "toddi_skill_02_buff_02_back": {
       "bundle": "battle/prefabs/effects/toddi.ffcad0.ab",
@@ -103596,6 +106080,42 @@
       "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
       "scripts": [
         "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "token_jesca2_jckshd_skill_01_buff_01": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "token_jesca2_jckshd_skill_01_buff_01_back"
+      ]
+    },
+    "token_jesca2_jckshd_skill_01_buff_01_back": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "token_jesca2_jckshd_skill_03_buff_01": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "token_jesca2_jckshd_skill_03_buff_01_back"
+      ]
+    },
+    "token_jesca2_jckshd_skill_03_buff_01_back": {
+      "bundle": "pkgrps/btl_pfb_fx_token_1.8aaac5.ab",
+      "scripts": [
         "ParticleEffect"
       ],
       "children": []
@@ -114042,6 +116562,36 @@
       ],
       "children": []
     },
+    "vigil_attack_start_01": {
+      "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "vigil_attack_start_02"
+      ]
+    },
+    "vigil_attack_start_02": {
+      "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "vigil_attack_start_03": {
+      "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "vigil_attack_start_02"
+      ]
+    },
     "vigil_attack_trail": {
       "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
       "scripts": [
@@ -114089,6 +116639,40 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "vigil_skill_03_A_start_01": {
+      "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "vigil_skill_03_start_back"
+      ]
+    },
+    "vigil_skill_03_B_start_01": {
+      "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "vigil_skill_03_start_back"
+      ]
+    },
+    "vigil_skill_03_C_start_01": {
+      "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": [
+        "vigil_skill_03_start_back"
+      ]
     },
     "vigil_skill_03_buff_B_1": {
       "bundle": "battle/prefabs/effects/vigil.1d7369.ab",
@@ -115860,6 +118444,16 @@
       ],
       "children": []
     },
+    "windft_skill_02_buff_2": {
+      "bundle": "battle/prefabs/effects/windft.a87a70.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "windft_skill_02_buff_2_B"
+      ]
+    },
     "windft_skill_02_buff_2_B": {
       "bundle": "battle/prefabs/effects/windft.a87a70.ab",
       "scripts": [
@@ -116243,6 +118837,18 @@
       ],
       "children": []
     },
+    "wisdel_skill_03_buff_02_F": {
+      "bundle": "battle/prefabs/effects/wisdel.a97b81.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "wisdel_skill_03_buff_02_B"
+      ]
+    },
     "wisdel_skill_03_buff_B": {
       "bundle": "battle/prefabs/effects/wisdel.a97b81.ab",
       "scripts": [
@@ -116250,6 +118856,17 @@
         "FollowDirection"
       ],
       "children": []
+    },
+    "wisdel_skill_03_buff_F": {
+      "bundle": "battle/prefabs/effects/wisdel.a97b81.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection"
+      ],
+      "children": [
+        "wisdel_skill_03_buff_B"
+      ]
     },
     "wisdel_skill_03_down_start": {
       "bundle": "battle/prefabs/effects/wisdel.a97b81.ab",
@@ -117032,6 +119649,18 @@
       ],
       "children": []
     },
+    "yukari_skill_01_start_02": {
+      "bundle": "battle/prefabs/effects/yukari.c9450b.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "FollowDirection",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "common_empty"
+      ]
+    },
     "yukari_skill_01_trail_1": {
       "bundle": "battle/prefabs/effects/yukari.c9450b.ab",
       "scripts": [
@@ -117223,6 +119852,20 @@
       ],
       "children": []
     },
+    "zumama_skill_01_buff_F": {
+      "bundle": "battle/prefabs/effects/zumama.f852b7.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "SwitchableBackEffect",
+        "OnPlayEmitter",
+        "FxUVTweener"
+      ],
+      "children": [
+        "zumama_skill_01_buff_B",
+        "zumama_skill_01_buff_02"
+      ]
+    },
     "zumama_skill_02_buff": {
       "bundle": "battle/prefabs/effects/zumama.f852b7.ab",
       "scripts": [
@@ -117361,6 +120004,25 @@
         "FollowMountPoint"
       ],
       "children": []
+    },
+    "zuole_shield_back_01": {
+      "bundle": "battle/prefabs/effects/zuole.5ab09e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowDirection"
+      ],
+      "children": []
+    },
+    "zuole_shield_front_01": {
+      "bundle": "battle/prefabs/effects/zuole.5ab09e.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableBackEffect",
+        "FollowDirection"
+      ],
+      "children": [
+        "zuole_shield_back_01"
+      ]
     },
     "zuole_skill_01_hit_01": {
       "bundle": "battle/prefabs/effects/zuole.5ab09e.ab",
@@ -117529,6 +120191,17 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "zuole_skill_03_start_01_front_01": {
+      "bundle": "battle/prefabs/effects/zuole.5ab09e.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SwitchableBackEffect"
+      ],
+      "children": [
+        "zuole_skill_03_start_01_back_01"
+      ]
     },
     "zuole_skill_03_start_02_down_01": {
       "bundle": "battle/prefabs/effects/zuole.5ab09e.ab",

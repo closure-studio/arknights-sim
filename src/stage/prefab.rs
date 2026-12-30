@@ -317,6 +317,15 @@ impl PrefabData {
         self.effects.as_ref().or(self.action_effects.as_ref())
     }
 
+    /// A partial index can stand in for the global one only if no routing can draw.
+    pub(crate) fn visual_action(&self, key: &str) -> bool {
+        !key.is_empty()
+            && self
+                .action_effects
+                .as_ref()
+                .is_some_and(|index| index.visual_on_any_unit(key))
+    }
+
     pub fn resource(&self) -> &str {
         &self.resource
     }

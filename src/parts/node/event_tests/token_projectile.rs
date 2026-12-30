@@ -2,7 +2,7 @@ use super::*;
 use crate::engine::{Buff, BuffEvent, Spawn, SpawnResult};
 use crate::stage::{AssetKind, GridPosition};
 
-fn prefab_node(kind: AssetKind, key: &str, name: &str) -> Value {
+pub(in crate::parts::node) fn prefab_node(kind: AssetKind, key: &str, name: &str) -> Value {
     let rows: Vec<Value> =
         serde_json::from_str(LEVEL_INPUTS.asset_record(kind, key).unwrap()).unwrap();
     let raw = rows

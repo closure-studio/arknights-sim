@@ -165,7 +165,10 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     } else {
         key
     };
-    let action = dynamic || matches!(at, Where::Projectile { .. });
+    // 32BB474: an empty tile key can still take an unverified value from the board.
+    let action = dynamic
+        || matches!(at, Where::Projectile { .. })
+        || matches!(at, Where::Map { .. }) && prefabs.visual_action(key);
     let (index, file) = if action && prefabs.effects.is_none() {
         (
             &prefabs.action_effects,
