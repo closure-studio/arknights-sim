@@ -52,6 +52,7 @@ pub(crate) enum Switch {
 pub(crate) struct Effects {
     pub switches: Vec<Switch>,
     pub env: Vec<Arc<Env>>,
+    pub firework: Option<crate::parts::env::carnival::Preset>,
     pub on_demand: BTreeMap<String, Arc<Env>>,
     pub required: std::collections::BTreeSet<String>,
     pub globals: Vec<Arc<Global>>,
