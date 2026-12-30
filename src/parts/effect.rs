@@ -131,6 +131,10 @@ impl Index {
             index.effects.insert(key.into(), Some(steps));
         }
         root.close();
+        f.require(
+            index.whitelist.is_empty() || index.effects.contains_key("common_empty"),
+            Data("require indexed common_empty"),
+        )?;
         let mut done = BTreeSet::new();
         let mut redirected: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (from, to) in index.replace.values().flatten() {
@@ -155,10 +159,6 @@ impl Index {
                 Data("require indexed replacement effect"),
             )?;
         }
-        f.require(
-            index.whitelist.is_empty() || index.effects.contains_key("common_empty"),
-            Data("require indexed common_empty"),
-        )?;
         Ok(index)
     }
     fn check<'a>(

@@ -911,16 +911,66 @@ member 2147483817 char_129_bluep 2 80 0 5 0 7
         .to_string();
     assert!(why.contains("zuole_skill_01_hit_01"), "{why}");
     load("act35side_07", "").unwrap();
-    let why = load(
-        "act35side_07",
-        "member 2147483813 char_1028_texas2 2 90 0 5 2 7\n",
+}
+
+#[test]
+fn a_gem_spawn_draws_before_the_sword_rain_delay() {
+    use crate::trace::{Event, Trace};
+    let (data, prefabs) = &*DATA;
+    let h = Trace::parse(
+        "trace 4 test
+stage act35side_07
+run seed=78182649
+member 2147483813 char_1028_texas2 2 90 0 5 2 7
+op 40c22216 0 2147483813 5 10 0
+",
     )
-    .err()
-    .expect("the gem's unmodelled effect changes the delay")
-    .to_string();
+    .unwrap()
+    .header;
+    let run = Run::load(data, &h.stage_id, prefabs, &h.input).unwrap();
+    // The same battle with the index from before the gem export must still fail closed.
+    let mut missing = crate::stage::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
+    let file = std::path::Path::new("prefab_data/actions/effect_index.json");
+    let index = crate::read::Log::load(|log| {
+        let mut v = log.json(file)?;
+        v["effects"]
+            .as_object_mut()
+            .unwrap()
+            .remove("trap_sglink_00");
+        crate::parts::effect::Index::read(crate::read::Field::root(log, file, &v))
+    })
+    .unwrap();
+    missing.action_effects = Some(Arc::new(index));
+    let why = Run::load(data, &h.stage_id, &missing, &h.input)
+        .err()
+        .unwrap()
+        .to_string();
     for field in [".json", "overrideEffectKey", "trap_sglink_00"] {
         assert!(why.contains(field), "{why}");
     }
+    Run::load(data, &h.stage_id, &missing, &input(&[])).unwrap();
+    let mut b = BattleController::new(h.seed);
+    b.record_trace();
+    b.start_replay(Arc::new(run), true);
+    super::skill_tests::run_to(&mut b, 235);
+    let records = b.trace().unwrap();
+    let first: Vec<_> = records
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::Launch { uid, key, .. } if key == "projectile_chr_texas2_s3_sword_rain" => {
+                Some(*uid)
+            }
+            _ => None,
+        })
+        .take(3)
+        .map(|shot| {
+            records.iter().find_map(|r| match r.event {
+                Event::Fly { uid, .. } if uid == shot => Some(r.frame),
+                _ => None,
+            })
+        })
+        .collect();
+    assert_eq!(first, [Some(231), Some(228), Some(234)]);
 }
 
 #[test]

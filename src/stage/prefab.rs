@@ -313,6 +313,10 @@ pub(in crate::stage) use skill::SkillPrefab;
 pub(in crate::stage) use talent::{ModulePart, TalentPrefab};
 use unread::Seen;
 impl PrefabData {
+    pub(crate) fn unit_effects(&self) -> Option<&Arc<crate::parts::effect::Index>> {
+        self.effects.as_ref().or(self.action_effects.as_ref())
+    }
+
     pub fn resource(&self) -> &str {
         &self.resource
     }

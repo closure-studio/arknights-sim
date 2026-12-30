@@ -23,7 +23,8 @@ HEX8 = re.compile(r'[0-9a-f]{8}')
 # (ParticleEffect 33B6C64); no battle writes or random draws.
 # FinishEffectIf 338D590–784 reads owner/dummy/animator and only calls FinishMe(false).
 # 337DFB4 dispatches the separately checked behaviours; 33B5FD4 stops particles, no battle draw.
-COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
+# 338B320–928 only updates tile colour; 3397EB0 writes a finish parameter to the visual animator.
+COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
             'FinishEffectIf', 'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PauseEffectIfNotMove',
             'PlayAnimationBehaviour', 'FlyToPredefinedLocation'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
@@ -31,7 +32,8 @@ COSMETIC = {'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTween
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
 ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
 # What gives an effect its children.
-EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect'}
+EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect',
+            'EmitterRandomGroup'}
 
 
 def fnv1a64(data):
@@ -215,10 +217,17 @@ class Check:
             named = sum(s in EMITTERS and s != 'LineEffectEmitterDynamic' for s in scripts)
             steps = row.get('steps', [])
             expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
-                   [s for s in scripts if s == 'EffectRandomRotate']
-                   and (not steps or 'ParticleEffect' in scripts and not children),
-                   f'actions: rotation steps differ for {key}')
+                   [s for s in scripts if s in ('EffectRandomRotate', 'EmitterRandomGroup')]
+                   and (not steps or 'ParticleEffect' in scripts),
+                   f'actions: battle steps differ for {key}')
             for step in steps:
+                if step['$type'] == 'EmitterRandomGroup':
+                    flags = ['_selfExcluded', '_dontCheckOwner', '_useMainEffectPos', '_finishEffectWhenSelfFinish']
+                    expect(len(steps) == 1 and children and children == step.get('_effectPickFrom')
+                           and set(step) == {'$type', '_effectPickFrom', *flags}
+                           and all(type(step[f]) is bool for f in flags), f'actions: invalid random group for {key}')
+                    continue
+                expect(not children, f'actions: rotation with emitter children for {key}')
                 flags = ['_ignoreOwnerValid', '_rotateYFlipLOrR'] + [f'_rotateAlong{a}Axis' for a in 'XYZ']
                 angles = [f'_{m}RotateAngleAlong{a}Axis' for a in 'XYZ' for m in ('min', 'max')]
                 expect(set(step) == {'$type', *flags, *angles} and all(type(step[f]) is bool for f in flags)

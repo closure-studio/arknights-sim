@@ -281,7 +281,14 @@ impl BattleController {
         let card = operator.map(|id| self.character(id).card_uid);
         let group = self.unit_mut(target).buffs.group_key(data, card);
         let mut next = self.reset_buff((target, source), group, data, board, (ability, projectile));
-        next.effect = effect.filter(|(key, _)| !key.is_empty());
+        // 273F370 → 2BEE46C: an explicit node override takes precedence over BuffData.
+        next.effect = effect
+            .or_else(|| {
+                let key = data.override_effect.as_ref()?;
+                let index = self.game()?.run.buff_effects.as_ref()?;
+                index.knows(key).then(|| (key.clone(), index.clone()))
+            })
+            .filter(|(key, _)| !key.is_empty());
         self.record(Event::BuffNew {
             uid: self.instance_uid(target),
             buff: next.uid,

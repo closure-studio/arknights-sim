@@ -966,10 +966,9 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
     }
     fn unit_effect(&self, name: &str, key: &str) -> Checked<Arc<crate::parts::effect::Index>> {
-        let p = self.sources.prefabs;
-        p.effects
-            .as_ref()
-            .or(p.action_effects.as_ref())
+        self.sources
+            .prefabs
+            .unit_effects()
             .filter(|index| index.knows(key))
             .cloned()
             .ok_or_else(|| {

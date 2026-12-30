@@ -156,6 +156,7 @@ pub(crate) struct OpLog {
 #[derive(Clone)]
 pub struct Run {
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
+    pub(crate) buff_effects: Option<Arc<crate::parts::effect::Index>>,
     pub(crate) inputs: Arc<crate::parts::mode::Inputs>,
     pub(crate) prd: Arc<[f32]>,
     pub(crate) stage: Stage,
@@ -1289,6 +1290,7 @@ impl Run {
         });
         Ok(Self {
             effects: prefabs.effects.clone(),
+            buff_effects: prefabs.unit_effects().cloned(),
             inputs: Arc::new(inputs),
             prd: data.prd.clone(),
             highland,

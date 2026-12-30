@@ -317,11 +317,7 @@ impl<'a> Templates<'a> {
     }
 
     pub(crate) fn skipped_effect(&mut self, user: User<'_>, field: &str, key: &str) {
-        let index = self
-            .prefabs
-            .effects
-            .as_ref()
-            .or(self.prefabs.action_effects.as_ref());
+        let index = self.prefabs.unit_effects();
         if !key.is_empty() && !index.is_some_and(|i| i.visual_on_any_unit(key)) {
             self.delays
                 .unverified
@@ -336,7 +332,13 @@ impl<'a> Templates<'a> {
     ) -> Option<&'b str> {
         let name = data.template.as_deref()?;
         if let Some(key) = &data.override_effect {
-            self.skipped_effect(user, &format!("{}.overrideEffectKey", data.key), key);
+            if !self
+                .prefabs
+                .unit_effects()
+                .is_some_and(|index| index.knows(key))
+            {
+                self.skipped_effect(user, &format!("{}.overrideEffectKey", data.key), key);
+            }
         } else if let Some(key) = self.raw.get(name).and_then(|v| v["effectKey"].as_str()) {
             self.skipped_effect(user, &format!("{name}.effectKey"), key);
         }
