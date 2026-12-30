@@ -1,9 +1,9 @@
 //! CastTile 2988E88 and UniformRandomTrigger 2EF5A60.
 use super::TileClass;
 use crate::engine::{
-    Ask, BattleController as B, BoardRef, CoroutineHost, InstanceId as Id, ObjectPtr, OptionsData,
-    RangeData, RangeOptions, RangeRef, Routine, Step, TargetOptions, action::ActionList,
-    wait_for_fixed_seconds,
+    Ask, BattleController as B, BoardRef, CoroutineHost, Fp, InstanceId as Id, ObjectPtr,
+    OptionsData, RangeData, RangeOptions, RangeRef, Routine, Step, TargetOptions,
+    action::ActionList, wait_for_fixed_seconds,
 };
 use crate::entity::BattleSide;
 use crate::math::EPS;
@@ -13,6 +13,7 @@ use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
 
 pub(crate) const CAST: &str = "Torappu.Battle.CastTile";
+pub(crate) const CREEP: &str = "Torappu.Battle.Tiles.CreepTile";
 pub(crate) const BUTTON: &str = "Torappu.Battle.GravityButtonTile";
 pub(crate) const UNIFORM: &str = "Torappu.Battle.Tiles.UniformRandomTrigger";
 
@@ -154,6 +155,78 @@ impl TileClass for RunActionsForTile {
     }
     fn end(&self, b: &mut B, g: Grid) {
         run(b, g, &self.over);
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Creep {
+    pub stop: Arc<OptionsData>,
+    pub range: RangeData,
+    pub normal: usize,
+    pub active: usize,
+    pub protect: f32,
+}
+#[derive(Clone)]
+struct Spreading {
+    stop: TargetOptions,
+    range: RangeRef,
+    block: i32,
+    protect: Fp,
+    since: Fp,
+}
+impl TileClass for Creep {
+    // 2EF677C: the board's mode overrides DynamicBuffTile's initial mode.
+    fn init(&self, b: &mut B, g: Grid) {
+        let tile = b.tile(g);
+        let side = tile.terrain.as_ref().unwrap().side;
+        let stop = TargetOptions::bind_from(self.stop.clone(), b, side, ObjectPtr::NULL);
+        let bb = tile.board.clone();
+        let mode = bb.int("mode").map_or(self.normal, |v| v as usize);
+        let range = b.make_free_range(self.range.clone());
+        b.cell_state(g).add(Spreading {
+            stop,
+            range: range.clone(),
+            block: bb.int("block_volume").unwrap_or(0),
+            protect: Fp::from_float(bb.number("cooldown").unwrap_or(self.protect)),
+            since: Fp::default(),
+        });
+        b.switch_tile(g, mode);
+        b.reset_range(
+            &range,
+            &RangeOptions {
+                id: None,
+                radius: 0.,
+            },
+            &bb,
+        );
+    }
+    // 2EF6E04: refreshing the same mode does not restart protection.
+    fn switched(&self, b: &mut B, g: Grid, mode: usize) {
+        if mode == self.active {
+            b.cell_state(g).get_mut::<Spreading>().since = b.fixed_play_time();
+        }
+    }
+    fn triggerable(&self, _: &B, _: Grid, _: i32) -> bool {
+        true // 2EF6778: unlimited; 2EF7110 checks spread inside OnTrigger.
+    }
+    fn trigger(&self, b: &mut B, g: Grid, _: i32) {
+        let s = b.cell(g).get::<Spreading>();
+        if b.tile_mode(g) != Some(self.active)
+            || b.bottom(g).is_some_and(|id| {
+                s.stop.verify(b, id) && (s.block <= 0 || b.block_cnt(id) >= s.block)
+            })
+            || (b.fixed_play_time() - s.since).at_most(s.protect)
+        {
+            return;
+        }
+        // 2EF71C8, 2EF77FC: validate the whole list before switching any tile.
+        let mut tiles = b.find_tiles_in_range(&s.range, g.center());
+        tiles.retain(|&at| {
+            b.cell(at).find::<Spreading>().is_some() && b.tile_mode(at) == Some(self.normal)
+        });
+        for at in tiles {
+            b.switch_tile(at, self.active);
+        }
     }
 }
 

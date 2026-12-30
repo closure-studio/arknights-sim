@@ -5,7 +5,7 @@ use crate::engine::OptionsData;
 use crate::parts::tile::{
     BEHAVIOURS, TileClass,
     ice::{CORNER, Ice},
-    trigger::{BUTTON, CAST},
+    trigger::{BUTTON, CAST, CREEP},
 };
 #[cfg(test)]
 mod tiles_r4;
@@ -214,6 +214,11 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         let inject = Raw(own, &base.data).truth("_injectEnvDmgFlagToBlackboard")?;
         let (class, grants) = match base.name {
             CAST => (trigger::cast(own, base, extra.unwrap().1)?, None),
+            CREEP => {
+                let grants = grants(own, base)?;
+                let tile = trigger::creep(own, base, extra.unwrap().1, grants.groups.len() - 1)?;
+                (tile, Some(grants))
+            }
             BUTTON => trigger::button(own, base)?,
             _ => {
                 let grants = base
