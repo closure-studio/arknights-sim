@@ -391,6 +391,7 @@ nodes! {
     ("CreateEffectToSurroundingTiles",effect::surrounding),
     ("CreateTileEffect",effect::tile),
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
+    ("AddTileBlackboard",live::add_tile),
     ("RewriteTileOptions",live::rewrite),
     ("Main16CheckTargetInShadowStateTile", super::node::envs::shadow::check),
     ("Main16ChangeTileShadowViaRange", super::node::envs::shadow::change),
@@ -632,6 +633,7 @@ nodes! {
     ("ExpandDminonS3Range", super::node::unit::expand),
     ("AssignCharacterSkillBlackboardToBB", super::node::unit::assign_skill),
     ("ModifyAttackBlackboard", super::node::unit::modify_attack),
+    ("ModifyCharacterAbilityRange", super::node::unit::ability_range),
     ("ModifyCharacterAttackTriggerRangeId", super::node::unit::modify_range),
     ("EnemyReconstructRouteToBlackboardGrid",super::node::enemy::grid),
     ("AssignSpecialEndPointOrRevert",super::node::enemy::endpoint),
@@ -650,6 +652,7 @@ nodes! {
     ("BlinkNode",super::node::enemy::blink),
     ("TriggerEnemySkill",super::node::enemy::skill),
     ("CreatePreviewCursor",super::node::enemy::preview),
+    ("EnemyChangeRouteToTarget",super::node::enemy::route_to_target),
     ("EnemyChangeRouteToStartTile",|v,_|super::node::enemy::nearest(v,true)),
     ("EnemyChangeRouteToEndTile",|v,_|super::node::enemy::nearest(v,false)),
     ("ChangeEnemyRouteMotionMode", super::node::unit::route_motion),
@@ -1499,6 +1502,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 27,
         shorten: tile::nearest_vacant,
+    },
+    TileFilter {
+        number: 32,
+        shorten: tile::equipment,
     },
     TileFilter {
         number: 42,

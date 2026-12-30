@@ -26,6 +26,14 @@ enum Live {
     Collect(Target),
     Resource(Target, bool),
     Placed(Target),
+    AddTile {
+        root: bool,
+        old: bool,
+        who: Target,
+        key: String,
+        addition: f32,
+        from: Option<String>,
+    },
     Rewrite {
         owner: bool,
         old: bool,
@@ -114,6 +122,32 @@ pub(in crate::parts) fn resource(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
 }
 pub(in crate::parts) fn placed(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Live::Placed(target(o, "_targetType")?)))
+}
+pub(in crate::parts) fn add_tile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::AddTile {
+        root: o.bool("_useTargetRootTile")?,
+        old: o.bool("_useTargetOldTile")?,
+        who: target(o, "_targetType")?,
+        key: o.word("_blackboardKey")?.unwrap_or_default(),
+        addition: o.float("_addition")?,
+        from: o.word("_additionKey")?,
+    }))
+}
+fn action_tile(
+    b: &B,
+    s: &Snapshot,
+    who: Target,
+    root: bool,
+    old: bool,
+) -> Option<crate::stage::GridPosition> {
+    if root {
+        b.root_tile(b.action_target(s, who)?)
+    } else if old {
+        let id = b.action_target(s, who)?;
+        b.is_enemy(id).then(|| b.enemy(id).old_tile).flatten()
+    } else {
+        s.tile
+    }
 }
 pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let edit = if o.bool("_restoreTileOptions")? {
@@ -370,25 +404,36 @@ impl ActionNode for Live {
             Self::Placed(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| Sandbox::placed(b, id)),
+            // 32C37A0 / 2996094: add to the live tile board, not the action board.
+            Self::AddTile {
+                root,
+                old,
+                who,
+                key,
+                addition,
+                from,
+            } => {
+                let Some(at) = action_tile(b, s, *who, *root, *old) else {
+                    return false;
+                };
+                let Some(tile) = b.tile_board(at).filter(|_| !key.is_empty()) else {
+                    return false;
+                };
+                let delta = from
+                    .as_ref()
+                    .and_then(|k| b.board(board).number(k))
+                    .unwrap_or(*addition);
+                let value = tile.number(key).unwrap_or_default() + delta;
+                b.tile_mut(at).board.put(key, Number(value));
+                true
+            }
             Self::Rewrite {
                 owner,
                 old,
                 kill,
                 edit,
             } => {
-                let at = if *owner || *old {
-                    b.action_target(s, Target::BuffOwner).and_then(|id| {
-                        if *owner {
-                            b.root_tile(id)
-                        } else if b.is_enemy(id) {
-                            b.enemy(id).old_tile
-                        } else {
-                            None
-                        }
-                    })
-                } else {
-                    s.tile
-                };
+                let at = action_tile(b, s, Target::BuffOwner, *owner, *old);
                 let Some(at) = at else { return false };
                 let ok = if let Some(e) = edit {
                     let mut tile = b.tile(at).clone();

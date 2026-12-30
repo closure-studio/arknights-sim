@@ -19,6 +19,40 @@ const BLACKLIST: [&str; 4] = ["tile_start", "tile_end", "tile_telin", "tile_telo
 /// ALL: it leaves the tiles as they are (2B2EA14).
 pub(in crate::parts) fn all(_: &mut BattleController, _: &SelectorRef, _: &mut Vec<GridPosition>) {}
 
+#[derive(Clone, Debug)]
+struct Equipment {
+    count: String,
+    mark: String,
+}
+
+/// TileSelector._DoFilter #32 (2B2FD8C); 2B2FF2C uses a fixed profession mask.
+pub(in crate::parts) fn equipment(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let keys = b.selector(s).own.get::<Equipment>();
+    if keys.count.is_empty() {
+        return;
+    }
+    tiles.retain(|&at| {
+        let tile = b.tile(at);
+        let usable = if tile.highland {
+            tile.buildable != 0
+        } else {
+            b.map().passable(at, crate::stage::map::MotionMode::Walk)
+        };
+        usable
+            && tile.board.int(&keys.count).is_none_or(|n| n < 1)
+            && b.bottom(at).is_none_or(|id| {
+                b.profession(id) & !0x27f == 0
+                    && b.enabled_buffs(id, &keys.mark, crate::engine::By::Anyone)
+                        .next()
+                        .is_none()
+            })
+    });
+}
+
 #[derive(Debug)]
 struct CharacterFilter {
     all: bool,
@@ -607,6 +641,7 @@ struct Tiles {
     targets: Arc<OptionsData>,
     check_hit: bool,
     characters: Option<Arc<CharacterFilter>>,
+    equipment: Option<Equipment>,
     fixed: Option<FixedDistance>,
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
@@ -775,11 +810,18 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         f.ignore(Unused::Native, &["_fixedDistance"]);
         None
     };
+    let equipment = if filter.number == 32 {
+        Some(Equipment {
+            count: f.word("_blackboardKey")?.unwrap_or_default(),
+            mark: f.word("_chrBuffKey")?.unwrap_or_default(),
+        })
+    } else {
+        f.ignore(Unused::Native, &["_blackboardKey", "_chrBuffKey"]);
+        None
+    };
     f.ignore(
         Unused::Native,
         &[
-            "_blackboardKey",
-            "_chrBuffKey",
             "_enemyBuffKey",
             "_distValue",
             "_distCompareType",
@@ -825,6 +867,7 @@ fn read_tiles(f: &mut dyn Fields, cover: Option<(i32, f32)>) -> Result<Tiles> {
         most: if limited? { most } else { MOST },
         filter,
         characters,
+        equipment,
         fixed,
         blacklist: blacklist?,
         excludes_own: excludes_own?,
@@ -1043,6 +1086,11 @@ impl SelectorClass for Tiles {
             .filter(|_| selector.own.find::<FixedDistance>().is_none())
         {
             selector.own.add(fixed);
+        }
+        if let Some(keys) = &self.equipment {
+            if selector.own.find::<Equipment>().is_none() {
+                selector.own.add(keys.clone());
+            }
         }
         if let Some(filter) = &self.characters {
             let state = &mut b.selector_mut(s).own;
