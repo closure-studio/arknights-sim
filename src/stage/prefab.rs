@@ -764,8 +764,8 @@ impl PrefabData {
         key: &str,
         d: &Talent,
     ) -> Option<&dyn crate::entity::TalentClass> {
-        if let Some(Ok(ModulePart::Talent(part))) = self.module(&Log::default(), key).ok()? {
-            return Some(part.1.class.as_ref());
+        if let Some(Ok(module)) = self.module(&Log::default(), key).ok()? {
+            return Some(module.talent.as_ref()?.1.class.as_ref());
         }
         self.talent_prefab(key, d)?
             .as_ref()
@@ -804,9 +804,9 @@ impl PrefabData {
         let Some(part) = part else {
             return Ok(None);
         };
-        match self.module_part(log, part)? {
-            ModulePart::Talent(talent) => Ok(Some((&talent.0, &talent.1))),
-            ModulePart::Trait => Err(log.refuse(&part.file, &part.path, Data("require a talent"))),
+        match &self.module_part(log, part)?.talent {
+            Some((talent, prefab)) => Ok(Some((talent, prefab))),
+            None => Err(log.refuse(&part.file, &part.path, Data("require a talent"))),
         }
     }
 
