@@ -95,6 +95,34 @@ fn deck_grants_have_no_source_and_reenter_with_the_original_board() {
 }
 
 #[test]
+fn a_predefined_replacement_clears_after_allocation_before_build() {
+    use crate::trace::Event;
+    let mut b = start(two());
+    let old = deploy(&mut b, 1, ROAD);
+    let old = b.instance_uid(old);
+    let from = b.trace().unwrap().len();
+    let options = Direct {
+        force: true,
+        preset: true,
+        ..Default::default()
+    };
+    let new = b
+        .create_runtime_instance(1, ROAD, 1, LOCAL, options)
+        .unwrap();
+    let new = b.instance_uid(new);
+    let order: Vec<_> = b.trace().unwrap()[from..]
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::Allocate { uid, .. } if uid == new => Some("allocate"),
+            Event::CharRecycle { uid } if uid == old => Some("clear"),
+            Event::Deploy { uid, .. } if uid == new => Some("build"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["allocate", "clear", "build"]);
+}
+
+#[test]
 fn overlap_events_straddle_build_and_direct_skips_64() {
     use crate::engine::{
         BuffEvent,

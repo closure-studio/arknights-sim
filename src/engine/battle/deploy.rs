@@ -595,10 +595,11 @@ impl BattleController {
         if let Some(allegiance) = options.allegiance {
             self.unit_mut(id).side = allegiance;
         }
-        self.init_build(id, spec);
+        // 26DB8A4–8D8: the old occupant leaves before BuildAsPredefined.
         if options.preset {
             self.clear_characters(tile);
         }
+        self.init_build(id, spec);
         if !self.locate_character(id, false, false) {
             self.detach_unplaced(id);
             self.recycle_unit(id);

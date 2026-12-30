@@ -364,6 +364,28 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
 }
 
 #[test]
+fn a_block_free_trap_only_searches_when_forced() {
+    let mut b = start(device("Trap", json!({"_alwaysBlockFreeOptimize":true})));
+    let id = b
+        .create_runtime_instance(1, ROAD, 1, LOCAL, Direct::default())
+        .unwrap();
+    let own = b.instance_uid(id);
+    let from = b.trace().unwrap().len();
+    for _ in 0..4 {
+        b.tick_unit(id, D);
+    }
+    b.search_blockee_at_once(id);
+    let searches: Vec<_> = b.trace().unwrap()[from..]
+        .iter()
+        .filter_map(|row| match row.event {
+            Event::Search { uid, force } if uid == own => Some(force),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(searches, [1]);
+}
+
+#[test]
 fn a_failed_runtime_summon_recycles_its_allocation_once() {
     let mut run = device("Trap", json!({"_rewriteTileOptions":true}));
     run.squad[1].combat.modes[0].tile = Some(TileEdit {

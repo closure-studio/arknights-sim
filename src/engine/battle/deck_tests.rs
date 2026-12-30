@@ -151,6 +151,31 @@ fn buff(key: &str, values: &[(&str, f32)], ratio: bool) -> crate::entity::card::
     }
 }
 
+#[test]
+fn a_card_edge_reports_the_running_respawn_period_until_refresh() {
+    let mut b = start(two());
+    let c = b.find_card(LOCAL, 1).unwrap();
+    let running = b.card(c).period;
+    assert_eq!(b.card(c).timer_period, running);
+    b.add_card_buff(c, buff("ratio", &[("respawn_time", 0.5)], true));
+    let next = b.card(c).period;
+    assert_ne!(running, next);
+    let from = b.trace().unwrap().len();
+    b.transition(c, CardState::Using);
+    b.refresh_respawn(c);
+    b.transition(c, CardState::Respawning);
+    let periods: Vec<_> = b.trace().unwrap()[from..]
+        .iter()
+        .filter_map(|row| match row.event {
+            crate::trace::Event::Card {
+                card: 1, period, ..
+            } => Some(period),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(periods, [running.raw_value(), next.raw_value()]);
+}
+
 // 2799528–976C: the late absolute override precedes the ratio and the final bound.
 #[test]
 fn period_and_remaining_use_distinct_passes() {
