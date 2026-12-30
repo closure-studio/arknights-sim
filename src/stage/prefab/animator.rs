@@ -1,6 +1,6 @@
 //! Where the animator of an enemy is and what hangs on it, by the links of its prefab.
 //!
-//! Legacy Animation moves transforms on Unity time. Only the untouched prefab points are reproducible.
+//! Legacy Animation moves transforms on Unity time. Keep points whose local chain stays at rest.
 use super::combat::{RESTS, rests};
 use super::common::short;
 use super::*;
@@ -38,7 +38,7 @@ pub(super) fn still(
                     c.data.ignore(Unused::Native, &["_transitions"]);
                 }
                 let mesh = mesh(below, h, c, scene, |file, id| {
-                    data.legacy_clip(bundle?, file, id)
+                    data.legacy_motion(bundle?, file, id)
                 })?;
                 let points = std::array::from_fn(|i| mesh.points.get(&MountKind(i as u8)).copied());
                 (points, Some(Arc::new(mesh)))
@@ -373,7 +373,7 @@ fn mesh<'a>(
     h: &Hierarchy<'_>,
     c: &Component<'_>,
     scene: bool,
-    resolve: impl Fn(i32, i64) -> Option<&'a LegacyClip>,
+    resolve: impl Fn(i32, i64) -> Option<&'a legacy::Motion>,
 ) -> Checked<Mesh> {
     let shown = [
         "_changeableRenders",
@@ -530,23 +530,26 @@ fn mesh<'a>(
         .filter(|&(_, id)| id != 0)
         .map(|(file, id)| resolve(file, id))
         .collect();
-    let motion = |name: &str, clip: Option<&LegacyClip>, speed: f32| {
+    let motion = |name: &str, clip: Option<&legacy::Motion>, speed: f32| {
         let moves = nodes
             .iter()
             .filter_map(|&(k, n)| {
-                clip.is_none_or(|clip| intersects(h, a.owner, n, &clip.paths))
+                clip.is_none_or(|clip| moves_mount(h, a.owner, n, clip))
                     .then_some(k)
             })
             .collect();
         MeshClip {
             name: name.into(),
-            timing: clip.map(|c| (c.last / speed, speed)),
+            timing: clip.map(|c| (c.clip.last / speed, speed)),
             moves,
         }
     };
     if auto && default.1 != 0 {
         let clip = resolve(default.0, default.1);
-        let name = clip.map_or_else(|| format!("m_Animation{:?}", default), |c| c.name.clone());
+        let name = clip.map_or_else(
+            || format!("m_Animation{:?}", default),
+            |c| c.clip.name.clone(),
+        );
         mesh.automatic = Some(motion(&name, clip, 1.));
     }
     // 26AAEE4, 26AC268, 26AB4DC: key -> name -> valid clip on this Animation.
@@ -555,7 +558,11 @@ fn mesh<'a>(
             let key = row.get("animKey")?.typed("string")?.string()?;
             let name = row.get("animName")?.typed("string")?.string()?;
             let speed = f32::from_bits(row.bits("speed")?);
-            let clip = clips.iter().flatten().copied().find(|c| c.name == name);
+            let clip = clips
+                .iter()
+                .flatten()
+                .copied()
+                .find(|c| c.clip.name == name);
             if name.is_empty() || clip.is_none() && clips.iter().all(Option::is_some) {
                 continue;
             }
@@ -583,19 +590,22 @@ fn mesh<'a>(
 }
 
 /// Curve paths are relative to the Animation component, not to the skin or its animator.
-fn intersects(h: &Hierarchy<'_>, root: usize, node: usize, paths: &[String]) -> bool {
-    let mut parts = Vec::new();
+fn moves_mount(h: &Hierarchy<'_>, root: usize, node: usize, clip: &legacy::Motion) -> bool {
+    let mut chain = Vec::new();
     for n in h.chain(node) {
+        chain.push(n);
         if n == root {
-            parts.reverse();
-            let path = parts.join("/");
-            return paths.iter().any(|p| {
-                p.is_empty()
-                    || p == &path
-                    || path.strip_prefix(p).is_some_and(|s| s.starts_with('/'))
+            let mut path = String::new();
+            return chain.into_iter().rev().any(|i| {
+                if i != root {
+                    if !path.is_empty() {
+                        path.push('/');
+                    }
+                    path.push_str(h.nodes[i].name);
+                }
+                clip.moves(&path, &h.nodes[i], i == node)
             });
         }
-        parts.push(h.nodes[n].name);
     }
     false
 }

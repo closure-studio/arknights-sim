@@ -11,12 +11,45 @@ pub struct LegacyClip {
     pub paths: Vec<String>,
 }
 
-pub(super) type Index = BTreeMap<String, BTreeMap<i64, LegacyClip>>;
+#[derive(Debug)]
+pub(super) struct Motion {
+    pub clip: LegacyClip,
+    channels: BTreeMap<String, Vec<Channel>>,
+}
+
+/// A sample valid at every Unity time, or None if the channel can vary.
+#[derive(Debug)]
+enum Channel {
+    Position(Option<[f32; 3]>),
+    Rotation(Option<[f32; 4]>),
+    Scale(Option<[f32; 3]>),
+}
+
+impl Motion {
+    pub(super) fn moves(&self, path: &str, node: &super::Node<'_>, origin: bool) -> bool {
+        let Some(channels) = self.channels.get(path) else {
+            // A listed path without exported keys is not proof of a stationary joint.
+            return self.clip.paths.iter().any(|p| p == path);
+        };
+        // Transform.position (Unity 2D38AC–3948) only uses rotation and scale above the point.
+        channels.iter().any(|channel| match channel {
+            Channel::Position(p) => *p != Some(node.position.map(f32::from_bits)),
+            Channel::Rotation(q) => !origin && *q != Some(node.rotation.map(f32::from_bits)),
+            Channel::Scale(s) => !origin && *s != Some(node.scale.map(f32::from_bits)),
+        })
+    }
+}
+
+pub(super) type Index = BTreeMap<String, BTreeMap<i64, Motion>>;
 
 impl PrefabData {
     /// Resolve an Animation's clip PPtr in the referring prefab's `bundle`.
     /// Missing data is not evidence that the clip leaves any transform still.
     pub fn legacy_clip(&self, bundle: &str, file: i32, id: i64) -> Option<&LegacyClip> {
+        Some(&self.legacy_motion(bundle, file, id)?.clip)
+    }
+
+    pub(super) fn legacy_motion(&self, bundle: &str, file: i32, id: i64) -> Option<&Motion> {
         let source = if file == 0 {
             bundle
         } else {
@@ -106,11 +139,11 @@ fn read(field: Field<'_>, resource: &str) -> Checked<Index> {
                     last,
                     paths,
                 };
-                clip.check_curves(row.get("curves")?)?;
+                let motion = clip.read_curves(row.get("curves")?)?;
                 index
                     .entry(source.to_owned())
                     .or_default()
-                    .insert(pid, clip);
+                    .insert(pid, motion);
             }
             row.close();
         }
@@ -120,58 +153,80 @@ fn read(field: Field<'_>, resource: &str) -> Checked<Index> {
 }
 
 impl LegacyClip {
-    fn check_curves(&self, curves: Field<'_>) -> Checked<()> {
+    fn read_curves(self, curves: Field<'_>) -> Checked<Motion> {
+        let mut channels = BTreeMap::<String, Vec<Channel>>::new();
         let mut seen = BTreeSet::new();
         for c in curves.indexed()? {
             let mut curve = c.object()?;
             let path = curve.string("path")?;
             let kind = curve.string("kind")?;
-            let width = match kind {
-                "Position" | "Scale" | "Euler" => 3,
-                "Rotation" => 4,
-                _ => return Err(curve.reject("kind", Data("require a transform channel"))),
-            };
             if !self.paths.iter().any(|p| p == path) || !seen.insert((path, kind)) {
                 return Err(curve.reject("path", Data("require a unique channel on a listed path")));
             }
             for k in ["pre", "post", "order"] {
                 curve.int(k)?;
             }
-            let mut prev = None;
-            for key in curve.get("keys")?.nonempty()? {
-                let parts: Vec<_> = key.indexed()?.collect();
-                let [time, value, left, right, mode, a, b] = parts.as_slice() else {
-                    return Err(key.shape("seven fields of a transform key"));
-                };
-                let t = number(time)?;
-                time.require(
-                    (self.first..=self.last).contains(&t) && prev.is_none_or(|v| v < t),
-                    Data("require increasing key times in the clip range"),
-                )?;
-                let first = prev.replace(t).is_none();
-                mode.require(
-                    (0..=3).contains(&mode.int()?),
-                    Data("require a WeightedMode"),
-                )?;
-                for (i, vector) in [value, left, right, a, b].into_iter().enumerate() {
-                    let values = vector.indexed()?;
-                    if values.len() != width {
-                        return Err(vector.shape("a vector of the channel's dimension"));
-                    }
-                    for component in values {
-                        // Unity holds a value up to the next key by an infinite slope.
-                        // The left slope of the first key is never read.
-                        match (i, component.string()?) {
-                            (1 | 2, "7f800000") => {}
-                            (1, "ff800000") if first => {}
-                            _ => drop(number(&component)?),
-                        }
-                    }
+            let keys = curve.get("keys")?;
+            let channel = match kind {
+                "Position" => Channel::Position(self.constant_sample(keys)?),
+                "Scale" => Channel::Scale(self.constant_sample(keys)?),
+                "Rotation" => Channel::Rotation(self.constant_sample(keys)?),
+                "Euler" => {
+                    self.constant_sample::<3>(keys)?;
+                    Channel::Rotation(None)
                 }
-            }
+                _ => return Err(curve.reject("kind", Data("require a transform channel"))),
+            };
+            channels.entry(path.to_owned()).or_default().push(channel);
             curve.close();
         }
-        Ok(())
+        Ok(Motion {
+            clip: self,
+            channels,
+        })
+    }
+
+    // Unity 6FC190/6FCC38: equal values and flat interval tangents zero every nonconstant
+    // coefficient. FixedUpdate cannot supply the Unity sample time (477A20, 47844C).
+    fn constant_sample<const N: usize>(&self, keys: Field<'_>) -> Checked<Option<[f32; N]>> {
+        let mut prev = None;
+        let mut sample = None;
+        let mut outgoing = [0.; N];
+        for key in keys.nonempty()? {
+            let parts: Vec<_> = key.indexed()?.collect();
+            let [time, value, left, right, mode, a, b] = parts.as_slice() else {
+                return Err(key.shape("seven fields of a transform key"));
+            };
+            let t = number(time)?;
+            time.require(
+                (self.first..=self.last).contains(&t) && prev.is_none_or(|v| v < t),
+                Data("require increasing key times in the clip range"),
+            )?;
+            let first = prev.replace(t).is_none();
+            mode.require(mode.int()? == 0, Data("require unweighted transform keys"))?;
+            let mut vectors = [[0.; N]; 5];
+            for (i, vector) in [value, left, right, a, b].into_iter().enumerate() {
+                let values = vector.indexed()?;
+                if values.len() != N {
+                    return Err(vector.shape("a vector of the channel's dimension"));
+                }
+                for (j, component) in values.enumerate() {
+                    vectors[i][j] = match (i, component.string()?) {
+                        (1 | 2, "7f800000") => f32::INFINITY,
+                        (1, "ff800000") if first => f32::NEG_INFINITY,
+                        _ => number(&component)?,
+                    };
+                }
+            }
+            let [value, left, right, ..] = vectors;
+            if first {
+                sample = Some(value);
+            } else if sample != Some(value) || outgoing != [0.; N] || left != [0.; N] {
+                sample = None;
+            }
+            outgoing = right;
+        }
+        Ok(sample)
     }
 }
 
