@@ -760,7 +760,8 @@ impl BattleController {
         self.drop_casts(id);
         self.stop_recovery(id);
         self.emit(UnitEvent::Finish, id, Arg::Nothing);
-        self.detach_talents(id, true);
+        // 2BCED08: finish callbacks can reattach abilities after ClearAbilities.
+        self.detach_mode(id, false);
         // 27DC83C-908, the first of those who hear of it.
         self.record(Event::Log {
             log_type: 3,

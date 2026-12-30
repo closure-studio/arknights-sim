@@ -55,6 +55,29 @@ fn nodes_find_the_host_of_a_summoned_enemy() {
 }
 
 #[test]
+fn finish_detaches_the_mode_attack_restored_after_clearing_abilities() {
+    use crate::engine::{BattleEvent, Listener};
+    let (mut b, [id, _]) = slimes(|_, _| {});
+    let attack = b.raw_channel(id, Channel::Combat).unwrap();
+    let restored = attack.clone();
+    let restore: Listener = Arc::new(move |b, _| {
+        assert!(!b.ability(&restored).attached);
+        b.attach_ability(&restored, id, false);
+        assert!(b.ability(&restored).attached);
+    });
+    b.unit_mut(id)
+        .events
+        .listen(UnitEvent::Finish, false, &restore);
+    let check: Listener = Arc::new(move |b, (who, _)| {
+        if who == Some(id) {
+            assert!(!b.ability(&attack).attached);
+        }
+    });
+    b.events.listen(BattleEvent::UnitFinish, false, &check);
+    b.finish_me(id, Reason::Other);
+}
+
+#[test]
 fn unbalance_replaces_the_attack_before_its_marker() {
     let (mut b, id) = hound();
     b.play_at_speed(id, "Attack", 1.).unwrap();
