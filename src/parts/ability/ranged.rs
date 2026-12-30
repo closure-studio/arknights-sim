@@ -4,7 +4,7 @@ use crate::engine::ability::AbilityClass;
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{
-    Arg, BattleController, Fp, InstanceId, Listener, ObjectPtr, Routine, Step, UnitEvent,
+    Arg, BattleController, Fp, InstanceId, ObjectPtr, Routine, Step, UnitEvent,
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -112,8 +112,6 @@ struct Flying {
     next: usize,
     /// MountPointGroup.m_index, which outlives a cast.
     turn: usize,
-    /// How many ends of an animation it has heard of.
-    ends: u32,
     /// m_locationsFirstSpellCastTo.
     first: Vec<Vec2>,
 }
@@ -249,30 +247,6 @@ impl AbilityClass for Controlled {
     }
 }
 
-/// WaitForNextEvent 306EB98 for the end of the animation.
-fn next_anim_end(b: &mut BattleController, a: &AbilityRef, limit: Fp) -> Routine {
-    let (me, owner) = (a.clone(), b.ability(a).owner);
-    let heard: Listener = Arc::new(move |b, _| flying(b, &me).ends += 1);
-    if let Some(id) = owner.lock(b) {
-        let events = &mut b.unit_mut(id).events;
-        events.listen(UnitEvent::AnimationEnd, true, &heard);
-    }
-    let (me, before) = (a.clone(), flying(b, a).ends);
-    let mut start = true;
-    Routine::new(move |b| {
-        if std::mem::take(&mut start) {
-            let me = me.clone();
-            let waits = move |b: &mut BattleController| flying(b, &me).ends == before;
-            return Step::Child(wait_while_for_fixed_seconds_fp(waits, limit));
-        }
-        if let Some(id) = owner.lock(b) {
-            let events = &mut b.unit_mut(id).events;
-            events.forget(UnitEvent::AnimationEnd, &heard);
-        }
-        Step::Done
-    })
-}
-
 impl<K: RangedKind> Ranged<K> {
     pub(super) fn take_shots(&self, b: &mut BattleController, a: &AbilityRef) -> Vec<ObjectPtr> {
         std::mem::take(&mut flying(b, a).shots)
@@ -400,6 +374,7 @@ impl<K: RangedKind> AbilityClass for Ranged<K> {
         if !self.kind.waits(b, a, &self.own) {
             return self.base.wait_postdelay(b, a);
         }
+        let stop = self.base.base.base.break_on_death;
         let (tells, anim_end, me) = (self.own.tells_end, self.own.anim_end, a.clone());
         let mut step = 0;
         Routine::new(move |b| {
@@ -430,7 +405,8 @@ impl<K: RangedKind> AbilityClass for Ranged<K> {
                     match anim_end.filter(|_| !b.ability(&a).class.targets_tiles()) {
                         Some(least) => {
                             let limit = rest.max(Fp::from_float(least));
-                            Step::Child(next_anim_end(b, &a, limit))
+                            let end = UnitEvent::AnimationEnd;
+                            Step::Child(b.wait_ability_event(&a, end, limit, stop))
                         }
                         None if rest.above(Fp::from(0)) => {
                             Step::Child(wait_for_fixed_seconds_fp(rest))

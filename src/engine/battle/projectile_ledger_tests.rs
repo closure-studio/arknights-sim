@@ -703,6 +703,9 @@ fn a_contact_begins_once_goes_on_and_ends_once() {
 /// `_minPostDelayWhenProjectileInvalid` (3035C50).
 #[test]
 fn a_cast_waits_for_the_end_of_its_animation_after_its_shot() {
+    use super::side_tests::{advance_until, events};
+    use crate::trace::Event;
+
     for (least, told_at, ticks) in [
         // Half a second before the shot, a quarter for it, and 2 in all.
         (0., None, 0..46),
@@ -717,12 +720,8 @@ fn a_cast_waits_for_the_end_of_its_animation_after_its_shot() {
         let shooter = owner(&b);
         let a = install(&mut b, shooter, spec(own));
         assert!(b.cast_on(&a, Some(one), None, false));
-        while flying(&b, "slow").is_empty() {
-            run_for(&mut b, 1);
-        }
-        while !flying(&b, "slow").is_empty() {
-            run_for(&mut b, 1);
-        }
+        advance_until(&mut b, |b| !flying(b, "slow").is_empty());
+        advance_until(&mut b, |b| flying(b, "slow").is_empty());
         let mut passed = 0;
         while b.ability(&a).cast.active {
             assert!(passed < 200);
@@ -733,6 +732,11 @@ fn a_cast_waits_for_the_end_of_its_animation_after_its_shot() {
             passed += 1;
         }
         assert!(ticks.contains(&passed), "{least} {told_at:?} {passed}");
+        b.emit(UnitEvent::AnimationEnd, shooter, Arg::Nothing);
+        let received = events(&b)
+            .filter(|e| matches!(e, Event::AnimEvent { class, .. } if class == b.ability(&a).name))
+            .count();
+        assert_eq!(received, usize::from(told_at.is_some()));
         if least == 0. {
             // 2 seconds from its start on.
             assert!(passed > 30, "{passed}");
