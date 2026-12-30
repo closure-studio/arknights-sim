@@ -67,6 +67,39 @@ fn a1_taraxa_prefers_flying_block_mode_but_never_full_hp() {
 }
 
 #[test]
+fn a1_elysm_spares_invisibility_but_not_target_freedom() {
+    use crate::entity::Flag;
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    // Finish the second deployment before testing target freedom.
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "skill/skchr_elysm_2", 7049696127201179292);
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a, c];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(pick(&mut b), [c, a]);
+    let add = |b: &mut BattleController, flag: Flag| {
+        let buff = Buff {
+            key: format!("{flag:?}"),
+            flags: vec![flag],
+            lifetime: None,
+            modifiers: vec![],
+        };
+        b.add_buff(a, Some(a), buff).unwrap().unwrap();
+        assert!(b.unit(a).has(flag));
+    };
+    add(&mut b, Flag::Invisible);
+    assert_eq!(pick(&mut b), [a, c]);
+    add(&mut b, Flag::TargetFree);
+    assert_eq!(pick(&mut b), [c]);
+}
+
+#[test]
 fn a1_kafka_rejects_sleep_immunity_not_sleep() {
     use crate::entity::{Masks, Provider, Spared};
     let (mut b, owner, _) = edited_neighbours(|_| {});

@@ -175,6 +175,23 @@ pub(in crate::parts) fn hatred_des(
     by_hatred(battle, id, Fp::from(0))
 }
 
+/// 2B0717C / 27B5530: spare Invisible alone when testing target freedom.
+pub(in crate::parts) fn invisible_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    use crate::entity::{Flag, Spared};
+    let unit = b.unit(id);
+    if unit.is_target_free(Spared {
+        flag: Some(Flag::Invisible),
+        combos: 0,
+    }) {
+        return None;
+    }
+    by_hatred(b, id, Fp::from(i32::from(!unit.has(Flag::Invisible))))
+}
+
 /// NOT_STUNNED_HATRED_DES 2B04BDC. Entity.isStunned includes both stun flags.
 pub(in crate::parts) fn not_stunned(
     b: &mut BattleController,

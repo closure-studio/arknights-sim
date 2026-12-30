@@ -1472,6 +1472,7 @@ static SORTS: &[Sort] = &[
     kind(21, sort::on_axis),
     kind(22, sort::unblocked),
     kind(23, sort::wounded_random),
+    kind(24, sort::invisible_first),
     kind(27, sort::mass_des),
     kind(29, sort::sleeping_first),
     kind(30, sort::resistable_first),
