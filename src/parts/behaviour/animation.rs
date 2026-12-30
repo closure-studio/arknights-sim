@@ -376,6 +376,12 @@ impl BehaviourClass for Channeling {
         }
         self.start(b, a, i, false);
     }
+    // 3113724–3113844: detach can discard the cast without calling OnCastFinish.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if event == AbilityEvent::Detached {
+            b.stop_all_battle_coroutines(b.ability(a).behaviours[i].host);
+        }
+    }
     fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: FinishReason) {
         b.stop_all_battle_coroutines(b.ability(a).behaviours[i].host);
         let listeners = std::mem::take(&mut b.behaviour_mut::<Sequence>(a, i).listeners);
