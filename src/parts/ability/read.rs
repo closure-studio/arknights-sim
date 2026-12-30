@@ -1259,12 +1259,22 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(event_counter(r)?))
+}
+pub(in crate::parts) fn buff_counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(counter::BuffCounter {
+        base: event_counter(r)?,
+        buffs: r.buffs("_buffs")?,
+        only_counted: r.truth("_notTriggerWhenNotCount")?,
+    }))
+}
+fn event_counter(r: &mut Row<'_>) -> Result<counter::EventCounter> {
     r.flags(
         Abilities,
         &[("_persistRemainingCountToSharedBlackboard", 0)],
     );
     r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
-    Ok(Arc::new(counter::EventCounter {
+    Ok(counter::EventCounter {
         event: r.event("_countEvent")?,
         alternate: r.truth("_useAnotherBBKey")?,
         maximum: r.whole("_triggerTimeCount")?,
@@ -1277,7 +1287,7 @@ pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
         recover_limit: r
             .truth("_overrideRecoverCountLimit")?
             .then_some(r.whole("_recoverCountLimit")?),
-    }))
+    })
 }
 pub(in crate::parts) fn uber_animation(r: &mut Row<'_>) -> Result<Behaviour> {
     // 3136D20, 31377A8: the inherited options drive effects, not animation selection.

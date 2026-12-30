@@ -175,23 +175,23 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     let switch = flag("_switchToState")?;
     let begin = flag("_playSkillBeginAnim")?;
     let counter = reference("_progressSource")?;
+    let is_counter = |name: &str| {
+        matches!(
+            name,
+            "Torappu.Battle.Abilities.AbilityEventCounter"
+                | "Torappu.Battle.Abilities.BuffTriggerEventCounter"
+        )
+    };
     if let Some(c) = counter {
-        if c.name != "Torappu.Battle.Abilities.AbilityEventCounter" {
+        if !is_counter(c.name) {
             return Err(own.reject(
                 &format!("_progressSource.{}", c.name),
                 Skills("no registered progress counter"),
             ));
         }
-        let count = h
-            .components
-            .values()
-            .filter(|v| v.owner == skill.owner && v.name == c.name)
-            .count();
-        if c.owner != skill.owner || count != 1 {
-            return Err(own.reject(
-                "_progressSource",
-                Skills("require an unambiguous counter on the main ability"),
-            ));
+        let count = h.components.values().filter(|v| is_counter(v.name)).count();
+        if count != 1 {
+            return Err(own.reject("_progressSource", Skills("require an unambiguous counter")));
         }
     }
     let counter_modes = if d.declares("_extraModeIndex") {
@@ -260,6 +260,17 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         // 2A51C38, which counts the empty links too.
         let signal = numbered.then(|| format!(".extra.{i}"));
         extra.push((c.ok_or_else(invalid)?.id, signal));
+    }
+    if counter.is_some_and(|c| {
+        c.owner != skill.owner
+            && !extra
+                .iter()
+                .any(|(id, _)| h.components[&h.ids[id]].owner == c.owner)
+    }) {
+        return Err(own.reject(
+            "_progressSource",
+            Skills("require a counter on the main or an extra ability"),
+        ));
     }
     // 2A71D84
     let signal = flag("_emitRetriggerSignal")?.then(|| ".retrigger.1".to_owned());

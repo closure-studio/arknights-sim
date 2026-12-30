@@ -170,16 +170,27 @@ impl Ammo {
         let mode = unit.mode;
         let bullet = self.main
             && (self.mode == mode as i32 || fields.counter_modes.contains(&(mode as i32)));
-        let mut main = fields.counter.then(|| b.main_skill(id));
+        // 2A669D8: the explicit progress source can belong to an extra ability.
+        let mut source = None;
+        if fields.counter {
+            source = counter(b, &b.main_skill(id)).or_else(|| {
+                b.skill(id)
+                    .extra
+                    .iter()
+                    .find_map(|k| counter(b, &unit.parts[k.0]))
+            });
+        }
         if bullet {
             let attack = if self.raw {
                 b.raw_channel(id, Channel::Attack)
             } else {
                 b.channel(id, Channel::Attack)
             };
-            main = attack.or(main);
+            if let Some(a) = attack {
+                source = counter(b, &a);
+            }
         }
-        let Some((a, i)) = main.and_then(|a| counter(b, &a)) else {
+        let Some((a, i)) = source else {
             return;
         };
         let mut sources = vec![(mode, a, i)];
@@ -310,7 +321,7 @@ impl SkillClass for Ammo {
             return;
         }
         for (_, a, i) in sources {
-            b.behaviour_mut::<Count>(&a, i).reset();
+            Count::reset_on(b, &a, i);
         }
         let a = b.main_skill(id);
         b.stop_affect(&a);

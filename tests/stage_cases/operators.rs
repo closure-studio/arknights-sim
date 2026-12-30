@@ -508,7 +508,7 @@ fn exported_operators_load_or_name_the_missing_dependency() {
                 "",
                 "talents[0].candidates[2] template tuye_tal[atk_scale_up]",
                 "skchr_tuye_1 level 7 template tuye_s_1[shield]",
-                "BuffTriggerEventCounter",
+                "skchr_tuye_2 level 7 template tuye_s_2[trigger_heal]",
             ],
         ),
         (

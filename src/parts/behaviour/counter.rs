@@ -1,6 +1,6 @@
 //! AbilityEventCounter (31204D0). A skill queries progress; the counter never ends the skill.
-use crate::engine::ability::BehaviourClass;
-use crate::engine::{Arg, BattleController, BattleEvent, Fp};
+use crate::engine::ability::{BehaviourClass, BuffList};
+use crate::engine::{Arg, BattleController, BattleEvent, BuffId, Fp};
 use crate::entity::{AbilityEvent, AbilityRef, PartState};
 
 #[derive(Debug)]
@@ -27,8 +27,22 @@ pub(crate) struct Count {
     pub skip_next: bool,
     pub ignore_until_cast: bool,
     triggered: bool,
+    granted: Vec<BuffId>,
 }
 impl Count {
+    fn clear_buffs(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let owner = b.ability(a).owner.lock(b);
+        for buff in std::mem::take(&mut b.behaviour_mut::<Self>(a, i).granted) {
+            if Some(buff.target) == owner {
+                b.remove_buff(buff);
+            }
+        }
+    }
+    // 312067C / 31220A0: the ability, not the skill, owns these buffs.
+    pub(in crate::parts) fn reset_on(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        b.behaviour_mut::<Self>(a, i).reset();
+        Self::clear_buffs(b, a, i);
+    }
     pub fn reset(&mut self) {
         self.ready_to_reset = false;
         self.used = 0;
@@ -65,6 +79,46 @@ impl Count {
         p.near(Fp::from(0)) || p.below(Fp::from(cost) / self.limit())
     }
 }
+#[derive(Debug)]
+pub(crate) struct BuffCounter {
+    pub base: EventCounter,
+    pub buffs: BuffList,
+    pub only_counted: bool,
+}
+impl BehaviourClass for BuffCounter {
+    fn state(&self) -> Box<dyn PartState> {
+        self.base.state()
+    }
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        Count::reset_on(b, a, i);
+        self.base.set_data(b, a, i);
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        self.base.cast_start(b, a, i);
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, dt: Fp) {
+        self.base.tick(b, a, i, dt);
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        // 3120994 / 3121E94: even a repeated event sees the count before this shot.
+        let c = b.behaviour::<Count>(a, i);
+        let skipped = c.skip_next || c.triggered || c.ignore_until_cast;
+        if event == self.base.event && !(self.only_counted && skipped) {
+            let index = c.used.max(0) as usize;
+            Count::clear_buffs(b, a, i);
+            let data = self.buffs.get(index).or_else(|| self.buffs.last());
+            let owner = b.ability(a).owner.lock(b);
+            if let Some(buff) = data
+                .zip(owner)
+                .and_then(|(data, id)| b.give_ability_buff(a, id, data))
+            {
+                b.behaviour_mut::<Count>(a, i).granted.push(buff);
+            }
+        }
+        self.base.event(b, a, i, event);
+    }
+}
+
 impl BehaviourClass for EventCounter {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Count::default())

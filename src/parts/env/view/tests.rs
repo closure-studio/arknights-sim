@@ -39,6 +39,8 @@ fn dummy_statuses_are_validated_even_without_a_drag_source() {
             dummy_births(
                 &mut o,
                 &mut Load {
+                    key: KEY,
+                    ability: None,
                     data: &DATA,
                     p: &LEVEL_INPUTS,
                     effects: &mut Effects::default(),
