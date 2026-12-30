@@ -251,9 +251,21 @@ pub(in crate::parts) fn sleeping_mass(
 }
 
 // 27557AC locks listed entries, not just enabled ones.
-fn has_resistable(b: &BattleController, id: InstanceId) -> bool {
+pub(in crate::parts) fn has_resistable(b: &BattleController, id: InstanceId) -> bool {
     let buffs = &b.unit(id).buffs;
     buffs.listed().any(|uid| buffs.resistable(uid))
+}
+
+/// 2B0B028: keep even a full-health candidate with no resistable buff.
+pub(in crate::parts) fn resistable_even_full(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(!has_resistable(b, id))),
+        weight: hp_ratio(b, id),
+    })
 }
 
 /// 2B07A9C: only a listed resistable buff admits a full-health candidate.
