@@ -927,7 +927,10 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
         "SelectorOrAlwaysTrigger",
         (Owner, Some(trigger::selects_or_always)),
     ),
-    ("BoomberangAttackTrigger", (Owner, Some(trigger::boomberang))),
+    (
+        "BoomberangAttackTrigger",
+        (Owner, Some(trigger::boomberang)),
+    ),
     ("SelectorTrigger", (Owner, Some(trigger::selects))),
     ("TileTrigger", (NoSelector, Some(trigger::tiles))),
     ("BuffTrigger", (NoSelector, None)),
