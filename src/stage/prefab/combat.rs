@@ -705,16 +705,14 @@ impl FighterData {
             };
             self.block = (mode, Raw(f, &c.data).truth("_ignoreBlockMode")?);
             self.clears_shots = c.data.on(f, Projectiles, "_clearProjectileWhenDead")?;
-            // Unit.OnAwake 2BD0328 finds a child UnitAnimator even with an assigned skin holder.
-            self.local_graphic = token
-                && (c.data.empty("_skinHolder")
-                    || !c.data.empty("_animator")
-                    || own_animator(h).is_some());
+            // 2BD0328, 2BB5164: a local animator wins; a holder alone does not prevent skin loading.
+            let local = token && (!c.data.empty("_animator") || own_animator(h).is_some());
+            if token && !local && c.data.declares("_defaultSkin") {
+                self.trap_skin = Raw(f, &c.data).word("_defaultSkin")?;
+            }
+            self.local_graphic =
+                token && (c.data.empty("_skinHolder") || local || self.trap_skin.is_some());
             if self.local_graphic {
-                // MapDependentTrap 2BB4E0C has no local animator. Without a theme it requests _defaultSkin.
-                if c.data.declares("_defaultSkin") && c.data.empty("_animator") {
-                    self.trap_skin = Raw(f, &c.data).word("_defaultSkin")?;
-                }
                 let _ = super::ability::reference(f, h, &c.data, "_animator")?;
             } else {
                 c.data.unset(f, Cards, &["_animator"]);
