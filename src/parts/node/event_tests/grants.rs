@@ -97,6 +97,52 @@ fn ltniak_gives_the_last_registered_operator_the_first_hit() {
 }
 
 #[test]
+fn host_nodes_follow_the_summoned_source_and_copy_the_board() {
+    let key = "nasti_nstbld_m3[host_mark]";
+    let loaded = templates(&[key, "empty"], &Blackboard::default()).unwrap();
+    let grant = loaded[key].lists[&BuffEvent::BuffStart].clone();
+    let shield = node(
+        "catsld_t_1[core]",
+        "AssignHostAttributeToBB",
+        "_attributeType",
+    );
+    let hp = node(
+        "enemy_ubbplwq[craze]",
+        "AssignHostAttributeToBB",
+        "_targetType",
+    );
+    let (mut b, host, other) = edited_neighbours(|run| run.templates.extend(loaded));
+    let child = moving_enemy(&mut b);
+    b.enemy_mut(child).host_uid = b.instance_uid(host);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, other, child));
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.write(h, "max_shield_ratio", V::Number(0.5));
+    for summoned in [false, true] {
+        b.enemy_mut(child).options.summon = summoned;
+        assert_eq!(b.run_actions(&shield, h, BUFF, &mut s), summoned);
+        assert_eq!(b.run_actions(&grant, h, BUFF, &mut s), summoned);
+        assert_eq!(
+            b.board(h).number("max_shield_amount"),
+            summoned.then(|| b.unit(host).max_hp().as_float() * 0.5)
+        );
+    }
+    let mark = b
+        .enabled_buffs(host, "nasti_nstbld[m3_exist]", By::Only(Some(child)))
+        .next()
+        .unwrap();
+    b.write(h, "max_shield_ratio", V::Number(1.));
+    let copy = b.unit(host).buffs.board(mark.uid);
+    assert_eq!(b.board(copy).number("max_shield_ratio"), Some(0.5));
+    s.buff = Some(attach(&mut b, child, other));
+    b.unit_mut(host).hp = Fp::from(17);
+    assert!(!b.run_actions(&hp, None, BUFF, &mut s));
+    assert!(b.run_actions(&hp, h, BUFF, &mut s));
+    assert_eq!(b.board(h).number("hp"), Some(17.));
+}
+
+#[test]
 fn supctl_delivers_only_to_allies_in_the_sources_layer() {
     let key = "supctl_t_2[trigger]";
     let mut board = Blackboard::default();
