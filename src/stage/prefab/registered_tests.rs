@@ -75,6 +75,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "ChantBeforeSkill" => "Chant ",
         "Talent" | "ConstrainedTalent" | "HlslpSpHudPluginTalent" => "Ordinary",
         "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
+        "HunterBulletBarPluginTalent" => "Ordinary",
         "SkillInfluencedTalent" => "Influenced",
         "SkillSyncedTalent" => "Synced",
         "TraitTalent" => "Trait(",
@@ -341,6 +342,7 @@ fn shipped_skill_components_and_nodes() {
             scan(&file, &raw, None);
             for key in [
                 "character/char_1052_kalts2",
+                "character/char_4104_coldst",
                 "character/char_4199_makiri",
                 "character/char_183_skgoat",
                 "character/char_185_frncat",

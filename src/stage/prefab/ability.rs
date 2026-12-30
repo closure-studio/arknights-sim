@@ -11,8 +11,8 @@ use crate::entity::{
 use crate::parts::ability::group;
 use crate::parts::ability::listener::gift::GIVERS;
 use crate::parts::ability::listener::{LISTENERS, Part};
-use crate::parts::ability::read::AbilityRow;
 use crate::parts::ability::read::Entry::{Buff, Plain, Scaled};
+use crate::parts::ability::read::{AbilityRow, ItemReader};
 use crate::parts::checker::Checker;
 use crate::parts::node::{Preprocess, Subject, Templates, User};
 use crate::parts::{ABILITIES, BEHAVIOURS, CHECKERS, VALIDATORS, find};
@@ -914,7 +914,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         &mut self,
         name: &'static str,
         validator_field: &'static str,
-        read: &mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Checked<()>,
+        read: ItemReader<'_>,
     ) -> Checked<()> {
         let missing = |_| self.f.reject(name, Data("require a list"));
         let h = self.sources.hierarchy;
