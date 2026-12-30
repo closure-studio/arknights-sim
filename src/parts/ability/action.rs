@@ -1,8 +1,9 @@
 //! ActionArray on the owner runs once, even when the ordinary spell hit several targets.
 use crate::engine::BattleController;
+use crate::engine::InstanceId;
 use crate::engine::ability::{AbilityClass, Animated};
 use crate::engine::action::ActionList;
-use crate::entity::{AbilityEvent, AbilityRef, FinishReason, TargetSource};
+use crate::entity::{AbilityEvent, AbilityRef, Assignment, FinishReason, TargetSource};
 
 #[derive(Debug)]
 pub(crate) struct EmptyAbility(pub bool);
@@ -16,6 +17,27 @@ impl AbilityClass for EmptyAbility {
     }
     fn ignores_palsy(&self, _: &BattleController, _: &AbilityRef) -> bool {
         true
+    }
+}
+
+/// DummyRangeAbility 268746C: resets its selector on SetData so unattached range helpers have an owner.
+#[derive(Debug)]
+pub(crate) struct DummyRange;
+impl AbilityClass for DummyRange {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&EmptyAbility(false))
+    }
+    fn set_data(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        owner: InstanceId,
+        data: &Assignment,
+    ) {
+        EmptyAbility(false).set_data(b, a, owner, data);
+        if let Some(s) = b.ability_selector(a) {
+            b.bind_selector(&s, &b.targeting(a), None);
+        }
     }
 }
 

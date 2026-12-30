@@ -107,7 +107,9 @@ pub(in crate::stage) fn registered(name: &str) -> bool {
     let Some(name) = name.strip_prefix("Torappu.Battle.Abilities.") else {
         return matches!(
             name,
-            "Torappu.Battle.EmptyAbility" | "Torappu.Battle.EmptyActiveAbility"
+            "Torappu.Battle.EmptyAbility"
+                | "Torappu.Battle.EmptyActiveAbility"
+                | "Torappu.Battle.DummyRangeAbility"
         );
     };
     find(ABILITIES, name).is_some()
@@ -122,6 +124,7 @@ fn class<'a>(c: &Component<'a>) -> Option<&'a str> {
     match c.name {
         "Torappu.Battle.EmptyAbility" => Some("EmptyAbility"),
         "Torappu.Battle.EmptyActiveAbility" => Some("EmptyActiveAbility"),
+        "Torappu.Battle.DummyRangeAbility" => Some("DummyRangeAbility"),
         "Torappu.Battle.AbilityBehaviourEventLink" => Some("AbilityBehaviourEventLink"),
         name => name.strip_prefix("Torappu.Battle.Abilities."),
     }
