@@ -1589,6 +1589,7 @@ struct Bounce {
     /// m_firstReachFlag, m_checkReachInNextTick.
     first: bool,
     waits: bool,
+    origin_speed: f32,
     delay: f32,
     returns: bool,
 }
@@ -1618,8 +1619,12 @@ impl Moving for Bounced {
         start: &Aim,
         target: &Aim,
     ) -> Result<(), ()> {
-        if b.shot_part::<Bounce>(c.me).first && !b.shot_part::<Moved>(c.me).back {
-            b.shot_part_mut::<Moved>(c.me).speed = self.later_speed;
+        if !b.shot_part::<Moved>(c.me).back {
+            if b.shot_part::<Bounce>(c.me).first {
+                b.shot_part_mut::<Moved>(c.me).speed = self.later_speed;
+            } else {
+                b.shot_part_mut::<Bounce>(c.me).origin_speed = b.shot_part::<Moved>(c.me).speed;
+            }
         }
         self.base.set_up(b, c, start, target)?;
         let delay = c.number(b, "delay", self.delay);

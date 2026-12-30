@@ -178,6 +178,41 @@ fn b1_brigid_fixed_bounce_takes_only_the_curve_step() {
 }
 
 #[test]
+fn b1_brigid_returns_at_launch_speed_scaled_even_after_a_bounce() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_brigid_s1_logic")
+        .unwrap();
+    let (b, source, other, _) = owner();
+    let [x, y, z] = b.aim_point(&b.hit_mount(source)).unwrap().unwrap();
+    for bounced in [false, true] {
+        let mut b = b.clone();
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([x + 2.5, y, z]),
+                target: Aim::Fixed([x, y, z]),
+            })
+            .unwrap();
+        b.on_tick(|b, event| {
+            use crate::engine::{Phase, TickEvent};
+            if event == TickEvent::Phase(Phase::BattleSystems) {
+                if bounced {
+                    b.bounce_to(shot, Some(other));
+                }
+                b.bounce_to(shot, None);
+            }
+        });
+        let before = b.shot(shot).position[0];
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        assert_eq!(b.shot(shot).position[0], before - 0.125, "bounce={bounced}");
+    }
+}
+
+#[test]
 fn b1_brigid_end_bounce_waits_only_for_a_returning_movement() {
     use crate::engine::projectile::{Launch, Origin};
     use crate::entity::Aim;
