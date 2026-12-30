@@ -367,9 +367,13 @@ impl Components {
             let Some(name) = class(part) else {
                 continue;
             };
+            // 3128270/84A4/8DA8/9B78: the charge emitter only reads the counter and manages effects.
             if matches!(
                 name,
-                "UberEffectEmitter" | "SimpleEffectEmitter" | "SoundEmitter"
+                "UberEffectEmitter"
+                    | "MultiChargeUberEffectEmitter"
+                    | "SimpleEffectEmitter"
+                    | "SoundEmitter"
             ) {
                 continue;
             }

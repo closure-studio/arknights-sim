@@ -196,6 +196,50 @@ impl ActionNode for Loop {
     }
 }
 
+/// RandomAction 3286C68, GatherActionNodes 3286E7C.
+#[derive(Debug)]
+struct RandomAction {
+    probability: String,
+    actions: ActionList,
+    otherwise: ActionList,
+}
+
+pub(in crate::parts) fn random_action(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let site = &mut site.nested(false);
+    let probability = node.string("_probKey")?.into();
+    let actions = list(node.get("_actions")?, site);
+    let otherwise = list(node.get("_otherwiseActions")?, site);
+    Ok(Box::new(RandomAction {
+        probability,
+        actions: actions?,
+        otherwise: otherwise?,
+    }))
+}
+
+impl ActionNode for RandomAction {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        source: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let branch = if b.dice(b.fp(board, &self.probability, 0.).as_float()) {
+            &self.actions
+        } else {
+            &self.otherwise
+        };
+        b.run_actions(branch, board, source, snapshot)
+    }
+}
+
 /// IfElse 32E3520.
 #[derive(Debug)]
 struct IfElse {

@@ -366,6 +366,7 @@ nodes! {
     ("SandboxCheckHasResource",live::resource),
     ("SandboxIsPlacedItem",live::placed),
     ("CreateEffect",effect::create),
+    ("CreateEffectOnProjectile",effect::projectile),
     ("CreateLineEffect",effect::line),
     ("ShakeCamera", effect::shake),
     ("CreateTileEffect",effect::tile),
@@ -444,6 +445,8 @@ nodes! {
     ("RecordCurrentHpRatio", super::node::calculation::record_hp),
     ("AtkScaleUp", atk_scale_up),
     ("AssignBBFromProjectile", super::node::buff::from_shot),
+    ("AssignBBForProjectile", super::node::buff::to_shot),
+    ("AssignDirectionToBB", super::node::spatial::assign_direction),
     ("ApplyCacheAtkDamageByBuffBlackBoardCnt", super::node::modifier::counted_damage),
     ("ApplyCacheAtkDamageFromBuff", super::node::modifier::cached_damage),
     ("CheckTriggerable", super::node::buff::triggerable),
@@ -604,6 +607,7 @@ nodes! {
     ("ClearCharacterSp", clear_sp),
     ("ConsumeTrySetHpZeroModifier", consume),
     ("CreateBuff", create_buff),
+    ("CreateBuffToToken", super::node::buff::to_token),
     ("CreateBuffAllowAll", super::node::give::allow_all),
     ("CreateBuffToCastedTargets", super::node::give::casted),
     ("CreateBuffToUnitInCurrentMapLayer", super::node::give::layer),
@@ -685,6 +689,8 @@ nodes! {
     ("FinishManagedProjectiles", finish_managed),
     ("FinishOneBuffById", finish_one),
     ("HealViaMaxHpRatio", heal),
+    ("HealToken", super::node::modifier::heal_token),
+    ("RandomAction", super::node::flow::random_action),
     ("IfConditions", super::node::flow::if_conditions),
     ("IfElse", if_else),
     ("Loop", super::node::flow::repeat),
@@ -1231,6 +1237,11 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("EnvTileMarkInRangeBehaviour", Acts(projectile::area_mark)),
     ("SummonEnemyBehaviour", Acts(projectile::summon)),
     ("AdvancedMovement", Acts(projectile::advanced)),
+    ("ConditionalGridStopMovement", Acts(projectile::grid_stop)),
+    (
+        "ProjectileBBIncreaseByGridBehaviour",
+        Acts(projectile::increase),
+    ),
     (
         "AdvancedMovementWithRandomBodyOffset",
         Acts(projectile::random_body),
@@ -1321,8 +1332,16 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::preferred,
     },
     TileFilter {
+        number: 9,
+        shorten: tile::around_rally,
+    },
+    TileFilter {
         number: 11,
         shorten: tile::around_owner,
+    },
+    TileFilter {
+        number: 12,
+        shorten: tile::forward,
     },
     TileFilter {
         number: 16,

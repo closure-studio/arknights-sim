@@ -3,7 +3,7 @@ use super::class::{Bounce, Lasso, Life, LifeType, Link, Simple};
 use super::hit::{self, Around, Hit, Hits, Multi, Scaled};
 use super::movement::{
     Advanced, AttachTo, Bounced, Flight, Heading, MoveType, Movement, Moving, Paracurve, Reset,
-    Spread, Turn,
+    Spread, Turn, grid,
 };
 use super::pull::{Net, Part, PullsTarget};
 use super::selector::{self, Scattered, Selected, Selects, Tiles};
@@ -547,6 +547,17 @@ pub(in crate::parts) fn highland(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
     }))
 }
 
+pub(in crate::parts) fn grid_stop(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = grid::Conditional {
+        base: r.advanced()?,
+        highland: r.real("_highlandCheckOffset")?,
+        hole: r.real("_holeCheckOffset")?,
+    };
+    r.movement(kind)
+}
+pub(in crate::parts) fn increase(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(grid::Increase(r.real("_initAtkScale")?)))
+}
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = r.advanced()?;
     r.movement(kind)
