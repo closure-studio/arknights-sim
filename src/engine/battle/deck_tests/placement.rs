@@ -497,6 +497,52 @@ fn options_only_reapplies_trap_placement_not_a_mode_switch() {
 }
 
 #[test]
+fn a_height_mode_switch_reapplies_the_selected_tokens_whole_placement() {
+    for by_self in [true, false] {
+        let mut r = device(
+            "Token",
+            json!({"_rewriteTileOptions":true,"_rewriteTileHeightTypeOnMode":true,
+                "_rewriteTileHeightTypeOnModeBySelf":by_self,"_ignoreBlockAnyRoutes":true}),
+        );
+        r.squad[0].class = r.squad[1].class.clone();
+        r.squad[0].token = r.squad[1].token.clone();
+        r.squad[0].combat.modes[0].tile = Some(TileEdit {
+            buildable: Some(3),
+            passable: Some(1),
+            ..Default::default()
+        });
+        let modes = &mut r.squad[1].combat.modes;
+        modes[0].tile = Some(TileEdit::default());
+        let mut next = modes[0].empty(1);
+        next.tile = Some(TileEdit {
+            buildable: Some(2),
+            passable: Some(0),
+            obstacle: true,
+            advanced: 8,
+            ..Default::default()
+        });
+        modes.push(next);
+        let mut b = start(r);
+        let place = Direct {
+            force: true,
+            ..Default::default()
+        };
+        let base = b.create_runtime_instance(0, ROAD, 1, LOCAL, place).unwrap();
+        let top = b.create_runtime_instance(1, ROAD, 1, LOCAL, place).unwrap();
+        assert_eq!(b.bottom(ROAD), Some(base));
+        b.tile_mut(ROAD).buildable = 0;
+        b.tile_mut(ROAD).conditions = 256;
+        assert!(b.switch_ability_mode(top, 1, false, false, false));
+        let tile = b.tile(ROAD);
+        assert_eq!(tile.conditions, 256);
+        assert_eq!(
+            (tile.buildable, tile.passable, tile.cost),
+            if by_self { (2, 0, 1000) } else { (3, 1, 1) }
+        );
+    }
+}
+
+#[test]
 fn only_a_real_mode_switch_copies_the_raw_advanced_mask() {
     let run = super::super::ability_tests::load("main_09-08", &[]);
     let mut b = start(run);
