@@ -439,6 +439,7 @@ nodes! {
     ("Act31SideCheckInPolluteArea", super::node::envs::in_pollution),
     ("Act31SideCheckRootTilePolluteValue", super::node::envs::compare_pollution),
     ("Act31SideCheckTileInWaterArea", super::node::envs::in_water),
+    ("Act31SidePumpFlowIntoOtherArea", super::node::envs::pump),
     ("Act31SidePurifyAreaPollute", super::node::envs::pollute_area),
     ("Act31SideTriggerRebuildAreas", super::node::envs::rebuild_areas),
     ("Act33SideFilterByTargetRopeCnt", super::node::envs::rope_count),
