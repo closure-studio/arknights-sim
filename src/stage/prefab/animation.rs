@@ -357,11 +357,10 @@ impl Animations {
         let first = rows.next()?.looping;
         let mixed = rows.any(|r| r.looping != first);
         let looping = first || mixed;
-        if (mixed && count != 1)
-            || self
-                .rows
-                .get(via)
-                .is_some_and(|r| r.as_ref().is_none_or(|r| r.looping))
+        if self
+            .rows
+            .get(via)
+            .is_some_and(|r| r.as_ref().is_none_or(|r| r.looping))
         {
             return None;
         }
@@ -394,7 +393,7 @@ impl Animations {
             }
         }
         // A turn may skip the intro. A guarded front must still have every target mount.
-        if (!looping || front || count == 1)
+        if (!looping || mixed || front || count == 1)
             && intro[..faces]
                 .iter()
                 .chain(&target[..targets])
@@ -1262,6 +1261,37 @@ fn a5_hypnos_queued_attack_requires_its_exported_spine_delay() {
     assert_eq!(row.mix.take().unwrap().duration("Skill_End", "Attack"), 0.);
     let bad = check(&p).unwrap_err();
     assert!(bad.iter().any(|(path, _)| path == "_mixSettings"));
+}
+
+#[test]
+fn b2_weedy_idle_alias_keeps_the_requested_loop_and_requires_silent_faces() {
+    let p = &*shipped::LEVEL_INPUTS;
+    let key = "token_10009_weedy_cannon";
+    let log = Log::default();
+    let record = p.entry(AssetKind::Token, key).unwrap();
+    let value = p.value(&log, AssetKind::Token, key).unwrap().unwrap();
+    let (Part::Unit(mut unit), _) = p
+        .decode(&log, AssetKind::Token, key, record, value)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let a = &mut unit.animations;
+    let clips = shipped::Shipped::clips(key);
+    assert!(clips.0["Idle"].looping);
+    assert!(!clips.0["Die"].looping);
+    let admitted = |a: &Animations| {
+        a.mixes
+            .iter()
+            .filter_map(|m| a.transition(m))
+            .filter(|[_, to, _]| *to == "Idle")
+            .count()
+    };
+    assert_eq!(admitted(a), 2);
+    a.clips.get_mut("Idle").unwrap()[1]
+        .events
+        .push((0., Marker::Attack));
+    assert_eq!(admitted(a), 0);
 }
 
 #[test]
