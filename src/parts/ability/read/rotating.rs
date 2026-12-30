@@ -1,7 +1,7 @@
 //! RangedAttackWithProjectilesRotatingAround owns its shots across casts.
 use super::{Class, Row, shooter};
 use crate::engine::{
-    BattleController as B, InstanceId, ObjectPtr,
+    BattleController as B, CoroutineHost, InstanceId, ObjectPtr,
     ability::AbilityClass,
     projectile::{Launch, Origin},
 };
@@ -24,8 +24,8 @@ struct Rotating {
 struct Managed {
     radius: f32,
     count: i32,
-    // The logic projectile already owns its graphic pointer and cooldown behaviour.
-    shots: Vec<ObjectPtr>,
+    // 3038348 / 3038444 retain the pooled projectile, not the UID of this flight.
+    hosts: Vec<CoroutineHost>,
 }
 
 pub(in crate::parts) fn rotating(r: &mut Row<'_>) -> Result<Class> {
@@ -45,8 +45,17 @@ pub(in crate::parts) fn rotating(r: &mut Row<'_>) -> Result<Class> {
 }
 
 fn interrupt(b: &mut B, a: &AbilityRef) {
-    let shots = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Managed>().shots);
-    b.stop_shots(&shots);
+    // 30372A4 / 303809C check the current occupant before each Interrupt.
+    for host in std::mem::take(&mut b.ability_mut(a).own.get_mut::<Managed>().hosts) {
+        if let Some(id) = b
+            .enumerate_shots()
+            .into_iter()
+            .filter_map(|p| p.lock(b))
+            .find(|&id| b.shot(id).host == host)
+        {
+            b.stop_shot(id);
+        }
+    }
 }
 impl AbilityClass for Rotating {
     fn base(&self) -> Option<&dyn AbilityClass> {
@@ -95,14 +104,13 @@ impl AbilityClass for Rotating {
                 start: Aim::Fixed([x + u, y + v, z]),
                 target,
             }) {
-                let ptr = ObjectPtr::new(b, shot);
-                b.ability_mut(a).own.get_mut::<Managed>().shots.push(ptr);
+                let host = b.shot(shot).host;
+                b.ability_mut(a).own.get_mut::<Managed>().hosts.push(host);
             }
         }
     }
     // 3037F5C
     fn detached(&self, b: &mut B, a: &AbilityRef) {
         interrupt(b, a);
-        self.base.detached(b, a);
     }
 }

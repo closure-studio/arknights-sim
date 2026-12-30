@@ -90,6 +90,36 @@ fn b3_lrmzrd_keeps_shots_across_casts_and_mirrors_only_the_start() {
 }
 
 #[test]
+fn b3_lrmzrd_detach_stops_a_reused_fireball_but_not_another_object() {
+    let (mut b, first, second) = two();
+    let from = (
+        Enemy,
+        "enemy_1431_lrmzrd",
+        "RangedAttackWithProjectilesRotatingAround",
+    );
+    let a = attach(&mut b, first, from, &[]);
+    let other = attach(&mut b, second, from, &[]);
+    let shoot = |b: &mut BattleController, a: &AbilityRef| {
+        let effects = b.ability_effects(a);
+        b.cast_on_target(a, Some(b.ability_owner(a)), &effects);
+        *b.shots().last().unwrap()
+    };
+    let old = shoot(&mut b, &a);
+    let host = b.shot(old.lock(&b).unwrap()).host;
+    for reuse in [false, true] {
+        let mut b = b.clone();
+        if reuse {
+            assert!(b.hit_with(old.lock(&b).unwrap(), second, false));
+            assert!(old.lock(&b).is_none());
+        }
+        let next = shoot(&mut b, &other);
+        assert_eq!(b.shot(next.lock(&b).unwrap()).host == host, reuse);
+        b.detach_ability(&a);
+        assert_eq!(next.lock(&b).is_none(), reuse);
+    }
+}
+
+#[test]
 fn b3_lrtsia_steps_by_whole_degrees_and_resets_on_assignment() {
     let (mut b, owner, _) = two();
     let from = (
