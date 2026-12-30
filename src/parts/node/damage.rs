@@ -867,6 +867,63 @@ impl ActionNode for Vampire {
 }
 
 #[derive(Debug)]
+struct HealViaDamage {
+    owner: Target,
+    ability: String,
+    scale: String,
+}
+
+pub(in crate::parts) fn heal_via_damage(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(HealViaDamage {
+        owner: target(n, "_owner")?,
+        ability: n.string("_healAbilityName")?.into(),
+        scale: n.string("_scaleKey")?.into(),
+    }))
+}
+
+impl ActionNode for HealViaDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        2
+    }
+    // 325FD08, 2735C0C: calculate on the owner, but cast from the snapshot source.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if s.modifier.is_cancelled() {
+            return false;
+        }
+        let owner = b.action_target(s, self.owner);
+        let Some(id) = owner.filter(|_| s.modifier.is_damage()) else {
+            return true;
+        };
+        let atk = s.modifier.value() * b.fp(board, &self.scale, 0.);
+        if atk.at_most(Fp::default()) {
+            return true;
+        }
+        let info = AttackInfo::new(atk, DamageType::Heal, Fp::from(1));
+        let value = b.unit(id).calculate(&info, None);
+        if let Some(a) = s.source.and_then(|id| b.named_ability(id, &self.ability)) {
+            let dest = b.ability(&a).board.clone();
+            b.write(
+                Some(&dest),
+                "value",
+                BlackboardValue::Number(value.as_float()),
+            );
+            b.cast_direct(&a, None, true);
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
 struct AdvancedHeal {
     source: Target,
     target: Target,
