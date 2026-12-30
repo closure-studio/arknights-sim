@@ -122,6 +122,8 @@ impl Moving for BouncedCurve {
         if !base.comes_back {
             return false;
         }
+        // 2EDA2C0: restore the launch speed before Comeback applies its scale.
+        Advanced::own(b, c.me).speed = b.shot_part::<Bounce>(c.me).origin_speed;
         let after = b.shot_part::<Moved>(c.me).after;
         if !b.shot(c.me.projectile).stopped && after.above(Fp::from(0)) {
             b.ensure_life(c.me.projectile, after, base.untrace);

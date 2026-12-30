@@ -60,6 +60,37 @@ fn b1_ray_grants_only_for_a_marked_live_trace() {
 }
 
 #[test]
+fn b1_aigis_spread_follows_the_cast_face_not_the_body() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_aigis_s2_1_logic")
+        .unwrap();
+    let (b, source, _, _) = owner();
+    let step = |direction, face| {
+        let mut b = b.clone();
+        let u = b.unit_mut(source);
+        u.direction = direction;
+        u.left = true;
+        u.face_to = face;
+        let [x, y, z] = b.root_position(source);
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([x, y, z]),
+                target: Aim::Fixed([x - 3., y, z]),
+            })
+            .unwrap();
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        b.shot(shot).position
+    };
+    assert_eq!(step(0, (-1., 0.)), step(3, (-1., 0.)));
+    assert_ne!(step(0, (-1., 0.)), step(0, (0., 1.)));
+}
+
+#[test]
 fn b1_aigis_group_switches_before_the_step_on_proximity_or_timer() {
     use crate::engine::projectile::{Launch, Origin};
     use crate::entity::Aim;
@@ -174,6 +205,41 @@ fn b1_brigid_fixed_bounce_takes_only_the_curve_step() {
             .unwrap();
         b.common_tick_shot(shot, b.delta_play_time_fp());
         assert_eq!(b.shot(shot).position[0], 1. + distance);
+    }
+}
+
+#[test]
+fn b1_brigid_returns_at_launch_speed_scaled_even_after_a_bounce() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_brigid_s1_logic")
+        .unwrap();
+    let (b, source, other, _) = owner();
+    let [x, y, z] = b.aim_point(&b.hit_mount(source)).unwrap().unwrap();
+    for bounced in [false, true] {
+        let mut b = b.clone();
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(b.unit(source).modes[0].attack.clone().unwrap()),
+                start: Aim::Fixed([x + 2.5, y, z]),
+                target: Aim::Fixed([x, y, z]),
+            })
+            .unwrap();
+        b.on_tick(|b, event| {
+            use crate::engine::{Phase, TickEvent};
+            if event == TickEvent::Phase(Phase::BattleSystems) {
+                if bounced {
+                    b.bounce_to(shot, Some(other));
+                }
+                b.bounce_to(shot, None);
+            }
+        });
+        let before = b.shot(shot).position[0];
+        b.common_tick_shot(shot, b.delta_play_time_fp());
+        assert_eq!(b.shot(shot).position[0], before - 0.125, "bounce={bounced}");
     }
 }
 

@@ -502,7 +502,8 @@ impl Call<'_> {
                 let source = source.filter(|_| by_face).map(|id| b.unit(id));
                 if source.is_some_and(|unit| {
                     // UP looking left, or DOWN looking right (29DCA54-5C).
-                    unit.direction == 0 && unit.left || unit.direction == 2 && !unit.left
+                    let face = crate::entity::parse_direction(unit.face_to, 0.); // 27AF994
+                    face == 0 && unit.left || face == 2 && !unit.left
                 }) {
                     angle = Fp::from(0) - angle;
                 }
@@ -1589,6 +1590,7 @@ struct Bounce {
     /// m_firstReachFlag, m_checkReachInNextTick.
     first: bool,
     waits: bool,
+    origin_speed: f32,
     delay: f32,
     returns: bool,
 }
@@ -1618,8 +1620,12 @@ impl Moving for Bounced {
         start: &Aim,
         target: &Aim,
     ) -> Result<(), ()> {
-        if b.shot_part::<Bounce>(c.me).first && !b.shot_part::<Moved>(c.me).back {
-            b.shot_part_mut::<Moved>(c.me).speed = self.later_speed;
+        if !b.shot_part::<Moved>(c.me).back {
+            if b.shot_part::<Bounce>(c.me).first {
+                b.shot_part_mut::<Moved>(c.me).speed = self.later_speed;
+            } else {
+                b.shot_part_mut::<Bounce>(c.me).origin_speed = b.shot_part::<Moved>(c.me).speed;
+            }
         }
         self.base.set_up(b, c, start, target)?;
         let delay = c.number(b, "delay", self.delay);
