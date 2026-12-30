@@ -672,6 +672,78 @@ impl Moving for Harpoon {
     }
 }
 
+/// NetCatcherMovement 2EEE2A0, 2EEE308, 2EEE4B4, 2EEE698, 2EEE9EC.
+#[derive(Debug)]
+pub(crate) struct NetCatcher {
+    pub speed: f32,
+    pub acceleration: f32,
+}
+impl NetCatcher {
+    fn adsorption_pos(b: &BattleController, c: Call<'_>) -> Option<Vec3> {
+        super::pull::Net::first_pull_back_destination(b, c.me.projectile)
+            .map(|(x, y)| [x, y, 0.])
+            .or_else(|| c.trace_point(b))
+    }
+}
+impl Moving for NetCatcher {
+    fn state(&self, own: &mut States) {
+        own.add(self.speed);
+    }
+    fn set_up(
+        &self,
+        b: &mut BattleController,
+        c: Call<'_>,
+        start: &Aim,
+        target: &Aim,
+    ) -> Result<(), ()> {
+        c.set_up(b, start, target)?;
+        *b.shot_part_mut(c.me) = self.speed;
+        if let Some(pos) = Self::adsorption_pos(b, c) {
+            let own = c.own_mut(b);
+            own.target = pos;
+            own.direction = normalized(difference(pos, own.origin)).0;
+        }
+        Ok(())
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        c.turn(b);
+        let dt = dt.as_float();
+        *b.shot_part_mut::<f32>(c.me) += self.acceleration * dt;
+        if c.own(b).reached {
+            if c.target(b).is_some() {
+                if let Some(pos) = Self::adsorption_pos(b, c) {
+                    c.place(b, pos);
+                }
+            }
+            return;
+        }
+        let Some(target) = Self::adsorption_pos(b, c) else {
+            return;
+        };
+        let here = c.position(b);
+        let delta = difference(target, here);
+        let (direction, _) = normalized(delta);
+        let own = c.own_mut(b);
+        own.target = target;
+        own.direction = direction;
+        let speed = *b.shot_part::<f32>(c.me);
+        let step = dt * speed;
+        let [x, y, z] = delta;
+        let next = if z * z + (x * x + y * y) <= step * step {
+            target
+        } else {
+            std::array::from_fn(|i| here[i] + speed * (dt * direction[i]))
+        };
+        c.place(b, next);
+        if c.reaches(b) {
+            let shot = b.shot(c.me.projectile);
+            if !shot.stopped && shot.count == 0 {
+                c.stop(b);
+            }
+        }
+    }
+}
+
 /// `_moveType` of AdvancedMovement. Those from FUNC_WAVE on compute their way from a curve and are missing parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MoveType {

@@ -295,3 +295,53 @@ fn roland_token_relay_flies_to_alive_token_before_real_target() {
     relayed.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
     assert!(dist(relayed.shot(shot).position) < dist(before) - 0.1);
 }
+
+#[test]
+fn snsant_net_catcher_aims_at_first_pull_destination_and_stops_when_no_hit() {
+    let shipped = Shipped::open();
+    let key = "projectile_snsant_s2";
+    let data = shipped.projectile(key).unwrap();
+    let (base, owner, _) = edited_neighbours(|_| {});
+    let attack = base.unit(owner).modes[base.unit(owner).mode]
+        .attack
+        .clone()
+        .unwrap();
+    let enemy = base.enemies().next().unwrap().0;
+    let [ex, ey, _] = base.root_position(enemy);
+    let dest = (ex + 5., ey);
+    // Reaches firstPullBackDestination (ability.cast.point) with count == 0 -> calls Stop() on reach (2EEE9C4).
+    let mut miss = base.clone();
+    miss.ability_mut(&attack).cast.point = dest;
+    miss.ability_mut(&attack).cast.input = Some(ObjectPtr::new(&miss, enemy));
+    let shot = miss
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack.clone()),
+            start: Aim::Fixed([dest.0 - 0.2, dest.1, 0.]),
+            target: Aim::Fixed([dest.0, dest.1, 0.]),
+        })
+        .unwrap();
+    assert!(miss.shot(shot).adjustable);
+    miss.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+    assert!(miss.shot(shot).reached);
+    assert_eq!(miss.shot(shot).count, 0);
+    assert!(miss.shot(shot).stopped);
+
+    // Counterexample: reaches with count > 0 -> does NOT call Stop() on reach, and tracks firstPullBackDestination.
+    let mut hit = base.clone();
+    hit.ability_mut(&attack).cast.point = dest;
+    hit.ability_mut(&attack).cast.input = Some(ObjectPtr::new(&hit, enemy));
+    let shot = hit
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack),
+            start: Aim::Fixed([dest.0 - 0.2, dest.1, 0.]),
+            target: Aim::Fixed([dest.0, dest.1, 0.]),
+        })
+        .unwrap();
+    hit.shot_mut(shot).count = 1;
+    hit.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+    assert!(hit.shot(shot).reached);
+    assert!(!hit.shot(shot).stopped);
+    assert_eq!(hit.shot(shot).position, [dest.0, dest.1, 0.]);
+}

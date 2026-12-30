@@ -413,6 +413,12 @@ impl Net {
     fn own_mut(b: &mut BattleController, me: InstanceId) -> &mut Netted {
         b.shot_mut(me).own.get_mut()
     }
+    pub(super) fn first_pull_back_destination(
+        b: &BattleController,
+        me: InstanceId,
+    ) -> Option<Vec2> {
+        b.shot(me).own.find::<Netted>().map(|own| own.places[0])
+    }
     fn linked(b: &BattleController, me: InstanceId) -> Option<InstanceId> {
         let target = Link::own(b, me).target?.lock(b);
         target.filter(|&target| b.is_enemy(target))

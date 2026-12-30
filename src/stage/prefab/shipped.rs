@@ -1067,6 +1067,7 @@ const BUILT: &[(&str, &str)] = &[
     ("BounceProjectile", "Bounce"),
     ("HarpoonProjectile", "Harpoon"),
     ("LassoProjectile", "Lasso"),
+    ("NetCatcherProjectile", "Net"),
     ("SimpleProjectile", "Simple"),
     ("AdvancedMovement", "Movement/Advanced"),
     ("FarthestPointMovement", "Movement/Farthest"),
@@ -1080,7 +1081,9 @@ const BUILT: &[(&str, &str)] = &[
     ("RotateAroundMovement", "Movement/Orbit"),
     ("CoolDownAfterHitBehaviour", "Cooldown"),
     ("HarpoonMovement", "Movement/Harpoon"),
+    ("NetCatcherMovement", "Movement/NetCatcher"),
     ("SnsantChangeForceBehaviour", "ChangeForce"),
+    ("SnsantSkill2ProjectileEffectBehaviour", "Shown"),
     ("ChangeStateWithHighlandBehaviour", "Highland"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
     ("AttachToTarget", "Movement/AttachTo"),
@@ -1126,8 +1129,8 @@ const LATER: [(&str, &[&str]); 4] = [
     ("projectile_enemy_sfsui_s3_ray", &["LaserHitBehaviour"]),
 ];
 
-/// No shipped projectile pulls anybody: see [`the_two_that_pull_are_read_with_the_fields_of_a_link`].
-const PULLS: [&str; 2] = ["NetCatcherProjectile", "PullHitTargetBehaviour"];
+/// No shipped projectile uses PullHitTargetBehaviour yet: see [`the_two_that_pull_are_read_with_the_fields_of_a_link`].
+const PULLS: [&str; 1] = ["PullHitTargetBehaviour"];
 const SHOT: AssetKind = AssetKind::Projectile;
 /// Its lists are empty, for the nodes of P6.
 pub(crate) fn silence(own: &mut Shipped, key: &str) {
@@ -1202,17 +1205,17 @@ fn the_two_that_pull_are_read_with_the_fields_of_a_link() {
     let lasso = whole("LassoProjectile");
     // Without the last field, which only a lasso has.
     let end = own.prefabs.schema[&lasso].tree[3].as_array().unwrap().len() - 1;
-    add(&mut own, &lasso, &whole(PULLS[0]), end, &net);
+    add(&mut own, &lasso, &whole("NetCatcherProjectile"), end, &net);
     let pulls = [
         ("float", "_pullSourceOffset", real(0.5)),
         ("float", "_pullDuration", real(3.)),
     ];
     let empty = whole("EmptyAbility");
-    let part = whole(&format!("Projectiles.{}", PULLS[1]));
+    let part = whole(&format!("Projectiles.{}", PULLS[0]));
     add(&mut own, &empty, &part, 4, &pulls);
     own.change(SHOT, key, |_, record| {
         let at = record.iter().position(|part| part[1] == lasso).unwrap();
-        record[at][1] = json!(whole(PULLS[0]));
+        record[at][1] = json!(whole("NetCatcherProjectile"));
         let own = record[at][2].as_array_mut().unwrap();
         own.truncate(end);
         own.extend(net.iter().map(|field| field.2.clone()));
@@ -1293,6 +1296,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_bombd",
         "projectile_chr_dminon_dead",
         "projectile_chr_roland",
+        "projectile_snsant_s2",
         "projectile_chr_cetsyr_talent",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",
