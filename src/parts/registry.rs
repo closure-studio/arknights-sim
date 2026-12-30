@@ -58,6 +58,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act29SideManager", env::music::music),
     ("Act27SideBattleManager", env::paint::paint),
     ("Act35SideBattleManager", env::gems::gems),
+    ("Act42SideBattleManager", env::sleep),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -289,6 +290,8 @@ talents! {
     ("AppearSyncedTalent", talent::presence),
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
+    // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
+    ("HlslpSpHudPluginTalent", talent::sandbox_hud),
     ("FootBallHudPluginTalent", super::unit::bar),
     ("ProbAdditionNextAtkTalent", talent::addition),
     ("ProbReplaceNextAtkTalent", talent::replace),
@@ -489,6 +492,8 @@ nodes! {
     ("CheckUnitInAttackState",super::node::condition::attack_state),
     ("HpRatioTrigger",super::node::condition::hp_trigger),
     ("CheckEnemyId",super::node::condition::enemy_id),
+    ("FilterId", super::node::condition::filter_id),
+    ("RestartAuraAbilityBySideType", super::node::unit::restart_aura),
     ("CheckCharacterGroupTag",super::node::condition::group),
     ("CheckEnemySkillAffecting",super::node::condition::enemy_skill),
     ("FilterTargetWithPlayerSide",super::node::condition::player_side),
@@ -553,6 +558,7 @@ nodes! {
     ("SetSpineSkin", super::node::effect::skin),
     ("FilterAbilitySpellCnt", super::node::condition::spell_count),
     ("FilterAbilityValidCastTargetCnt", super::node::condition::valid_targets),
+    ("AssignTargetsCountToBB", super::node::condition::assign_targets),
     ("FilterAbilityName", super::node::condition::ability_name),
     ("FilterByTargetSPType", super::node::condition::sp_type),
     ("FilterSkillTriggerdCnt", super::node::condition::trigger_count),
@@ -1173,6 +1179,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("ActionToOwner", ability::owner_actions),
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),
+    ("ExtraPassiveBuff", ability::extra_passive),
     ("BuffDuringCasting", ability::casting),
     ("BuffDuringCastingFixed", ability::casting_fixed),
     ("BuffToOwner", ability::owner_buffs),
@@ -1447,6 +1454,7 @@ static SORTS: &[Sort] = &[
     kind(56, sort::nearest_blocker),
     kind(57, sort::not_recovering),
     kind(64, sort::linked_hp),
+    kind(65, sort::sp_loss_hp),
 ];
 
 const fn kind(

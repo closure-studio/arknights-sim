@@ -50,6 +50,15 @@ pub(in crate::parts) fn linked_hp(
     Some(weights)
 }
 
+/// 2B0B140: absolute missing SP first, even at full HP.
+pub(in crate::parts) fn sp_loss_hp(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    let sp = &b.unit(id).sp;
+    Some(Weights {
+        prior: sp.value() - Fp::from(sp.max),
+        weight: hp_ratio(b, id),
+    })
+}
+
 /// Entity.hpRatio 27B2FE4.
 pub(in crate::parts) fn hp_ratio(battle: &BattleController, id: InstanceId) -> Fp {
     let unit = battle.unit(id);

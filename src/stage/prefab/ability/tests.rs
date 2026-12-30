@@ -288,6 +288,7 @@ fn shipped_component_readers() {
             "enemy_1235_dsbskr",
             -6140512899857811094,
         ),
+        ("ExtraPassiveBuff", "skchr_tiger_1", -3801413969036653256),
         ("BuffDuringCasting", "skchr_pinecn_1", 5273609396462033418),
         (
             "BuffDuringCastingFixed",

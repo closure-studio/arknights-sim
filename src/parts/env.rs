@@ -179,6 +179,91 @@ impl Manager for Prts {
         Some(&self.enemy)
     }
 }
+/// 28407D0/28409E0: only boss boards change tile options or build checks.
+struct Sleep;
+impl Manager for Sleep {}
+pub(crate) fn sleep(o: &mut Object<'_>, _: &mut Load<'_>) -> Result<Arc<dyn Manager>> {
+    o.ignore(
+        Unused::Battle,
+        &[
+            "_tileBorderEffects",
+            "_replaceShader",
+            "_sleepTileColor",
+            "_fadeColor",
+        ],
+    );
+    Ok(Arc::new(Sleep))
+}
+impl Component for Sleep {
+    fn init(&self, b: &mut B, me: Part) {
+        let board = &b.environment(me.uid).unwrap().board;
+        let boss = b.board(Some(board)).truth("level").unwrap_or(false);
+        b.env_state(me).add(boss);
+    }
+    fn post_init(&self, b: &mut B, me: Part) {
+        if !*b.env_state(me).get::<bool>() {
+            return;
+        }
+        let board = &b.environment(me.uid).unwrap().board;
+        let mut areas = Vec::new();
+        // 2887D80–7F58: only the first nonempty group of rectangles for each key.
+        for (key, value) in b.board(Some(board)).entries() {
+            let BlackboardValue::String(value) = value else {
+                continue;
+            };
+            if !key.contains("rect_") || areas.iter().any(|(k, _)| k == key) {
+                continue;
+            }
+            let rects: Vec<_> = value.split('|').filter_map(sleep_rect).collect();
+            if !rects.is_empty() {
+                areas.push((key.clone(), rects));
+            }
+        }
+        let tiles = b.all_tiles().collect::<Vec<_>>();
+        for (_, rects) in areas {
+            for (rows, cols) in rects {
+                for &at in &tiles {
+                    if rows.contains(&at.row) && cols.contains(&at.col) {
+                        // 2889530–53C: keep buildability, clear passability, set HIDE.
+                        let mut tile = b.tile(at).clone();
+                        tile.passable = 0;
+                        tile.conditions = 16;
+                        b.try_tile(at, tile, true);
+                    }
+                }
+            }
+        }
+        let check: crate::parts::tile::Handler = Arc::new(Sleep);
+        for at in tiles {
+            if matches!(&*b.tile(at).key, "tile_sleep_road" | "tile_sleep_wall") {
+                b.build_checker(at, &check, true);
+            }
+        }
+    }
+}
+impl crate::parts::tile::TileHandler for Sleep {
+    fn allows(&self, b: &B, at: Grid, _: Option<(crate::engine::PlayerSide, usize)>) -> bool {
+        !b.has_tile_effect(at, "tile_end_special") // 288A140
+    }
+}
+
+// Misc.ParseRect 9A19E40: two corners, not origin and size; Rect.zero is discarded.
+fn sleep_rect(
+    text: &str,
+) -> Option<(std::ops::RangeInclusive<i32>, std::ops::RangeInclusive<i32>)> {
+    let (a, b) = text
+        .strip_prefix('(')?
+        .strip_suffix(')')?
+        .split_once("),(")?;
+    let point = |p: &str| {
+        let (r, c) = p.split_once(',')?;
+        Some((r.parse::<i32>().ok()?, c.parse::<i32>().ok()?))
+    };
+    let (r, c) = point(a)?;
+    let (end_r, end_c) = point(b)?;
+    ([r, c, end_r, end_c] != [0; 4]).then_some((r..=end_r, c..=end_c))
+}
+
 #[derive(Clone, Default)]
 struct ErrorMode(bool);
 impl Component for Prts {
