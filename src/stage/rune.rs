@@ -635,6 +635,7 @@ pub(crate) struct Rules {
     pub tags: Vec<String>,
     pub game_tag: Option<String>,
     pub config: Board,
+    pub max_play_time: f32,
     pub initial: i32,
     pub cap: i32,
     pub ceiling: i32,

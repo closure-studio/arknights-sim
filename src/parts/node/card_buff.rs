@@ -23,6 +23,7 @@ enum Filter {
     },
     Profession(Option<i32>, i32),
     Tag(String),
+    Deck(String),
 }
 #[derive(Debug)]
 struct Add {
@@ -113,6 +114,11 @@ pub(in crate::parts) fn tag(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let tag = v.string("_tag")?.into();
     read(v, None, Some(Filter::Tag(tag)))
 }
+/// CreateCardBuffFilterByDeckBuff 31CC0E0.
+pub(in crate::parts) fn deck(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = v.string("_buffKey")?.into();
+    read(v, None, Some(Filter::Deck(key)))
+}
 /// 31CA368 uses a single profession mask and never asks for rarity.
 pub(in crate::parts) fn profession(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     use crate::read::Fields;
@@ -143,6 +149,10 @@ impl ActionNode for Add {
             return false;
         };
         if let Some(filter) = &self.filter {
+            if matches!(filter, Filter::Deck(key) if key.is_empty() || !b.is_character(source.target))
+            {
+                return false;
+            }
             // 31D0038–013C: only the buff-source path accepts a character without a card.
             let mut from = None;
             let sides: Vec<_> = if let Filter::All { buff, .. } = filter {
@@ -182,6 +192,7 @@ impl ActionNode for Add {
                                 && data.profession & !group == 0
                         }
                         Filter::Tag(tag) => data.tags.contains(tag),
+                        Filter::Deck(key) => super::deck::has(b, c, key),
                     }
                 })
                 .collect();
