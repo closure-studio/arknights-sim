@@ -4,11 +4,11 @@ use crate::engine::{
     PlayerSide, TargetOptions,
 };
 use crate::read::{Fields, Result, Rule::Data};
-use crate::stage::GridPosition as Grid;
+use crate::stage::{GridPosition as Grid, map::MotionMode};
 use std::sync::Arc;
 
 #[derive(Debug)]
-struct Fixed;
+pub(super) struct Fixed;
 impl TileClass for Fixed {
     fn is_fixed_dynamic(&self) -> bool {
         true
@@ -18,9 +18,137 @@ impl TileClass for Fixed {
         TargetOptions::bind_from(d.options.clone(), b, d.side, ObjectPtr::NULL).verify(b, id)
     }
 }
+pub(crate) const EXTRA: &str = "Torappu.Battle.DynamicBuffTileWithExtraOptions";
+#[derive(Debug)]
+struct Extra {
+    obstacle: bool,
+    trench: bool,
+    mask: i32,
+}
+impl TileClass for Extra {
+    // 298DE04, 298C7C0: preprocess before Tile.Init copies the restore point (2986BFC).
+    fn preprocess(&self, tile: &mut crate::stage::Tile) {
+        tile.cost = self.move_cost(self.obstacle);
+        tile.trench = self.trench;
+        tile.conditions = self.mask;
+    }
+}
+
+#[derive(Debug)]
+struct Reset {
+    excluded: Vec<String>,
+    options: bool,
+    mode: bool,
+}
+#[derive(Clone)]
+struct ResetState {
+    origin: Option<usize>,
+    excluded: std::collections::HashSet<InstanceId>,
+}
+impl TileClass for Reset {
+    // 2984D48 / 298ADE4: remember the initial mode, not the board on departure.
+    fn init(&self, b: &mut B, g: Grid) {
+        let t = b.tile(g);
+        let origin = t
+            .terrain
+            .as_ref()
+            .filter(|d| d.groups.len() > 1)
+            .map(|d| t.class.initial_mode(t, d.mode));
+        b.cell_state(g).add(ResetState {
+            origin,
+            excluded: Default::default(),
+        });
+    }
+    // 29851CC / 2985354: repeated requests are not reference counted.
+    fn exclude_from_reset(&self, b: &mut B, g: Grid, id: InstanceId, add: bool) {
+        let excluded = &mut b.cell_state(g).get_mut::<ResetState>().excluded;
+        if add {
+            excluded.insert(id);
+        } else {
+            excluded.remove(&id);
+        }
+    }
+    // 2984E18 / 2985078: the departing character is still in the build slots.
+    fn crossing(&self, b: &mut B, g: Grid, id: InstanceId, entered: bool) {
+        if entered
+            || !b.is_character(id)
+            || self.excluded.iter().any(|key| key == b.unit_key(id))
+            || b.occupants(g).nth(1).is_some()
+        {
+            return;
+        }
+        if b.cell_state(g).get_mut::<ResetState>().excluded.remove(&id) {
+            return;
+        }
+        if self.options {
+            b.restore_tile(g);
+        }
+        if let Some(origin) = b.cell(g).get::<ResetState>().origin.filter(|_| self.mode) {
+            b.switch_tile(g, origin);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Woodrd;
+impl Woodrd {
+    // 298E2EC, 298E254.
+    fn hole_like(b: &B, g: Grid) -> bool {
+        b.tile_mode(g) == Some(0)
+    }
+    // 298E634–690 / 298EA5C–AC8. FallDown checks the current motion and root.
+    fn fall(b: &mut B, g: Grid, id: InstanceId) {
+        let mode = if super::buff(b, id, "lpeopl_fly_a[mark]") {
+            MotionMode::Fly
+        } else {
+            MotionMode::Walk
+        };
+        b.fall_down(id, g, mode);
+    }
+}
+impl TileClass for Woodrd {
+    // 298DF04–E0CC: only initialization overwrites the live options.
+    fn init(&self, b: &mut B, g: Grid) {
+        if b.tile(g).board.int("dynamic").unwrap_or(0) == 0 {
+            self.switched(b, g, 0);
+        }
+        let hole = Self::hole_like(b, g);
+        let mut tile = b.tile(g).clone();
+        tile.conditions = if hole { 32 } else { 1 };
+        tile.cost = self.move_cost(hole);
+        b.try_tile(g, tile, true);
+    }
+    // 298E830–948: keys are literals in the logger, not the current prefab key.
+    fn switched(&self, b: &mut B, _: Grid, mode: usize) {
+        let key = match mode {
+            0 => "SIMPLE,tile_woodrd,born",
+            8 => "SIMPLE,tile_woodrd,killed",
+            _ => return,
+        };
+        crate::parts::node::log::add(b, key.into(), 1);
+    }
+    fn triggerable(&self, b: &B, g: Grid, _: i32) -> bool {
+        Self::hole_like(b, g)
+    }
+    // 298E384–690: the base trigger has run; don't check mode again.
+    fn trigger(&self, b: &mut B, g: Grid, _: i32) {
+        let enemies = b.enemies_on(g).to_vec();
+        for id in enemies {
+            Self::fall(b, g, id);
+        }
+    }
+    // 298E95C.
+    fn entered(&self, b: &mut B, g: Grid, id: InstanceId) {
+        if Self::hole_like(b, g) {
+            Self::fall(b, g, id);
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Height(f32);
 impl TileClass for Height {
+    // 2EF654C / 2EF65F0: 2986ED4 resets the base between import and init.
     fn init(&self, b: &mut B, g: Grid) {
         b.tile_mut(g).height += self.0;
     }
@@ -192,6 +320,13 @@ pub(crate) const BEHAVIOURS: &[(&str, New)] = &[
     (super::trigger::UNIFORM, |r| {
         super::trigger::uniform(r, || Ok(Arc::default()))
     }),
+    ("Torappu.Battle.ResetTileWhenCharacterLeave", |r| {
+        Ok(Arc::new(Reset {
+            excluded: r.words("_excludeKeys")?,
+            options: r.truth("_resetTileOptions")?,
+            mode: r.truth("_resetTileMode")?,
+        }))
+    }),
     ("Torappu.Battle.TileBlackboard", |r| {
         Ok(Arc::new(Pairs(crate::parts::buff::data_pairs(
             r,
@@ -213,13 +348,17 @@ pub(crate) const BEHAVIOURS: &[(&str, New)] = &[
         Ok(Arc::new(Height(r.real("_heightOffset")?)))
     }),
 ];
-// Their range references are resolved by stage::prefab::tile with the full hierarchy.
-fn needs_range(r: &mut dyn Fields) -> Result<Arc<dyn TileClass>> {
-    Err(r.reject("range", Data("require the tile hierarchy")))
+// Local references are resolved by stage::prefab::tile with the full hierarchy.
+fn needs_hierarchy(r: &mut dyn Fields) -> Result<Arc<dyn TileClass>> {
+    Err(r.reject("component", Data("require the tile hierarchy")))
 }
 pub(crate) const TILES: &[(&str, New)] = &[
-    (super::trigger::CAST, needs_range),
-    (super::trigger::BUTTON, needs_range),
+    (super::trigger::CAST, needs_hierarchy),
+    (super::trigger::BUTTON, needs_hierarchy),
+    (super::ice::CORNER, needs_hierarchy),
+    ("Torappu.Battle.IceTile", |_| {
+        Ok(Arc::new(super::ice::Ice(None)))
+    }),
     ("Torappu.Battle.Tile", |_| Ok(Arc::new(Plain))),
     ("Torappu.Battle.HoleTile", |_| Ok(Arc::new(Hole))),
     ("Torappu.Battle.BuffTile", |_| Ok(Arc::new(Plain))),
@@ -232,6 +371,20 @@ pub(crate) const TILES: &[(&str, New)] = &[
         )))
     }),
     ("Torappu.Battle.DynamicBuffTile", |_| Ok(Arc::new(Plain))),
+    (EXTRA, |r| {
+        Ok(Arc::new(Extra {
+            obstacle: r.truth("_isObstacleLike")?,
+            trench: r.member(
+                "_pathCostCategory",
+                &[("None", 0), ("Trench", 1)],
+                Data("require a tile path cost category"),
+            )? == 1,
+            mask: r.mask("_advancedBuildableMask", super::ADVANCED)?,
+        }))
+    }),
+    ("Torappu.Battle.DynamicBuffWoodrdTile", |_| {
+        Ok(Arc::new(Woodrd))
+    }),
     ("Torappu.Battle.DynamicBuffTileFixed", |_| {
         Ok(Arc::new(Fixed))
     }),

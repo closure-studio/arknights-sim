@@ -4,8 +4,8 @@ use crate::engine::action::{
     ALL, ActionList, ActionNode, BUFF, BoardRef, ExecuteCondition, NodeRef, SourceType,
 };
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, OptionsData, TargetOptions};
-use crate::entity::{Flag, Spared};
+use crate::engine::{BattleController, ObjectPtr, OptionsData, TargetOptions};
+use crate::entity::{BattleSide, Flag, Spared};
 use crate::parts::target::options::target_options;
 use crate::read::Rule::{Abilities, Data};
 use crate::read::{Object, Result, Unused};
@@ -538,10 +538,16 @@ pub(super) fn options(node: &mut Object<'_>) -> Result<Arc<OptionsData>> {
     read.map(Arc::new)
 }
 
-/// VertifyTarget 32F6DDC.
+#[derive(Debug)]
+enum VerifySource {
+    Entity(ActionTargetType),
+    Side(BattleSide),
+}
+
+/// VertifyTarget 32F6DDC and VerifyTargetWithCertainSource 32F6BCC.
 #[derive(Debug)]
 struct VerifyTarget {
-    source: ActionTargetType,
+    source: VerifySource,
     target: ActionTargetType,
     options: Arc<OptionsData>,
 }
@@ -553,9 +559,26 @@ pub(in crate::parts) fn verify_target(
     let (source, target) = (target(node, "_source"), target(node, "_target"));
     let options = options(node)?;
     Ok(Box::new(VerifyTarget {
-        source: source?,
+        source: VerifySource::Entity(source?),
         target: target?,
         options,
+    }))
+}
+
+pub(in crate::parts) fn verify_side(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let side = one_of(
+        node,
+        "_sourceType",
+        &super::unit::SIDES,
+        Data("require one side"),
+    )?;
+    Ok(Box::new(VerifyTarget {
+        source: VerifySource::Side(side),
+        target: target(node, "_target")?,
+        options: options(node)?,
     }))
 }
 
@@ -571,10 +594,21 @@ impl ActionNode for VerifyTarget {
         _: SourceType,
         snapshot: &mut Snapshot,
     ) -> bool {
-        let source = battle.action_target(snapshot, self.source);
-        let both = source.zip(battle.action_target(snapshot, self.target));
-        both.is_some_and(|(source, target)| {
-            TargetOptions::bind(self.options.clone(), battle, source).verify(battle, target)
-        })
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let options = match self.source {
+            VerifySource::Entity(who) => {
+                let Some(source) = battle.action_target(snapshot, who) else {
+                    return false;
+                };
+                TargetOptions::bind(self.options.clone(), battle, source)
+            }
+            // 32F6CC0–CDC converts the side index but does not bind a caster.
+            VerifySource::Side(side) => {
+                TargetOptions::bind_from(self.options.clone(), battle, side, ObjectPtr::NULL)
+            }
+        };
+        options.verify(battle, target)
     }
 }
