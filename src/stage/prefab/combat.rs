@@ -1947,6 +1947,20 @@ impl shipped::Shipped {
 }
 
 #[test]
+fn mesh_mount_distinguishes_a_constant_parent_curve_from_a_moving_bone() {
+    let clips = shipped::Shipped::clips("trap_014_tower");
+    let mesh = clips.mesh().unwrap();
+    // idle_01: (tower × 0x3ec9932e) + (-1, 0, 0), then Mesh's X rotation (Unity 2D38E0–3944).
+    assert_eq!(
+        mesh.points[&MountKind::HIT].map(f32::to_bits),
+        [0x3540_0000, 0x3510_0000, 0xbf3c_dd65]
+    );
+    for clip in [mesh.automatic.as_ref().unwrap(), &mesh.clips["Idle"]] {
+        assert_eq!(clip.moves, [MountKind(5)]);
+    }
+}
+
+#[test]
 fn mesh_mount_uses_the_reset_skin_root() {
     for key in ["trap_007_ballis", "trap_214_dqballis", "trap_1644_akbowf"] {
         let clips = shipped::Shipped::clips(key);
