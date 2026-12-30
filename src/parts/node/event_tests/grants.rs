@@ -57,6 +57,30 @@ fn yukari_can_give_levitate_from_a_shot_without_a_parent_buff() {
 }
 
 #[test]
+fn r4_a1_humus_uses_both_indexed_peak_effects_and_rejects_unknown_ones() {
+    // 31B21B0: each peak supplies its own effect through the parent board.
+    let (mut b, id, _) = w3_r3::deployed("char_491_humus", 1, 3);
+    let cost = Fp::from(b.unit(id).sp.max);
+    b.unit_mut(id).sp.set(cost);
+    assert!(b.op_trig_skill(id, false, false));
+    for _ in 0..15 {
+        b.on_tick(|_, _| {});
+    }
+    for key in ["humus_buff_01", "humus_buff_02"] {
+        assert!(b.unit(id).buffs.effects.contains_key(key), "{key}");
+    }
+    let mut board = Blackboard::default();
+    board.put("effect", V::String("not_indexed".into()));
+    let error = templates(&["peak_performance", "empty"], &board)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("blackboard[effect]") && error.contains("effect_index.json"),
+        "{error}"
+    );
+}
+
+#[test]
 fn r4_a1_humus_caps_new_stacks_at_block_capacity_and_finishes_at_zero() {
     use crate::engine::{Attribute, Buff, BuffData};
     use crate::entity::OverrideType;

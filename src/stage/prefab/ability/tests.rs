@@ -185,6 +185,11 @@ fn shipped_component_readers() {
         ("AuraAbility", "char_201_moeshd", -6038215527418810552),
         ("RangedHeal", "char_226_hmau", 4315002402244877747),
         (
+            "ContinuouslyRangedHeal",
+            "char_4041_chnut",
+            1740831891809314917,
+        ),
+        (
             "PassiveAttachmentAbility",
             "char_284_spot",
             -6735377907623944374,
