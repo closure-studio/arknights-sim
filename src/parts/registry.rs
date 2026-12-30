@@ -494,6 +494,7 @@ nodes! {
     ("AssignBBFromProjectile", super::node::buff::from_shot),
     ("AssignBBForProjectile", super::node::buff::to_shot),
     ("AssignDirectionToBB", super::node::spatial::assign_direction),
+    ("RistarRecordDirection", super::node::spatial::ristar),
     ("ApplyCacheAtkDamageByBuffBlackBoardCnt", super::node::modifier::counted_damage),
     ("ApplyCacheAtkDamageFromBuff", super::node::modifier::cached_damage),
     ("CheckTriggerable", super::node::buff::triggerable),

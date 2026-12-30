@@ -57,6 +57,7 @@ enum Spatial {
         same: Face,
         offset: f32,
     },
+    Ristar(Option<Target>),
     AssignDirection {
         who: Target,
         key: String,
@@ -233,6 +234,16 @@ fn source_position(b: &BattleController, s: &Snapshot) -> Vec2 {
         .source(b)
         .or(s.source)
         .map_or((0., 0.), |id| b.ability_position(id))
+}
+
+pub(in crate::parts) fn ristar(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let source = if o.bool("_isAura")? {
+        o.ignore(Unused::Native, &["_source"]);
+        None
+    } else {
+        Some(target(o, "_source")?)
+    };
+    Ok(Box::new(Spatial::Ristar(source)))
 }
 
 pub(in crate::parts) fn assign_direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -550,6 +561,51 @@ impl ActionNode for Spatial {
                     Face::Back
                 };
                 face == *want
+            }
+            // 3259E88: only the aura looks up a fresh counter instead of writing to its own board.
+            Self::Ristar(source) => {
+                use crate::parts::unit::ristar::{Hits, first_counter, refresh_count};
+                let Some(id) = s.target.filter(|&t| {
+                    b.any_unit(t)
+                        .is_some_and(|u| u.own.find::<Hits>().is_some())
+                }) else {
+                    return false;
+                };
+                let towards = |from| {
+                    let (x, y) = b.ability_position(id);
+                    let (sx, sy) = b.ability_position(from);
+                    parse_direction((x - sx, y - sy), 0.)
+                };
+                let key = "ally_source_direction";
+                let Some(source) = source else {
+                    let Some(from) = s.source else { return false };
+                    let Some(counter) =
+                        first_counter(b, id).and_then(|f| b.unit(id).buffs.board(f.uid).cloned())
+                    else {
+                        return false;
+                    };
+                    b.write(Some(&counter), key, V::Number(towards(from).into()));
+                    return true;
+                };
+                let Some(from) = b.action_target(s, *source) else {
+                    return false;
+                };
+                let direction = if b.is_enemy(from) {
+                    let dir = if let Some(p) = s.projectile {
+                        let shot = b.shot(p);
+                        let [x, y, _] = shot.position;
+                        parse_direction((x - shot.start_at.0, y - shot.start_at.1), 0.)
+                    } else {
+                        towards(from)
+                    };
+                    b.write(board, "hit_count", V::Number(0.));
+                    refresh_count(b, id);
+                    dir
+                } else {
+                    b.unit(from).direction
+                };
+                b.write(board, key, V::Number(direction.into()));
+                true
             }
             // 33350AC: row precedes column even when the keys alias.
             Self::AssignDirection {

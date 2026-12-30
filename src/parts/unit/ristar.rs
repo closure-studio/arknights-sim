@@ -37,13 +37,25 @@ impl Ristar {
     }
 }
 
+pub(in crate::parts) fn first_counter(battle: &BattleController, id: InstanceId) -> Option<BuffId> {
+    battle.enabled_buffs(id, COUNTER, By::Anyone).next()
+}
+
 /// hitCounter 2BA4370, and its board.
 fn counter(battle: &mut BattleController, id: InstanceId) -> Option<BoardRef> {
     let known = battle.unit(id).own.get::<Hits>().counter;
-    let known = known.or_else(|| battle.enabled_buffs(id, COUNTER, By::Anyone).next());
+    let known = known.or_else(|| first_counter(battle, id));
     let unit = battle.unit_mut(id);
     unit.own.get_mut::<Hits>().counter = known;
     known.and_then(|own| unit.buffs.board(own.uid).cloned())
+}
+
+/// UpdateHitCount(false) 2BA4730.
+pub(in crate::parts) fn refresh_count(battle: &mut BattleController, id: InstanceId) {
+    if let Some(board) = counter(battle, id) {
+        let count = battle.board(Some(&board)).int("hit_count").unwrap_or(0);
+        battle.unit_mut(id).own.get_mut::<Hits>().count = count;
+    }
 }
 
 impl UnitClass for Ristar {
@@ -82,12 +94,8 @@ impl UnitClass for Ristar {
         force: bool,
     ) {
         EnemyClass.take_damage(battle, id, modifier, force);
-        if !self.modes.contains(&(battle.unit(id).mode as i32)) {
-            return;
-        }
-        if let Some(board) = counter(battle, id) {
-            let count = battle.board(Some(&board)).int("hit_count").unwrap_or(0);
-            battle.unit_mut(id).own.get_mut::<Hits>().count = count;
+        if self.modes.contains(&(battle.unit(id).mode as i32)) {
+            refresh_count(battle, id);
         }
     }
 
