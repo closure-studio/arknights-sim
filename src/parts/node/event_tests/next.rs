@@ -232,6 +232,55 @@ fn lpeopl_skips_waits_without_starting_or_rewinding_checkpoints() {
 }
 
 #[test]
+fn r4_b6_id_override_and_unset_do_not_accept_a_missing_owner() {
+    let gate = node("acpara[core]", "FilterId", "_filterIdKey");
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&gate, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "enemy_key", V::String(b.unit_key(id).into()));
+    assert!(!b.run_actions(&gate, Some(&h), BUFF, &mut s));
+    b.remove_board_key(&h, "enemy_key");
+    s.buff = None;
+    assert!(!b.run_actions(&gate, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn r4_b6_liesel_assigns_only_living_entries_of_a_standard_cast() {
+    let assign = node("liesel_t", "AssignTargetsCountToBB", "_targetKey");
+    let (mut b, id, mut s) = values::with_skill();
+    let a = s.ability.clone().unwrap();
+    let p = ObjectPtr::new(&b, id);
+    let h = b.boards.insert(Blackboard::default());
+    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).standard = true;
+    b.ability_mut(&a).cast.targets = vec![p, ObjectPtr::NULL, p];
+    assert!(b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int("target_cnt"), Some(2));
+    b.ability_mut(&a).cast.targets.clear();
+    assert!(b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    assert_eq!(b.board(Some(&h)).int("target_cnt"), Some(0));
+    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).standard = false;
+    assert!(!b.run_actions(&assign, Some(&h), BUFF, &mut s));
+}
+
+#[test]
+fn r4_b6_hlslp_cycles_only_the_exact_side_of_an_attached_aura() {
+    let key = "enemy_hlslp[end_sleep_core]";
+    let name = "RestartAuraAbilityBySideType";
+    let enemy = node(key, name, "_sideType");
+    let mut ally = row(key, name);
+    ally["_sideType"] = json!("ALLY");
+    let ally = load(json!([ally])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    assert!(!b.aura_rows(id).is_empty());
+    assert!(b.run_actions(&enemy, None, BUFF, &mut s));
+    assert!(!b.aura_rows(id).is_empty());
+    assert!(b.run_actions(&ally, None, BUFF, &mut s));
+    assert!(b.aura_rows(id).is_empty());
+    s.buff = None;
+    assert!(!b.run_actions(&ally, None, BUFF, &mut s));
+}
+
+#[test]
 fn surtr_counts_each_still_valid_entry_of_this_cast() {
     let gate = node(
         "surtr_s_2[critical]",

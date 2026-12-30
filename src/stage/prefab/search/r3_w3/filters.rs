@@ -77,6 +77,21 @@ fn aprot_adds_its_blockee_once_even_outside_the_circle() {
 }
 
 #[test]
+fn r4_b6_hlsprt_prioritizes_absolute_sp_loss_over_hp_ratio() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "enemy/enemy_10089_hlsprt", -5974684744126591457);
+    b.unit_mut(a).hp = Fp::from(1);
+    b.unit_mut(c).hp = b.unit(c).max_hp();
+    for id in [a, c] {
+        b.unit_mut(id).sp.max = 10;
+        b.unit_mut(id).sp.set(Fp::from(1));
+    }
+    assert_eq!(pick(&mut b, &s, &[c, a]), [a]);
+    b.unit_mut(c).sp.max = 11;
+    assert_eq!(pick(&mut b, &s, &[a, c]), [c]);
+}
+
+#[test]
 fn papyrs_starts_at_the_input_tile_and_restarts_each_search() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(

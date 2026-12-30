@@ -1624,6 +1624,9 @@ pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
         clear: r.truth("_clearCollidersOnDetach")?,
     }))
 }
+pub(in crate::parts) fn extra_passive(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(hook::ExtraPassive(r.buffs("_passiveBuffs")?)))
+}
 pub(in crate::parts) fn during(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(hook::During {
         start: r.event("_startEvent")?,

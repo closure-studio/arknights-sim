@@ -162,6 +162,18 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
         .collect()
 }
 
+#[test]
+fn r4_b6_extra_passive_lasts_until_detach_not_cast_end() {
+    let (mut b, id, target) = both();
+    let a = attach(&mut b, id, (Skill, "skchr_tiger_1", "MeleeAttack"), &[]);
+    assert_eq!(buffs(&b, id, "tiger_s_1"), 1);
+    cast(&mut b, &a, target);
+    b.interrupt_ability(&a);
+    assert_eq!(buffs(&b, id, "tiger_s_1"), 1);
+    b.detach_ability(&a);
+    assert_eq!(buffs(&b, id, "tiger_s_1"), 0);
+}
+
 /// 3118ED4, 31190AC and 31191F4, 3119448, 31195F8.
 #[test]
 fn casting_buffs_last_from_the_start_of_a_cast_to_its_finish() {

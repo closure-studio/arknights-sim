@@ -62,6 +62,8 @@ enum Condition {
     AbilityName(String, bool),
     SpellCount(Comparison, Fp),
     ValidTargets(Comparison),
+    AssignTargets(String),
+    Id(Target, String, String, Vec<String>, bool),
     SpType(Target, i32),
     Affecting(Target, bool, bool),
     TriggerCount(Target, bool, Comparison, i32),
@@ -408,6 +410,20 @@ pub(in crate::parts) fn spell_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) ->
     )))
 }
 
+pub(in crate::parts) fn filter_id(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Id(
+        target(o, "_targetType")?,
+        o.word("_filterIdKey")?.unwrap_or_default(),
+        o.word("_filterId")?.unwrap_or_default(),
+        o.words("_filterIds")?,
+        o.bool("_isUnset")?,
+    )))
+}
+pub(in crate::parts) fn assign_targets(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::AssignTargets(
+        o.word("_targetKey")?.unwrap_or_default(),
+    )))
+}
 pub(in crate::parts) fn valid_targets(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::ValidTargets(Comparison::read(
         o,
@@ -930,8 +946,18 @@ impl ActionNode for Condition {
                 let a = b.ability(a);
                 a.meta.standard && cmp.test(Fp::from(a.cast.spells), *value)
             }),
-            // 3255744: count live entries in this cast, including duplicates.
-            Self::ValidTargets(cmp) => {
+            // 32E24B8–2564: unset negates the union, never a missing target.
+            Self::Id(who, key, fallback, ids, unset) => {
+                b.action_target(s, *who).is_some_and(|id| {
+                    let actual = b.unit_key(id);
+                    let wanted = board
+                        .and_then(|h| b.board(Some(h)).text(key))
+                        .unwrap_or(fallback);
+                    (actual == wanted || ids.iter().any(|k| k == actual)) != *unset
+                })
+            }
+            // 3255744, 31ABBC8: count live entries in this cast, including duplicates.
+            Self::ValidTargets(_) | Self::AssignTargets(_) => {
                 let Some(targets) = s
                     .ability
                     .as_ref()
@@ -943,7 +969,14 @@ impl ActionNode for Condition {
                     .iter()
                     .filter(|p| p.lock(b).is_some_and(|id| b.alive(id)))
                     .count();
-                cmp.test(Fp::from(n as i32), b.fp(board, "cnt", 0.))
+                match self {
+                    Self::ValidTargets(cmp) => cmp.test(Fp::from(n as i32), b.fp(board, "cnt", 0.)),
+                    Self::AssignTargets(key) if !key.is_empty() => {
+                        b.write(board, key, BlackboardValue::Number(n as f32));
+                        true
+                    }
+                    _ => false,
+                }
             }
             // 32CD918: searchName has already resolved the alias in the prefab reader.
             Self::AbilityName(name, search) => s.ability.as_ref().is_some_and(|a| {
