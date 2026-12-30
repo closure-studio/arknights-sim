@@ -353,8 +353,11 @@ impl Animations {
             }
         }
         let mut rows = self.rows.values().flatten().filter(|r| r.name == *to);
-        let looping = rows.next()?.looping;
-        if rows.any(|r| r.looping != looping)
+        // 26BBAAC: validate against the stricter looping case when keys share one target.
+        let first = rows.next()?.looping;
+        let mixed = rows.any(|r| r.looping != first);
+        let looping = first || mixed;
+        if (mixed && count != 1)
             || self
                 .rows
                 .get(via)
@@ -778,7 +781,10 @@ impl Animations {
                 clip.invalid = Some(("events", Data("require a label for each time")));
             }
             for (time, label) in times.zip(row[3].as_array().into_iter().flatten()) {
-                clip.event(file, time, label);
+                // 27044DC checks only OnAttack; Spine (26BD074–2BC) has no OnStart callback either.
+                if label != "OnStart" {
+                    clip.event(file, time, label);
+                }
             }
             clip.events.sort_by(|x, y| x.0.total_cmp(&y.0));
         }
@@ -885,6 +891,21 @@ fn track(file: &Path, m: &Value) -> Option<Track> {
     let scale = channels(&mut data, frames)?;
     data.is_empty()
         .then(|| Track::baked(interval, pos, rotation, scale))
+}
+
+#[test]
+fn b3_baked_start_is_not_an_attack_marker() {
+    let file = Path::new("prefab_data/bake/enemy_10211_murad.json");
+    let mut raw: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let markers = |raw: &Value| {
+        let mut data = Animations::default();
+        Log::load(|log| data.bake(Field::root(log, file, raw))).unwrap();
+        data.clips["Start"][0].events.clone()
+    };
+    assert!(markers(&raw).is_empty());
+    assert_eq!(raw["events"][0][3][0], "OnStart");
+    raw["events"][0][3][0] = "OnAttack".into();
+    assert!(matches!(markers(&raw).as_slice(), [(_, Marker::Attack)]));
 }
 
 #[test]

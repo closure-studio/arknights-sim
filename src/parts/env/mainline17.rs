@@ -227,6 +227,38 @@ fn b3_rift_an_unnamed_event_returns_the_summon_result_but_a_direct_trigger_does_
 }
 
 #[test]
+fn b3_rift_queues_the_requested_loop_bit_after_the_same_murad_intro() {
+    use crate::stage::prefab::shipped::LEVEL_INPUTS;
+    let run = crate::stage::Run::load(
+        &super::tests::DATA,
+        "main_17-03",
+        &LEVEL_INPUTS,
+        &Default::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut b = B::new(0);
+    b.start_game(run.into());
+    let source = b.bottom(Grid { row: 3, col: 3 }).unwrap();
+    let key = "env_v073_mainline17_ctrl";
+    b.trigger_unit_env(key, None, source, None);
+    let (_, id) = b.env(key).unwrap().find::<Field>().unwrap().reserved[0];
+    assert_eq!(b.unit_key(id), "enemy_10211_murad");
+    for (key, looping) in [("Idle_2", true), ("Move_2", false)] {
+        let mut b = b.clone();
+        assert!(b.play_animation(id, "Idle", true));
+        assert!(b.play_animation(id, key, true));
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, "Start");
+        assert!(play.face.markers.is_empty());
+        let duration = play.face.duration;
+        b.tick_animation(id, duration);
+        let play = b.unit(id).playback.as_ref().unwrap();
+        assert_eq!(&*play.face.name, "Idle");
+        assert_eq!(play.clip.looping, looping);
+    }
+}
+
+#[test]
 fn b3_mainline17_reserves_the_spawn_tile_until_finish_and_keeps_the_cap() {
     use super::tests::{managers, neighbours};
     use crate::engine::{BlackboardValue as V, Reason};
