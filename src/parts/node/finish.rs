@@ -23,6 +23,7 @@ enum Takes {
 #[derive(Debug)]
 enum Scope {
     One(ActionTargetType, bool),
+    Blockee(ActionTargetType, bool),
     /// Every Character in UnitManager order (333958C).
     Characters,
     /// Every Enemy in UnitManager order (333995C).
@@ -80,6 +81,28 @@ pub(in crate::parts) fn finish_buffs(
         key: key?,
         takes: takes?,
         spares: spares?,
+    }))
+}
+
+/// FinishBuffsByIdFromBlockee 31B0378.
+pub(in crate::parts) fn blockee(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let takes = if o.bool("_decCntIfStack")? {
+        Takes::Stacked(1, None, o.bool("_updateOverrideMap")?)
+    } else {
+        o.ignore(Unused::Native, &["_updateOverrideMap"]);
+        Takes::Whole
+    };
+    Ok(Box::new(FinishBuffsById {
+        scope: Scope::Blockee(
+            target(o, "_targetType")?,
+            o.bool("_considerEnemyAsBlocker")?,
+        ),
+        key: BuffKey::read(o, "_buffKey", "_loadFromBlackboard")?,
+        takes,
+        spares: false,
     }))
 }
 
@@ -155,7 +178,7 @@ impl ActionNode for FinishBuffsById {
     fn allowed_source(&self) -> SourceType {
         ALL
     }
-    /// It never fails.
+    /// Only the blockee variant fails for a missing target (31B04C0).
     fn execute(
         &self,
         battle: &mut BattleController,
@@ -202,6 +225,27 @@ impl ActionNode for FinishBuffsById {
                     remove(battle, host);
                 } else {
                     remove(battle, target);
+                }
+            }
+            Scope::Blockee(aim, consider_enemy) => {
+                let Some(id) = battle.action_target(snapshot, aim) else {
+                    return false;
+                };
+                if battle.is_enemy(id) {
+                    if let Some(blocker) = battle.blocker(id) {
+                        remove(battle, blocker);
+                    }
+                    if !consider_enemy {
+                        return true;
+                    }
+                } else if !battle.is_character(id) {
+                    return true;
+                }
+                // 31B0720 / 31B0830: removal can change the list.
+                let mut index = 0;
+                while let Some(&enemy) = battle.blocked_by(id).get(index) {
+                    remove(battle, enemy);
+                    index += 1;
                 }
             }
             Scope::Characters | Scope::Enemies => {

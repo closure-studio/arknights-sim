@@ -76,6 +76,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "Talent" | "ConstrainedTalent" | "HlslpSpHudPluginTalent" => "Ordinary",
         "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
         "HunterBulletBarPluginTalent" => "Ordinary",
+        "LpeoplFearHudPluginTalent" => "Ordinary",
         "SkillInfluencedTalent" => "Influenced",
         "SkillSyncedTalent" => "Synced",
         "TraitTalent" => "Trait(",
@@ -347,6 +348,7 @@ fn shipped_skill_components_and_nodes() {
                 "character/char_183_skgoat",
                 "character/char_185_frncat",
                 "enemy/enemy_10092_hlslp",
+                "enemy/enemy_3005_lpeopl",
                 "enemy/enemy_1093_ccsbr",
                 "enemy/enemy_1245_ltseal",
                 "enemy/enemy_1353_esabr",
@@ -413,6 +415,23 @@ fn shipped_skill_components_and_nodes() {
         }
     }
     assert!(missed.is_empty(), "{missed:#?}");
+}
+
+#[test]
+fn b2_lpeopl_hud_plugin_name_has_no_battle_effect() {
+    for changes in [&[][..], &[("_pluginName", Value::from(""))][..]] {
+        record("enemy/enemy_3005_lpeopl", changes, |_, h| {
+            let name = "LpeoplFearHudPluginTalent";
+            let c = h
+                .components
+                .values()
+                .find(|c| common::short(c.name) == name)
+                .unwrap();
+            let talent = modes::talent(h, c, &[], None).unwrap();
+            let part = Faults::read(|f| TalentPrefab::read(f, h, &talent)).unwrap();
+            assert_class(name, &part.class);
+        });
+    }
 }
 
 #[test]

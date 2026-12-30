@@ -212,6 +212,11 @@ fn shipped_component_readers() {
         ),
         ("MultiMeleeHeal", "char_1016_agoat2", 298229981973768067),
         ("BehaviourLink", "char_4213_skybx", 3994000615512210703),
+        (
+            "TriggerExtraBehaviours",
+            "char_1032_excu2",
+            -5812202420949599098,
+        ),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
             "DuoRangedAttack",
@@ -276,6 +281,11 @@ fn shipped_component_readers() {
             "SpawnTokenOnTileByIDAbility",
             "skchr_kazema_2",
             -5500881763622040931,
+        ),
+        (
+            "EbnhlzS2SpawnTokenAbility",
+            "skchr_ebnhlz_2",
+            -6577994955451532342,
         ),
         ("Heal", "char_120_hibisc", -8250146253422869826),
         (
@@ -528,6 +538,11 @@ fn shipped_component_readers() {
         ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         (
+            "MuzzleGroupEffectEmitter",
+            "enemy_10026_vtzepl",
+            -2830364345930879800,
+        ),
+        (
             "AirSupportLockEffectBehaviour",
             "enemy_1145_atkspd",
             6387098968381394391,
@@ -541,6 +556,11 @@ fn shipped_component_readers() {
             "SummonEnemyToTileAbility",
             "enemy_1141_merbow",
             -974275331335665197,
+        ),
+        (
+            "CrossRangedAttack",
+            "enemy_1331_cbsisy",
+            -8915949423972979539,
         ),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
@@ -689,15 +709,6 @@ fn shipped_component_readers() {
             .join(format!("{key}.json"));
         let mut record: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         match name {
-            // Every pyczog tile action references the P6 ForceSetToTilePosition node.
-            "AnimatedActionCastOnTileAbility" => {
-                record
-                    .as_array_mut()
-                    .unwrap()
-                    .iter_mut()
-                    .find(|r| r[0] == id)
-                    .unwrap()[2][55][0] = json!("[]")
-            }
             "AbilityFirstSucceedGroup" => {
                 for child in [51, 60] {
                     record[child][2][4] = json!([0, 0]);
@@ -772,6 +783,7 @@ fn shipped_component_readers() {
                             | "ProjectileToTileWithExtraActionsAbility"
                             | "SpawnTokenOnTileAbility"
                             | "SpawnTokenOnTileByIDAbility"
+                            | "EbnhlzS2SpawnTokenAbility"
                     ) {
                         assert!(graph.specs[key.0].class.targets_tiles(), "{name}");
                     }
@@ -816,20 +828,8 @@ fn shipped_component_readers() {
         } else if name == "ProhibitBuildInRangeAbility" {
             let refusal = result.unwrap_err().to_string();
             assert!(
-                refusal
-                    .lines()
-                    .next()
-                    .unwrap()
-                    .ends_with("no part is registered for AssignRootTileToBB")
-            );
-            assert!(
-                refusal.lines().all(|line| [
-                    "AssignRootTileToBB",
-                    "AssignValueToBB",
-                    "SetBuildableHighLightUpdaterDirty"
-                ]
-                .iter()
-                .any(|key| line.ends_with(key))),
+                refusal.lines().all(|line| line
+                    .ends_with("no part is registered for SetBuildableHighLightUpdaterDirty")),
                 "{refusal}"
             );
         } else if let Err(e) = result {

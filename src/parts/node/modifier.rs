@@ -25,6 +25,7 @@ enum OnModifier {
     IgnoreCancel(u32),
     IgnoreMiss(u32),
     HpScale(Fp),
+    ZeroScale(Option<u8>),
     AttackAddition(Option<String>, Option<DamageType>, f32),
     CancelledBy(CancelReason),
     HpFloor,
@@ -91,6 +92,16 @@ pub(in crate::parts) fn ignore_cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) 
 pub(in crate::parts) fn ignore_miss(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let mask = one_of(n, "_ignoreMissFlag", &MASKS, Data(MASK))?;
     Ok(Box::new(OnModifier::IgnoreMiss(mask)))
+}
+
+pub(in crate::parts) fn zero_scale(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let required = if n.bool("_filterApplyWay")? {
+        Some(way(n, "_applyWay")?)
+    } else {
+        n.ignore(Unused::Native, &["_applyWay"]);
+        None
+    };
+    Ok(Box::new(OnModifier::ZeroScale(required)))
 }
 
 pub(in crate::parts) fn atk_addition(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -169,6 +180,15 @@ impl ActionNode for OnModifier {
             }
             // 327854C / 29D1138: isOr is false even with an existing flag.
             Self::IgnoreMiss(mask) => m.ignore_miss = *mask,
+            // 323316C: clear the attack scale, not the modifier or its cancellation flag.
+            Self::ZeroScale(mask) => {
+                if mask
+                    .is_some_and(|mask| s.target.is_none_or(|id| mask & !b.all_apply_way(id) != 0))
+                {
+                    return false;
+                }
+                s.atk_info.atk_scale = Fp::from(0);
+            }
             // 3228D30: filter the attack snapshot, not the modifier.
             Self::AttackAddition(key, damage, fallback) => {
                 let Some(key) = key else { return false };

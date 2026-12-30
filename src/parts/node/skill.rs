@@ -7,6 +7,7 @@ use crate::engine::{
     context::{ActionTargetType, Layer, Snapshot},
 };
 use crate::entity::ProgressAction;
+use crate::parts::target::Comparison;
 use crate::read::{Object, Result, Rule::Data, Unused};
 
 #[derive(Debug)]
@@ -41,6 +42,7 @@ enum Action {
     },
     Ammo(Box<crate::parts::skill::AmmoChange>),
     Progress(ProgressAction),
+    Remaining(Comparison, Fp),
     Assign(Option<String>),
 }
 macro_rules! readers {
@@ -104,6 +106,7 @@ readers! {
     lock(n,"_targetType")=>Action::Progress(ProgressAction::Lock);
     unlock(n,"_targetType")=>Action::Progress(ProgressAction::Unlock);
     restore(n,"_targetType")=>Action::Progress(ProgressAction::Restore);
+    remaining(n,"_ownerType")=>Action::Remaining(Comparison::read(n,"_condType")?,Fp::from_float(n.float("_compareValue")?));
     assign_progress(n,"_character")=>Action::Assign(optional_key(n,"_progressBBKey")?);
 }
 // Character.TriggerAutoSkill 2B6010C / 2A54460: an explicit request skips the tick's trigger search.
@@ -195,8 +198,10 @@ impl ActionNode for Node {
                     }
                 }
             }
-            Action::HideRange(_) if !b.is_character(id) => return false,
+            Action::HideRange(_) | Action::Remaining(..) if !b.is_character(id) => return false,
             _ if !b.has_skill(id) => return false,
+            // 32EEBAC / 32EEE0C: compare remaining progress, not the elapsed fraction.
+            Action::Remaining(op, value) => return op.test(b.skill_progress(id), *value),
             Action::Duration(types) => return types.contains(&b.skill(id).duration_type),
             Action::Pending => b.skill_mut(id).state.pending_appear = true,
             Action::Range(mode) => b.skill_mut(id).ranges.index = *mode,

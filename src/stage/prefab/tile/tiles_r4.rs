@@ -78,6 +78,22 @@ fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str) {
 }
 
 #[test]
+fn b4_quicksand_overwrites_live_cost_and_switches_only_on_change() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let at = Grid { row: 3, col: 5 };
+    let (mut b, _, _) = edited_neighbours(|run| {
+        place(run, &data, at, "tile_quicksand");
+    });
+    assert!(b.tile(at).class.is_fixed_dynamic());
+    assert!(b.tile(at).obstacle_like(0));
+    assert!(!b.switch_tile(at, 0));
+    assert!(b.switch_tile(at, 1));
+    assert_eq!(b.tile_mode(at), Some(1));
+    b.restore_tile(at);
+    assert!(!b.tile(at).obstacle_like(0));
+}
+
+#[test]
 fn creep_only_spreads_to_default_neighbours_after_protection_and_without_a_blocker() {
     let key = "tile_creep";
     let field = "_creepDirectionEffects";

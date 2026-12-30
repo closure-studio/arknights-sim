@@ -13,6 +13,12 @@ enum Options {
     Restore,
     Night(i32),
     Set(i32, Option<i32>),
+    Dynamic {
+        modes: Option<Vec<i32>>,
+        exclude: bool,
+        edit: super::live::Edit,
+        kill: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -59,6 +65,28 @@ pub(in crate::parts) fn rewrite(
     }))
 }
 
+pub(in crate::parts) fn dynamic(
+    n: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let modes = n.get("_modes")?;
+    let modes = if modes.value.is_null() {
+        None
+    } else {
+        Some(crate::read::every(modes.items()?.map(|m| m.int()))?)
+    };
+    Ok(Box::new(Rewrite {
+        from: target(n, "_sourceType")?,
+        range: optional_key(n, "_rangeId")?.unwrap_or_default(),
+        options: Options::Dynamic {
+            modes,
+            exclude: n.bool("_exclude")?,
+            edit: super::live::Edit::read(n, false)?,
+            kill: n.bool("_killLocatedIfNotBuildable")?,
+        },
+    }))
+}
+
 impl ActionNode for Rewrite {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -76,9 +104,12 @@ impl ActionNode for Rewrite {
         let Some(id) = b.action_target(s, self.from) else {
             return false;
         };
-        if board.is_none() && self.range.is_empty() {
+        if board.is_none() && self.range.is_empty()
+            || matches!(self.options, Options::Dynamic { modes: None, .. })
+        {
             return false;
         }
+        let mut ok = true;
         let key = board
             .and_then(|_| b.board(board).text("range_id"))
             .unwrap_or(&self.range);
@@ -92,9 +123,22 @@ impl ActionNode for Rewrite {
                     tile.buildable = build.unwrap_or(tile.buildable);
                     b.try_tile(g, tile, false);
                 }
+                // 32BFCD8 / 32BFF90 / 32C00DC: a failed update does not stop the box scan.
+                Options::Dynamic {
+                    ref modes,
+                    exclude,
+                    ref edit,
+                    kill,
+                } => {
+                    if b.tile_mode(g).is_some_and(|mode| {
+                        modes.as_ref().unwrap().contains(&(mode as i32)) != exclude
+                    }) {
+                        ok &= super::live::edit_tile(b, g, Some(edit), kill);
+                    }
+                }
             }
         }
-        true
+        ok
     }
 }
 

@@ -59,6 +59,7 @@ enum Condition {
     AnyFlag(Target, Vec<i32>),
     Immune(Target, Flag, bool),
     Audio(Target, bool),
+    Bgm(bool),
     Death(Target, Option<Reason>),
     PlayerSide {
         who: Target,
@@ -77,6 +78,7 @@ enum Condition {
     EffectTransform(Target),
     Disappeared(Target),
     Moving(Target),
+    Velocity(Target),
     Alive(Target),
     CanAttack(Target),
     Character(Target),
@@ -216,6 +218,10 @@ pub(in crate::parts) fn immune(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         flag(o)?,
         o.bool("_isUnset")?,
     )))
+}
+
+pub(in crate::parts) fn bgm(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Bgm(o.bool("_needSourceStateRunning")?)))
 }
 
 pub(in crate::parts) fn audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -497,6 +503,12 @@ pub(in crate::parts) fn shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     Ok(Box::new(Condition::Shadow(target(o, "_targetType")?)))
 }
 
+// 3351B98–BB8: like the renderer toggle, success requires only a Unit.
+pub(in crate::parts) fn unit_shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_enableShadow")?;
+    Ok(Box::new(Condition::Mesh(target(o, "_targetType")?)))
+}
+
 pub(in crate::parts) fn mesh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_rendererCurModeIndex")?;
     o.int("_rendererIndex")?;
@@ -511,6 +523,10 @@ pub(in crate::parts) fn entity_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) ->
 
 pub(in crate::parts) fn unit_gone(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Disappeared(target(o, "_ownerType")?)))
+}
+
+pub(in crate::parts) fn velocity(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Velocity(target(o, "_targetType")?)))
 }
 
 pub(in crate::parts) fn moving(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1144,6 +1160,11 @@ impl ActionNode for Condition {
                 .is_some_and(|id| b.unit(id).attributes.flags.immune(*flag) != *unset),
             // 3333128: camera culling inside PlayAudioAtPos (26E3B50) cannot change success.
             Self::Audio(who, signal) => b.action_target(s, *who).is_some() && *signal,
+            // 33334C8, 27AF094: only the branch result matters to the simulation.
+            Self::Bgm(running) => {
+                s.source.is_some_and(|id| !running || b.alive_or_reborn(id))
+                    && b.board(board).text("bgm").is_some()
+            }
             // 32F50D4.
             Self::Death(who, reason) => b
                 .action_target(s, *who)
@@ -1217,6 +1238,14 @@ impl ActionNode for Condition {
                 .and_then(|id| b.any_unit(id))
                 .is_some_and(|u| u.disappeared),
             // 32E3A7C
+            // IfEnemyIsMoving 32E37B0, get_velocity 2B7CDB0: rigidbody, not steering.
+            Self::Velocity(who) => b.action_target(s, *who).is_some_and(|id| {
+                if !b.is_enemy(id) {
+                    return false;
+                }
+                let (x, y) = b.enemy(id).forced.velocity;
+                (x * x + y * y).sqrt() > 0.1
+            }),
             Self::Moving(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_enemy(id) && b.moves_by_itself(id)),
