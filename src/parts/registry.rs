@@ -747,7 +747,6 @@ nodes! {
     ("AttachAsDerivedBuffById",super::node::buff::attach_derived),
     ("AttachAsDerivedBuff", super::node::buff::attach_as_derived),
     ("CreateBuffUseTargetAsSource",super::node::grants::from_target),
-    ("CreateBuffUseHostAsSource",super::node::grants::from_host),
     ("CreateBuffToHost",super::node::grants::host),
     ("CreateBuffToCertainProfession", super::node::grants::to_profession),
     ("CreateBuffToCertainSideUnits",super::node::grants::to_side),
