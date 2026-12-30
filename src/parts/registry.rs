@@ -370,6 +370,7 @@ nodes! {
     ("CreateEffectOnProjectile",effect::projectile),
     ("CreateLineEffect",effect::line),
     ("ShakeCamera", effect::shake),
+    ("CreateEffectToSurroundingTiles",effect::surrounding),
     ("CreateTileEffect",effect::tile),
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
     ("RewriteTileOptions",live::rewrite),
@@ -1012,6 +1013,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AbilitySequenceGroup", Ability(ability::sequence)),
     ("ActiveAbilityWrapper", Ability(ability::wrapper)),
     ("ActiveBuffAbility", Buff(ability::active)),
+    ("TriggerTileAbility", Ability(ability::trigger_tile)),
     (
         "AnimatedActionCastOnTileAbility",
         Ability(ability::tile_actions),
