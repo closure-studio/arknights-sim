@@ -142,6 +142,19 @@ pub(in crate::parts) fn lowland_newest(
     })
 }
 
+/// HATRED_DES_HIGH_LAND_FIRST 2B09560: not the dynamic height.
+pub(in crate::parts) fn highland_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(
+        b,
+        id,
+        Fp::from(i32::from(!b.tile(b.root_tile(id)?).highland)),
+    )
+}
+
 /// TILE_HEIGHT_DES 2B09144 / 2993734 includes dynamic and overlap heights.
 pub(in crate::parts) fn height_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(
@@ -446,6 +459,16 @@ pub(in crate::parts) fn farthest(
     source: &Reference,
 ) -> Own {
     plain(-dist_to_source_asc(b, id, source)?.weight)
+}
+
+/// HATRED_DES_DIST_FARTHER_FIRST 2B07D80.
+pub(in crate::parts) fn farther_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let prior = farthest(b, id, source)?.weight;
+    by_hatred(b, id, prior)
 }
 
 pub(in crate::parts) fn forward(

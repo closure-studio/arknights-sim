@@ -50,6 +50,34 @@ fn bouncy_collision_requires_rigidbody_speed_strictly_over_threshold() {
 }
 
 #[test]
+fn dsshel_uses_the_shipped_tile_options_and_blacklist_before_spawning() {
+    use crate::engine::BuffEvent;
+    use crate::stage::{GameData, GridPosition, Input, Run};
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "act34side_04", &LEVEL_INPUTS, &Input::default()).unwrap();
+    let list = run.templates["dsshel_t_1"].lists[&BuffEvent::OwnerKilled].clone();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let enemy = moving_enemy(&mut b);
+    let at = GridPosition { row: 2, col: 3 };
+    b.set_position(enemy, at.center());
+    b.update_current_tile(enemy, true);
+    let mut s = b.snapshot();
+    s.source = Some(enemy);
+    s.buff = b.enabled_buffs(enemy, "dsshel_t_1", By::Anyone).next();
+    let board = buff_board(&b, &s);
+    let key = b.tile(at).key.clone();
+    b.tile_mut(at).key = "tile_start".into();
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert!(b.bottom(at).is_none());
+    b.tile_mut(at).key = key;
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    let token = b.bottom(at).unwrap();
+    assert_eq!(b.unit_key(token), "trap_156_dsshell");
+    assert_eq!(b.unit(token).direction, 3);
+}
+
+#[test]
 fn dsfull_copies_the_current_string_not_a_number() {
     let copy = row("dsfull_tr_1", "ModifyBlackboardStr");
     let from = copy["_fromBlackboardKeys"].as_str().unwrap().to_owned();
