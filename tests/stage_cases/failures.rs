@@ -7,7 +7,7 @@ use crate::common::{
 use crate::operators::{MATOIMARU, PLUME};
 use crate::traits::{FIXTURE, with_module};
 use crate::unit_modes::{edited, field, mode0, read, record, whole_export};
-use arknights_sim::stage::Kind::{self, BadData, MissingPart, OutOfScope};
+use arknights_sim::stage::Kind::{self, BadData, MissingPart};
 use arknights_sim::stage::{GameData, Input, Operation, PrefabData, Run};
 use serde_json::{Value, json};
 
@@ -157,9 +157,9 @@ fn a_failure_names_its_kind_its_place_and_its_user() {
         (
             MISC,
             "/levelScenePairs".into(),
-            json!({"OBT/MAIN/LEVEL_MAIN_00-01":"redirect"}),
-            OutOfScope,
-            "stages[main_00-01].levelId: require a level without a scene redirect".into(),
+            json!({"Obt/Main/level_main_00-01":{"levelId":"../outside", "sceneId":""}}),
+            BadData,
+            "levelScenePairs.Obt/Main/level_main_00-01.levelId: require a relative level path beneath levels/".into(),
         ),
     ] {
         let mut cut = FIXTURE.clone();

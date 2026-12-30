@@ -20,6 +20,48 @@ fn mark(b: &mut BattleController, id: InstanceId, key: &str) {
     };
     b.add_buff(id, None, own).unwrap().unwrap();
 }
+#[test]
+fn ynshp_only_carries_a_marked_enemy_and_releases_it_after_detach() {
+    let (mut b, _, _) = edited_neighbours(|run| {
+        // The test host has one mode: keep the grants but isolate SwitchMode.
+        for name in ["enemy_ynshp_start", "enemy_ynshp_mark"] {
+            run.templates.insert(name.into(), KNOWN["empty"].clone());
+        }
+    });
+    let host = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(host)).route.clone();
+    let id = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    b.set_position(id, b.ability_position(host));
+    b.update_current_tile(id, false);
+    let a = attach(
+        &mut b,
+        host,
+        (Enemy, "enemy_1346_ynshp", "DurbusAbility"),
+        &[("max_cnt", 1.)],
+    );
+    // The mark runs ON_BUFF_START and expires immediately.
+    let tick = |b: &mut BattleController| b.tick_ability(&a, Fp::default());
+    let grant = (host, "enemy_ynshp_mark");
+    assert_eq!(super::listeners::gives(&mut b, grant, tick), 0);
+    assert!(!b.unit(id).disappeared);
+    mark(&mut b, id, "enemy_ddlamb_die");
+    assert_eq!(super::listeners::gives(&mut b, grant, tick), 1);
+    assert!(b.unit(id).disappeared);
+    let draws = b.random_imp().drawn;
+    b.detach_ability(&a);
+    assert_eq!(b.random_imp().drawn - draws, 2);
+    assert!(b.unit(id).disappeared);
+    frames(&mut b, 45);
+    assert!(!b.unit(id).disappeared);
+}
+
 /// Where it goes and how far beside the middle of the tile.
 fn goal(b: &BattleController, id: InstanceId) -> (GridPosition, (f32, f32)) {
     let slot = Slot::Trace;

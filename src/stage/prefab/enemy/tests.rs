@@ -297,6 +297,25 @@ fn an_aura_without_a_range_has_its_colliders() {
 }
 
 #[test]
+fn dufrbl_import_metadata_does_not_admit_an_unknown_script() {
+    let mut rows = record("enemy_1177_dufrbl");
+    within(rows.clone(), read).unwrap();
+    let import = rows
+        .iter_mut()
+        .find(|r| r[1] == "Torappu.Fx.EffectImportData")
+        .unwrap();
+    let mut unknown = record("enemy_1579_nstmom")
+        .into_iter()
+        .find(|r| r[1] == "md4:00000000000000000000000000000000")
+        .unwrap();
+    unknown[0] = import[0].clone();
+    unknown[2][0] = import[2][0].clone();
+    *import = unknown;
+    let error = within(rows, read).err().unwrap().to_string();
+    assert!(error.contains("no reader of this component"), "{error}");
+}
+
+#[test]
 fn tiles_r4_smtree_fixed_mount_snapshot_is_not_played_at_runtime() {
     let mut tree = record("enemy_2047_smtree");
     let original = within(tree.clone(), read).unwrap();

@@ -26,6 +26,7 @@ enum Assign {
         integer: bool,
     },
     Defaults(Vec<(String, Value, bool)>),
+    UiScale(Target),
     Remaining {
         attr: Attribute,
         op: Operation,
@@ -80,6 +81,18 @@ pub(in crate::parts) fn defaults(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     }))?;
     Ok(Box::new(Assign::Defaults(entries)))
 }
+// 3255BA4–C20: only a UI transform changes, and even a missing mount succeeds.
+pub(in crate::parts) fn ui_scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    one_of(
+        o,
+        "_mountPointType",
+        &[("UI", ())],
+        Data("require the UI mount"),
+    )?;
+    o.float("_minScale")?;
+    o.float("_maxScale")?;
+    Ok(Box::new(Assign::UiScale(target(o, "_ownerType")?)))
+}
 pub(in crate::parts) fn remaining(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::Remaining {
         attr: attribute(o)?,
@@ -132,6 +145,13 @@ impl ActionNode for Assign {
         let zero = Fp::from(0);
         let one = Fp::from(1);
         match self {
+            // 3255AEC–B74: both the buff and the unit must exist.
+            Self::UiScale(who) => {
+                return s.buff.is_some()
+                    && b.action_target(s, *who)
+                        .and_then(|id| b.any_unit(id))
+                        .is_some();
+            }
             // 31BEB44 / 273DD44: the interval, not the initial delay or frame delta.
             Self::Decay => {
                 let (Some(own), Some(_)) = (s.buff, board) else {

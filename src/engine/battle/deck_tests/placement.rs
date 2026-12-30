@@ -396,6 +396,30 @@ fn a_failed_runtime_summon_recycles_its_allocation_once() {
 }
 
 #[test]
+fn options_only_reapplies_trap_placement_not_a_mode_switch() {
+    for (class, rewrite, mask, expected) in [
+        ("Trap", false, 256, (256, 2)),
+        ("Trap", true, 16, (8, 2)),
+        ("Token", true, 1, (1, 0)),
+    ] {
+        let mut r = device(class, json!({"_rewriteTileOptions":true}));
+        r.squad[1].combat.modes[0].tile = Some(TileEdit {
+            buildable: Some(2),
+            advanced: 8,
+            rewrite_advanced: rewrite,
+            ..Default::default()
+        });
+        let mut b = start(r);
+        b.create_runtime_instance(1, ROAD, 1, LOCAL, Direct::default())
+            .unwrap();
+        b.tile_mut(ROAD).buildable = 0;
+        b.refresh_options_only(ROAD, mask, b.bottom_trap(ROAD));
+        let tile = b.tile(ROAD);
+        assert_eq!((tile.conditions, tile.buildable), expected);
+    }
+}
+
+#[test]
 fn only_a_real_mode_switch_copies_the_raw_advanced_mask() {
     let run = super::super::ability_tests::load("main_09-08", &[]);
     let mut b = start(run);
