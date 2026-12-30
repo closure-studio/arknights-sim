@@ -333,6 +333,38 @@ mod tests {
     }
 
     #[test]
+    fn aura_contacts_use_the_trap_root_layer_not_its_side() {
+        use crate::engine::battle::{
+            ability_tests::input,
+            side_tests::{DATA, start},
+        };
+        use crate::entity::BattleSide;
+        use crate::stage::Run;
+
+        let (data, prefabs) = &*DATA;
+        for (stage, col, alias, layer, pairs) in [
+            ("main_05-08", 8, "trap_007_ballis#1", 9, None),
+            ("act17side_04", 7, "trap_061_creep#1", 10, Some(1)),
+        ] {
+            let mut input = input(&[("char_103_angel", 30, (3, col), 2)]);
+            input.squad[0].phase = 2;
+            input.squad[0].card = 100;
+            input.operations[0].card = 100;
+            let mut run = Run::load(data, stage, prefabs, &input).unwrap();
+            run.initial = run.cap;
+            let mut b = start(run);
+            run_for(&mut b, 35);
+            let owner = b.operators().next().unwrap().0;
+            let trap = b.predefined_character(alias).unwrap();
+            assert!(b.alive(trap) && b.places.root(trap).is_some());
+            assert_eq!(b.unit(trap).side, BattleSide::Enemy);
+            assert_eq!(b.unit(trap).root_layer, layer);
+            assert_eq!(held(&b, owner, b.instance_uid(owner)), Some(1));
+            assert_eq!(held(&b, owner, b.instance_uid(trap)), pairs, "{alias}");
+        }
+    }
+
+    #[test]
     fn aura_end_uses_attachment_order_and_cached_sorted_ids() {
         let (mut b, [owner, other], a, range, index) = scene();
         b.unwatch_range(&a);

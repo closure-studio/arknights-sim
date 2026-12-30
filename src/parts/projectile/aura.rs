@@ -363,7 +363,7 @@ impl ProjectilePart for AuraHit {
             }
             return;
         };
-        if !Self::options(b, me).admits(b.unit(id).side) {
+        if !b.unit(id).in_layer_mask(Self::options(b, me).side_mask) {
             return;
         }
         let entered = what == Touch::Enter(id);

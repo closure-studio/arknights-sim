@@ -277,7 +277,7 @@ impl Range {
     }
 }
 
-/// Whom a query takes: first the conditions, then the check of the selector that asks (2A9A578-A594).
+/// Whom a query takes: first the conditions, then the check of the selector that asks.
 pub(crate) struct Ask<'a> {
     pub options: &'a TargetOptions,
     pub by: Option<&'a SelectorRef>,
@@ -813,27 +813,23 @@ impl BattleController {
     pub(crate) fn overlap(&mut self, own: &Range, at: Vec2, ask: &Ask<'_>) -> Vec<InstanceId> {
         self.sync_search(own, at);
         let direction = self.range_direction(own);
-        self.overlap_by(
-            own.projected(direction),
-            ask.options,
-            |battle, shape, id| battle.touches(shape, at, direction, id),
-            |battle, id| ask.takes(battle, id),
-        )
+        self.overlap_by(own.projected(direction), ask, |battle, shape, id| {
+            battle.touches(shape, at, direction, id)
+        })
     }
     /// The same of any colliders, by who touches one and who is taken.
     pub(crate) fn overlap_by(
         &mut self,
         shapes: impl Iterator<Item = Shape>,
-        options: &TargetOptions,
+        ask: &Ask<'_>,
         touches: impl Fn(&Self, &Shape, InstanceId) -> bool,
-        takes: impl Fn(&mut Self, InstanceId) -> bool,
     ) -> Vec<InstanceId> {
         let mut found = Vec::new();
         'shapes: for shape in shapes {
-            // The layers of the sides (2A99F94).
-            let touched = self
-                .active_unit_bodies()
-                .filter(|&id| options.admits(self.unit(id).side) && touches(self, &shape, id));
+            // 2A99F94 filters by layer before the cap; 2A9A578–594 does not recheck side.
+            let touched = self.active_unit_bodies().filter(|&id| {
+                self.unit(id).in_layer_mask(ask.options.side_mask) && touches(self, &shape, id)
+            });
             let mut touched: Vec<_> = touched.collect();
             // Whoever does not pass has taken a place too. Which ones Unity leaves out beyond the last is not
             // recorded: here it is those with the highest UID.
@@ -844,7 +840,8 @@ impl BattleController {
                 if self.instance_uid(id) != 0
                     && self.alive(id)
                     && !found.contains(&id)
-                    && takes(self, id)
+                    && ask.options.verify_any_side(self, id)
+                    && ask.by.is_none_or(|by| self.validates(by, id))
                 {
                     found.push(id);
                     if found.len() == MOST {

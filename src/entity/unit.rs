@@ -95,6 +95,7 @@ impl Body {
 /// What the prefab configures for combat.
 #[derive(Clone)]
 pub(crate) struct Combat {
+    pub root_layer: i32,
     pub tree: Arc<crate::stage::prefab::colliders::Tree>,
     pub modules: Vec<Arc<crate::stage::prefab::colliders::Tree>>,
     pub body: Body,
@@ -170,6 +171,21 @@ impl BattleSide {
         1 << self as u8
     }
 
+    pub fn in_mask(mask: u8) -> impl Iterator<Item = Self> {
+        [Self::Ally, Self::Enemy, Self::Neutral]
+            .into_iter()
+            .filter(move |side| mask & side.bit() != 0)
+    }
+
+    /// Layers 268679C–26867DC, indices from Physics2DSettings.
+    pub fn layer(self) -> i32 {
+        match self {
+            Self::Ally => 10,
+            Self::Enemy => 9,
+            Self::Neutral => 28,
+        }
+    }
+
     /// ConvertSideType 2BF7634, table 9ED6DB0: the sides that `side`, a SideType, means for one of this side.
     pub fn convert(self, side: u8) -> u8 {
         let (ally, enemy) = (Self::Ally.bit(), Self::Enemy.bit());
@@ -211,6 +227,7 @@ pub(crate) struct Kept {
     pub object: u32,
     /// Its side and where it stood.
     pub last: Option<(BattleSide, Vec2)>,
+    root_layer: Option<i32>,
 }
 
 #[derive(Clone)]
@@ -237,6 +254,8 @@ pub(crate) struct Unit {
     /// BObject.mapLayer of an enemy, that of the tile that it has come onto.
     pub map_layer: PlayerSide,
     pub side: BattleSide,
+    /// BObject.Init 273BC60 writes side but not GameObject.layer.
+    pub root_layer: i32,
     pub body: Option<Body>,
     pub holder_position: Option<[f32; 3]>,
     pub holder_tween: Option<TweenId>,
@@ -326,6 +345,17 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
+    /// UpdateSideAndLayer 273BCE0–273BDD0 explicitly writes both.
+    pub fn update_side_and_layer(&mut self, side: BattleSide) {
+        self.side = side;
+        self.root_layer = side.layer();
+    }
+
+    /// GetLayerMask 2BF7AF0 and BelongToLayerMask 268664C.
+    pub fn in_layer_mask(&self, sides: u8) -> bool {
+        BattleSide::in_mask(sides).any(|s| s.layer() == self.root_layer)
+    }
+
     /// 27BBBF4: re-register at the end of only the selected family lists.
     pub(crate) fn register_attachment(&mut self, entry: Attachment) {
         self.attachments.retain_mut(|other| {
@@ -375,6 +405,7 @@ impl Unit {
             parts: self.parts.clone(),
             object: self.object,
             last: Some((self.side, at)),
+            root_layer: Some(self.root_layer),
         }
     }
     /// What it has of `attribute` now.
@@ -594,6 +625,7 @@ impl Unit {
             player_side,
             map_layer: PlayerSide::Default,
             side,
+            root_layer: kept.root_layer.unwrap_or(combat.root_layer),
             body: Some(Body {
                 hit: kept.hit.or_else(|| combat.body.hit.clone()),
                 ..combat.body.clone()
@@ -995,6 +1027,7 @@ mod tests {
         }
         let class = Arc::new(crate::parts::unit::enemy::EnemyClass);
         let combat = Combat {
+            root_layer: BattleSide::Enemy.layer(),
             tree: Arc::default(),
             modules: vec![],
             body: Body {

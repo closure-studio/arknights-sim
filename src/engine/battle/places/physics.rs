@@ -245,7 +245,7 @@ impl BattleController {
                     root.index,
                     Proxy {
                         body: Some((id, None)),
-                        layer: body.main.tree.nodes[0].layer,
+                        layer: unit.root_layer,
                         target: Some(ObjectPtr::new(self, id)),
                         pose: Pose {
                             at: self.root_position(id),

@@ -1774,6 +1774,8 @@ impl PrefabData {
                 })
             });
             Ok(Combat {
+                // A unit without fixtures still has a GameObject, but no collider tree.
+                root_layer: h.nodes[0].layer,
                 tree: self.tree(log, self.unit_kind(key).expect("resolved unit"), key)?,
                 modules: vec![],
                 actions: actions.transpose()?.unwrap_or_default(),

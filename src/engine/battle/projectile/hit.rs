@@ -3,7 +3,7 @@ use super::{BattleController, Touch};
 use crate::engine::action::FROM_PROJECTILE;
 use crate::engine::context::Layer;
 use crate::engine::{
-    BlackboardValue, BuffEvent, BuffId, Checks, Fp, InstanceId, ObjectPtr, OptionsData, Shape,
+    Ask, BlackboardValue, BuffEvent, BuffId, Checks, Fp, InstanceId, ObjectPtr, OptionsData, Shape,
     TargetOptions, Validator,
 };
 use crate::entity::{Dictionary, PartRef, Payload, ProjectileEvent, Toucher};
@@ -136,9 +136,8 @@ impl BattleController {
         self.sync_colliders();
         self.overlap_by(
             shapes.iter().copied(),
-            options,
+            &Ask { options, by: None },
             |battle, shape, target| battle.shot_touches(id, shape, target),
-            |battle, target| options.verify(battle, target),
         )
     }
     /// TargetOptions.Init with the side of the projectile and its source.
