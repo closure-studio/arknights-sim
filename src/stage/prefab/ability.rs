@@ -822,7 +822,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             .data
             .get(name)
             .map_err(|_| self.f.reject(name, Data("require an array of abilities")))?;
-        let entries = if name == "_burstAttack" {
+        let entries = if matches!(name, "_burstAttack" | "_funnelAction") {
             vec![array]
         } else {
             array

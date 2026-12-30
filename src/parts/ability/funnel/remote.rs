@@ -1,8 +1,87 @@
-//! MultiFunnelRemoteAttack and the per-trait data of the projectiles it sends out.
+//! Remote funnel attacks and the per-trait data of the projectiles they send out.
+use super::super::ranged::{Plain, Ranged};
 use super::{Combo, Funnels, Streak, active};
 use crate::engine::ability::AbilityClass;
-use crate::engine::{BattleController as Battle, Fp, InstanceId};
-use crate::entity::{AbilityRef, Effects};
+use crate::engine::{BattleController as Battle, Fp, InstanceId, Listener, UnitEvent};
+use crate::entity::{AbilityRef, Assignment, Effects, States};
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub(crate) struct Single(pub Ranged<Plain>);
+#[derive(Clone, Default)]
+struct Drone {
+    fired: bool,
+    listener: Option<Listener>,
+}
+fn drone<'a>(b: &'a mut Battle, a: &AbilityRef) -> &'a mut Drone {
+    b.ability_mut(a).own.get_mut()
+}
+fn child(b: &Battle, a: &AbilityRef) -> AbilityRef {
+    b.ability(a).children[0].0.clone()
+}
+impl AbilityClass for Single {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.0.init_state(own);
+        own.add(Drone::default());
+    }
+    // 3027530, 30270E0
+    fn set_data(&self, b: &mut Battle, a: &AbilityRef, id: InstanceId, data: &Assignment) {
+        self.0.set_data(b, a, id, data);
+        b.give_ability(&child(b, a), id, data);
+    }
+    fn reset(&self, b: &mut Battle, a: &AbilityRef) {
+        self.0.reset(b, a);
+        drone(b, a).fired = false;
+    }
+    // 30272AC, 30275FC: the listener outlives individual casts.
+    fn attach(&self, b: &mut Battle, a: &AbilityRef, id: InstanceId, dummy: bool) {
+        self.0.attach(b, a, id, dummy);
+        b.attach_ability(&child(b, a), id, dummy);
+        let me = a.clone();
+        let cb: Listener = Arc::new(move |b, _| drone(b, &me).fired = false);
+        b.unit_mut(id)
+            .events
+            .listen(UnitEvent::AttackCheckpoint, false, &cb);
+        drone(b, a).listener = Some(cb);
+    }
+    // 30273D4
+    fn detach(&self, b: &mut Battle, a: &AbilityRef) {
+        self.0.detach(b, a);
+        let child = child(b, a);
+        if b.ability(&child).cast.active {
+            b.interrupt_ability(&child);
+        }
+        b.detach_ability(&child);
+        if let Some(cb) = drone(b, a).listener.take() {
+            let id = b.ability_owner(a);
+            b.unit_mut(id)
+                .events
+                .forget(UnitEvent::AttackCheckpoint, &cb);
+        }
+    }
+    // 3027154
+    fn cast_on_targets(&self, b: &mut Battle, a: &AbilityRef, effects: &Effects) -> bool {
+        let ok = self.0.cast_on_targets(b, a, effects);
+        if ok && !drone(b, a).fired {
+            drone(b, a).fired = b.cast_on(&child(b, a), b.input_target(a), None, true);
+        }
+        ok
+    }
+    // 3027678
+    fn tick_ability(&self, b: &mut Battle, a: &AbilityRef, dt: Fp) {
+        self.0.tick_ability(b, a, dt);
+        if ready_without_attack(b, a) && !drone(b, a).fired {
+            drone(b, a).fired = b.cast_direct(&child(b, a), None, true);
+        }
+    }
+}
+fn ready_without_attack(b: &Battle, a: &AbilityRef) -> bool {
+    let timer = &b.ability(a).cooldown;
+    !b.unit(b.ability_owner(a)).can_attack() && timer.period.above(Fp::from(0)) && timer.ready()
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Flights {
@@ -150,11 +229,7 @@ impl AbilityClass for Remote {
     /// 302ECF4 / 3E6E8EC
     fn tick_ability(&self, b: &mut Battle, a: &AbilityRef, dt: Fp) {
         self.base.tick_ability(b, a, dt);
-        let timer = &b.ability(a).cooldown;
-        if !b.unit(b.ability_owner(a)).can_attack()
-            && timer.period.above(Fp::from(0))
-            && timer.ready()
-        {
+        if ready_without_attack(b, a) {
             send(b, a, false);
         }
     }

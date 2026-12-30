@@ -116,6 +116,28 @@ impl Talents {
             let main = add(&(part.main, Some(String::new())))?;
             let extra = every(part.extra.iter().map(&mut add))?;
             let retrigger = part.retrigger.as_ref().map(add).transpose()?;
+            // 2A51694: roots beside the main one use the table skill ID and unmodified range.
+            let other_roots = every(part.other_roots.iter().map(|&path| {
+                if let Some(&known) = keys.get(&path) {
+                    return Ok(known);
+                }
+                let super::Source::Skill { id, .. } = &s.board.source else {
+                    unreachable!()
+                };
+                let assignment = Assignment {
+                    signal: Some(id.as_str().into()),
+                    range: reach(s.range_id.as_deref(), -1.)?,
+                    ..data.clone()
+                };
+                prefabs.add_ability(
+                    user,
+                    key,
+                    (Some(path), None),
+                    assignment,
+                    &mut combat,
+                    templates,
+                )
+            }))?;
             combat.strike = Some(main);
             let trigger = part
                 .trigger
@@ -209,7 +231,7 @@ impl Talents {
                     .display
                     .clone()
                     .map(|r| Arc::make_mut(&mut combat.searches).range(r)),
-                other_roots: part.other_roots.iter().map(|path| keys[path]).collect(),
+                other_roots,
                 extra,
                 retrigger,
                 behaviours,
