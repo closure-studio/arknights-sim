@@ -144,7 +144,12 @@ impl UnitClass for CharacterClass {
     /// 2B697B4.
     fn bear_unit(&self, battle: &mut BattleController, id: InstanceId) {
         let character = battle.character(id);
-        let to = character.born_facing(battle.stage().starts_beside(character.tile.col));
+        // 2B698C4: a unit with a fixed rotation does not lean to the side of the routes.
+        let to = if character.unit.fixed {
+            character.deployment()
+        } else {
+            character.born_facing(battle.stage().starts_beside(character.tile.col))
+        };
         battle.face_to(id, to, true, false);
         battle.common_born(id);
         // 2B69A00: registration consumed the card flag; traits and skills can set it anew.

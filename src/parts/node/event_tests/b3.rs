@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn b3_lmlee_excludes_locked_attack_targets_not_the_range_anchor() {
+    use crate::{
+        engine::{BuffEvent, ability::Channel},
+        trace::Event,
+    };
+    let key = "lmlee_s_3[knockback]";
+    let loaded = templates(
+        &[key, "empty", "knockback[relative]"],
+        &Blackboard::default(),
+    )
+    .unwrap();
+    let list = loaded[key].lists[&BuffEvent::BuffStart].clone();
+    let (mut b, source, other) = edited_neighbours(|run| run.templates.extend(loaded));
+    let enemy = moving_enemy(&mut b);
+    let attack = b.channel(source, Channel::Attack).unwrap();
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, source, source));
+    s.target = Some(enemy);
+    let h = b.boards.insert(Blackboard::default());
+    let ptr = ObjectPtr::new(&b, enemy);
+    for (targets, expected) in [
+        (vec![], true),
+        (vec![ObjectPtr::NULL, ObjectPtr::new(&b, other)], true),
+        (vec![ObjectPtr::NULL, ptr], false),
+    ] {
+        let mut b = b.clone();
+        b.ability_mut(&attack).cast.targets = targets;
+        let start = b.trace().unwrap().len();
+        assert_eq!(
+            b.run_node(&list, 3, true, Some(&h), BUFF, &mut s.clone()),
+            Some(true)
+        );
+        let granted = b.trace().unwrap()[start..].iter().any(|row| {
+            matches!(&row.event, Event::BuffNew { uid, key: name, .. } if *uid == b.instance_uid(enemy) && name == key)
+        });
+        assert_eq!(granted, expected);
+    }
+}
+
+#[test]
 fn b3_tippi_explicit_auto_request_does_not_search_the_never_trigger() {
     use crate::stage::SkillType;
     let trigger = node("tippi_s_2[trigger]", "TriggerAutoSkill", "_useInputTarget");

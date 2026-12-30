@@ -129,6 +129,7 @@ pub(super) struct Animations {
     mix_file: PathBuf,
     pub(super) zero_mix_faces: usize,
     pub(super) spine_mix: [Option<Arc<SpineMix>>; 3],
+    loaded_spines: [bool; 3],
     pub(super) local_spine: bool,
     uniform_bake: bool,
     pub(super) faces: Option<usize>,
@@ -322,14 +323,27 @@ impl Animations {
         if mix.down.is_some() && self.zero_mix_faces == 2 {
             return Some([from, to, via]);
         }
-        let intro = self.clips.get(via)?;
-        let target = self.clips.get(to)?;
         let absent = |face: &Face| {
             face.duration.is_none()
                 && face.invalid.is_none()
                 && face.events.is_empty()
                 && face.mounts.is_empty()
         };
+        let Some(intro) = self.clips.get(via) else {
+            // 93FAE74 / 26B8E58: a raw intro absent from every exported skeleton throws before
+            // mutating the track. A missing export is not proof that the clip is absent.
+            return self.loaded_spines[..count]
+                .iter()
+                .all(|&loaded| loaded)
+                .then_some([from, to, via]);
+        };
+        if intro[..count].iter().all(absent) {
+            return self.loaded_spines[..count]
+                .iter()
+                .all(|&loaded| loaded)
+                .then_some([from, to, via]);
+        }
+        let target = self.clips.get(to)?;
         // 26A62DC forces a front-only target forward. A front-only source also proves
         // which skeleton supplied AnimationName. Never infer that from the spelling.
         let front = count == 2
@@ -703,10 +717,10 @@ impl Animations {
             .iter()
             .filter_map(|m| {
                 let [from, to, via] = self.transition(m)?;
-                let intro = build(via, 1., false)?;
+                let intro = build(via, 1., false);
                 let front = if let Some((_, _, cause)) = &m.down {
                     Some(cause.clone())
-                } else if intro.faces[1].is_none() {
+                } else if intro.as_ref().is_some_and(|intro| intro.faces[1].is_none()) {
                     let edge = format!("_mixSettings {from} -> {via} -> {to}");
                     let rule =
                         Abilities("require the front while the transition lacks a back track");
@@ -747,6 +761,11 @@ impl Animations {
         table
     }
     pub(super) fn spine(&mut self, face: usize, file: &Path, v: &Value) {
+        if v["animations"].is_array() {
+            if let Some(loaded) = self.loaded_spines.get_mut(face) {
+                *loaded = true;
+            }
+        }
         for row in v["animations"].as_array().into_iter().flatten() {
             let Some(name) = row[0].as_str() else {
                 continue;
@@ -1289,6 +1308,74 @@ fn a5_hypnos_queued_attack_requires_its_exported_spine_delay() {
     assert_eq!(row.mix.take().unwrap().duration("Skill_End", "Attack"), 0.);
     let bad = check(&p).unwrap_err();
     assert!(bad.iter().any(|(path, _)| path == "_mixSettings"));
+}
+
+#[test]
+fn a_missing_raw_intro_keeps_the_old_marker_and_returns_the_requested_duration() {
+    let key = "char_322_lmlee";
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    b.unit_mut(id).clips = shipped::Shipped::clips(key);
+    b.play_at_speed(id, "Skill_3_Loop", 1.).unwrap();
+    b.tick_animation(id, 0.01);
+    let old = b.unit(id).playback.clone().unwrap();
+    let idle = b.clip_time(id, "Idle").unwrap().0;
+    assert_eq!(b.play_at_speed(id, "Idle", 2.), Some(idle / 2.));
+    let u = b.unit(id);
+    let p = u.playback.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&p.face, &old.face));
+    assert_eq!((p.elapsed, p.next, p.speed), (old.elapsed, old.next, 2.));
+    assert!(p.queued.is_none() && !p.clip.looping);
+    assert_eq!(u.animator_state, Some((Arc::from("Idle"), 2.)));
+    assert_eq!(u.mount_sample.as_ref().unwrap().time, old.elapsed);
+    b.tick_animation(id, old.face.markers[0].0);
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().next, 1);
+    assert!(b.play_animation(id, "Attack", true));
+    let p = b.unit(id).playback.as_ref().unwrap();
+    assert_eq!((p.spine_name(), p.next), ("Skill_3_Loop", 1));
+
+    let p = &*shipped::LEVEL_INPUTS;
+    let log = Log::default();
+    let record = p.entry(AssetKind::Character, key).unwrap();
+    let value = p.value(&log, AssetKind::Character, key).unwrap().unwrap();
+    let (Part::Unit(mut unit), _) = p
+        .decode(&log, AssetKind::Character, key, record, value)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let a = &mut unit.animations;
+    let check = |a: &Animations| {
+        Faults::read(|f| {
+            a.check_mixes(f, ["Skill_3_Loop", "Idle", "Attack"].into_iter());
+            Ok(())
+        })
+    };
+    check(a).unwrap();
+    // A missing skeleton export is not proof that the raw intro is absent.
+    a.loaded_spines[1] = false;
+    assert!(check(a).is_err());
+    a.loaded_spines[1] = true;
+    for m in &mut a.mixes {
+        if m.between.as_deref() == Some("Skill_End") {
+            m.between = Some("Skill_3_End".into());
+        }
+    }
+    check(a).unwrap();
+    b.unit_mut(id).clips = Arc::new(a.runtime(&Graphic::upright([1.; 3])));
+    assert!(b.play_animation(id, "Attack", true));
+    let p = b.unit(id).playback.as_ref().unwrap();
+    assert_eq!(p.spine_name(), "Skill_3_End");
+    assert!(p.queued.is_some());
+    a.clips.get_mut("Skill_3_End").unwrap()[1].duration = None;
+    assert!(check(a).is_err());
+
+    // char_4133_logos also has a raw intro absent from both exported skeletons.
+    let logos = &shipped::LEVEL_INPUTS.fighter("char_4133_logos").animations;
+    Faults::read(|f| {
+        logos.check_mixes(f, ["Skill_1_Idle", "Skill_1_Attack", "Idle"].into_iter());
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]

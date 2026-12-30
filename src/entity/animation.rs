@@ -101,11 +101,12 @@ impl SpineMix {
 }
 
 /// 26BBA48: the intro is a raw one-shot, not another request through the unit's animation keys.
+/// `None` marks a custom edge whose raw intro is absent from every skeleton (93FAE74 / 26B8E58).
 #[derive(Clone)]
 pub(crate) struct Transition {
     pub from: String,
     pub to: String,
-    pub intro: Arc<Animation>,
+    pub intro: Option<Arc<Animation>>,
     pub attack: Option<(i64, bool)>,
     pub front: Option<Refusal>,
 }
@@ -229,6 +230,8 @@ pub(crate) struct SkeletonTrack {
     queued: Option<(Arc<Animation>, f32)>,
     // 26BBAF8: the cached request can name the target while the intro is playing.
     requested: Option<Arc<str>>,
+    /// SkeletonAnimation.loop (+138), written at 26B8AE8 before any intro lookup and copied on turn (26B42D4).
+    pub looping: bool,
     pub time: f32,
     pub last: f32,
     next_last: f32,
@@ -330,6 +333,7 @@ impl Playback {
         let continuing = self.clip.looping && track.matches(&self.face, true);
         let requested = self.queued.as_ref().unwrap_or(&self.clip);
         track.requested = requested.faces[index].as_ref().map(|f| f.name.clone());
+        track.looping = requested.looping;
         track.current = Some(self.clip.clone());
         if !continuing {
             track.start(clips, index, &self.face, sync.unwrap_or_default());
@@ -365,29 +369,52 @@ impl Playback {
             .map_or(0., |m| m.duration(&self.face.name, &target.name));
         Some(self.face.duration - fade)
     }
+    /// 26B16FC: a resumed skeleton can still have a next entry after the bake lost its queue.
+    pub fn mix_target(&self) -> Option<&Arc<Animation>> {
+        if self.handoff_from.is_some() {
+            return Some(&self.clip);
+        }
+        self.queued.as_ref().or_else(|| {
+            let (clip, _) = self.spine.tracks[self.spine.index].queued.as_ref()?;
+            Some(clip)
+        })
+    }
     /// 26B4474 rebinds without a setter; 26B17A0 assigns the queued name without forcing it.
-    pub fn rebind_face(&mut self, clips: &Clips, index: usize, goto_target: bool) -> bool {
+    pub fn rebind_face(
+        &mut self,
+        clips: &Clips,
+        index: usize,
+        target: Option<Arc<Animation>>,
+    ) -> bool {
+        let src_loop = self.spine.track().looping;
         if let Some(delay) = self.mix_delay(clips, self.spine.index) {
             self.spine.track().queued = self.queued.clone().map(|clip| (clip, delay));
         }
         let track = &mut self.spine.tracks[index];
-        let target = self.queued.take();
+        self.queued = None;
         self.handoff_from = None;
-        let clip = if goto_target {
-            let clip = target.unwrap_or_else(|| self.clip.clone());
+        let clip = if let Some(mut clip) = target {
+            if clip.looping != src_loop {
+                Arc::make_mut(&mut clip).looping = src_loop;
+            }
             let face = clip.faces[index].as_ref().expect("validated mix target");
             if !track.matches(face, clip.looping) {
                 track.start(clips, index, face, 0.);
                 track.current = Some(clip.clone());
                 track.requested = Some(face.name.clone());
             }
+            track.looping = clip.looping;
             clip
         } else {
             // Both skeletons start with Default (26A5B24/5B6C, 26B4B98).
             let Some(clip) = track.current.as_ref().or_else(|| clips.0.get("Default")) else {
                 return false;
             };
-            clip.clone()
+            let mut clip = clip.clone();
+            if track.current.is_some() && clip.looping != track.looping {
+                Arc::make_mut(&mut clip).looping = track.looping;
+            }
+            clip
         };
         let Some(face) = &clip.faces[index] else {
             return false;

@@ -67,9 +67,10 @@ impl BattleController {
         // 26B42CC tests the playing intro before looking at its queued target, even at handoff.
         let playing = p.spine_clip();
         let face = playing.faces[index].clone();
-        if face.is_none() || p.queued.is_some() || p.handoff_from.is_some() {
-            let hit = face.is_some();
-            if !p.rebind_face(&unit.clips, index, hit) {
+        let target = face.as_ref().and_then(|_| p.mix_target()).cloned();
+        if face.is_none() || target.is_some() {
+            let hit = target.is_some();
+            if !p.rebind_face(&unit.clips, index, target) {
                 unit.playback = None;
             } else if hit {
                 // 26B17A0 → 26B4448: apply and sample at zero delta, without a seek.
@@ -85,11 +86,21 @@ impl BattleController {
         if !std::sync::Arc::ptr_eq(&face, &p.face) {
             // 26B429C/4364: Spine can have consumed its queue without the bake following it.
             let duration = playing.faces[old].as_ref().unwrap().duration;
-            p.clip = playing.clone();
+            let mut next = playing.clone();
+            let src_loop = p.spine.track().looping;
+            if next.looping != src_loop {
+                std::sync::Arc::make_mut(&mut next).looping = src_loop;
+            }
             let time = (duration > 0.)
                 .then(|| (p.spine.track().time / duration * face.duration).clamp(0., 1.));
             p.face = face.clone();
+            let looping = std::mem::replace(&mut p.clip, next).looping;
             p.start(&unit.clips, index, time);
+            // 26B431C → 2702674 hands over the name alone: the event clock keeps its own m_isLoop (2705C04).
+            if p.clip.looping != looping {
+                std::sync::Arc::make_mut(&mut p.clip).looping = looping;
+                p.loop_time = 0.;
+            }
             let last = p.spine.track().last;
             // 26A51A4/26B431C: the destination's timeline is already bound at 2705C28.
             if p.clip.looping && last > p.elapsed {
