@@ -258,3 +258,106 @@ fn root_projectile_needs_a_key_and_ignores_the_snapshot_tile() {
         Some(b.root_tile(op).unwrap().center())
     );
 }
+
+#[test]
+fn roland_finish_host_buffs_and_trigger_range_update_follow_native_gates() {
+    let mut actions = vec![];
+    let (mut b, op, other) = edited_neighbours(|run| {
+        actions = scheduler_nodes(
+            &[
+                ("FinishHostBuffsById", "rabbtr_a[token_exist]"),
+                ("TriggerAttackRangeUpdate", "roland_rabbtr_exist"),
+            ],
+            run,
+        );
+    });
+    let board = b.global_board(0);
+    // Counterexample: non-token target fails FinishHostBuffsById.
+    let mut s = b.snapshot();
+    s.buff = b
+        .add_buff(
+            op,
+            Some(op),
+            Buff {
+                key: "roland_rabbtr_exist".into(),
+                flags: vec![],
+                modifiers: vec![],
+                lifetime: None,
+            },
+        )
+        .unwrap();
+    let finish_host = actions[0].node(0);
+    assert!(!finish_host.execute(&mut b, Some(&board), BUFF, &mut s));
+    assert!(
+        b.enabled_buffs(op, "roland_rabbtr_exist", crate::engine::By::Anyone)
+            .next()
+            .is_some()
+    );
+    // Mark `other` as a token linked to `op` (host.linked == token.card_uid).
+    let r = std::sync::Arc::make_mut(&mut b.running_game().run);
+    r.squad[1].linked = r.squad[0].member.card;
+    r.squad[0].linked = r.squad[1].member.card;
+    r.squad[1].token = Some(crate::entity::card::TokenData {
+        no_tile_buff: false,
+        policy: crate::entity::card::Policy::Default,
+        side: crate::entity::BattleSide::Ally,
+        infinite: false,
+        recharge_once: false,
+        hidden: false,
+        ignore_excluded: false,
+        initial: 1,
+        rally: false,
+        category: 1,
+        rewrite: false,
+        rewrite_all: false,
+        height_only: false,
+        height_by_self: false,
+        allow_block: false,
+        sync_sp: false,
+        resource: false,
+        trap: false,
+        filter_tags: vec![],
+        offset: GridPosition { row: 0, col: 0 },
+    });
+    s.buff = b
+        .add_buff(
+            other,
+            Some(other),
+            Buff {
+                key: "rabbtr_a[token_exist]".into(),
+                flags: vec![],
+                modifiers: vec![],
+                lifetime: None,
+            },
+        )
+        .unwrap();
+    assert!(finish_host.execute(&mut b, Some(&board), BUFF, &mut s));
+    assert!(
+        b.enabled_buffs(op, "roland_rabbtr_exist", crate::engine::By::Anyone)
+            .next()
+            .is_none()
+    );
+    // Missing host still returns true.
+    std::sync::Arc::make_mut(&mut b.running_game().run).squad[0].linked = 9999;
+    assert!(finish_host.execute(&mut b, Some(&board), BUFF, &mut s));
+
+    // TriggerAttackRangeUpdate: emits RangeChanged and clears attack_tiles; null target fails.
+    let trigger = actions[1].node(0);
+    let mut empty = b.snapshot();
+    assert!(!trigger.execute(&mut b, Some(&board), BUFF, &mut empty));
+    let mut s_op = b.snapshot();
+    s_op.buff = b
+        .enabled_buffs(op, "moeshd_t_1[self]", crate::engine::By::Anyone)
+        .next();
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = seen.clone();
+    let listener: crate::engine::Listener = std::sync::Arc::new(move |_, (id, _)| {
+        if id == Some(op) {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    b.events
+        .listen(crate::engine::BattleEvent::RangeChanged, false, &listener);
+    assert!(trigger.execute(&mut b, Some(&board), BUFF, &mut s_op));
+    assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 1);
+}

@@ -385,3 +385,61 @@ impl ActionNode for FinishAllBuffsWithCertainAbnormalFlag {
         true
     }
 }
+
+/// FinishHostBuffsById 31AFE1C; Character::FetchHost 2B6171C.
+#[derive(Debug)]
+struct FinishHostBuffsById {
+    target: ActionTargetType,
+    key: BuffKey,
+    dec_cnt_if_stack: bool,
+    update_override_map: bool,
+}
+
+pub(in crate::parts) fn finish_host_buffs(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let key = BuffKey::read(node, "_buffKey", "_loadFromBlackboard");
+    let dec = node.bool("_decCntIfStack");
+    let update = node.bool("_updateOverrideMap");
+    Ok(Box::new(FinishHostBuffsById {
+        target: target?,
+        key: key?,
+        dec_cnt_if_stack: dec?,
+        update_override_map: update?,
+    }))
+}
+
+impl ActionNode for FinishHostBuffsById {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(token) = battle
+            .action_target(snapshot, self.target)
+            .filter(|&id| battle.is_character(id) && battle.character_data(id).is_token())
+        else {
+            return false;
+        };
+        let key = self.key.get(battle, board);
+        let Some(host) = battle.fetch_host(token) else {
+            return true;
+        };
+        if let Some(key) = key {
+            if self.dec_cnt_if_stack {
+                battle.unstack_buffs(host, &key, None, (1, self.update_override_map));
+            } else {
+                battle.remove_buffs(host, &key, None);
+            }
+        }
+        true
+    }
+}

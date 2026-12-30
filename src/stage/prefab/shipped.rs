@@ -1106,6 +1106,9 @@ const BUILT: &[(&str, &str)] = &[
     ("SelectorHitBehaviour", "Selected/Plain"),
     ("SequenceEffectBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
+    ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
+    ("TokenRelayAudioBehaviour", "Shown"),
+    ("TokenRelayEffectBehaviour", "Shown"),
     ("TriggerAudioSignalBehaviour", "Shown"),
 ];
 
@@ -1289,6 +1292,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_s2_logic",
         "projectile_bombd",
         "projectile_chr_dminon_dead",
+        "projectile_chr_roland",
         "projectile_chr_cetsyr_talent",
         "projectile_amgoat_s2",
         "projectile_chr_acdrop_s2",

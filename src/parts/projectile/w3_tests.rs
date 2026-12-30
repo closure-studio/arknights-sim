@@ -212,3 +212,86 @@ fn leizi_reaches_once_and_scales_each_hit_before_damage() {
             .contains("_selectTargetOnce")
     );
 }
+
+#[test]
+fn roland_token_relay_flies_to_alive_token_before_real_target() {
+    let shipped = Shipped::open();
+    let key = "projectile_chr_roland";
+    let data = shipped.projectile(key).unwrap();
+    let (base, owner, other) = edited_neighbours(|_| {});
+    let attack = base.unit(owner).modes[base.unit(owner).mode]
+        .attack
+        .clone()
+        .unwrap();
+    let real_target = [8., 1., 0.];
+    // Counterexample: without an alive token, flies straight toward real_target.
+    let mut direct = base.clone();
+    let shot_direct = direct
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack.clone()),
+            start: Aim::Fixed([0., 0., 0.]),
+            target: Aim::Fixed(real_target),
+        })
+        .unwrap();
+    direct.common_tick_shot(shot_direct, FIXED_DELTA_TIME_FP);
+    let direct_pos = direct.shot(shot_direct).position;
+    assert!(direct_pos[0] > 0.2 && direct_pos[2].abs() < 1e-4);
+
+    // With an alive token linked to owner (token.linked == owner.card_uid), flies to token first.
+    let mut relayed = base.clone();
+    let r = std::sync::Arc::make_mut(&mut relayed.running_game().run);
+    r.squad[1].linked = r.squad[0].member.card;
+    r.squad[0].linked = r.squad[1].member.card;
+    r.squad[1].token = Some(crate::entity::card::TokenData {
+        no_tile_buff: false,
+        policy: crate::entity::card::Policy::Default,
+        side: crate::entity::BattleSide::Ally,
+        infinite: false,
+        recharge_once: false,
+        hidden: false,
+        ignore_excluded: false,
+        initial: 1,
+        rally: false,
+        category: 1,
+        rewrite: false,
+        rewrite_all: false,
+        height_only: false,
+        height_by_self: false,
+        allow_block: false,
+        sync_sp: false,
+        resource: false,
+        trap: false,
+        filter_tags: vec![],
+        offset: crate::stage::GridPosition { row: 0, col: 0 },
+    });
+    let tok_pos = relayed.root_position(other);
+    let tok_tile_z = relayed.tile_point(relayed.root_tile(other).unwrap())[2];
+    let enemy = relayed.enemies().next().unwrap().0;
+    let enemy_pos = relayed.root_position(enemy);
+    let shot = relayed
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack),
+            start: Aim::Fixed([tok_pos[0] - 0.05, tok_pos[1], tok_tile_z - 0.6]),
+            target: Aim::Unit(ObjectPtr::new(&relayed, enemy)),
+        })
+        .unwrap();
+    // Starts within 0.1 of token relay point: first tick snaps to token and switches to real target without finishing.
+    relayed.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+    assert!(!relayed.shot(shot).reached);
+    assert!(!relayed.shot(shot).stopped);
+    assert!((relayed.shot(shot).position[2] - (tok_tile_z - 0.6)).abs() < 1e-4);
+    // Next tick moves toward the real enemy target.
+    let before = relayed.shot(shot).position;
+    let dist = |p: [f32; 3]| {
+        let [dx, dy, dz] = [
+            p[0] - enemy_pos[0],
+            p[1] - enemy_pos[1],
+            p[2] - enemy_pos[2],
+        ];
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    };
+    relayed.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+    assert!(dist(relayed.shot(shot).position) < dist(before) - 0.1);
+}
