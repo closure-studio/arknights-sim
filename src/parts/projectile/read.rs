@@ -412,6 +412,9 @@ pub(in crate::parts) fn net(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>>
         forces: r.pull_forces()?,
     }))
 }
+pub(in crate::parts) fn change_force(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::pull::ChangeForce(r.text("_tag")?)))
+}
 pub(in crate::parts) fn pulls(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(PullsTarget {
         offset: r.real("_pullSourceOffset")?,

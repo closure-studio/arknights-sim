@@ -346,6 +346,38 @@ fn dkmage_resets_the_chain_range_even_when_the_parent_ignores_scale() {
 }
 
 #[test]
+fn a1_snsant_delta_force_only_pulls_the_tagged_mount() {
+    let data = Shipped::open().projectile("projectile_snsant_s1").unwrap();
+    let (mut b, owner, _) = edited_neighbours(|run| {
+        run.templates.entry("empty".into()).or_default();
+    });
+    let target = enemy(&b);
+    b.release_from_blocker(target);
+    b.set_position(target, (2., 3.));
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let board = b.ability(&attack).board.clone();
+    let weak = -3 - b.force_level(owner, target, 0);
+    b.write(Some(&board), "force", BlackboardValue::Number(weak as f32));
+    b.write(Some(&board), "delta_force", BlackboardValue::Number(1.));
+    for (tag, pulled) in [("infection", true), ("other", false)] {
+        let mut b = b.clone();
+        b.enemy_mut(target).tags = [tag.to_owned()].into();
+        let id = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(attack.clone()),
+                start: Aim::Fixed(b.root_position(target)),
+                target: b.aim_at(target, MountKind::HIT),
+            })
+            .unwrap();
+        b.reach(id);
+        b.on_tick(|_, _| {});
+        b.on_tick(|_, _| {});
+        assert_eq!(b.is_pulled(target), pulled);
+    }
+}
+
+#[test]
 fn rope_attaches_before_pulling_and_a_stun_interrupts_the_wait() {
     let mut shipped = Shipped::open();
     let key = "projectile_rope_s1_logic";
