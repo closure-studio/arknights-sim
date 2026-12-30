@@ -1661,6 +1661,14 @@ impl PrefabData {
             let mut modes = Vec::new();
             for (i, def) in graph.modes.iter().enumerate() {
                 let (board, range) = options(i);
+                // A refused mode never launches its shots or contributes earlier effect draws.
+                let first = parts.specs.len();
+                let mut pending = templates.as_deref_mut().filter(|_| i != 0).map(|t| {
+                    let mut pending = t.pending();
+                    pending.animation = t.animation.take();
+                    pending.instance_owner.clone_from(&t.instance_owner);
+                    pending
+                });
                 let mut read = |log: &Log| {
                     let mut src = Sources {
                         hierarchy: h,
@@ -1672,7 +1680,7 @@ impl PrefabData {
                             file: &self.manifest,
                             path: key,
                         },
-                        templates: templates.as_deref_mut(),
+                        templates: pending.as_mut().or(templates.as_deref_mut()),
                         clips: Some(&clips),
                         hooks: &[],
                         skill: None,
@@ -1706,6 +1714,17 @@ impl PrefabData {
                         },
                     })
                 };
+                if let (Some(t), Some(mut pending)) = (templates.as_deref_mut(), pending) {
+                    t.animation = pending.animation.take();
+                    if mode.refusal.is_some()
+                        && (pending.delays.delayed || !pending.delays.unverified.is_empty())
+                    {
+                        // Keep the installed parts, but recheck shared references under their next owner.
+                        parts.keys.retain(|_, key| key.0 < first);
+                        pending.delays = Default::default();
+                    }
+                    t.merge(pending);
+                }
                 modes.push(mode);
             }
             let mut commons = Vec::new();

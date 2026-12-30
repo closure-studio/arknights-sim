@@ -464,18 +464,8 @@ impl<'a> Templates<'a> {
         Ok(())
     }
 
-    /// Reads the buffs that the break of `element` brings, with their nodes, for a node of this `user` that hurts
-    /// it. Without a row it breaks nothing (27C795C).
-    pub(crate) fn read_break(&mut self, element: Element, user: User<'_>) -> Result<()> {
-        let Some(row) = self.rows.get(&element) else {
-            return Ok(());
-        };
-        if row.buffs.iter().all(|key| self.breaks.contains_key(key)) {
-            return Ok(());
-        }
-        // A rejected mode may share this loader with a later one. Keep recursive references local
-        // until both boards and all their derived templates have passed validation.
-        let mut pending = Self {
+    pub(crate) fn pending(&self) -> Self {
+        Self {
             delays: DelayChecks::default(),
             constants: self.constants.clone(),
             launching: self.launching.clone(),
@@ -488,7 +478,21 @@ impl<'a> Templates<'a> {
             read: BTreeMap::new(),
             breaks: self.breaks.clone(),
             ..*self
+        }
+    }
+
+    /// Reads the buffs that the break of `element` brings, with their nodes, for a node of this `user` that hurts
+    /// it. Without a row it breaks nothing (27C795C).
+    pub(crate) fn read_break(&mut self, element: Element, user: User<'_>) -> Result<()> {
+        let Some(row) = self.rows.get(&element) else {
+            return Ok(());
         };
+        if row.buffs.iter().all(|key| self.breaks.contains_key(key)) {
+            return Ok(());
+        }
+        // A rejected mode may share this loader with a later one. Keep recursive references local
+        // until both boards and all their derived templates have passed validation.
+        let mut pending = self.pending();
         let to = Subject { own: false };
         let boards = [row.ally, row.other].map(ElementBreak::board);
         Log::load(|log| {

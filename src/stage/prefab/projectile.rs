@@ -275,19 +275,23 @@ fn read(
     if class.is_ok() && base.is_ok() {
         own.data.close(&path);
     }
-    match broken {
-        Some(why) => Err(why),
-        None => Ok(Arc::new(ProjectileData {
-            name,
-            key: key.into(),
-            tree: prefabs.tree(by.user.log, AssetKind::Projectile, key)?,
-            has_body,
-            shape_nodes,
-            class: class?,
-            base: base?,
-            parts,
-        })),
+    if let Some(why) = broken {
+        return Err(why);
     }
+    let shot = Arc::new(ProjectileData {
+        name,
+        key: key.into(),
+        tree: prefabs.tree(by.user.log, AssetKind::Projectile, key)?,
+        has_body,
+        shape_nodes,
+        class: class?,
+        base: base?,
+        parts,
+    });
+    if let Some(t) = by.templates {
+        t.delays.delayed |= shot.base.delay > EPS || shot.base.delay_key.is_some();
+    }
+    Ok(shot)
 }
 fn reborrow<'s, 't>(by: &'s mut Launcher<'_, 't>) -> Launcher<'s, 't> {
     Launcher {
@@ -407,16 +411,18 @@ impl<'a> Row<'_, 'a, '_> {
         );
         let effect = self.raw().word("_mainEffect")?;
         let (delay, delay_key) = (delay?, delay_key?);
-        if let Some(t) = self.by.templates.as_deref_mut() {
-            t.delays.delayed |= delay > EPS || delay_key.is_some();
-            if self.prefabs.effects.is_none() {
-                let user = User {
-                    file: self.c.data.field.file,
-                    path: self.key,
-                    ..self.by.user
-                };
-                self.c.data.visual_keys(user, t, &["_mainEffect"]);
-            }
+        if let Some(t) = self
+            .by
+            .templates
+            .as_deref_mut()
+            .filter(|_| self.prefabs.effects.is_none())
+        {
+            let user = User {
+                file: self.c.data.field.file,
+                path: self.key,
+                ..self.by.user
+            };
+            self.c.data.visual_keys(user, t, &["_mainEffect"]);
         }
         match &self.prefabs.effects {
             None if delay > 0. || delay_key.is_some() => {
