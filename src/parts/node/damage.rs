@@ -394,6 +394,82 @@ impl ActionNode for Equalize {
 }
 
 #[derive(Debug)]
+struct SplitSources {
+    target: Target,
+    attack: u8,
+    key: String,
+    effect: String,
+    index: std::sync::Arc<crate::parts::effect::Index>,
+}
+
+pub(in crate::parts) fn split_sources(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let effect = optional_key(n, "_hitEffectKey")?.unwrap_or_default();
+    Ok(Box::new(SplitSources {
+        target: target(n, "_targetType")?,
+        attack: attack_type(n, "_attackType")?,
+        key: n.string("_buffKey")?.into(),
+        index: effect_index(n, site, &effect, "_hitEffectKey")?,
+        effect,
+    }))
+}
+
+impl ActionNode for SplitSources {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+
+    // 322D8A4/274F708: all listed marks, including disabled ones, in first-source order.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.target) else {
+            return false;
+        };
+        if s.modifier.is_cancelled() || !s.modifier.is_damage() || self.key.is_empty() {
+            return false;
+        }
+        let buffs = &b.unit(id).buffs;
+        let mut sources = Vec::new();
+        for uid in buffs.listed() {
+            let Some(ptr) = buffs.source(uid) else {
+                continue;
+            };
+            if buffs.data(uid).is_some_and(|data| data.key == self.key) && !sources.contains(&ptr) {
+                sources.push(ptr);
+            }
+        }
+        // 322E044: recheck after each application, without changing the divisor.
+        let live = |b: &BattleController, p: ObjectPtr| p.lock(b).filter(|&id| b.alive(id));
+        let count = sources.iter().filter(|&&p| live(b, p).is_some()).count();
+        if count == 0 {
+            return false;
+        }
+        let resistance = b.fp(board, "damage_resistance", 1.).max(Fp::from(0));
+        let share = s.modifier.value() * resistance / Fp::from(count as i32);
+        for ptr in sources {
+            let Some(to) = live(b, ptr) else {
+                continue;
+            };
+            // 322E148/2BF888C: calculate against the marked owner, apply to the source.
+            let info = AttackInfo::new(share, DamageType::Pure, Fp::from(1));
+            let mut hit = b.damage_by_atk(None, id, info, false);
+            hit.attack_type = self.attack;
+            hit.flags |= Modifier::SKIP_MODIFIER_EVENT;
+            b.apply_modifier(to, &mut hit, false);
+            if !self.effect.is_empty() {
+                create_effect(&self.index, b, &self.effect, Some(id), to);
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
 struct Recalculate;
 pub(in crate::parts) fn recalculate(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Recalculate))

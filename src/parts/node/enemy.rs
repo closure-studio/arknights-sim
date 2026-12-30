@@ -5,6 +5,7 @@ use crate::engine::{
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType, Snapshot},
 };
+use crate::parts::ability::read::durbus::PassengerAction;
 use crate::read::{Fields, Object, Result, Rule::Data, Unused, every};
 use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
@@ -40,7 +41,7 @@ enum Action {
     StopTrace,
     ForceTrace(enemy_force_trace_position::Trace),
     Release,
-    ReleasePassengers(Option<String>),
+    Passengers(Option<String>, PassengerAction),
     KillToken(Option<String>),
     Height {
         key: String,
@@ -112,10 +113,36 @@ pub(in crate::parts) fn passengers(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
             "_releaseOnProjectileCurrentPos": "false",
         },
     );
+    bus_action(v, PassengerAction::Release)
+}
+
+fn bus_action(v: &mut Object<'_>, action: PassengerAction) -> Node {
     Ok(Box::new(Command(
         target(v, "_targetType")?,
-        Action::ReleasePassengers(super::optional_key(v, "_abilityName")?),
+        Action::Passengers(super::optional_key(v, "_abilityName")?, action),
     )))
+}
+
+pub(in crate::parts) fn check_passengers(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    // 32FE110–16C: marking takes precedence over changing the search gate.
+    let action = if v.bool("_markCurrentPassengers")? {
+        v.ignore(
+            Unused::Native,
+            &["_setSearchPassengersStatus", "_searchPassengersStatus"],
+        );
+        PassengerAction::Mark
+    } else if v.bool("_setSearchPassengersStatus")? {
+        PassengerAction::Search(v.bool("_searchPassengersStatus")?)
+    } else {
+        v.ignore(Unused::Native, &["_searchPassengersStatus"]);
+        PassengerAction::Check
+    };
+    bus_action(v, action)
+}
+
+pub(in crate::parts) fn kill_passengers(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let last = v.bool("_killLastPassenger")?;
+    bus_action(v, PassengerAction::Kill(last))
 }
 
 pub(in crate::parts) fn grid(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -442,14 +469,13 @@ impl ActionNode for Command {
                 };
                 b.reconstruct_route(enemy, end, Vec::new());
             }
-            // DurBusAbilityReleasePassenger 32FE61C: lookup is on the unit, not the snapshot ability.
-            Action::ReleasePassengers(name) => {
+            // 32FE048 / 32FE408 / 32FE61C: lookup on the unit, not the snapshot ability.
+            Action::Passengers(name, action) => {
                 let name = bb().text("ability_name").or(name.as_deref());
                 let ability = name
                     .filter(|n| !n.is_empty() && b.any_unit(id).is_some())
                     .and_then(|n| b.named_ability(id, n));
-                return ability
-                    .is_some_and(|a| crate::parts::ability::read::durbus::release_all(b, &a));
+                return ability.is_some_and(|a| action.run(b, &a));
             }
             _ if !b.is_enemy(id) => return false,
             // 32CCB34: the BB only gates the check; 32CCCF4 reloads the serialized name.

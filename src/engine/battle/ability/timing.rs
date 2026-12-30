@@ -654,6 +654,7 @@ impl BattleController {
             .playback
             .take()
             .map(|p| (p.spine, p.next, p.delta))
+            .or_else(|| unit.stopped_spine.take().map(|spine| (*spine, 0, 0.)))
             .unwrap_or_default();
         let mut play = Playback {
             spine,
@@ -704,16 +705,8 @@ impl BattleController {
         play.handoff_from = None;
         play.spine
             .apply(index, &play.clip, dt.as_float() * play.speed);
-        // 93FB388 → 2705774/84: AddAnimation subtracts the pair's fade before converting to FP.
-        if let Some(target) = play
-            .queued
-            .as_ref()
-            .and_then(|next| next.faces[index].as_ref())
-        {
-            let fade = unit.clips.4[index]
-                .as_ref()
-                .map_or(0., |m| m.duration(&play.face.name, &target.name));
-            let delay = Fp::from_float(play.face.duration - fade);
+        if let Some(delay) = play.mix_delay(&unit.clips, index) {
+            let delay = Fp::from_float(delay);
             if Fp::from_float(play.elapsed) >= delay {
                 // 27046BC: carry the excess; target markers wait for its first update.
                 play.start_queued(index, play.elapsed - delay.as_float());

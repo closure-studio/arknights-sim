@@ -1,6 +1,94 @@
 use super::*;
 
 #[test]
+fn bbrain_split_needs_a_live_mark_source_and_does_not_change_the_original_hit() {
+    use crate::entity::DamageType;
+    let action = node(
+        "enemy_bbrain[damage_split]",
+        "DamageSplitToBuffKeySources",
+        "_attackType",
+    );
+    let (mut b, id, first, mut s) = owner();
+    let second = moving_enemy(&mut b);
+    let h = b.global_board(0);
+    b.write(Some(&h), "damage_resistance", V::Number(0.5));
+    s.modifier = Modifier::hp(Fp::from(-40), ObjectPtr::new(&b, id));
+    s.modifier.damage = Some(DamageType::Physical);
+    assert!(!b.run_actions(&action, Some(&h), BUFF, &mut s));
+    for from in [first, second, first] {
+        b.add_buff(
+            id,
+            Some(from),
+            crate::engine::Buff {
+                key: "mark_bbrain[damage_split_target]".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap();
+    }
+    let before = [first, second].map(|id| b.unit(id).hp);
+    assert!(b.run_actions(&action, Some(&h), BUFF, &mut s));
+    assert_eq!(s.modifier.value(), Fp::from(40));
+    assert_eq!(
+        [first, second].map(|id| b.unit(id).hp),
+        before.map(|hp| hp - Fp::from(10))
+    );
+}
+
+#[test]
+fn etlchi_summons_on_the_named_selector_with_two_different_buff_sources() {
+    use crate::engine::ability::Channel;
+    use crate::stage::prefab::shipped::scheduler_nodes;
+    let mut list = Vec::new();
+    let (mut b, id, other) = edited_neighbours(|run| {
+        list = scheduler_nodes(
+            &[("SummonEnemiesOnAttackRange", "etlchi_s3[to_enemy]")],
+            run,
+        );
+    });
+    let a = b.channel(id, Channel::Attack).unwrap();
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.buff = Some(attach(&mut b, other, id));
+    let h = b.global_board(0);
+    b.write(
+        Some(&h),
+        "enemy_key",
+        V::String("enemy_1000_gopro_2".into()),
+    );
+    let mut searches = crate::entity::Searches::default();
+    let slot = crate::stage::prefab::shipped::shipped_selector(
+        "enemy/enemy_10018_sgrobh",
+        4076890490566790541,
+        &mut searches,
+    );
+    b.unit_mut(id).searches = searches.into();
+    b.set_up_searches(id);
+    let sel = b.unit(id).selectors[slot.0].clone();
+    b.reset_selector(&sel, &b.targeting(&a), None);
+    b.ability_mut(&a).selector = Some(sel);
+    let before = b.tables().of_type(true).len();
+    assert!(!b.run_actions(&list[0], Some(&h), BUFF, &mut s));
+    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).name = "SelectEnemy".into();
+    // A global range always contains the source tile, even when the target is elsewhere.
+    let expected = b.grid(other);
+    assert_ne!(expected, b.grid(id));
+    assert!(b.run_actions(&list[0], Some(&h), BUFF, &mut s));
+    let summoned = b.tables().of_type(true)[before];
+    assert_eq!(b.cursor(b.main_cursor(summoned)).data.start, expected);
+    for (key, from) in [("entlec_a[life_manager]", other), ("entlec_effect", id)] {
+        assert!(
+            b.enabled_buffs(summoned, key, By::Only(Some(from)))
+                .next()
+                .is_some(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn cliff_timer_only_reset_requires_the_active_skill() {
     use crate::stage::{GameData, PrefabData, Run};
     let action = node(

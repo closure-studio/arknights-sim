@@ -72,6 +72,51 @@ fn logos_resets_the_existing_hit_only_from_its_own_locks() {
 }
 
 #[test]
+fn stmkgt_spawns_all_buildable_tiles_unless_random_is_enabled() {
+    use crate::engine::scheduler::MAIN;
+    use crate::stage::{GameData, Run};
+    let mut raw = row("enemy_stmkgt_s[hero_hard]", "SpawnTokenOnRangeTile");
+    let all = checked_node(raw.clone(), "_tileEffect");
+    raw["_spawnOnRandomTiles"] = json!(true);
+    let random = load(json!([raw])).unwrap();
+    raw["_tileEffect"] = json!("not_indexed");
+    assert!(
+        load(json!([raw]))
+            .unwrap_err()
+            .to_string()
+            .contains("_tileEffect")
+    );
+
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "main_11-18", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let route = b.stage().routes.level[3].clone().unwrap();
+    let id = b
+        .spawn_with_route(MAIN, "enemy_1533_stmkgt", route, &Default::default())
+        .unwrap();
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.target = Some(id);
+    let tiles = super::super::envs::box_of(&b, (b.grid(id), b.unit(id).direction), "x-4");
+    let board = b.boards.insert(Blackboard::default());
+    let spawned = |list: &ActionList| {
+        let mut copy = b.clone();
+        let mut snap = s.clone();
+        assert!(copy.run_actions(list, Some(&board), BUFF, &mut snap));
+        let placed = tiles.iter().filter_map(|&at| copy.bottom(at));
+        placed
+            .filter(|&token| {
+                assert_eq!(copy.unit(token).side, copy.unit(id).side);
+                copy.character_data(token).member.character == "trap_055_tileblock"
+            })
+            .count()
+    };
+    assert!(spawned(&all) > 1);
+    assert_eq!(spawned(&random), 1);
+}
+
+#[test]
 fn smephi_caches_before_scaling_and_casts_only_with_a_buff() {
     let list = node(
         "smephi_poison_trigger",

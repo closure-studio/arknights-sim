@@ -186,6 +186,20 @@ fn read(
             continue;
         }
         let path = f.below(&format!("{}[{}].", short(c.name), c.id));
+        if part_name == "RandomHitEffectBehaviour" {
+            // 2EB7A34 / 2EB8178: base lists empty, every possible random hit must be cosmetic.
+            c.data.unset(&path, Projectiles, EFFECTS);
+            c.data
+                .each_effect(&["_randomEffectsWhenHit"], |field, key| {
+                    path.check(
+                        prefabs
+                            .unit_effects()
+                            .is_some_and(|i| i.visual_on_any_unit(key)),
+                        &format!("{field}.{key}"),
+                        Projectiles("require a draw-free hit effect in effect_index.json"),
+                    );
+                });
+        }
         if let Some(t) = by.templates.as_deref_mut() {
             let user = User {
                 file: c.data.field.file,
@@ -394,8 +408,17 @@ impl<'a> Row<'_, 'a, '_> {
             .values()
             .filter(|c| c.mono && c.id != self.c.id)
         {
-            // ParacurveMovement handles its own random height and direction, not effect creation.
-            if c.name == "Torappu.Battle.Projectiles.ParacurveMovement" {
+            // 29EB0D8: none of these creates an effect on birth. Registered actions
+            // (2EB3854) have their own effect checks in the node readers.
+            if matches!(
+                c.name,
+                "Torappu.Battle.Projectiles.ParacurveMovement"
+                    | "Torappu.Battle.Projectiles.AdvancedMovement"
+                    | "Torappu.Battle.CircleRange"
+                    | "Torappu.Battle.CacheAtkToBBBehaviour"
+                    | "Torappu.Battle.Projectiles.HitBehaviour"
+                    | "Torappu.Battle.Projectiles.ProjectileActionBehaviour"
+            ) {
                 continue;
             }
             if c.name != "Torappu.Battle.Projectiles.EffectBehaviour" {
@@ -646,11 +669,11 @@ impl ShotRow for Row<'_, '_, '_> {
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
         validator(self.f, self.h, &self.c.data, name, self.by.user)
     }
-    fn buffs(&mut self) -> Checked<crate::engine::ability::BuffList> {
-        let rows = talent::buffs(self.f, self.c, "_buffs", talent::anywhere)?;
+    fn buffs(&mut self, field: &'static str) -> Checked<crate::engine::ability::BuffList> {
+        let rows = talent::buffs(self.f, self.c, field, talent::anywhere)?;
         resolved(
             self.f,
-            "_buffs",
+            field,
             &rows,
             self.by.board,
             self.by.user,

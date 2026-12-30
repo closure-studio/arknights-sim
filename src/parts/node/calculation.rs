@@ -59,6 +59,7 @@ enum Op {
     Hp(Target, String),
     RecordHp(Target, Option<String>, HpRecord, bool),
     Blocked(Target, String),
+    CopyShared(Target, String, Option<String>, bool),
     TokenCount(Target, bool, String),
     Attribute(Target, String, Attribute, AttributeSource, Option<String>),
     Add {
@@ -147,6 +148,15 @@ pub(in crate::parts) fn add(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
         max: o.word("_maxKey")?,
     }))
 }
+pub(in crate::parts) fn copy_shared(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::CopyShared(
+        target(o, "_target")?,
+        o.word("_blackboardKey")?.unwrap_or_default(),
+        o.word("_outputKey")?,
+        o.bool("_copyToSharedBlackboard")?,
+    )))
+}
+
 /// AddCharacterSharedBlackboard 3217F58.
 pub(in crate::parts) fn add_shared_board(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::AddShared {
@@ -424,6 +434,24 @@ impl ActionNode for Op {
                     (EnemyKey::CheckShared, Some(id)) => {
                         return b.shared_data(id).int(&key).unwrap_or(0) != 0;
                     }
+                }
+                true
+            }
+            // 3218360: a missing float is still success, without a write.
+            Self::CopyShared(who, key, output, to_shared) => {
+                let Some(id) = b
+                    .action_target(s, *who)
+                    .filter(|&id| b.is_character(id) && !key.is_empty())
+                else {
+                    return false;
+                };
+                let out = output.as_deref().unwrap_or(key);
+                if *to_shared {
+                    if let Some(value) = b.board(src).number(key) {
+                        b.shared_data(id).put(out, Value::Number(value));
+                    }
+                } else if let Some(value) = b.shared_data(id).number(key) {
+                    b.write(src, out, Value::Number(value));
                 }
                 true
             }

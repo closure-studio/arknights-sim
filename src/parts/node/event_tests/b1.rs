@@ -1,6 +1,238 @@
 use super::*;
 
 #[test]
+fn b1_ray_grants_only_for_a_marked_live_trace() {
+    use crate::engine::{
+        Buff, SpawnResult,
+        projectile::{Launch, Origin},
+    };
+    use crate::entity::Aim;
+    use crate::stage::{GridPosition, prefab::shipped::Shipped};
+    let data = Shipped::open()
+        .projectile("projectile_chr_ray_s2_logic")
+        .unwrap();
+    let (mut b, owner, how) = token_projectile::deploy("char_4117_ray", 1);
+    let card = b.token_card(owner).unwrap();
+    let SpawnResult::Succeeded(Some(token)) =
+        b.spawn_card(card, GridPosition { row: 3, col: 4 }, 1, how)
+    else {
+        panic!("sandbeast did not deploy");
+    };
+    let shot = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(b.unit(owner).modes[0].attack.clone().unwrap()),
+            start: Aim::Fixed([3., 3., 0.]),
+            target: Aim::Unit(ObjectPtr::new(&b, owner)),
+        })
+        .unwrap();
+    assert_eq!(b.shot_target(shot), Some(owner));
+    for marked in [false, true] {
+        let mut b = b.clone();
+        if marked {
+            b.add_buff(
+                owner,
+                Some(owner),
+                Buff {
+                    key: "ray_sndbst_aura".into(),
+                    flags: vec![],
+                    modifiers: vec![],
+                    lifetime: None,
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(b.token_or_host(owner).next(), Some(token));
+        assert_eq!(
+            b.enabled_buffs(owner, "ray_sndbst_aura", By::Anyone)
+                .next()
+                .is_some(),
+            marked
+        );
+        b.reach(shot);
+        assert_eq!(
+            b.trace().unwrap().iter().any(|r| matches!(&r.event,
+            crate::trace::Event::BuffNew { uid, key, .. }
+                if *uid == b.instance_uid(token) && key == "ray_s_2[addBullet]")),
+            marked
+        );
+    }
+}
+
+#[test]
+fn b1_oxi_delayed_graphic_requires_a_draw_free_main_effect() {
+    use crate::stage::{AssetKind, prefab::shipped::Shipped};
+    let mut own = Shipped::open();
+    let shot = "projectile_chr_oxi_s_3_heatwave_graphic";
+    assert_eq!(
+        own.projectile(shot).unwrap().base.main.as_deref(),
+        Some("oxi_skill_03_trail_01")
+    );
+    let draws = "marcil_skill_03_range_01";
+    own.set(
+        AssetKind::Projectile,
+        shot,
+        ("SimpleProjectile", "_mainEffect"),
+        json!(draws),
+    );
+    assert!(
+        own.projectile(shot)
+            .unwrap_err()
+            .to_string()
+            .contains(draws)
+    );
+}
+
+#[test]
+fn b1_nasti_triggers_derived_buffs_not_the_parent() {
+    let list = node(
+        "nasti_nstchr_m2[dec_blood]",
+        "TriggerBuff",
+        "_triggerDerivedBuffs",
+    );
+    let (mut b, id, other, mut s) = owner();
+    s.buff = Some(attach(&mut b, id, id));
+    let child = attach(&mut b, other, id);
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    b.derive(child, s.buff.unwrap(), false);
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn b1_valid_token_requires_the_hosts_non_predefined_token() {
+    use crate::engine::SpawnResult;
+    use crate::stage::GridPosition;
+    let list = node(
+        "monstr_t_1[born_charge]",
+        "CharacterHasValidToken",
+        "_hostType",
+    );
+    let (mut b, owner, how) = token_projectile::deploy("char_452_bstalk", 0);
+    let card = b.token_card(owner).unwrap();
+    let SpawnResult::Succeeded(Some(token)) =
+        b.spawn_card(card, GridPosition { row: 3, col: 4 }, 1, how)
+    else {
+        panic!("rally point did not deploy");
+    };
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, owner, owner));
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    b.character_mut(token).predefined = true;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn b1_aigis_uses_the_buffs_finish_reason_instead_of_the_event() {
+    let list = node(
+        "aigis_s2_block_walk",
+        "FilterByAbilityFinishReason",
+        "_useBuffAbility",
+    );
+    let (mut b, id, mut s) = values::with_skill();
+    let a = s.ability.take().unwrap();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    b.ability_mut(&a).cast.reason = Some(crate::entity::FinishReason::Interrupted);
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    s.ability = b.unit(id).modes[0].attack.clone();
+    s.buff = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn b1_projectile_audio_requires_a_projectile() {
+    let raw = token_projectile::prefab_node(
+        crate::stage::AssetKind::Projectile,
+        "projectile_chr_aigis_s2_1_logic",
+        "PlayProjectileAudio",
+    );
+    let list = checked_node(raw, "_audioSignal");
+    let (mut b, id, _, mut s) = owner();
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    let data = crate::stage::prefab::shipped::Shipped::open()
+        .projectile("projectile_chr_ray_s2_logic")
+        .unwrap();
+    s.projectile = b.launch(crate::engine::projectile::Launch {
+        data: &data,
+        from: crate::engine::projectile::Origin::Ability(
+            b.unit(id).modes[0].attack.clone().unwrap(),
+        ),
+        start: crate::entity::Aim::Fixed([3., 3., 0.]),
+        target: crate::entity::Aim::Fixed([5., 3., 0.]),
+    });
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn b1_marcil_copies_mana_only_if_present() {
+    let raw = template("marcil_t");
+    let read = node(
+        "marcil_t",
+        "CopyCharacterSharedBlackboard",
+        "_blackboardKey",
+    );
+    let write = checked_node(
+        pick(
+            &raw["eventToActions"]["ON_OWNER_FINISH"],
+            "CopyCharacterSharedBlackboard",
+        )
+        .unwrap()
+        .clone(),
+        "_target",
+    );
+    let (mut b, id, _, mut s) = owner();
+    s.target = Some(id);
+    let board = b.boards.insert(Blackboard::default());
+    let h = Some(&board);
+    b.write(h, "mana", V::Number(12.));
+    assert!(b.run_actions(&write, h, BUFF, &mut s));
+    assert_eq!(b.shared_data(id).number("mana"), Some(12.));
+    for present in [true, false] {
+        b.write(h, "mana", V::Number(3.));
+        if !present {
+            b.shared_data(id).remove("mana");
+        }
+        assert!(b.run_actions(&read, h, BUFF, &mut s));
+        assert_eq!(
+            b.board(h).number("mana"),
+            Some(if present { 12. } else { 3. })
+        );
+    }
+}
+
+#[test]
+fn b1_zumama_face_front_needs_a_character_target() {
+    let list = node(
+        "zumama_s_3",
+        "ForceCharacterAnimatorFaceFront",
+        "_FroceFaceFront",
+    );
+    let (mut b, _, _, mut s) = owner();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    s.target = Some(moving_enemy(&mut b));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn b1_fireseed_copies_the_named_ability_even_when_source_is_destination() {
+    let list = node(
+        "enemy_presaint_reset_fireseed",
+        "AssignAbilityBlackboardFromOthers",
+        "_sourceAbilityName",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let a = b.unit(id).modes[0].attack.clone().unwrap();
+    let board = b.ability(&a).board.clone();
+    let h = Some(&board);
+    b.write(h, "init_stack_cnt_2", V::Number(7.));
+    b.write(h, "max_stack_cnt_2", V::Number(9.));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).name = "fireseedAbility".into();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert_eq!(b.board(h).number("init_stack_cnt"), Some(7.));
+    assert_eq!(b.board(h).number("max_stack_cnt"), Some(9.));
+}
+
+#[test]
 fn r4_b1_fang_uses_the_card_uid_and_the_raw_key_even_with_use_key_off() {
     use crate::entity::card::Lifetime;
     let mut raw = row("fang2_t_1", "CreateCardBuffToAllCard");
