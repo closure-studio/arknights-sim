@@ -719,7 +719,7 @@ impl Animations {
                 Some(crate::entity::Transition {
                     from: from.into(),
                     to: to.into(),
-                    intro,
+                    intro: Some(intro),
                     front,
                     attack: m
                         .down

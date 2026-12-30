@@ -590,6 +590,17 @@ impl BattleController {
         });
         let mut front_only = None;
         let (clip, face, queued) = if let Some(edge) = transition {
+            let Some(middle) = edge.intro.clone() else {
+                // 26B89FC–8E58, 93FAE74: missing raw intro throws before mutating the track,
+                // keeping playback, queue and bake while taking over request, loop and speed.
+                let unit = self.unit_mut(id);
+                unit.animator_state = Some((resolved, multiplier));
+                if let Some(current) = unit.playback.as_mut() {
+                    current.speed = speed;
+                    current.spine.track().looping = clip.looping;
+                }
+                return true;
+            };
             let index = if let Some(cause) = &edge.front {
                 let matches = edge.attack.is_none_or(|(path, targeted)| {
                     let attack = unit.modes[unit.mode].attack.as_ref();
@@ -621,7 +632,6 @@ impl BattleController {
             } else {
                 index
             };
-            let middle = edge.intro.clone();
             let face = middle.faces[index]
                 .clone()
                 .expect("validated transition face");
