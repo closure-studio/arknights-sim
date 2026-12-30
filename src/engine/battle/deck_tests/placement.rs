@@ -364,6 +364,38 @@ fn a_cost_only_obstacle_rolls_back_to_the_original_but_keeps_post_cost() {
 }
 
 #[test]
+fn a_failed_runtime_summon_recycles_its_allocation_once() {
+    let mut run = device("Trap", json!({"_rewriteTileOptions":true}));
+    run.squad[1].combat.modes[0].tile = Some(TileEdit {
+        obstacle: true,
+        ..Default::default()
+    });
+    let mut b = start(run);
+    deploy(&mut b, 1, ROAD);
+    // Occupied before BuildAsRuntimeInst, then a route blocked during LocateCharacter.
+    let pass = GridPosition { row: 2, col: 2 };
+    for (tile, built) in [(ROAD, false), (pass, true)] {
+        let from = b.trace().unwrap().len();
+        let result = b.create_runtime_instance(1, tile, 1, LOCAL, Direct::default());
+        assert!(result.is_none());
+        let rows = &b.trace().unwrap()[from..];
+        let Event::Allocate { uid, .. } = rows[0].event else {
+            panic!("expected a new allocation");
+        };
+        let deployed = rows.iter().any(|r| matches!(r.event, Event::Deploy { .. }));
+        assert_eq!(deployed, built);
+        let recycled: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match r.event {
+                Event::CharRecycle { uid } => Some(uid),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(recycled, [uid]);
+    }
+}
+
+#[test]
 fn only_a_real_mode_switch_copies_the_raw_advanced_mask() {
     let run = super::super::ability_tests::load("main_09-08", &[]);
     let mut b = start(run);

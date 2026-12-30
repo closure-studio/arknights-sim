@@ -30,6 +30,7 @@ enum Spatial {
     AttackRange,
     HitRange(Target),
     FaceTo(Target, Target, bool),
+    FaceDefault(Target, bool),
     MovesOnly(Target, bool),
     Turn {
         who: Target,
@@ -83,6 +84,12 @@ pub(in crate::parts) fn switch(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> N
     )))
 }
 
+pub(in crate::parts) fn face_default(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Spatial::FaceDefault(
+        target(o, "_target")?,
+        o.bool("_force")?,
+    )))
+}
 pub(in crate::parts) fn face_to(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Spatial::FaceTo(
         target(o, "_target")?,
@@ -311,6 +318,11 @@ impl ActionNode for Spatial {
                 true
             }
             // 3255518 asks the target to turn towards the source, not vice versa.
+            // 3254F4C: return success even when FaceToDirection leaves the pose unchanged.
+            Self::FaceDefault(who, force) => b.operator(s, *who).is_some_and(|id| {
+                b.face_direction(id, *force);
+                true
+            }),
             Self::FaceTo(who, source, force) => {
                 let (Some(id), Some(from)) =
                     (b.action_target(s, *who), b.action_target(s, *source))

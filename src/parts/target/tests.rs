@@ -14,6 +14,45 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn r4_a1_chestnut_prefers_low_ep_but_treats_recovery_as_full() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_chnut_1", 5150379605545327938);
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![a, c];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    b.unit_mut(a).hp = b.unit(a).max_hp() / Fp::from(2);
+    b.unit_mut(c).hp = b.unit(c).max_hp();
+    b.unit_mut(c)
+        .ep
+        .set(crate::entity::Element::Fire, Fp::from(1));
+    assert_eq!(pick(&mut b), [c]);
+    b.unit_mut(c).ep.recovering = true;
+    assert_eq!(pick(&mut b), [a]);
+    b.unit_mut(a).hp = b.unit(a).max_hp();
+    assert!(pick(&mut b).is_empty());
+}
+
+#[test]
+fn r4_a1_bobb_prefers_a_target_outside_recovery_before_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "skill/skchr_bobb_1", -4698823171685194998);
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert!(b.hatred(c) > b.hatred(a));
+    for (recovering, expected) in [(false, c), (true, a)] {
+        b.unit_mut(c).ep.recovering = recovering;
+        let mut found = vec![a, c];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+    }
+}
+
+#[test]
 fn milu_prefers_lower_defence_before_hatred() {
     let (mut b, _, owner) = edited_neighbours(|_| {});
     let a = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;

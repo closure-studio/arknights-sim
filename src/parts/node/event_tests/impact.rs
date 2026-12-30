@@ -3,6 +3,18 @@ use crate::engine::{CancelReason, context::AttackInfo};
 use crate::entity::{DamageType, Element};
 
 #[test]
+fn r4_a1_forcer_checks_the_attack_scale_with_strict_epsilon() {
+    let check = load(json!([row("forcer_t_1", "IsAtkScaleZero")])).unwrap();
+    let (mut b, _, _, mut s) = owner();
+    for scale in [Fp::EN5, -Fp::EN5] {
+        s.atk_info.atk_scale = scale;
+        assert!(!b.run_actions(&check, None, BUFF, &mut s));
+        s.atk_info.atk_scale = Fp::from_raw(scale.raw_value() / 2);
+        assert!(b.run_actions(&check, None, BUFF, &mut s));
+    }
+}
+
+#[test]
 fn dirctr_reads_the_break_type_before_phatm2_sees_recovery() {
     let early = node(
         "enemy_dirctr_t[aura2]",
