@@ -224,6 +224,11 @@ fn shipped_component_readers() {
         ),
         ("AbilityEventCounter", "char_363_toddi", 356072060765503566),
         (
+            "BuffTriggerEventCounter",
+            "char_1032_excu2",
+            162568686271741062,
+        ),
+        (
             "EmptyActiveAbility",
             "token_10055_phatm2_mndclv",
             -1790119094193458857,
