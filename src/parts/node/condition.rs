@@ -503,6 +503,12 @@ pub(in crate::parts) fn shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     Ok(Box::new(Condition::Shadow(target(o, "_targetType")?)))
 }
 
+// 3351B98–BB8: like the renderer toggle, success requires only a Unit.
+pub(in crate::parts) fn unit_shadow(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_enableShadow")?;
+    Ok(Box::new(Condition::Mesh(target(o, "_targetType")?)))
+}
+
 pub(in crate::parts) fn mesh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_rendererCurModeIndex")?;
     o.int("_rendererIndex")?;

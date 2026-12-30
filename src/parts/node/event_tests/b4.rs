@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn b4_quicksand_shadow_requires_a_unit() {
+    let list = node(
+        "tile_quicksand[trigger_falldown]",
+        "DynamicChangeUnitShadow",
+        "_enableShadow",
+    );
+    let (mut b, _, _, mut s) = owner();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    s.target = None;
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn b4_parrot_checks_nearest_center_not_the_cached_tile() {
+    let list = node(
+        "parrot_m1_t[ThrowTrigger]",
+        "CheckDistanceToTileCenter",
+        "_condType",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    for (y, pass) in [(2.8, true), (2.7, false)] {
+        b.set_position(enemy, (3.7, y));
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), pass);
+    }
+}
+
+#[test]
 fn b4_dsdevr_effect_needs_the_target_transform_even_when_disabled() {
     use crate::stage::prefab::colliders::enemy_tree;
     let (mut b, id, _, mut s) = owner();
