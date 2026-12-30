@@ -10,9 +10,11 @@ use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
 mod blink;
 mod enemy_force_trace_position;
+mod insert_checkpoint_in_runtime_route;
 pub(super) use blink::location;
 pub(in crate::parts) use blink::read as blink;
 pub(in crate::parts) use enemy_force_trace_position::read as force_trace;
+pub(in crate::parts) use insert_checkpoint_in_runtime_route::read as insert;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +35,7 @@ enum Action {
     UpdateTile(bool),
     CheckTracing,
     CheckPoint(String, i32, bool),
+    Current(Vec<i32>),
     CheckAbility(String),
     StopTrace,
     ForceTrace(enemy_force_trace_position::Trace),
@@ -164,6 +167,18 @@ pub(in crate::parts) fn check_ability(v: &mut Object<'_>, _: &mut Site<'_, '_>) 
         Action::CheckAbility(v.string("_abilityName")?.into()),
     )))
 }
+pub(in crate::parts) fn current(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let kinds = v.members(
+        "_checkpointTypes",
+        &[("WAIT_FOR_SECONDS", 1)],
+        Data("require WAIT_FOR_SECONDS checkpoints"),
+    )?;
+    Ok(Box::new(Command(
+        ActionTargetType::BuffOwner,
+        Action::Current(kinds),
+    )))
+}
+
 pub(in crate::parts) fn checkpoint(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let key = v
         .get("_indexBbKey")?
@@ -390,6 +405,15 @@ impl ActionNode for Command {
                         .is_some_and(|a| b.ability(a).meta.name.as_ref() == name);
             }
             // 32DFD00: slot 227, including the trace ability override (2B7DA1C).
+            // 32DF404 / 297C594: past the last checkpoint the main cursor reports INVALID.
+            Action::Current(kinds) => {
+                let at = b.main_cursor(id);
+                if !b.has_cursor(at) {
+                    return false;
+                }
+                let c = b.cursor(at);
+                return kinds.contains(&c.points.get(c.index).map_or(11, |p| p.data.kind));
+            }
             // 32E0C1C: the main cursor index itself is compared to the one-based request.
             Action::CheckPoint(key, default, back) => {
                 let at = b.main_cursor(id);

@@ -29,6 +29,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
         "EnergyHudPluginTalent",
         "FootBallHudPluginTalent",
         "HlslpSpHudPluginTalent",
+        "LpeoplFearHudPluginTalent",
     ]);
     let mut read: BTreeMap<&str, (Option<&str>, usize, usize)> = BTreeMap::new();
     let material = |key| {
@@ -49,6 +50,7 @@ fn each_registered_class_of_enemies_is_read_from_a_shipped_prefab() {
         "enemy_10001_trslim",
         "enemy_10059_cjgfod",
         "enemy_10092_hlslp",
+        "enemy_3005_lpeopl",
         "enemy_1245_ltseal",
         "enemy_1353_esabr",
         "enemy_1521_dslily",

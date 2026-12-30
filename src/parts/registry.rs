@@ -303,6 +303,7 @@ talents! {
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
+    ("LpeoplFearHudPluginTalent", talent::sandbox_hud), // 2A8CBE0/2A8CCE4: HUD only
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
     // 2A8C7EC/2A8C8F0: HUD-only bullet bar plugin.
     ("HunterBulletBarPluginTalent", talent::sandbox_hud),
@@ -363,8 +364,10 @@ nodes! {
     ("SummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,false)),
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
+    ("TrapRockflSummonLtrock", super::node::durcar::rockfl),
     ("TrapGarageSummonEnemy", super::node::durcar::garage),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
+    ("SummonRandomEnemyWithRuntimeRoute", summon::random_runtime),
     ("SummonEnemiesWithRuntimeNearestEndPointRoute", summon::nearest_end),
     ("SummonEnemyToTilesByMainline17", super::node::envs::mainline17),
     ("SpawnTokenOnTargetTile", summon::spawn_token),
@@ -405,6 +408,7 @@ nodes! {
     ("Main16ChangeTileShadowViaRange", super::node::envs::shadow::change),
     ("SwitchDynamicBuffTileModeInRange",super::node::tile_range::switch),
     ("CreateTileEffectInRange",super::node::tile_range::effect),
+    ("RewriteDynamicBuffTileOptionsInRangeWhenSpecialMode",super::node::tile_range::dynamic),
     ("RewriteTileOptionsInRange",super::node::tile_range::rewrite),
     ("CheckDynamicBuffTileModeInEnum",live::tile_mode),
     ("SwitchDynamicBuffTileMode",live::switch),
@@ -489,6 +493,7 @@ nodes! {
     ("AssignEntityEsIntoBlackboard", super::node::impact::es),
     ("AssignHpRatioToBB", super::node::calculation::hp),
     ("RecordCurrentHpRatio", super::node::calculation::record_hp),
+    ("SetAtkScaleZero", super::node::modifier::zero_scale),
     ("AtkScaleUp", atk_scale_up),
     ("TargetHpRatioToAtkScale", super::node::modifier::hp_scale),
     ("AssignBBFromProjectile", super::node::buff::from_shot),
@@ -674,6 +679,7 @@ nodes! {
     ("Act38SideFilterFireworkCondition", super::node::envs::carnival::filter),
     ("Act38SideLogKilled", super::node::envs::carnival::killed),
     ("Act38SideTryGetRouteAndCacheOrigin",super::node::enemy::swap),
+    ("InsertCheckPointInRuntimeRoute",super::node::enemy::insert),
     ("TryRemoveRuntimeRoute",super::node::enemy::remove),
     ("InterruptEnemyCombat",super::node::enemy::interrupt),
     ("AddHeightOffsetToSpine",super::node::enemy::height),
@@ -690,6 +696,7 @@ nodes! {
     ("ChangeEnemyRouteMotionMode", super::node::unit::route_motion),
     ("ChangeMotionMode",super::node::enemy::motion),
     ("EnemyKillToken",super::node::enemy::kill_token),
+    ("CheckEnemyCurrentCheckpoint",super::node::enemy::current),
     ("CheckEnemyWhetherReachedSomeCheckPoint",super::node::enemy::checkpoint),
     ("CheckEnemyIsTracingTarget",super::node::enemy::check_tracing),
     ("EnemyForceTracePosition",super::node::enemy::force_trace),
@@ -1185,6 +1192,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("SpawnTokenOnTileAbility", Ability(ability::tile_instance)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
+    ("EbnhlzS2SpawnTokenAbility", Ability(ability::charged_token)),
     ("AnimatedActionToOwnerAbility", Ability(ability::to_owner)),
     ("AnimatedActionToTargetAbility", Ability(ability::to_target)),
     ("AuraAbility", Ability(ability::contacts)),
@@ -1362,6 +1370,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("BuffToOwnerDuringAbility", ability::during),
     ("AudioOnEventBehaviour", ability::audio_event),
     ("ChannelingEffectEmitter", ability::channeling_effect),
+    ("MuzzleGroupEffectEmitter", ability::muzzle_group),
     ("AirSupportLockEffectBehaviour", ability::air_lock),
     ("FunnelEffectEmitter", ability::funnel_effect),
     (

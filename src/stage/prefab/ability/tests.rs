@@ -254,6 +254,11 @@ fn shipped_component_readers() {
             "skchr_kazema_2",
             -5500881763622040931,
         ),
+        (
+            "EbnhlzS2SpawnTokenAbility",
+            "skchr_ebnhlz_2",
+            -6577994955451532342,
+        ),
         ("Heal", "char_120_hibisc", -8250146253422869826),
         (
             "PassiveBuffAbility",
@@ -505,6 +510,11 @@ fn shipped_component_readers() {
         ("BoomberangBehaviour", "char_4100_caper", 754406294164895845),
         ("MultiFunnelTrait", "char_4236_tmslot", -1812702384901243699),
         (
+            "MuzzleGroupEffectEmitter",
+            "enemy_10026_vtzepl",
+            -2830364345930879800,
+        ),
+        (
             "AirSupportLockEffectBehaviour",
             "enemy_1145_atkspd",
             6387098968381394391,
@@ -749,6 +759,7 @@ fn shipped_component_readers() {
                             | "ProjectileToTileWithExtraActionsAbility"
                             | "SpawnTokenOnTileAbility"
                             | "SpawnTokenOnTileByIDAbility"
+                            | "EbnhlzS2SpawnTokenAbility"
                     ) {
                         assert!(graph.specs[key.0].class.targets_tiles(), "{name}");
                     }

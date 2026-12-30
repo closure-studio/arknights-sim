@@ -255,6 +255,52 @@ impl AbilityClass for ById {
     /// SpawnTokenOnTileByIDAbility 30551E4.
     fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
         self.base.hit_occupant(b, a, at, effects);
+        self.spawn(b, a, at);
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Charged {
+    pub base: ById,
+    pub name: String,
+}
+
+#[derive(Clone, Default)]
+struct SpawnCount(i32);
+
+impl AbilityClass for Charged {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(SpawnCount::default());
+    }
+    // 3055860 / 3055908: both assignment and cast start reset this cast's count.
+    fn set_data(&self, b: &mut B, a: &AbilityRef, id: InstanceId, data: &Assignment) {
+        self.base.set_data(b, a, id, data);
+        b.ability_mut(a).own.get_mut::<SpawnCount>().0 = 0;
+    }
+    fn cast_start(&self, b: &mut B, a: &AbilityRef) {
+        self.base.cast_start(b, a);
+        b.ability_mut(a).own.get_mut::<SpawnCount>().0 = 0;
+    }
+    // 3040680 / 3055978: the occupant is hit before the charge gate. Count attempts, not cards.
+    fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
+        self.base.base.hit_occupant(b, a, at, effects);
+        if b.ability(a).own.get::<SpawnCount>().0 > 0 {
+            let charge = b.named_ability(b.ability_owner(a), &self.name);
+            if !charge.is_some_and(|c| super::charge::consume_charge_times(b, &c)) {
+                return;
+            }
+        }
+        self.base.spawn(b, a, at);
+        b.ability_mut(a).own.get_mut::<SpawnCount>().0 += 1;
+    }
+}
+
+impl ById {
+    fn spawn(&self, b: &mut B, a: &AbilityRef, at: Grid) {
         let Some(owner) = b.ability(a).owner.lock(b).filter(|&id| b.is_character(id)) else {
             return;
         };

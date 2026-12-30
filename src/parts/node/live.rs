@@ -52,7 +52,7 @@ enum Live {
     Trigger(Target, String, Option<Vec<String>>),
 }
 #[derive(Debug)]
-struct Edit {
+pub(super) struct Edit {
     advanced: Option<i32>,
     build: Option<i32>,
     pass: Option<u8>,
@@ -171,6 +171,18 @@ pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         );
         None
     } else {
+        Some(Edit::read(o, true)?)
+    };
+    Ok(Box::new(Live::Rewrite {
+        owner: o.bool("_useOwnerRootTile")?,
+        old: o.bool("_useTargetOldTile")?,
+        kill: o.bool("_killLocatedIfNotBuildable")?,
+        edit,
+    }))
+}
+
+impl Edit {
+    pub(super) fn read(o: &mut Object<'_>, height: bool) -> Result<Self> {
         macro_rules! field {
             ($flag:literal, $name:literal, $read:expr) => {
                 if o.bool($flag)? {
@@ -181,7 +193,7 @@ pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
                 }
             };
         }
-        Some(Edit {
+        Ok(Self {
             advanced: field!(
                 "_keepCurrentAdvancedBuildableMask",
                 "_advancedBuildableMask",
@@ -205,29 +217,72 @@ pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
                 "_isObstacleLike",
                 o.bool("_isObstacleLike")?
             ),
-            high: field!(
-                "_keepCurrentHeightType",
-                "_heightType",
-                one_of(
-                    o,
+            high: if height {
+                field!(
+                    "_keepCurrentHeightType",
                     "_heightType",
-                    &[("HIGHLAND", true), ("LOWLAND", false)],
-                    Data("require HeightType")
-                )?
-            ),
-            overlap: field!(
-                "_keepCurrentOverlapHeight",
-                "_overlapHeight",
-                o.float("_overlapHeight")?
-            ),
+                    one_of(
+                        o,
+                        "_heightType",
+                        &[("HIGHLAND", true), ("LOWLAND", false)],
+                        Data("require HeightType")
+                    )?
+                )
+            } else {
+                None
+            },
+            overlap: if height {
+                field!(
+                    "_keepCurrentOverlapHeight",
+                    "_overlapHeight",
+                    o.float("_overlapHeight")?
+                )
+            } else {
+                None
+            },
         })
+    }
+}
+
+pub(super) fn edit_tile(
+    b: &mut B,
+    at: crate::stage::GridPosition,
+    edit: Option<&Edit>,
+    kill: bool,
+) -> bool {
+    let ok = if let Some(e) = edit {
+        let mut tile = b.tile(at).clone();
+        if let Some(mask) = e.advanced {
+            tile.conditions = mask
+        }
+        if let Some(mask) = e.pass {
+            tile.passable = mask
+        }
+        if let Some(build) = e.build {
+            tile.buildable = build
+        }
+        if let Some(high) = e.high {
+            tile.highland = high
+        }
+        if let Some(block) = e.obstacle {
+            tile.cost = tile.class.move_cost(block)
+        }
+        let ok = b.try_tile(at, tile, e.obstacle == Some(true));
+        if let Some(h) = e.overlap.filter(|_| ok) {
+            b.tile_mut(at).overlap_height = Some(h)
+        }
+        ok
+    } else {
+        b.restore_tile(at);
+        true
     };
-    Ok(Box::new(Live::Rewrite {
-        owner: o.bool("_useOwnerRootTile")?,
-        old: o.bool("_useTargetOldTile")?,
-        kill: o.bool("_killLocatedIfNotBuildable")?,
-        edit,
-    }))
+    if let Some(id) = b
+        .bottom(at)
+        .filter(|&id| kill && !b.located_buildable(at, id))
+    {
+        b.suicide(id, true, true);
+    }
+    ok
 }
 pub(in crate::parts) fn refresh_tile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Live::RefreshTile(target(o, "_targetType")?)))
@@ -446,39 +501,7 @@ impl ActionNode for Live {
             } => {
                 let at = action_tile(b, s, Target::BuffOwner, *owner, *old);
                 let Some(at) = at else { return false };
-                let ok = if let Some(e) = edit {
-                    let mut tile = b.tile(at).clone();
-                    if let Some(mask) = e.advanced {
-                        tile.conditions = mask
-                    }
-                    if let Some(mask) = e.pass {
-                        tile.passable = mask
-                    }
-                    if let Some(build) = e.build {
-                        tile.buildable = build
-                    }
-                    if let Some(high) = e.high {
-                        tile.highland = high
-                    }
-                    if let Some(block) = e.obstacle {
-                        tile.cost = tile.class.move_cost(block)
-                    }
-                    let ok = b.try_tile(at, tile, e.obstacle == Some(true));
-                    if let Some(h) = e.overlap.filter(|_| ok) {
-                        b.tile_mut(at).overlap_height = Some(h)
-                    }
-                    ok
-                } else {
-                    b.restore_tile(at);
-                    true
-                };
-                if let Some(id) = b
-                    .bottom(at)
-                    .filter(|&id| *kill && !b.located_buildable(at, id))
-                {
-                    b.suicide(id, true, true);
-                }
-                ok
+                edit_tile(b, at, edit.as_ref(), *kill)
             }
             // 32B8D54 → 2987C34/298D3C0: refresh tile grants, not reborn events or auras.
             Self::RefreshTile(who) => {

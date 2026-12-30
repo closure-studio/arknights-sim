@@ -48,6 +48,7 @@ struct Forward {
     offset: f32,
     endpoints: bool,
     fall: bool,
+    mid: Option<f32>,
 }
 
 impl Forward {
@@ -56,6 +57,7 @@ impl Forward {
             offset: o.float("_endPosOffsetAlongDirection")?,
             endpoints: o.bool("_ignoreStartOrExit")?,
             fall,
+            mid: None,
         })
     }
 
@@ -69,7 +71,9 @@ impl Forward {
         turn: bool,
     ) -> RouteData {
         let (dr, dc) = FOUR[dir];
-        let mut end = start;
+        let (x, y) = crate::math::DIRECTIONS[dir];
+        let mut data = RouteData::new(mode, start, start);
+        data.every_checkpoint = true;
         for step in i32::from(!turn)..=map.width.max(map.height) as i32 {
             let at = Grid {
                 row: start.row + dr * step,
@@ -78,7 +82,7 @@ impl Forward {
             if !map.contains(at) || self.endpoints && endpoint(&map.tile(at).key) {
                 break;
             }
-            let blocked = if self.fall {
+            let blocked = if self.fall || self.mid.is_some() {
                 !map.passable(at, mode)
             } else {
                 map.obstructs(at, mode)
@@ -86,21 +90,27 @@ impl Forward {
             if blocked {
                 break;
             }
-            end = at;
+            data.end = at;
+            // 3256788–32567C4: the rock visits every passable tile, even holes.
+            if let Some(mid) = self.mid {
+                data.move_and_wait(0.);
+                data.checkpoints.last_mut().unwrap().reach_offset = (x * mid, y * mid);
+            }
             // 3257808: a hole is the destination, not an obstacle before it.
             if self.fall && map.tile(at).kinds & 2 != 0 {
                 break;
             }
         }
-        let mut data = RouteData::new(mode, start, end);
-        data.every_checkpoint = true;
-        data.move_and_wait(0.);
+        if self.mid.is_none() {
+            data.move_and_wait(0.);
+        }
         if turn {
             data.checkpoints[0].position = start;
             data.move_and_wait(0.);
         }
-        let (x, y) = crate::math::DIRECTIONS[dir];
-        data.checkpoints[usize::from(turn)].reach_offset = (x * self.offset, y * self.offset);
+        if let Some(last) = data.checkpoints.last_mut() {
+            last.reach_offset = (x * self.offset, y * self.offset);
+        }
         data
     }
 }
@@ -185,6 +195,24 @@ pub(in crate::parts) fn garage(
     o: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
+    let scan = Forward::read(o, false)?;
+    garage_with(o, scan)
+}
+
+pub(in crate::parts) fn rockfl(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let scan = Forward {
+        offset: o.float("_endPosOffsetAlongDirection")?,
+        endpoints: false,
+        fall: false,
+        mid: Some(o.float("_midPosOffsetAlongDirection")?),
+    };
+    garage_with(o, scan)
+}
+
+fn garage_with(o: &mut Object<'_>, scan: Forward) -> Result<Box<dyn ActionNode>> {
     Ok(Box::new(Garage {
         source: target(o, "_source")?,
         key: optional_key(o, "_enemyKey")?.unwrap_or_default(),
@@ -199,7 +227,7 @@ pub(in crate::parts) fn garage(
             always_killed: o.bool("_alwaysCountAsKilled")?,
             ..Default::default()
         },
-        scan: Forward::read(o, false)?,
+        scan,
     }))
 }
 
@@ -235,6 +263,10 @@ impl ActionNode for Garage {
         let data = self
             .scan
             .route(b.map(), b.grid(host), dir, self.mode, false);
+        // 32568EC: no last checkpoint means the native array access fails before spawning.
+        if data.checkpoints.is_empty() {
+            return false;
+        }
         b.spawn_array(b.current_sid(), &key, Some(host), data, &self.spawn, None);
         true
     }
