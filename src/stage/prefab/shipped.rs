@@ -1465,6 +1465,12 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
     });
     for (kind, key, class, found) in [
         (
+            AssetKind::Enemy,
+            "enemy_1431_lrmzrd",
+            "RangedAttackWithProjectilesRotatingAround",
+            "class: Rotating {",
+        ),
+        (
             yu,
             "skchr_chyue_3",
             "RangedAttack",

@@ -161,6 +161,11 @@ fn shipped_component_readers() {
         ("BehaviourLink", "char_4213_skybx", 3994000615512210703),
         ("BurstAttackGroup", "char_1041_angel2", 5887116163245073647),
         (
+            "DuoRangedAttack",
+            "enemy_10018_sgrobh",
+            -8952282891369329267,
+        ),
+        (
             "AroundTargetRangedAttack",
             "char_4134_cetsyr",
             -1198787529979756326,

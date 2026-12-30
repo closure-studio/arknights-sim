@@ -21,6 +21,47 @@ pub(super) fn strike(b: &mut BattleController, a: &AbilityRef, target: InstanceI
     frames(b, 1);
 }
 #[test]
+fn b3_sgrobh_repeats_a_sole_target_only_when_requested() {
+    let from = (Enemy, "enemy_10018_sgrobh", "DuoRangedAttack");
+    let twice = changed(from, from.2, &[("_lastTargetDuoAttack", json!(1))]);
+    let multi = changed(
+        from,
+        from.2,
+        &[
+            ("_multiProjectilePerTarget", json!(2)),
+            ("_multiProjectileMountPointTypes", json!([5])),
+        ],
+    );
+    let (b, target, owner) = two();
+    for (shipped, mounts) in [
+        (&*SHIPPED, &[2][..]),
+        (&twice, &[2, 5]),
+        (&multi, &[2, 5, 5]),
+    ] {
+        let mut b = b.clone();
+        let a = attach_of(shipped, &mut b, owner, from, &[]);
+        let ptr = ObjectPtr::new(&b, target);
+        b.ability_mut(&a).cast.targets = vec![ptr];
+        let before = b.shots();
+        let effects = b.ability_effects(&a);
+        assert!(b.cast_on_targets(&a, &effects));
+        let shots: Vec<_> = b
+            .shots()
+            .into_iter()
+            .filter(|p| !before.contains(p))
+            .collect();
+        assert_eq!(shots.len(), mounts.len());
+        for (p, &mount) in shots.into_iter().zip(mounts) {
+            let projectile = p.lock(&b).unwrap();
+            let index = b.shot(projectile).movement.unwrap();
+            let motion: &crate::parts::projectile::movement::Motion =
+                b.shot_part(crate::entity::PartRef { projectile, index });
+            assert_eq!(motion.origin, b.mount_point(owner, MountKind(mount)));
+        }
+    }
+}
+
+#[test]
 fn b3_murad_fires_at_the_input_even_without_a_live_target() {
     let (b, target, owner) = two();
     let from = (Enemy, "enemy_10211_murad", "NoTargetRangedAttack");
