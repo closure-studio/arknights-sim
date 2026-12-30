@@ -37,6 +37,26 @@ enum Assign {
     },
     Decay,
     Dynamic(Target, Attribute, Option<String>),
+    SaveHp {
+        target: Target,
+        buff: Option<String>,
+        lost: bool,
+        always: bool,
+    },
+    BuffScale {
+        target: Target,
+        source: Option<Target>,
+        buff: String,
+        base: String,
+        factor: String,
+        overwrite: bool,
+    },
+    ModifyAndCast {
+        ability: String,
+        key: String,
+        scale: bool,
+        log: bool,
+    },
     RandomValue(String, String, String),
     Random {
         key: String,
@@ -80,6 +100,50 @@ pub(in crate::parts) fn dynamic(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         attribute(o)?,
         optional_key(o, "_scaleVar")?,
     )))
+}
+pub(in crate::parts) fn save_hp(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::SaveHp {
+        target: target(o, "_targetType")?,
+        buff: optional_key(o, "_buffNameOfBlackboard")?,
+        lost: one_of(
+            o,
+            "_saveType",
+            &[("HP", false), ("LOST_HP", true)],
+            Data("require HP or LOST_HP"),
+        )?,
+        always: o.bool("_alwaysAssign")?,
+    }))
+}
+pub(in crate::parts) fn buff_scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let source = if o.bool("_checkBuffSource")? {
+        Some(target(o, "_buffSourceType")?)
+    } else {
+        o.ignore(Unused::Native, &["_buffSourceType"]);
+        None
+    };
+    Ok(Box::new(Assign::BuffScale {
+        target: target(o, "_targetType")?,
+        source,
+        buff: o.string("_buffKey")?.into(),
+        base: o.string("_defaultValue")?.into(),
+        factor: o.string("_factorValue")?.into(),
+        overwrite: o.bool("_overwriteAtkScale")?,
+    }))
+}
+pub(in crate::parts) fn modify_and_cast(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let scale = o.bool("_scaledByBuffGroupStackCount")?;
+    let log = if scale {
+        o.bool("_logStackCountToDynamicVar")?
+    } else {
+        o.ignore(Unused::Native, &["_logStackCountToDynamicVar"]);
+        false
+    };
+    Ok(Box::new(Assign::ModifyAndCast {
+        ability: o.string("_ability")?.into(),
+        key: o.string("_blackboardKeys")?.into(),
+        scale,
+        log,
+    }))
 }
 pub(in crate::parts) fn max_es(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::MaxEs(
@@ -185,6 +249,19 @@ pub(in crate::parts) fn progress(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     }))
 }
 
+fn buff_board(
+    b: &Battle,
+    s: &Snapshot,
+    id: crate::engine::InstanceId,
+    name: &Option<String>,
+) -> Option<BoardRef> {
+    let own = match name {
+        Some(name) => b.enabled_buffs(id, name, By::Anyone).next()?,
+        None => s.buff?,
+    };
+    b.unit(own.target).buffs.board(own.uid).cloned()
+}
+
 impl ActionNode for Assign {
     fn allowed_source(&self) -> SourceType {
         if matches!(
@@ -259,6 +336,103 @@ impl ActionNode for Assign {
                     b.unit(id).get(*attr) * scale.as_ref().map_or(one, |key| b.fp(board, key, 1.));
                 b.write(board, "dynamic", Value::Number(value.as_float()));
             }
+            // 33321AC: the selected buff owns dynamic even when the event board differs.
+            Self::SaveHp {
+                target,
+                buff,
+                lost,
+                always,
+            } => {
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                let Some(h) = buff_board(b, s, id, buff) else {
+                    return false;
+                };
+                if !always && b.board(Some(&h)).number("dynamic").is_none() {
+                    return false;
+                }
+                let unit = b.unit(id);
+                let hp = if *lost {
+                    unit.max_hp() - unit.hp
+                } else {
+                    unit.hp
+                };
+                b.write(Some(&h), "dynamic", Value::Number(hp.as_float()));
+            }
+            // 3229B8C / 3018328: change the existing damage node, not a replacement.
+            Self::BuffScale {
+                target,
+                source,
+                buff,
+                base,
+                factor,
+                overwrite,
+            } => {
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                let Some(a) =
+                    super::unit::parent_ability(b, s).filter(|a| b.damage_node(a).is_some())
+                else {
+                    return false;
+                };
+                let base = b.fp(board, base, 0.);
+                let by = if let Some(who) = source {
+                    let Some(source) = b.action_target(s, *who) else {
+                        return false;
+                    };
+                    By::Only(Some(source))
+                } else {
+                    By::Anyone
+                };
+                let count = b.stack_of(id, buff, by, false);
+                b.scale_attack(
+                    &a,
+                    base + b.fp(board, factor, 0.) * Fp::from(count),
+                    *overwrite,
+                );
+            }
+            // 32FFDA4: caching precedes both early successes; only the scaled path casts.
+            Self::ModifyAndCast {
+                ability,
+                key,
+                scale,
+                log,
+            } => {
+                let Some(a) = s.source.and_then(|id| b.named_ability(id, ability)) else {
+                    return false;
+                };
+                let h = b.ability(&a).board.clone();
+                let dest = Some(&h);
+                let Some(value) = b.board(dest).number(key) else {
+                    return false;
+                };
+                let cached = match b.board(dest).number("cached_value") {
+                    Some(v) => Fp::from_float(v),
+                    None => {
+                        let v = Fp::from_float(value);
+                        b.write(dest, "cached_value", Value::Number(v.as_float()));
+                        v
+                    }
+                };
+                let Some(own) = s.buff.filter(|_| *scale) else {
+                    return true;
+                };
+                let buffs = &b.unit(own.target).buffs;
+                // 273EC24 → 27576A4 → 274C81C counts the queue, not its first buff's stack.
+                let count = buffs.group(own.uid).map_or(0, |group| {
+                    (0..buffs.count())
+                        .take_while(|&i| buffs.queued(group, i).is_some())
+                        .count()
+                });
+                let count = Fp::from(count as i32).min(b.fp(dest, "max_stack_cnt", 1.));
+                if *log {
+                    b.write(dest, "dynamic", Value::Number(count.as_float()));
+                }
+                b.write(dest, key, Value::Number((cached * count).as_float()));
+                b.cast_direct(&a, None, true);
+            }
             // 319DC74/319DC78/2B5AD8C: the raw ratio, not the HP-scaled shield limit.
             Self::MaxEs(who, key) => {
                 let Some(id) = b.action_target(s, *who).filter(|&id| b.is_character(id)) else {
@@ -277,12 +451,7 @@ impl ActionNode for Assign {
                 let Some(id) = b.action_target(s, *target).filter(|_| !key.is_empty()) else {
                     return false;
                 };
-                let found = match buff {
-                    Some(name) => b.enabled_buffs(id, name, By::Anyone).next(),
-                    None => s.buff,
-                };
-                let Some(own) = found else { return false };
-                let Some(h) = b.unit(own.target).buffs.board(own.uid).cloned() else {
+                let Some(h) = buff_board(b, s, id, buff) else {
                     return false;
                 };
                 let value = b.fp(Some(&h), key, 0.);
