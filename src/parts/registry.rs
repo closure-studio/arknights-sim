@@ -361,6 +361,7 @@ nodes! {
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
+    ("SummonEnemiesWithRuntimeNearestEndPointRoute", summon::nearest_end),
     ("SummonEnemyToTilesByMainline17", super::node::envs::mainline17),
     ("SpawnTokenOnTargetTile", summon::spawn_token),
     ("SpawnTokenByIdUseAbilitySelector", summon::on_found_tiles),
