@@ -225,6 +225,8 @@ pub(crate) struct SkeletonTrack {
     // SetAnimation rolls an unapplied request back to its predecessor (93FAEB4–AF34).
     applied: Option<(Arc<Animation>, f32)>,
     current: Option<Arc<Animation>>,
+    /// A deactivated skeleton keeps its next entry even when the bake drops the mix (26A5198).
+    queued: Option<(Arc<Animation>, f32)>,
     // 26BBAF8: the cached request can name the target while the intro is playing.
     requested: Option<Arc<str>>,
     pub time: f32,
@@ -238,6 +240,7 @@ impl SkeletonTrack {
             && self.current.as_ref().is_some_and(|c| c.looping == looping)
     }
     fn start(&mut self, clips: &Clips, index: usize, target: &Timeline, time: f32) {
+        self.queued = None;
         self.time = time;
         self.last = -1.;
         self.next_last = -1.;
@@ -267,6 +270,16 @@ impl SpineState {
     pub fn apply(&mut self, index: usize, clip: &Arc<Animation>, step: f32) {
         self.index = index;
         let track = self.track();
+        // 93F733C–7398 tests the previous track time, before adding this frame's delta.
+        if let Some((next, delay)) = &track.queued {
+            if track.time >= *delay {
+                track.time -= delay;
+                track.next_last = -1.;
+                track.current = Some(next.clone());
+                track.queued = None;
+            }
+        }
+        let clip = track.current.as_ref().unwrap_or(clip);
         let Some(face) = &clip.faces[index] else {
             return;
         };
@@ -297,8 +310,11 @@ pub(crate) struct Playback {
     pub handoff_from: Option<Arc<Animation>>,
 }
 impl Playback {
-    pub fn spine_clip(&self) -> &Animation {
-        self.handoff_from.as_deref().unwrap_or(&self.clip)
+    pub fn spine_clip(&self) -> &Arc<Animation> {
+        self.handoff_from
+            .as_ref()
+            .or(self.spine.tracks[self.spine.index].current.as_ref())
+            .unwrap_or(&self.clip)
     }
     pub fn spine_name(&self) -> &str {
         &self.spine_clip().faces[self.spine.index]
@@ -341,8 +357,19 @@ impl Playback {
             past
         };
     }
+    /// 93FB388 → 2705774/84: AddAnimation subtracts the pair's fade before converting to FP.
+    pub fn mix_delay(&self, clips: &Clips, index: usize) -> Option<f32> {
+        let target = self.queued.as_ref()?.faces[index].as_ref()?;
+        let fade = clips.4[index]
+            .as_ref()
+            .map_or(0., |m| m.duration(&self.face.name, &target.name));
+        Some(self.face.duration - fade)
+    }
     /// 26B4474 rebinds without a setter; 26B17A0 assigns the queued name without forcing it.
     pub fn rebind_face(&mut self, clips: &Clips, index: usize, goto_target: bool) -> bool {
+        if let Some(delay) = self.mix_delay(clips, self.spine.index) {
+            self.spine.track().queued = self.queued.clone().map(|clip| (clip, delay));
+        }
         let track = &mut self.spine.tracks[index];
         let target = self.queued.take();
         self.handoff_from = None;
