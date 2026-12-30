@@ -64,7 +64,7 @@ fn shipped_component_readers() {
         .chain(BEHAVIOURS.iter().map(|x| x.0))
         .chain(CHECKERS.iter().map(|x| x.0))
         // `shipped.rs` loads those of projectiles.
-        .filter(|name| !name.contains("Proj") || *name == "ProjectileToTileAbility")
+        .filter(|name| !name.contains("Proj") || name.starts_with("ProjectileToTile"))
         .collect();
     let mut failures = Vec::new();
     for (name, key, id) in [
@@ -114,6 +114,11 @@ fn shipped_component_readers() {
             "ToggleablePassiveWrapperAbility",
             "char_340_shwaz",
             338931503518903152,
+        ),
+        (
+            "ExistCertainCharacterToggleChecker",
+            "otter_equip_1_1_p1",
+            -3177735667122169993,
         ),
         (
             "ProfessionCntToggleChecker",
@@ -198,6 +203,11 @@ fn shipped_component_readers() {
             "ProjectileToTileAbility",
             "enemy_1537_mhrors",
             -935584263901804391,
+        ),
+        (
+            "ProjectileToTileWithExtraActionsAbility",
+            "enemy_10257_dsjtsz",
+            -6246642720565642605,
         ),
         (
             "SpawnTokenOnTileAbility",
@@ -670,6 +680,7 @@ fn shipped_component_readers() {
                             | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileAbility"
+                            | "ProjectileToTileWithExtraActionsAbility"
                             | "SpawnTokenOnTileAbility"
                             | "SpawnTokenOnTileByIDAbility"
                     ) {

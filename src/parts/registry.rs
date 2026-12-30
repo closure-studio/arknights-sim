@@ -360,6 +360,7 @@ nodes! {
     ("SurvivalSummonEnemiesFollowBranchRoute",|o,s| schedule::summon(o,s,true)),
     ("SummonEnemiesOnTargetTile",|o,s| summon::tile(o,s,false)),
     ("SummonEnemyWithRuntimeRoute", summon::runtime),
+    ("SpawnTokenOnTargetTile", summon::spawn_token),
     ("SpawnTokenByIdUseAbilitySelector", summon::on_found_tiles),
     ("SpawnTokenInCharacterRangeById", summon::in_character_range),
     ("SummonEnemyOnTargetTileWithRuntimeRoute",|o,s| summon::tile(o,s,true)),
@@ -550,6 +551,7 @@ nodes! {
     ("CheckEnemyLevelMask", |o, _| super::node::condition::level(o, true)),
     ("CheckEnemyInBornState", super::node::condition::born),
     ("CheckHeightTypeOfRootTile", super::node::condition::root_height),
+    ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
     ("CheckTargetTokenOrHost", super::node::condition::linked),
     ("FilterModifierTargetType", super::node::condition::modifier_target),
     ("ChangeCharBlockMode", super::node::unit::change_block_mode),
@@ -912,11 +914,13 @@ category! {RANGES, RangeReader, is_range, [
     ("EmptyRange", range::empty),
     ("EntityLocateRange", range::locate),
     ("GlobalRange", range::global),
+    ("CrossTileRange", range::cross),
+    ("CrossTileRangeWithDist", range::cross_distance),
     ("GridPositionRange", range::grid),
     ("LiteCircleRange", range::lite_circle),
     ("PhysicsRange", range::physics),
 ] unbound [
-    "ArcCircleRange", "CrossTileRange", "CrossTileRangeWithDist", "HollowInfiniteLineRange", "InfiniteLineRange",
+    "ArcCircleRange", "HollowInfiniteLineRange", "InfiniteLineRange",
 ]}
 
 category! {SELECTORS, SelectorReader, is_selector, [
@@ -1101,6 +1105,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("AttachListenerToTileAbility", Ability(ability::listen)),
     ("TimedTileLeaseAbility", Ability(ability::lease)),
     ("ProjectileToTileAbility", Ability(ability::tile_projectile)),
+    (
+        "ProjectileToTileWithExtraActionsAbility",
+        Ability(ability::tile_projectile_actions),
+    ),
     ("SpawnTokenOnTileAbility", Ability(ability::tile_instance)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("AnimatedActionToOwnerAbility", Ability(ability::to_owner)),
@@ -1329,6 +1337,10 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
         super::checker::rogue(r)
     }),
     ("BlockedToggleChecker", ability::blocked),
+    (
+        "ExistCertainCharacterToggleChecker",
+        ability::certain_character,
+    ),
     ("ProfessionCntToggleChecker", ability::professions),
     ("GameTagToggleChecker", |r| ability::game_tag(r)),
     ("MapTagToggleChecker", |r| ability::map_tags(r)),
@@ -1523,6 +1535,7 @@ static SORTS: &[Sort] = &[
     kind(21, sort::on_axis),
     kind(22, sort::unblocked),
     kind(23, sort::wounded_random),
+    kind(24, sort::invisible_first),
     kind(27, sort::mass_des),
     kind(29, sort::sleeping_first),
     kind(30, sort::resistable_first),
