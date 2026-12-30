@@ -206,6 +206,36 @@ impl Shooting {
     }
 }
 
+/// CrossRangedAttack.DoCastOnTargets 3023A40, FixedPosition 27CC284.
+#[derive(Debug)]
+pub(super) struct Cross {
+    pub base: Ranged<Plain>,
+    pub eight: bool,
+}
+impl AbilityClass for Cross {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, _: &Effects) -> bool {
+        let [up, right, down, left] = crate::math::DIRECTIONS;
+        let mut shoot = |direction| {
+            let (x, y) = b.ability_position(b.ability_owner(a));
+            self.base.shoot(b, a, Aim::Directed([x, y, -0.], direction));
+        };
+        for dir in [up, down, right, left] {
+            shoot(dir);
+        }
+        if self.eight {
+            for (x, _) in [right, left] {
+                for (_, y) in [up, down] {
+                    shoot((x, y));
+                }
+            }
+        }
+        false
+    }
+}
+
 /// NoTargetRangedAttack fires a volley even when none of the cast targets survived.
 #[derive(Debug)]
 pub(super) struct NoTarget {

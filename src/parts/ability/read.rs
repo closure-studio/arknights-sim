@@ -756,6 +756,13 @@ pub(in crate::parts) fn multi_charge(r: &mut Row<'_>) -> Result<Class> {
         keys,
     }))
 }
+pub(in crate::parts) fn cross_ranged(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(ranged::Cross {
+        base: shooter(r, Ok(ranged::Plain))?,
+        eight: r.truth("_useEightDirections")?,
+    }))
+}
+
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     shooting(r, Ok(ranged::Plain))
 }
