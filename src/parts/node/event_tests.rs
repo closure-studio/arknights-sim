@@ -121,6 +121,29 @@ fn moving_enemy(b: &mut Battle) -> InstanceId {
 }
 
 #[test]
+fn a1_taraxa_flight_overrides_block_mode_until_reset() {
+    let events = &template("taraxa_fly_mode")["eventToActions"];
+    let start = load(events["ON_BUFF_START"].clone()).unwrap();
+    let finish = load(events["ON_BUFF_FINISH"].clone()).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    let default = b.unit(id).block.mode;
+    assert_eq!(default, MotionMode::Walk);
+    assert!(b.run_actions(&start, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, MotionMode::Fly);
+    b.write(Some(&board), "block_mode", V::Number(0.));
+    assert!(b.run_actions(&start, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, default);
+    b.write(Some(&board), "block_mode", V::Number(1.));
+    assert!(b.run_actions(&start, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, MotionMode::Fly);
+    assert!(b.run_actions(&finish, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(id).block.mode, default);
+    s.buff = None;
+    assert!(!b.run_actions(&start, Some(&board), BUFF, &mut s));
+}
+
+#[test]
 fn r4_a1_pithst_switches_to_the_second_selector_only_with_enough_sp() {
     // CastSkill.DoCast 2A62938, ActiveBuffAbility 303C310, SwitchMode 31D7330.
     let (mut b, id, _) = w3_r3::deployed("char_616_pithst", 0, 4);

@@ -189,6 +189,7 @@ pub(crate) struct Kept {
     pub direction: u8,
     /// UnitAnimator.m_faceSign starts at +1 (right, 26F4704) and survives Reset.
     pub shown_left: bool,
+    pub holder_position: Option<[f32; 3]>,
     pub mount_sample: Option<MountSample>,
     // 2B68630, 2B69E6C: reusing the object keeps the animator's child transforms.
     pub moved: BTreeMap<MountKind, Arc<str>>,
@@ -226,6 +227,8 @@ pub(crate) struct Unit {
     pub map_layer: PlayerSide,
     pub side: BattleSide,
     pub body: Option<Body>,
+    pub holder_position: Option<[f32; 3]>,
+    pub holder_tween: Option<TweenId>,
     pub combat: Arc<Combat>,
     pub parts: Vec<AbilityRef>,
     pub attached: Vec<AbilityRef>,
@@ -352,6 +355,7 @@ impl Unit {
             direction: self.direction,
             // Reset completes a pending turn before resetting the logical side (26A83DC).
             shown_left: self.settled_left(),
+            holder_position: self.holder_position,
             mount_sample: self.mount_sample.clone(),
             moved: self.moved.clone(),
             animation_pairs: self.animation_pairs.clone(),
@@ -579,6 +583,8 @@ impl Unit {
             map_layer: PlayerSide::Default,
             side,
             body: Some(combat.body.clone()),
+            holder_position: kept.holder_position,
+            holder_tween: None,
             parts: kept.parts,
             attached: Vec::new(),
             aura_attachments: 0,
@@ -762,7 +768,12 @@ impl Unit {
         let turn = self.turn.map(|(turn, _)| turn);
         let shown = turn.and_then(|turn| turn.from);
         let (left, back) = shown.unwrap_or((self.settled_left(), self.back));
-        Pose { left, back, turn }
+        Pose {
+            left,
+            back,
+            turn,
+            holder: self.holder_position,
+        }
     }
     /// SingleSpineAnimator.OnFaceChanged (26B4C28, 26F2E00) compares the direction as given. Every
     /// caller passes a unit vector or one longer than 0.2, so a mostly horizontal one always turns.

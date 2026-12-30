@@ -1083,6 +1083,48 @@ op 42d7fff2 0 2147483857 3 7 3
 }
 
 #[test]
+fn a_holder_tween_starts_from_the_last_height_and_recycling_cancels_it() {
+    use crate::engine::Fp;
+    let (mut b, id) = super::ability_component_tests::owner();
+    let root = b.root_position(id);
+    let foot = |b: &BattleController| b.mount_point(id, MountKind(0));
+    let [x, y, z] = foot(&b);
+    b.set_graphic_holder_height(id, Fp::from(1), Fp::from(2));
+    b.tick_tweens(Fp::from(1));
+    assert_eq!(foot(&b), [x, y, z - 0.75]);
+    let mut copy = b.clone();
+    b.set_graphic_holder_height(id, Fp::from(0), Fp::from(2));
+    for battle in [&mut b, &mut copy] {
+        battle.tick_tweens(Fp::from(1));
+    }
+    assert_eq!(foot(&b), [x, y, z - 0.1875]);
+    assert_eq!(foot(&copy), [x, y, z - 1.]);
+    assert_eq!(b.root_position(id), root);
+    b.recycle_unit(id);
+    assert!(b.unit(id).holder_tween.is_none());
+    let reset = b.unit(id).holder_position;
+    b.tick_tweens(Fp::from(1));
+    assert_eq!(b.unit(id).holder_position, reset);
+}
+
+#[test]
+fn a_holder_offset_does_not_replace_an_enemys_spine_or_root_height() {
+    use crate::engine::Fp;
+    let (mut b, id) = super::push_tests::hound();
+    let root = b.root_position(id);
+    let spine = b.enemy(id).height.spine;
+    let [x, y, z] = b.mount_point(id, MountKind(1));
+    b.set_graphic_holder_height(id, Fp::from(1), Fp::from(0));
+    let [u, v, raised] = b.mount_point(id, MountKind(1));
+    assert_eq!([u, v], [x, y]);
+    assert!(raised < z);
+    b.set_graphic_holder_height(id, Fp::from(0), Fp::from(0));
+    assert_eq!(b.mount_point(id, MountKind(1)), [x, y, z]);
+    assert_eq!(b.enemy(id).height.spine, spine);
+    assert_eq!(b.root_position(id), root);
+}
+
+#[test]
 fn a_muzzle_turns_and_a_point_in_the_axis_stays() {
     let (mut b, id) = turning(1314);
     let target = b.enemies().next().unwrap().0;

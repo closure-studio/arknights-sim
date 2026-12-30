@@ -125,20 +125,44 @@ pub(in crate::parts) enum CharacterAction {
     BoomberangLimit(bool),
     SearchBlockee,
     BlockMode(MotionMode),
+    ChangeBlockMode(Option<MotionMode>),
     AssignSkill { from: String, to: String },
+}
+
+fn read_block_mode(n: &mut Object<'_>) -> Result<MotionMode> {
+    one_of(
+        n,
+        "_blockMode",
+        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+        Data("require a motion mode"),
+    )
 }
 
 pub(in crate::parts) fn block_mode(
     n: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    let mode = one_of(
-        n,
-        "_blockMode",
-        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
-        Data("require a motion mode"),
-    )?;
+    let mode = read_block_mode(n)?;
     on_character(n, CharacterAction::BlockMode(mode))
+}
+
+pub(in crate::parts) fn change_block_mode(
+    n: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let mode = if n.bool("_resetToDefault")? {
+        n.ignore(Unused::Native, &["_blockMode"]);
+        None
+    } else {
+        if matches!(site.board.int("block_mode"), Some(v) if !(0..=1).contains(&v)) {
+            return Err(n.reject("block_mode", Data("require WALK or FLY")));
+        }
+        Some(read_block_mode(n)?)
+    };
+    Ok(Box::new(OnCharacter(
+        target(n, "_target")?,
+        CharacterAction::ChangeBlockMode(mode),
+    )))
 }
 
 pub(in crate::parts) fn assign_skill(
@@ -193,6 +217,17 @@ impl ActionNode for OnCharacter {
             }
             // 32F1428 / 2B536B8: block mode, not the character's own movement.
             CharacterAction::BlockMode(mode) => return b.unit(id).block.mode == *mode,
+            // 333D344: reset never consults the board, including when it holds a mode.
+            CharacterAction::ChangeBlockMode(mode) => {
+                let mode = match mode.map(|m| b.board(board).int("block_mode").unwrap_or(m as i32))
+                {
+                    None => None,
+                    Some(0) => Some(MotionMode::Walk),
+                    Some(1) => Some(MotionMode::Fly),
+                    _ => return false,
+                };
+                b.change_block_mode(id, mode);
+            }
             CharacterAction::SearchBlockee => b.search_blockee_at_once(id),
             // 335903C: the non-reset path alone reads cnt.
             CharacterAction::BoomberangLimit(reset) => {
