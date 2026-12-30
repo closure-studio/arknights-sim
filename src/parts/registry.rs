@@ -47,6 +47,7 @@ use super::env;
 pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Mainline12SightManager", env::sight_manager),
     ("Mainline15PrtsManager", env::prts),
+    ("Mainline17Manager", env::mainline17::read),
     ("TileMarkManager", env::marks),
     ("FeverSystemManager", env::fever),
     ("OxiFireRainSlotManager", env::rain),
