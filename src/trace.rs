@@ -1081,7 +1081,13 @@ pub fn simulate(
     limit: u32,
     record: bool,
 ) -> Result<Simulation, LoadError> {
-    let stage = Run::load(data, &header.stage_id, prefabs, &header.input)?;
+    let id = &header.stage_id;
+    let story = crate::stage::StoryState::cleared(id);
+    let mut opening = crate::read::Log::load(|log| data.opening(log, id, &header.input, &story))?;
+    // Trace 4 accepts only NORMAL in LoadAutoReplayGame (26D2B4C); 26EB240 uses it as final.
+    opening.difficulty = 1;
+    opening.diff_group = 0;
+    let stage = Run::load_with(data, id, prefabs, opening)?;
     let mut battle = BattleController::new(header.seed);
     if record {
         battle.record_trace();

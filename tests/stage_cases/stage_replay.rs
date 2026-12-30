@@ -72,6 +72,37 @@ fn a_changed_reference_bit_is_the_first_replay_difference() {
 }
 
 #[test]
+fn trace_replay_uses_the_recorded_difficulty_not_the_stage_or_group() {
+    use crate::common::{CUT, ID, Root, STAGES};
+    use arknights_sim::stage::Run;
+    use arknights_sim::trace::Header;
+
+    let header = Header {
+        resource: PREFABS.resource().into(),
+        stage_id: ID.into(),
+        seed: 0,
+        input: Default::default(),
+    };
+    for (field, value) in [("diffGroup", "TOUGH"), ("difficulty", "FOUR_STAR")] {
+        let mut cut = CUT.clone();
+        cut[STAGES]["stages"][ID][field] = json!(value);
+        let root = Root::write(&cut);
+        let data = root.data();
+        let ordinary = Run::load(&data, ID, &PREFABS, &header.input).unwrap();
+        assert_eq!(recorded(ordinary.into(), 0).game().unwrap().life_point(), 1);
+        let trace = simulate(&header, &data, &PREFABS, 1, true)
+            .unwrap()
+            .trace
+            .unwrap();
+        let life = trace.records.iter().find_map(|r| match r.event {
+            Event::Start { life, .. } => Some(life),
+            _ => None,
+        });
+        assert_eq!(life, Some(20));
+    }
+}
+
+#[test]
 fn frame_limit_is_independent_of_reference_and_recording() {
     let reference = open(&Path::new(REFERENCES).join(SMALLEST));
     let run =
