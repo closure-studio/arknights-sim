@@ -150,6 +150,26 @@ fn a5_bdhkgt_counts_the_origin_and_falls_back_to_the_farthest_in_line() {
 }
 
 #[test]
+fn tinman_prefers_the_farthest_tile_in_front_before_shuffling() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, owner, "skill/skchr_tinman_2", -6219421552040567171);
+    let root = b.root_tile(owner).unwrap();
+    let tile = |dx| crate::stage::GridPosition {
+        row: root.row,
+        col: root.col + dx,
+    };
+    for (direction, expected) in [(1, 2), (3, -2)] {
+        b.unit_mut(owner).direction = direction;
+        let mut found = vec![tile(1), tile(-1), tile(-2), tile(2)];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut found);
+        assert_eq!(found, [tile(expected)]);
+    }
+}
+
+#[test]
 fn r4_a1_chestnut_prefers_low_ep_but_treats_recovery_as_full() {
     let (mut b, a, c) = edited_neighbours(|_| {});
     let s = selector(&mut b, a, "skill/skchr_chnut_1", 5150379605545327938);

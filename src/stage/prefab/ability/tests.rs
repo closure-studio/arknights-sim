@@ -527,6 +527,11 @@ fn shipped_component_readers() {
             5892870981107375641,
         ),
         (
+            "GlobalUniqueBuffToTargetsBySelectorAbility",
+            "skchr_bryota_2",
+            -6953814720423788158,
+        ),
+        (
             "GloballUniqueBuffAbility",
             "enemy_5054_dqxi",
             8031359943629071614,

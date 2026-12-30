@@ -252,6 +252,40 @@ pub(in crate::parts) fn forward(
     tiles.truncate(selector.given.most);
 }
 
+/// 2B3160C/2B3452C: shrink before the general shuffle, but only with a facing character.
+pub(in crate::parts) fn front_first(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    use crate::math::{DIRECTIONS, EPS};
+    use crate::parts::node::r3_w3::fear::angle;
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+        return;
+    };
+    let Some(&face) = DIRECTIONS.get(usize::from(b.unit(owner).direction)) else {
+        return;
+    };
+    let (x, y) = b.ability_position(owner);
+    let rank = |tile: GridPosition| {
+        let (u, v) = tile.center();
+        let (dx, dy) = (u - x, v - y);
+        (angle(face, (dx, dy)), dx * dx + dy * dy)
+    };
+    // 2B3C8CC/2B3F6B4: tolerant comparisons need not be transitive.
+    for end in (1..tiles.len()).rev() {
+        for i in 0..end {
+            let (a, d) = rank(tiles[i]);
+            let (other, dist) = rank(tiles[i + 1]);
+            if a > other + EPS || (a >= other - EPS && d < dist - EPS) {
+                tiles.swap(i, i + 1);
+            }
+        }
+    }
+    tiles.truncate(selector.given.most);
+}
+
 /// 2B318B4: shrink before the general shuffle in OnPostFilter, even when unsorted.
 pub(in crate::parts) fn nearest_vacant(
     b: &mut BattleController,
