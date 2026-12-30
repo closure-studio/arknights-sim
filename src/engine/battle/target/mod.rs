@@ -58,9 +58,7 @@ impl BattleController {
             let trigger = self.unit(id).triggers[trigger.0].clone();
             self.reset_trigger(&trigger, targeting);
         }
-        if let Some(range) = self.hit_range_id(id) {
-            self.register_hit_range(id, range);
-        }
+        self.register_hit_range(id);
     }
 
     /// OnAbilityRangeForwardExtend: a new value goes to the abilities of the current mode and those beside the

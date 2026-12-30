@@ -1283,18 +1283,30 @@ fn a_range_beside_the_body_does_not_turn() {
     assert_eq!(found(&b, false), [first]);
 }
 
+#[derive(Debug)]
+struct HitRange(Option<Arc<str>>);
+impl UnitClass for HitRange {
+    fn hit_range_id(&self, _: &BattleController, _: InstanceId) -> Option<Arc<str>> {
+        self.0.clone()
+    }
+}
+
 /// RangeIdHitRangeProvider 2BD3A90, asked with the tile of whoever attacks: everyone registered must agree, and an
-/// unknown range lets everyone in. `_ignoreHitRange` does not ask.
+/// unknown or empty range lets everyone in. `_ignoreHitRange` does not ask.
 #[test]
 fn a_hit_range_lets_in_the_tiles_of_a_range_alone() {
     let (mut b, operator, [first, _]) = field([(5., 4.), (0., 0.)]);
-    let cross = |b: &mut BattleController, range: &str| b.register_hit_range(first, range.into());
+    let set_range = |b: &mut BattleController, range: Option<&str>| {
+        b.unit_mut(first).class = Arc::new(HitRange(range.map(Arc::from)));
+    };
     let finder = Finder::circle(100., json!({ "_maxNum": 9 }));
     let near = |b: &BattleController| finder.found(b, operator).contains(&first);
-    cross(&mut b, "none");
+    set_range(&mut b, Some("none"));
+    assert!(near(&b));
+    set_range(&mut b, Some(""));
     assert!(near(&b));
     // The four beside it and its own.
-    cross(&mut b, "x-5");
+    set_range(&mut b, Some("x-5"));
     assert!(near(&b));
     place(&mut b, first, (6., 4.));
     assert!(!near(&b));
@@ -1302,10 +1314,7 @@ fn a_hit_range_lets_in_the_tiles_of_a_range_alone() {
     assert!(blind.found(&b, operator).contains(&first));
     place(&mut b, first, (5., 3.));
     assert!(near(&b));
-    cross(&mut b, "none");
-    b.unit_mut(first)
-        .hit_ranges
-        .retain(|(name, _)| &**name == "none");
+    set_range(&mut b, None);
     place(&mut b, first, (8., 1.));
     assert!(near(&b));
 }
@@ -1930,7 +1939,7 @@ fn a_selector_of_tiles_asks_the_map() {
     };
     assert_eq!(found(&b, given).0, all[..3]);
     // 2B3BC58, 2BD3DA0: from where its own unit can be hit does not limit which tiles it chooses.
-    b.register_hit_range(operator, "x-4".into());
+    b.unit_mut(operator).class = Arc::new(HitRange(Some("x-4".into())));
     assert_eq!(found(&b, tiles(json!({}), json!({}))).0, all);
 
     // TileTrigger 2B4B09C, every 5 frames, with its own unit as the target (2B4AEA8).

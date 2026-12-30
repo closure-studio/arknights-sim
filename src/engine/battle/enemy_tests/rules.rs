@@ -837,6 +837,65 @@ fn damage_reads_the_count_of_a_ristar_in_its_modes() {
     assert_eq!(count(&b), 0);
 }
 
+/// 2BCA530, 2BD3A90, 2BA4638, 2BA4428: RangeIdHitRangeProvider is registered on every unit and reads `hitRangeId`
+/// on each check, so switching a ristar between limited (`[0, 3]`) and unlimited modes changes who can hit it.
+#[test]
+fn ristar_hit_range_follows_its_mode() {
+    use super::super::search_tests::Finder;
+    use serde_json::json;
+
+    let finder = Finder::circle(100., json!({ "_maxNum": 9 }));
+    let hits = |b: &BattleController, op, id| finder.found(b, op).contains(&id);
+
+    let mut run = load(
+        "act25side_08",
+        &[(SPOT, 1, (3, 3), 1), ("char_503_rang", 1, (4, 4), 1)],
+    );
+    run.initial = run.cap;
+    let mut b = start(run);
+    advance_until(&mut b, |b| {
+        find(b, "enemy_1334_ristar").is_some()
+            && b.bottom(at(3, 3)).is_some()
+            && b.bottom(at(4, 4)).is_some()
+    });
+    let id = find(&b, "enemy_1334_ristar").unwrap();
+    let inside = b.bottom(at(3, 3)).unwrap();
+    let outside = b.bottom(at(4, 4)).unwrap();
+    b.set_position(id, (3., 3.));
+
+    // Default mode 0 is in _modeIndexToUseHitRange ([0, 3]) with _hitRangeId "x-5".
+    assert_eq!(b.unit(id).mode, 0);
+    assert!(hits(&b, inside, id));
+    assert!(!hits(&b, outside, id));
+
+    // Mode 1 is outside _modeIndexToUseHitRange: both operators can hit it.
+    assert!(b.switch_ability_mode(id, 1, true, false, false));
+    assert!(hits(&b, inside, id));
+    assert!(hits(&b, outside, id));
+
+    // Switching back to a limited mode restores the range check.
+    assert!(b.switch_ability_mode(id, 3, true, false, false));
+    assert!(hits(&b, inside, id));
+    assert!(!hits(&b, outside, id));
+
+    // Counterexample: a unit without a hitRangeId is still hit from everywhere.
+    let mut run = load(
+        "main_01-01",
+        &[(SPOT, 1, (3, 5), 1), ("char_503_rang", 1, (4, 5), 1)],
+    );
+    run.initial = run.cap;
+    let mut plain = start(run);
+    advance_until(&mut plain, |b| {
+        find(b, HOUND).is_some() && b.bottom(at(3, 5)).is_some() && b.bottom(at(4, 5)).is_some()
+    });
+    let hound_id = find(&plain, HOUND).unwrap();
+    let inside = plain.bottom(at(3, 5)).unwrap();
+    let outside = plain.bottom(at(4, 5)).unwrap();
+    plain.set_position(hound_id, (4., 3.));
+    assert!(hits(&plain, inside, hound_id));
+    assert!(hits(&plain, outside, hound_id));
+}
+
 /// 2BA34B4, 2BA3C18 with the root of enemy_1526_sfsui: as it appears, a token comes onto each tile beneath it but
 /// those that have one already, and its SP begin anew.
 #[test]

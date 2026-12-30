@@ -57,9 +57,12 @@ pub(crate) trait HitRangeProvider: Debug + Send + Sync + UnwindSafe + RefUnwindS
     }
 }
 
-/// Unit.RangeIdHitRangeProvider 2BD3A90: only from the tiles of this range of the unit.
+/// Unit.RangeIdHitRangeProvider.RANGE_ID_HIT_RANGE_CHECKER_PROVIDER (2BD3A14).
+const RANGE_ID_PROVIDER: &str = "RANGE_ID_HIT_RANGE_CHECKER_PROVIDER";
+
+/// Unit.RangeIdHitRangeProvider 2BD3A90: only from the tiles of the unit's current `hitRangeId`.
 #[derive(Debug)]
-struct RangeIdHitRange(Arc<str>);
+struct RangeIdHitRange;
 
 impl HitRangeProvider for RangeIdHitRange {
     fn reaches(
@@ -69,8 +72,11 @@ impl HitRangeProvider for RangeIdHitRange {
         _: Option<InstanceId>,
         from: GridPosition,
     ) -> bool {
+        let Some(range_id) = battle.hit_range_id(id).filter(|id| !id.is_empty()) else {
+            return true;
+        };
         let game = battle.game().expect("units exist only in a game");
-        let Some(range) = game.run.ranges.get(&*self.0) else {
+        let Some(range) = game.run.ranges.get(&*range_id) else {
             return true;
         };
         let own = battle.grid(id);
@@ -115,14 +121,9 @@ impl BattleController {
         game.stage().map.contains(tile)
     }
 
-    /// HitRangeManager.Register 27C4DA8. One of a name that is there already is refused.
-    pub(in crate::engine::battle) fn register_hit_range(
-        &mut self,
-        id: InstanceId,
-        range: Arc<str>,
-    ) {
-        let provider = Arc::new(RangeIdHitRange(range.clone()));
-        self.limit_hits(id, range, provider);
+    /// Unit.OnInit 2BCA530, RangeIdHitRangeProvider 2BCB818 / 2BD3A14.
+    pub(in crate::engine::battle) fn register_hit_range(&mut self, id: InstanceId) {
+        self.limit_hits(id, RANGE_ID_PROVIDER.into(), Arc::new(RangeIdHitRange));
     }
     pub(crate) fn limit_hits(
         &mut self,
