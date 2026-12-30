@@ -297,12 +297,11 @@ fn a_clip_without_an_end_animation_runs_on_through_a_skill() {
     }
 }
 
-#[test]
-fn a_channel_plays_each_clip_at_its_own_rate_not_the_ability_average() {
+fn start_channel(character: &str, level: i32, skill: i32) -> (BattleController, InstanceId) {
     let (data, prefabs) = &*DATA;
-    let mut input = input(&[("char_017_huang", 1, (2, 2), 1)]);
+    let mut input = input(&[(character, 1, (2, 2), 1)]);
     let own = &mut input.squad[0];
-    (own.phase, own.level, own.skill, own.skill_level) = (2, 90, 2, 7);
+    (own.phase, own.level, own.skill, own.skill_level) = (2, level, skill, 7);
     let mut run = Run::load(data, "main_00-01", prefabs, &input).unwrap();
     run.initial = run.cap;
     run.stage.waves[0].fragments[0].pre_delay = 1000.;
@@ -311,6 +310,26 @@ fn a_channel_plays_each_clip_at_its_own_rate_not_the_ability_average() {
     let id = only(&b);
     fill(&mut b, id);
     assert!(b.use_skill(id));
+    (b, id)
+}
+
+#[test]
+fn withdrawing_during_a_channel_cancels_the_pending_end_clip() {
+    let (mut b, id) = start_channel("char_401_elysm", 80, 1);
+    advance_until(&mut b, |b| {
+        b.unit(id)
+            .playback
+            .as_ref()
+            .is_some_and(|p| p.spine_name() == "Skill_2_Loop")
+    });
+    assert!(b.withdraw(id, false, false, true));
+    run_to(&mut b, 600);
+    assert!(b.operators().next().is_none());
+}
+
+#[test]
+fn a_channel_plays_each_clip_at_its_own_rate_not_the_ability_average() {
+    let (mut b, id) = start_channel("char_017_huang", 90, 2);
     for key in ["Skill_2_Begin", "Skill_2_Loop", "Skill_2_Loop_End"] {
         advance_until(&mut b, |b| {
             b.unit(id)
