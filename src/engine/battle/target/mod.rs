@@ -86,8 +86,8 @@ impl BattleController {
         }
     }
 
-    /// isStillMotionTargetFreeWithImmuneFlag 27B55F0 for a source that `walks`. An operator compares its block
-    /// mode, which is WALK (2B67C98).
+    /// isStillMotionTargetFreeWithImmuneFlag: Character compares block mode (2B67D44),
+    /// Entity compares changeable motion mode (27B5698).
     pub(crate) fn is_motion_target_free(
         &self,
         id: InstanceId,
@@ -95,7 +95,8 @@ impl BattleController {
         walks: bool,
     ) -> bool {
         let flags = &self.unit(id).attributes.flags;
-        flags.has_beside(Flag::MotionTargetFree, spared) && self.on_ground(id) != walks
+        flags.has_beside(Flag::MotionTargetFree, spared)
+            && (self.block_mode(id) == MotionMode::Walk) != walks
     }
     /// Whether Entity.changeableMotionMode is WALK, as that of an operator is.
     pub(crate) fn on_ground(&self, id: InstanceId) -> bool {

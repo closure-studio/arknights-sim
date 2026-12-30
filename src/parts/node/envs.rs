@@ -27,6 +27,8 @@ type Node = Result<Box<dyn ActionNode>>;
 enum Rope {
     Count(Target, Comparison, i32),
     Collect(Target),
+    Cut(Target),
+    Finish(Target, Option<String>),
     Burn(Target, String, Burn),
 }
 #[derive(Debug)]
@@ -43,6 +45,15 @@ pub(in crate::parts) fn rope_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 }
 pub(in crate::parts) fn collect_rope(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Rope::Collect(target(o, "_targetType")?)))
+}
+pub(in crate::parts) fn cut_rope(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Rope::Cut(target(o, "_sourceType")?)))
+}
+pub(in crate::parts) fn finish_rope_shots(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Rope::Finish(
+        target(o, "_targetType")?,
+        super::optional_key(o, "_projectileKey")?,
+    )))
 }
 pub(in crate::parts) fn burn_rope(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let source = target(o, "_sourceType")?;
@@ -82,7 +93,11 @@ impl ActionNode for Rope {
         s: &mut Snapshot,
     ) -> bool {
         let who = match self {
-            Self::Count(who, ..) | Self::Collect(who) | Self::Burn(who, ..) => *who,
+            Self::Count(who, ..)
+            | Self::Collect(who)
+            | Self::Cut(who)
+            | Self::Finish(who, _)
+            | Self::Burn(who, ..) => *who,
         };
         let Some(id) = b.action_target(s, who) else {
             return false;
@@ -95,6 +110,17 @@ impl ActionNode for Rope {
                         .is_some_and(|n| op.test(Fp::from(n), Fp::from(*value)));
             }
             Self::Collect(_) => return b.is_character(id) && b.collect_rope(id),
+            // 3164698 / 31642F4
+            Self::Cut(_) => return b.is_character(id) && b.cut_rope(id),
+            Self::Finish(_, key) => {
+                let key = b
+                    .board(board)
+                    .text(super::projectile::KEY)
+                    .or(key.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                return b.is_character(id) && b.finish_rope_shots(id, &key);
+            }
             Self::Burn(_, key, kind) => (key, kind),
         };
         // 3164D70, 282FEA0, 2830260: both burns reuse the last collection.
