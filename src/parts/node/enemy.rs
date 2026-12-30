@@ -9,8 +9,10 @@ use crate::read::{Fields, Object, Result, Rule::Data, Unused, every};
 use crate::stage::{GridPosition, map::MotionMode, prefab::BlockCondition};
 
 mod blink;
+mod enemy_force_trace_position;
 pub(super) use blink::location;
 pub(in crate::parts) use blink::read as blink;
+pub(in crate::parts) use enemy_force_trace_position::read as force_trace;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +31,9 @@ enum Action {
     Block(BlockCondition),
     Motion(Option<i32>),
     UpdateTile(bool),
+    CheckTracing,
+    StopTrace,
+    ForceTrace(enemy_force_trace_position::Trace),
     Release,
     KillToken(Option<String>),
     Height {
@@ -132,6 +137,29 @@ pub(in crate::parts) fn block(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
         Action::Block(condition),
     )))
 }
+pub(in crate::parts) fn check_tracing(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_ownerType")?,
+        Action::CheckTracing,
+    )))
+}
+
+pub(in crate::parts) fn stop_trace(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(target(v, "_target")?, Action::StopTrace)))
+}
+
+// ClearTraceIfExist 2B8357C → MarkReached 297D884, without allocating a trace cursor.
+fn clear_trace(b: &mut BattleController, id: crate::engine::InstanceId) {
+    use crate::entity::cursor::{At, Slot};
+    let at = At {
+        id,
+        slot: Slot::Trace,
+    };
+    if b.has_cursor(at) {
+        b.cursor_mut(at).marked = true;
+    }
+}
+
 pub(in crate::parts) fn update_tile(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
         target(v, "_ownerType")?,
@@ -288,6 +316,11 @@ impl ActionNode for Command {
                 b.change_motion(id, mode);
             }
             _ if !b.is_enemy(id) => return false,
+            // 32DFD00: slot 227, including the trace ability override (2B7DA1C).
+            Action::CheckTracing => return b.uses_trace_cursor(id),
+            // 3364A44: a missing cursor is still success.
+            Action::StopTrace => clear_trace(b, id),
+            Action::ForceTrace(trace) => return trace.execute(b, id, s),
             // 3346694 → 2B78BB0: replaces the condition until enemy reset, not buff end.
             Action::Block(condition) => b.enemy_mut(id).block_condition.clone_from(condition),
             // 336557C, 3343B70. The latter also kills an unfinished block slide.

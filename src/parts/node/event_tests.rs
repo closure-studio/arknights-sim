@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 mod a3;
+mod a6;
 mod aim;
 mod b1;
 mod b3;

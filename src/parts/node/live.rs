@@ -32,6 +32,7 @@ enum Live {
         edit: Option<Edit>,
     },
     TileMode(Vec<i32>, bool),
+    RefreshTile(Target),
     Switch {
         owner: bool,
         reed: bool,
@@ -189,6 +190,10 @@ pub(in crate::parts) fn rewrite(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         edit,
     }))
 }
+pub(in crate::parts) fn refresh_tile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Live::RefreshTile(target(o, "_targetType")?)))
+}
+
 pub(in crate::parts) fn tile_mode(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Live::TileMode(
         o.numbers("_modes")?,
@@ -410,6 +415,28 @@ impl ActionNode for Live {
                     b.suicide(id, true, true);
                 }
                 ok
+            }
+            // 32B8D54 → 2987C34/298D3C0: refresh tile grants, not reborn events or auras.
+            Self::RefreshTile(who) => {
+                let Some(id) = b.action_target(s, *who).filter(|&id| b.alive(id)) else {
+                    return false;
+                };
+                let Some(at) = b.root_tile(id) else {
+                    return false;
+                };
+                if let Some(def) = &b.tile(at).terrain {
+                    let options = crate::engine::TargetOptions::bind_from(
+                        def.options.clone(),
+                        b,
+                        def.side,
+                        crate::engine::ObjectPtr::NULL,
+                    );
+                    if options.verify(b, id) {
+                        b.grant_tile(at, id, false, false);
+                        b.grant_tile(at, id, true, false);
+                    }
+                }
+                true
             }
             // 32B9130–9214: exclusion inverts membership, not the dynamic-tile check.
             Self::TileMode(modes, exclude) => s
