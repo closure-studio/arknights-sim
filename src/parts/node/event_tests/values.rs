@@ -19,15 +19,17 @@ fn deploy_cost_checks_the_buff_owners_live_born_state() {
 }
 
 #[test]
-fn dufrbl_death_effect_needs_its_owner_but_no_draws() {
-    let action = &template("enemy_dufrbl_t")["eventToActions"]["ON_BUFF_FINISH"][0];
-    let list = load(json!([action])).unwrap();
-    let (mut b, _, _, mut s) = owner();
-    let before = b.random_trivial().drawn;
-    assert!(b.run_actions(&list, None, BUFF, &mut s));
-    assert_eq!(b.random_trivial().drawn, before);
-    s.buff = None;
-    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+fn dufrbl_trail_and_death_effects_need_their_owner_but_no_draws() {
+    let events = &template("enemy_dufrbl_t")["eventToActions"];
+    for event in ["ON_BUFF_START", "ON_BUFF_FINISH"] {
+        let list = load(json!([events[event][0]])).unwrap();
+        let (mut b, _, _, mut s) = owner();
+        let before = b.random_trivial().drawn;
+        assert!(b.run_actions(&list, None, BUFF, &mut s));
+        assert_eq!(b.random_trivial().drawn, before);
+        s.buff = None;
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    }
 }
 
 #[test]
