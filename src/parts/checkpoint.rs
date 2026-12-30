@@ -265,6 +265,24 @@ impl CheckpointClass for MapOffsetMove {
 #[derive(Debug)]
 pub(super) struct WaitForSeconds;
 
+// 297C654 / 2978FF4: zeroing the timer does not begin the next point yet.
+pub(super) fn skip_wait(b: &mut BattleController, at: At, skip: bool) -> bool {
+    let cursor = b.cursor_mut(at);
+    let Some(point) = cursor
+        .points
+        .get_mut(cursor.index)
+        .filter(|p| p.data.kind == 1)
+    else {
+        return false;
+    };
+    if skip {
+        b.move_next(at);
+    } else {
+        point.time = Fp::default();
+    }
+    true
+}
+
 impl CheckpointClass for WaitForSeconds {
     fn begin(&self, battle: &mut BattleController, at: At, index: usize) {
         let point = &mut battle.cursor_mut(at).points[index];
