@@ -36,7 +36,7 @@ mod impact;
 mod next;
 mod spatial;
 mod tiles_r4;
-mod token_projectile;
+pub(super) mod token_projectile;
 mod values;
 mod w3_r3;
 
@@ -78,10 +78,10 @@ fn load_with_plan(
     *plan = t.animation;
     list
 }
-fn node(key: &str, name: &str, bad_field: &str) -> ActionList {
+pub(super) fn node(key: &str, name: &str, bad_field: &str) -> ActionList {
     checked_node(row(key, name), bad_field)
 }
-fn checked_node(mut real: Value, bad_field: &str) -> ActionList {
+pub(super) fn checked_node(mut real: Value, bad_field: &str) -> ActionList {
     let list = load(json!([real])).unwrap();
     assert!(real.get(bad_field).is_some());
     real[bad_field] = json!({"invalid":true});
@@ -89,7 +89,7 @@ fn checked_node(mut real: Value, bad_field: &str) -> ActionList {
     assert!(error.contains(FILE) && error.contains(bad_field), "{error}");
     list
 }
-fn owner() -> (Battle, InstanceId, InstanceId, Snapshot) {
+pub(super) fn owner() -> (Battle, InstanceId, InstanceId, Snapshot) {
     let (b, id, other) = edited_neighbours(|_| {});
     let mut s = b.snapshot();
     s.source = Some(id);

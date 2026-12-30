@@ -4,7 +4,7 @@ use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::entity::Flag;
-use crate::read::{Object, Result, Unused};
+use crate::read::{Fields, Object, Result, Unused};
 
 /// Which buffs with its key a FinishBuffsById ends, and how.
 #[derive(Debug)]
@@ -157,6 +157,52 @@ impl ActionNode for FinishBuffsById {
             for id in characters {
                 if !remove(battle, id) {
                     break;
+                }
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct FinishSeveral {
+    target: ActionTargetType,
+    keys: Vec<String>,
+    decrement: bool,
+    update: bool,
+}
+
+pub(in crate::parts) fn several(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(FinishSeveral {
+        target: target(o, "_targetType")?,
+        keys: o.words("_buffKeys")?,
+        decrement: o.bool("_decCntIfStack")?,
+        update: o.bool("_updateOverrideMap")?,
+    }))
+}
+
+impl ActionNode for FinishSeveral {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 31B0120 / 31B0254: resolve once before removal callbacks, even for repeated keys.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if let Some(id) = b.action_target(s, self.target) {
+            for key in &self.keys {
+                if self.decrement {
+                    b.unstack_buffs(id, key, None, (1, self.update));
+                } else {
+                    b.remove_buffs(id, key, None);
                 }
             }
         }
