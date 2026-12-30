@@ -84,6 +84,28 @@ pub(in crate::parts) fn hp_then_ep(b: &mut BattleController, id: InstanceId, _: 
     (prior.below(Fp::from(1)) || weight.below(max)).then_some(Weights { prior, weight })
 }
 
+/// 2B08A98: same full-gauge exclusion as 2B08888, but EP takes precedence.
+pub(in crate::parts) fn ep_then_hp(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let Weights { prior, weight } = hp_then_ep(b, id, source)?;
+    Some(Weights {
+        prior: weight,
+        weight: prior,
+    })
+}
+
+/// 2B0A048: recovery lowers priority without excluding the candidate.
+pub(in crate::parts) fn not_recovering(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, Fp::from(i32::from(b.unit(id).ep.recovering)))
+}
+
 fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
     let weight = -battle.hatred(id);
     Some(Weights { prior, weight })
