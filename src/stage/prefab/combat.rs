@@ -267,6 +267,9 @@ pub(super) fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
         let points = points.elements().into_iter().flatten();
         points.filter_map(|p| kind(p.field.value)).collect()
     };
+    if d.declares("_mountPointForProjectiles") {
+        return d.get("_mountPointForProjectiles").map_or(Vec::new(), all);
+    }
     let mut mounts = match d.get("_mountGroup") {
         Ok(group) if d.is("_useMountGroup", 1) => group.get("mountPoints").map_or(Vec::new(), all),
         _ => d

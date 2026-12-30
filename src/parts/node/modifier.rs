@@ -22,6 +22,7 @@ type Node = Result<Box<dyn ActionNode>>;
 enum OnModifier {
     Ensure(Option<String>),
     Cancel(CancelReason),
+    IgnoreCancel(u32),
     CancelledBy(CancelReason),
     HpFloor,
     IsDamage,
@@ -76,6 +77,12 @@ fn cancel_reason(n: &mut Object<'_>) -> Result<CancelReason> {
 
 pub(in crate::parts) fn cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(OnModifier::Cancel(cancel_reason(n)?)))
+}
+
+pub(in crate::parts) fn ignore_cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnModifier::IgnoreCancel(
+        super::damage::ignore_cancel(n)?,
+    )))
 }
 
 pub(in crate::parts) fn cancelled_by(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -133,6 +140,8 @@ impl ActionNode for OnModifier {
                 return m.target_type() == *target
                     && crate::parts::target::tile::compare(m.real_delta, *op, Fp::default());
             }
+            // 3278648, 29D1150: NONE leaves the existing mask intact and still succeeds.
+            Self::IgnoreCancel(mask) => m.ignore_cancel |= mask,
             // 3278BC0: the next node still runs if cancellation was ignored.
             Self::Cancel(reason) => {
                 m.cancel(*reason);

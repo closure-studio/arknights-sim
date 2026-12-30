@@ -119,6 +119,11 @@ fn flying<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Flying {
     b.ability_mut(a).own.get_mut()
 }
 
+pub(super) fn track(b: &mut BattleController, a: &AbilityRef, id: InstanceId) {
+    let shot = ObjectPtr::new(b, id);
+    flying(b, a).shots.push(shot);
+}
+
 impl Shooting {
     /// _GetMountPoint 303577C.
     fn mount(&self, b: &mut BattleController, a: &AbilityRef) -> MountKind {
@@ -258,8 +263,7 @@ impl<K: RangedKind> Ranged<K> {
         let Some(id) = self.kind.create(b, a, &self.own, target) else {
             return;
         };
-        let shot = ObjectPtr::new(b, id);
-        flying(b, a).shots.push(shot);
+        track(b, a, id);
     }
     fn to_first_places(&self, b: &BattleController, a: &AbilityRef) -> bool {
         self.kind.first_places() && b.ability(a).cast.spells >= 1

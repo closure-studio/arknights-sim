@@ -293,6 +293,20 @@ impl Talents {
             // 2B5CE00: the row as it is, without what the talents and the flow make of it for a trait ability.
             combat.trait_board = row.map(|c| Arc::new(c.board.blackboard.clone()));
         }
+        if combat
+            .abilities
+            .iter()
+            .any(|a| a.name == "MultiChargeRangedAttack")
+            && !result.own_trait.first().is_some_and(|k| {
+                own.is_some_and(|a| a.ability.path_id == combat.abilities[k.0].path)
+            })
+        {
+            return Err(log.refuse(
+                file,
+                format!("squad[{}].{}._traitAbility", m.card, m.character),
+                Data("charge attacks require the original counter component"),
+            ));
+        }
         // 3150A78 reads both scales from the final trait board, not the board of the heal.
         if let Some(board) = combat.trait_board.as_ref().filter(|_| graph.trait_heal) {
             for key in ["heal_scale", "ep_heal_ratio"] {

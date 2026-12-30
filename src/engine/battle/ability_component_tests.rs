@@ -1056,6 +1056,10 @@ fn sequence_follows_a_parallel_group_and_an_abnormal_end_stops_it_without_always
     let parent = &parts[4];
     b.give_ability(parent, id, &assignment());
     b.attach_ability(parent, id, false);
+    let signal = |i: usize| b.ability(&parts[i]).signal.as_deref();
+    assert_eq!(signal(0), Some("test.1.1"));
+    assert_eq!(signal(1), Some("test.1.2"));
+    assert_eq!(signal(3), Some("test.2"));
     assert!(b.unit(id).attached.ends_with(&[
         parent.clone(),
         parts[2].clone(),

@@ -39,6 +39,7 @@ enum Op {
         value: f32,
     },
     Modify {
+        from_trait: Option<Target>,
         key: String,
         from: Option<String>,
         value: f32,
@@ -207,8 +208,9 @@ pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
         value: o.float("_value")?,
     }))
 }
-pub(in crate::parts) fn modify(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+pub(in crate::parts) fn modify(o: &mut Object<'_>, from_trait: bool) -> Node {
     Ok(Box::new(Op::Modify {
+        from_trait: from_trait.then(|| target(o, "_targetType")).transpose()?,
         key: o.word("_blackboardKeys")?.unwrap_or_default(),
         from: o.word("_fromBlackboardKeys")?,
         value: o.float("_value")?,
@@ -399,8 +401,9 @@ impl ActionNode for Op {
                 b.write(src, &key, v);
                 true
             }
-            // 3337EB4: ContainsKey accepts text, TryGetFP does not. Only a copied FP can be added.
+            // 3337EB4 / 33754E4: ContainsKey accepts text, TryGetFP does not. Only a copied FP can be added.
             Self::Modify {
+                from_trait,
                 key,
                 from,
                 value,
@@ -410,7 +413,21 @@ impl ActionNode for Op {
                 if key.is_empty() || src.is_none() {
                     return false;
                 }
-                let bb = b.board(src);
+                let bb = if let Some(who) = from_trait {
+                    let Some(id) = b.action_target(s, *who).filter(|&id| b.is_character(id)) else {
+                        return false;
+                    };
+                    // 2B47D54: resolve the component, not a snapshot of its initial board.
+                    let Some(a) = b
+                        .own_trait_ability(id)
+                        .or_else(|| b.talent_ability(id, b.character_data(id).trait_as_talent?))
+                    else {
+                        return false;
+                    };
+                    b.board(Some(&b.ability(&a).board))
+                } else {
+                    b.board(src)
+                };
                 if *check && !from.as_ref().is_some_and(|k| bb.has(k)) {
                     return false;
                 }

@@ -44,6 +44,7 @@ impl ActionNode for Manhattan {
 #[derive(Debug)]
 pub(in crate::parts) enum CharacterAction {
     Trait(bool),
+    BoomberangLimit(bool),
     SearchBlockee,
     AssignSkill { from: String, to: String },
 }
@@ -99,6 +100,15 @@ impl ActionNode for OnCharacter {
                 );
             }
             CharacterAction::SearchBlockee => b.search_blockee_at_once(id),
+            // 335903C: the non-reset path alone reads cnt.
+            CharacterAction::BoomberangLimit(reset) => {
+                use crate::parts::ability::boomberang;
+                let Some(a) = boomberang::component(b, id) else {
+                    return false;
+                };
+                let limit = (!reset).then(|| b.board(board).int("cnt").unwrap_or(1));
+                boomberang::change_limit(b, &a, limit);
+            }
             CharacterAction::Trait(true) => b.attach_trait(id),
             CharacterAction::Trait(false) => {
                 for key in b.character_data(id).own_trait.clone() {
@@ -247,40 +257,57 @@ impl ActionNode for TerrainAction {
 /// The entry that Knockback reads (327A4BC).
 const FORCE: &str = "force";
 
-/// Knockback 327A3D8.
+#[derive(Debug)]
+enum Push {
+    Away(Option<i32>),
+    Toward,
+    Facing { turns: bool },
+}
+
+/// Knockback 327A3D8, DragTowardSource 327BA40, KnockBackWithCharacterDirection 327B344.
 #[derive(Debug)]
 struct Knockback {
     source: ActionTargetType,
     target: ActionTargetType,
-    /// `_useSourceDirection`, with how much less the level is for a target that is not in that direction.
-    aimed: Option<i32>,
+    push: Push,
     forces: Forces,
-    toward: bool,
 }
 
 pub(in crate::parts) fn knockback(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
-    toward: bool,
 ) -> Result<Box<dyn ActionNode>> {
-    let forces = site
-        .t
-        .forces(site.user.log, "pushForces", "pushForceZeroIndex");
-    let (source, target) = (target(node, "_source"), target(node, "_target"));
-    let aimed = if toward {
-        None
-    } else {
-        let less = node.int("_decreaseForceLevelWhenNotInDirection");
-        node.bool("_useSourceDirection")?
-            .then_some(less)
-            .transpose()?
-    };
+    let less = node.int("_decreaseForceLevelWhenNotInDirection");
+    let aimed = node
+        .bool("_useSourceDirection")?
+        .then_some(less)
+        .transpose()?;
+    push(node, site, Push::Away(aimed))
+}
+
+pub(in crate::parts) fn drag(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    push(node, site, Push::Toward)
+}
+
+pub(in crate::parts) fn directional_knockback(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let turns = !node.bool("_dontChangeFaceByDirection")?;
+    push(node, site, Push::Facing { turns })
+}
+
+fn push(node: &mut Object<'_>, site: &mut Site<'_, '_>, push: Push) -> Result<Box<dyn ActionNode>> {
     Ok(Box::new(Knockback {
-        toward,
-        source: source?,
-        target: target?,
-        aimed,
-        forces: forces?,
+        source: target(node, "_source")?,
+        target: target(node, "_target")?,
+        push,
+        forces: site
+            .t
+            .forces(site.user.log, "pushForces", "pushForceZeroIndex")?,
     }))
 }
 
@@ -303,30 +330,41 @@ impl ActionNode for Knockback {
         let Some((source, target)) = source.zip(target) else {
             return false;
         };
+        // 327B538/55C require a Character and an Enemy, not just two units.
+        if matches!(self.push, Push::Facing { .. }) && !battle.is_character(source) {
+            return false;
+        }
         let more = battle.board(board).int(FORCE).unwrap_or(0);
         let mut level = battle.force_level(source, target, more);
-        // 327A5E4-F8, of any unit.
-        let [from, to] = [source, target].map(|id| battle.root_position(id));
-        let away = (to[0] - from[0], to[1] - from[1]);
         let own = battle.unit(source).direction;
-        let mut to = if self.toward {
-            nds((from[0] - to[0], from[1] - to[1]))
-        } else {
-            nds(away)
-        };
-        if let Some(less) = self.aimed {
-            if parse_direction(away, 0.) == own && away.0 * away.0 + away.1 * away.1 > 0.0625 {
-                to = DIRECTIONS[usize::from(own)];
-            } else {
-                level -= less;
+        let (to, turns) = match self.push {
+            // 327B65C–6B4: no test of distance or alignment.
+            Push::Facing { turns } => (DIRECTIONS[usize::from(own)], turns),
+            Push::Toward => {
+                let [from, to] = [source, target].map(|id| battle.root_position(id));
+                (nds((from[0] - to[0], from[1] - to[1])), false)
             }
-        }
+            Push::Away(aimed) => {
+                let [from, to] = [source, target].map(|id| battle.root_position(id));
+                let away = (to[0] - from[0], to[1] - from[1]);
+                let mut to = nds(away);
+                if let Some(less) = aimed {
+                    if parse_direction(away, 0.) == own
+                        && away.0 * away.0 + away.1 * away.1 > 0.0625
+                    {
+                        to = DIRECTIONS[usize::from(own)];
+                    } else {
+                        level -= less;
+                    }
+                }
+                (to, true)
+            }
+        };
         let force = self.forces.at(level);
         if force <= EPS {
-            // DragTowardSource (327BA40) succeeds even when the target is too heavy.
-            return self.toward;
+            return matches!(self.push, Push::Toward);
         }
-        battle.knock_back(target, to, force, !self.toward);
+        battle.knock_back(target, to, force, turns);
         true
     }
 }

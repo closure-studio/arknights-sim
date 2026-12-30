@@ -28,7 +28,7 @@ fn shared(n: &mut Object<'_>, field: &str) -> Result<u32> {
     )
 }
 
-fn ignore_cancel(n: &mut Object<'_>) -> Result<u32> {
+pub(super) fn ignore_cancel(n: &mut Object<'_>) -> Result<u32> {
     let field = n.get("_ignoreCancelReasonMask")?;
     field.string()?.split(',').try_fold(0, |mask, part| {
         let bit = match part.trim() {
@@ -925,6 +925,63 @@ impl ActionNode for Vampire {
             let ptr = ObjectPtr::new(b, id);
             let mut heal = Modifier::heal(amount, Some(ptr), ptr);
             b.apply_modifier(id, &mut heal, false);
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+struct HealViaDamage {
+    owner: Target,
+    ability: String,
+    scale: String,
+}
+
+pub(in crate::parts) fn heal_via_damage(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(HealViaDamage {
+        owner: target(n, "_owner")?,
+        ability: n.string("_healAbilityName")?.into(),
+        scale: n.string("_scaleKey")?.into(),
+    }))
+}
+
+impl ActionNode for HealViaDamage {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        2
+    }
+    // 325FD08, 2735C0C: calculate on the owner, but cast from the snapshot source.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        if s.modifier.is_cancelled() {
+            return false;
+        }
+        let owner = b.action_target(s, self.owner);
+        let Some(id) = owner.filter(|_| s.modifier.is_damage()) else {
+            return true;
+        };
+        let atk = s.modifier.value() * b.fp(board, &self.scale, 0.);
+        if atk.at_most(Fp::default()) {
+            return true;
+        }
+        let info = AttackInfo::new(atk, DamageType::Heal, Fp::from(1));
+        let value = b.unit(id).calculate(&info, None);
+        if let Some(a) = s.source.and_then(|id| b.named_ability(id, &self.ability)) {
+            let dest = b.ability(&a).board.clone();
+            b.write(
+                Some(&dest),
+                "value",
+                BlackboardValue::Number(value.as_float()),
+            );
+            b.cast_direct(&a, None, true);
         }
         true
     }

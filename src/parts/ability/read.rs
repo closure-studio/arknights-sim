@@ -5,8 +5,8 @@ use super::listener::lease::Lease;
 use super::listener::{Attach, Part, Setting};
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
-    action, attack, aura, buff, fallen, funnel, group, heal, passive, projectile_aura, stack,
-    steal, tile, toggle, trace, unique, wrapper,
+    action, attack, aura, buff, charge, fallen, funnel, group, heal, passive, projectile_aura,
+    stack, steal, tile, toggle, trace, unique, wrapper,
 };
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
@@ -82,6 +82,8 @@ pub(crate) trait AbilityRow: Fields {
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
+    /// The charge reactor's slot in the trait group; None for a direct charge trait.
+    fn charge_slot(&mut self) -> Result<Option<usize>>;
     fn children(&self) -> usize;
     /// Which of them `name` refers to.
     fn child(&self, name: &'static str) -> Result<Option<usize>>;
@@ -625,6 +627,46 @@ pub(in crate::parts) fn channeling_melee(r: &mut Row<'_>) -> Result<Class> {
         own_pre: r.truth("_specifiedPredelay")?,
     }))
 }
+pub(in crate::parts) fn charge_group(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_abilities")?;
+    Ok(Arc::new(charge::Group {
+        max: r.whole("_maxChargeTimes")?,
+        feed: r.truth("_feedData")?,
+        attach: r.truth("_attachAndDetach")?,
+    }))
+}
+pub(in crate::parts) fn charge_reactor(r: &mut Row<'_>) -> Result<Class> {
+    let points = r.mounts("_mountPointForProjectiles")?;
+    Ok(Arc::new(charge::Reactor {
+        base: shooter(r, Ok(charge::Stored(points)))?,
+        max: r.whole("_maxChargeTimes")?,
+    }))
+}
+pub(in crate::parts) fn multi_charge(r: &mut Row<'_>) -> Result<Class> {
+    let base = shooter(r, Ok(charge::MainShot))?;
+    let keys = [
+        r.text("_chargeAnimKey")?.into(),
+        r.text("_chargeDownAnimKey")?.into(),
+        r.text("_chargeUpAnimKey")?.into(),
+    ];
+    let anim = &base.base.base;
+    r.animation_keys(
+        &[
+            ("_chargeAnimKey", &keys[0]),
+            ("_chargeDownAnimKey", &keys[1]),
+            ("_chargeUpAnimKey", &keys[2]),
+        ],
+        &[],
+        anim.base.event || matches!(anim.clock, Clock::Animation),
+    );
+    r.ignore(Unused::Battle, &["_dontEmitCastStartOnCharge"]);
+    Ok(Arc::new(charge::Multi {
+        base,
+        slot: r.charge_slot()?,
+        attach: r.truth("_attachAndDetach")?,
+        keys,
+    }))
+}
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     shooting(r, Ok(ranged::Plain))
 }
@@ -818,6 +860,16 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     let buffs = r.buffs("_buffs")?;
     r.passive(buffs);
     Ok(Arc::new(passive::Passive))
+}
+pub(in crate::parts) fn boomberang_trait(r: &mut Row<'_>) -> Result<Class> {
+    passive(r)?;
+    Ok(Arc::new(super::boomberang::Boomberang {
+        skin: r.word("_skinKey")?.unwrap_or_default().into(),
+        buffs: r.buffs("_activeBuffsWhenProjectileComeback")?, // 30BE13C
+    }))
+}
+pub(in crate::parts) fn boomberang_behaviour(_: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(super::boomberang::OnCast))
 }
 pub(in crate::parts) fn funnel_trait(r: &mut Row<'_>) -> Result<Class> {
     passive(r)?;
