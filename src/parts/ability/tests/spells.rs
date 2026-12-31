@@ -837,8 +837,9 @@ fn b3_acspec_pulls_the_targets_of_its_spell() {
         (held, x - b.root_position(target)[0])
     };
     let (held, away) = run(0., None);
-    // Registered in step 1 and begun in step 2. FP(1/30) is a little less than that, so 0.5 seconds take 16 ticks.
-    assert_eq!(held, (2..=16).collect::<Vec<_>>());
+    // Registered in step 1 and begun in step 2. FP(1/30) is a little less than that, but what 15 ticks
+    // leave of 0.5 seconds is within the tolerance of MathUtil.LE (31487B0).
+    assert_eq!(held, (2..=15).collect::<Vec<_>>());
     // By itself it walks less than a tile.
     assert!(away < 1., "{away}");
     // Three levels below the zero there is no force, and without time it never begins.
