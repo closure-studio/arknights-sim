@@ -505,13 +505,9 @@ fn an_attack_without_a_projectile_key_is_cast_and_sends_nothing() {
         let mut own = Shipped::open();
         own.change(Character, TITI, |_, rows| {
             let name = "Torappu.Battle.Abilities.RangedAttack";
-            let at = |rows: &[serde_json::Value], id: &str| {
-                rows.iter().position(|r| r[0].to_string() == id).unwrap()
-            };
-            let (first, third) = (
-                rows.iter().position(|r| r[1] == name).unwrap(),
-                at(rows, "7302765911631410474"),
-            );
+            let first = rows.iter().position(|r| r[1] == name).unwrap();
+            let third = |r: &serde_json::Value| r[0].as_i64() == Some(7302765911631410474);
+            let third = rows.iter().position(third).unwrap();
             // The third one, on the object of the first, which is the one that is read.
             let object = rows[first][2][0].clone();
             rows[first][2] = rows[third][2].clone();

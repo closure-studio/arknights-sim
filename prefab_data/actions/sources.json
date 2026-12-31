@@ -26739,6 +26739,15 @@
       ],
       "children": []
     },
+    "common_invisible_03": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "ColorModifier",
+        "PauseEffectIf"
+      ],
+      "children": []
+    },
     "common_item_recycle_trail_01": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
