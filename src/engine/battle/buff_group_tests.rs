@@ -144,7 +144,7 @@ fn a_buff_that_does_not_stay_is_none() {
 /// 274D774: an anonymous inline buff does not compete unless its final override key names a group.
 #[test]
 fn anonymous_inline_buffs_act_and_finish_by_uid() {
-    use crate::parts::buff::{Request, component_request};
+    use crate::parts::buff::{Request, request};
     use crate::read::{Field, Log, Table};
     use std::path::Path;
 
@@ -156,7 +156,7 @@ fn anonymous_inline_buffs_act_and_finish_by_uid() {
     let read = |raw: &serde_json::Value| {
         Log::load(|log| {
             let mut fields = Field::root(log, file, raw).object()?;
-            let request = component_request(&mut fields)?;
+            let request = request(&mut fields, |_, _| {})?;
             fields.close();
             Ok(request)
         })
@@ -841,4 +841,57 @@ fn a_buff_hears_of_its_end_while_it_still_acts() {
     let off = rows.filter(|r| matches!(r.event, Event::BuffOff { buff, .. } if buff == uid));
     assert_eq!(off.count(), 1);
     assert!(costs(&mut b, |b| assert!(!b.end_buff(rangers, uid))).is_empty());
+}
+
+/// 2BFC260-280: the BuffData that a component has itself is found by its template, so that its key can have
+/// a blank, which belongs to the group (27511DC), or nothing.
+#[test]
+fn the_keys_of_shipped_buffs_can_have_a_blank_or_be_empty() {
+    use super::ability_tests::input;
+    use super::side_tests::{DATA, start};
+    use super::skill_tests::{fill, only, run_to};
+    use crate::stage::{Operation, Run};
+
+    let battle = |key: &str, phase, skill| {
+        let at = if phase == 0 { (3, 2) } else { (3, 5) };
+        let mut party = input(&[(key, 1, at, 1)]);
+        let first = party.operations[0];
+        party.operations.push(Operation {
+            stamp: (45_f32 / 30.).to_bits(),
+            op: 2,
+            ..first
+        });
+        let m = &mut party.squad[0];
+        (m.phase, m.skill) = (phase, skill);
+        m.skill_level = u8::from(skill >= 0).into();
+        m.potential = if phase == 0 { 5 } else { 0 };
+        let mut run = Run::load(&DATA.0, "main_00-01", &DATA.1, &party).unwrap();
+        run.initial = run.cap;
+        let mut b = start(run);
+        run_to(&mut b, 40);
+        let id = only(&b);
+        fill(&mut b, id);
+        (b, id)
+    };
+    for (key, skill, buff, frames) in [
+        ("char_369_bena", 0, "bena_s_1[switch mode]", 100),
+        ("char_369_bena", 1, "bena_s_2[switch mode]", 100),
+        ("char_478_kirara", 1, "kirara_s_2[enermy effect]", 1800),
+        ("char_421_crow", 0, "crow_trait[heal fake]", 1800),
+        ("char_421_crow", 1, "crow_trait[heal fake]", 1800),
+    ] {
+        let (mut b, _) = battle(key, 2, skill);
+        let given = |b: &BattleController| {
+            let rows = b.trace().unwrap().iter();
+            rows.filter(|r| matches!(&r.event, Event::BuffNew { key, .. } if key == buff))
+                .count()
+        };
+        while given(&b) == 0 && b.fixed_frame_cnt() < frames {
+            b.on_tick(|_, _| {});
+        }
+        assert!(given(&b) > 0, "{key} {skill}");
+        assert!(b.game().unwrap().error.get().is_none());
+    }
+    let (b, _) = battle("char_4136_phonor", 0, -1);
+    assert!(b.game().unwrap().error.get().is_none());
 }

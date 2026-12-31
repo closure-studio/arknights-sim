@@ -187,8 +187,10 @@ fn a_net_pulls_to_the_target_and_then_to_its_owner() {
     assert_eq!(told, [(2, "begin(1.0, 0.0)*42 52:Unbalance".into())]);
     assert!((scene.x() - 3.1).abs() <= 0.06, "{}", scene.x());
     assert_eq!(scene.next().1, "begin(1.0, 0.0)*42 52:Unbalance");
-    // It has been stopped once, at the first place (29E1FC8): at the second one it only is not pulled any more.
+    // It has been stopped at the first place, and the second pull stops it again (29DF940, 29E1FBC). Its beginning
+    // keeps the enemy unbalanced for a while (2B81464).
     assert_eq!(scene.next().1, "end 53:Unbalance");
+    assert_eq!(scene.b.enemy(scene.id).forced.velocity, (0., 0.));
     assert!((scene.x() - end).abs() <= 0.06, "{} {end}", scene.x());
     assert_eq!(scene.run(9), []);
 

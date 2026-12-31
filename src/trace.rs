@@ -114,6 +114,27 @@ pub(crate) fn token(s: &str) -> Option<&str> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic())).then_some(s)
 }
 
+/// The key of a game object as one field, in which only a blank and the `%` of an escape are not themselves.
+/// No other white space is let in at load.
+fn undivided(key: &str) -> String {
+    key.replace('%', "%0025").replace(' ', "%0020")
+}
+
+fn divided(word: &str) -> Option<String> {
+    let mut pieces = word.split('%');
+    let mut key = pieces.next()?.to_owned();
+    for piece in pieces {
+        let (code, rest) = piece.split_at_checked(4)?;
+        key.push(match code {
+            "0020" => ' ',
+            "0025" => '%',
+            _ => return None,
+        });
+        key.push_str(rest);
+    }
+    Some(key)
+}
+
 fn decimal<T: FromStr>(s: &str) -> Option<T> {
     if s.starts_with('+') || s.starts_with("-0") || (s.starts_with('0') && s.len() > 1) {
         return None;
@@ -282,6 +303,8 @@ type Slots = Box<Panel>;
 type Uids = Vec<u32>;
 /// The key of a buff, which is empty for some inline ones (273F364).
 type BuffKey = String;
+/// The board of a node, which stays encoded like the strings of the log.
+type Changes = String;
 
 macro_rules! read_field {
     ($words:ident, $field:ident: Obj) => { read_field!($words, $field: u32) };
@@ -361,17 +384,24 @@ macro_rules! read_field {
         $words
             .next()
             .filter(|s| s.is_empty() || token(s).is_some())
-            .map(str::to_owned)
+            .and_then(divided)
             .ok_or(concat!(
                 stringify!($field),
                 ": one non-empty token, or nothing behind the delimiter"
             ))
     };
-    ($words:ident, $field:ident: String) => {
+    ($words:ident, $field:ident: Changes) => {
         $words
             .next()
             .and_then(token)
             .map(str::to_owned)
+            .ok_or("changes: one non-empty token")
+    };
+    ($words:ident, $field:ident: String) => {
+        $words
+            .next()
+            .and_then(token)
+            .and_then(divided)
             .ok_or(concat!(stringify!($field), ": one non-empty token"))
     };
     ($words:ident, $field:ident: $ty:ident) => {
@@ -427,6 +457,12 @@ macro_rules! write_field {
     };
     ($f:ident, $field:ident: NodeClass) => {
         $f.write_str(&$field.0)
+    };
+    ($f:ident, $field:ident: String) => {
+        $f.write_str(&undivided($field))
+    };
+    ($f:ident, $field:ident: BuffKey) => {
+        $f.write_str(&undivided($field))
     };
     ($f:ident, $field:ident: Bits) => {
         write!($f, "{:08x}", $field)
@@ -655,7 +691,7 @@ events! {
     BuffNew "buff_new" { uid: Obj, buff: Buf, source: Obj, key: BuffKey }
     BuffOn "buff_on" { uid: Obj, buff: Buf }
     BuffOff "buff_off" { uid: Obj, buff: Buf }
-    Node "node" { depth: u32, index: u32, source: u32, class: NodeClass, result: Flag, changes: String }
+    Node "node" { depth: u32, index: u32, source: u32, class: NodeClass, result: Flag, changes: Changes }
     Draw "draw" { index: i32, value: Double }
     Dice "dice" { prob: Bits, hit: Flag }
     Range "range" { lo: i32, hi: i32, result: i32 }
@@ -764,7 +800,7 @@ impl fmt::Display for Trace {
             input,
         } = &self.header;
         writeln!(f, "trace 4 {resource}")?;
-        writeln!(f, "stage {stage_id}")?;
+        writeln!(f, "stage {}", undivided(stage_id))?;
         writeln!(f, "run seed={seed}")?;
         for m in &input.squad {
             if !m.pairs_skill_level() {
@@ -773,13 +809,20 @@ impl fmt::Display for Trace {
             write!(
                 f,
                 "member {} {} {} {} {} {} {} {}",
-                m.card, m.character, m.phase, m.level, m.favor, m.potential, m.skill, m.skill_level
+                m.card,
+                undivided(&m.character),
+                m.phase,
+                m.level,
+                m.favor,
+                m.potential,
+                m.skill,
+                m.skill_level
             )?;
             if let Some(Module { id, level }) = &m.module {
-                write!(f, " {id} {level}")?;
+                write!(f, " {} {level}", undivided(id))?;
             }
             if let Some(skin) = &m.skin {
-                write!(f, " skin={}", token(skin).ok_or(fmt::Error)?)?;
+                write!(f, " skin={}", undivided(skin))?;
             }
             writeln!(f)?;
         }
@@ -834,7 +877,9 @@ impl<'a> Lines<'a> {
         let resource = self.take("trace 4 <resVersion>", |s| {
             token(s.strip_prefix("trace 4 ")?)
         })?;
-        let stage_id = self.take("stage <stageId>", |s| token(s.strip_prefix("stage ")?))?;
+        let stage_id = self.take("stage <stageId>", |s| {
+            divided(token(s.strip_prefix("stage ")?)?)
+        })?;
         let seed = self.take("run: seed=<i32>", |s| decimal(s.strip_prefix("run seed=")?))?;
         let mut input = Input::default();
         while self.rest.starts_with("member ") {
@@ -844,7 +889,7 @@ impl<'a> Lines<'a> {
                     let mut w = s.strip_prefix("member ")?.split(' ').peekable();
                     let m = Member {
                         card: decimal(w.next()?)?,
-                        character: token(w.next()?)?.into(),
+                        character: divided(token(w.next()?)?)?,
                         phase: decimal(w.next()?)?,
                         level: decimal(w.next()?)?,
                         favor: decimal(w.next()?)?,
@@ -853,13 +898,13 @@ impl<'a> Lines<'a> {
                         skill_level: decimal(w.next()?)?,
                         module: match w.next_if(|id| !id.starts_with("skin=")) {
                             Some(id) => Some(Module {
-                                id: token(id)?.into(),
+                                id: divided(token(id)?)?,
                                 level: decimal(w.next()?)?,
                             }),
                             None => None,
                         },
                         skin: match w.next() {
-                            Some(s) => Some(token(s.strip_prefix("skin=")?)?.into()),
+                            Some(s) => Some(divided(token(s.strip_prefix("skin=")?)?)?),
                             None => None,
                         },
                     };
@@ -888,7 +933,7 @@ impl<'a> Lines<'a> {
         Ok(Header {
             input,
             resource: resource.to_owned(),
-            stage_id: stage_id.to_owned(),
+            stage_id,
             seed,
         })
     }

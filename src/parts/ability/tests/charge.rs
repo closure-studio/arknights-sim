@@ -24,7 +24,6 @@ fn caster_of(
     key: &str,
     root: &str,
 ) -> (BattleController, AbilityRef, InstanceId) {
-    let main = "MultiChargeRangedAttack";
     let mut specs = shipped.ability(Character, key, root).unwrap().specs;
     let (mut b, id, _) = edited_neighbours(|run| {
         run.templates.extend(KNOWN.clone());
@@ -47,7 +46,7 @@ fn caster_of(
         shipped,
         &mut b,
         id,
-        (Character, key, main),
+        (Character, key, "MultiChargeRangedAttack"),
         &[("atk_scale", 2.)],
     );
     (b, a, target)

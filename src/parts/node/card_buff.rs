@@ -382,8 +382,9 @@ impl Add {
             let buffs = &b.unit(source.target).buffs;
             let own = self.key.as_deref().is_some_and(|key| !key.is_empty());
             match buffs.data(source.uid) {
-                // 274419C: a respawn in the same list has recycled the buff that runs the node, and 31CA97C succeeds
-                // all the same. Its stack key is not known any more.
+                // The unit that respawned in the same list has the slot and the list of buffs now. The node still
+                // holds the finished buff (31CAA30), which goes to the pool in the next frame (275AB44). Its stack
+                // key is not known any more.
                 None if own && !self.limit => ("", "", ObjectPtr::NULL, None),
                 None => return false,
                 Some(data) => {

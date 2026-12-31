@@ -481,9 +481,6 @@ impl Buffs {
         let waits = |buff: &BuffState| !buff.started && !buff.finished;
         self.objects.get(&uid).is_some_and(waits)
     }
-    pub fn has_started(&self, uid: u32) -> bool {
-        self.objects.get(&uid).is_some_and(|buff| buff.started)
-    }
     pub fn start(&mut self, uid: u32) {
         if let Some(buff) = self.objects.get_mut(&uid) {
             buff.started = true;
