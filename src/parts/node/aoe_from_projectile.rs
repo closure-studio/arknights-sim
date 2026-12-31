@@ -1,4 +1,4 @@
-//! AOEDamageFromProjectile 322FC78: a hit for everyone in the first circle of the projectile.
+//! AOEDamageFromProjectile 322FC78: a hit for everyone in the circles of the projectile.
 use super::damage::{create_effect, effect_index};
 use super::modifier::{damage_fields, way};
 use super::{Site, optional_key, target};
@@ -7,7 +7,7 @@ use crate::engine::context::{ActionTargetType, AttackInfo, Snapshot};
 use crate::engine::{
     BattleController, Fp, InstanceId, ObjectPtr, OptionsData, Shape, TargetOptions,
 };
-use crate::entity::{DamageType, HitRef, PartRef};
+use crate::entity::{DamageType, HitRef};
 use crate::parts::effect::Index;
 use crate::read::{Object, Result, Rule::Data, Unused};
 use std::sync::Arc;
@@ -113,22 +113,17 @@ impl ActionNode for FromProjectile {
         let ptr = source.map_or(ObjectPtr::NULL, |id| ObjectPtr::new(b, id));
         let options = TargetOptions::bind_from(self.options.clone(), b, cache.side, ptr);
         let radius = b.fp(board, "range_radius", self.radius).as_float();
-        // 3230028: the first of the circles, which has this radius for the search alone.
-        let circle = (0..b.shot(shot).parts.len()).find_map(|index| {
-            let me = PartRef {
-                projectile: shot,
-                index,
-            };
-            let own = b.shot(shot).parts[index].class.colliders(b, me);
-            own.into_iter().find_map(|shape| match shape {
-                Shape::Circle { center, .. } => Some(Shape::Circle { center, radius }),
-                Shape::Box { .. } => None,
-            })
-        });
-        let Some(circle) = circle else {
+        // 322FFF0: all circles below the projectile, of which the first has this radius for the search (3230120).
+        let mut circles = b.shot(shot).data.tree.circles.clone();
+        let Some((Shape::Circle { radius: first, .. }, _)) = circles.first_mut() else {
             return false;
         };
-        let mut found = b.find_around(shot, &[circle], &options);
+        *first = radius;
+        let circles: Vec<_> = circles
+            .into_iter()
+            .map(|(own, at)| own.in_frame(at))
+            .collect();
+        let mut found = b.find_around(shot, &circles, &options);
         // 3230AE0.
         found.retain(|&id| source.is_none_or(|by| b.unit(by).map_layer == b.unit(id).map_layer));
         let value = self.value.as_ref().map(|key| b.fp(board, key, 0.));

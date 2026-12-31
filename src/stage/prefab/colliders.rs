@@ -1,6 +1,7 @@
 //! Immutable part of the pooled physics objects. `Hierarchy` already follows Transform and component order.
 use super::{AssetKind, Graph, Hierarchy, Kind, Result, common::short, modes};
 use crate::engine::Shape;
+use crate::entity::Frame;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -50,6 +51,8 @@ pub(crate) struct Tree {
     pub solid: Option<i64>,
     pub solid_abilities: Vec<i64>,
     pub shapes: BTreeMap<i64, (bool, [Shape; 4])>,
+    /// Of a projectile: every circle that is on, whoever uses it, before its object places and scales it.
+    pub circles: Vec<(Shape, Frame)>,
 }
 
 #[cfg(test)]
@@ -57,6 +60,21 @@ pub(crate) fn enemy_tree(key: &str) -> Arc<Tree> {
     super::shipped::LEVEL_INPUTS
         .tree(&super::Log::default(), AssetKind::Enemy, key)
         .unwrap()
+}
+
+/// Of a projectile whose object `off` is not active.
+#[cfg(test)]
+pub(crate) fn projectile_tree_without(key: &str, off: &str) -> Arc<Tree> {
+    use super::{Log, Seen, hierarchy, shipped::LEVEL_INPUTS};
+    let (p, kind) = (&*LEVEL_INPUTS, AssetKind::Projectile);
+    let log = Log::default();
+    let loaded = p.load(&log, kind, key).unwrap().unwrap();
+    let seen = Seen::default();
+    let file = &p.entry(kind, key).unwrap().file;
+    let mut h = hierarchy(file, &loaded.value, &p.schema, &seen).unwrap();
+    let node = h.nodes.iter_mut().find(|n| n.name == off).unwrap();
+    assert!(std::mem::replace(&mut node.active, false));
+    Tree::read(p, &h, key, kind, None).unwrap()
 }
 
 #[test]
@@ -164,6 +182,9 @@ impl Tree {
             preload,
             ..Self::default()
         };
+        if kind == AssetKind::Projectile {
+            tree.circles = super::search::circles(h);
+        }
         if kind == AssetKind::Enemy {
             if let Some(solid) = super::enemy::solid_collider(h) {
                 tree.solid = Some(solid.id);
@@ -333,6 +354,7 @@ impl Tree {
             return Ok(Arc::new(Self {
                 key: tree.key,
                 preload,
+                circles: tree.circles,
                 ..Self::default()
             }));
         }

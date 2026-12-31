@@ -846,3 +846,65 @@ fn b3_acspec_pulls_the_targets_of_its_spell() {
     let (held, away) = run(0., Some("00000000"));
     assert!(held.is_empty() && away > 2., "{away}");
 }
+
+/// 322FFF0, 3230120: the bomb of enemy_1156_hymhr hits with the circle of its selector, which no hit part has.
+/// Every circle that is on counts, and `range_radius` is of the first alone.
+#[test]
+fn w1_mist_bomb_hits_with_the_circle_of_its_selector() {
+    use crate::engine::Shape;
+    use crate::entity::{Frame, ProjectileData};
+    use crate::stage::prefab::colliders::{Tree, projectile_tree_without};
+    let from = (Enemy, "enemy_1156_hymhr", "RangedAttackWithExtraActions");
+    let key = "projectile_enemy_hymhr";
+    let hits = |radius: f32, tree: Option<Arc<Tree>>| {
+        let (mut b, aim, beside) = two();
+        let enemy = b.enemies().next().unwrap().0;
+        dummy(&mut b, enemy);
+        for id in [aim, beside] {
+            dummy(&mut b, id);
+            // What the enemy hits by itself is PHYSICAL.
+            b.overwrite_raw(id, Attribute::Def, Fp::from(100), true);
+        }
+        // The one beside has just been deployed, and nobody hits it before it stands.
+        frames(&mut b, 60);
+        let board = [
+            ("range_radius", radius),
+            ("reach_atk_scale", 1.),
+            ("projectile_delay_time", 10.),
+            ("block_cnt", -1.),
+        ];
+        let a = attach_of(&SHIPPED, &mut b, enemy, from, &board);
+        b.release_from_blocker(enemy);
+        let (x, y) = b.ability_position(aim);
+        b.set_position(enemy, (x - 3., y));
+        let start = b.trace().unwrap().len();
+        super::casts::strike(&mut b, &a, aim);
+        let mut shots = b.shots().into_iter().filter_map(|shot| shot.lock(&b));
+        let shot = shots.find(|&id| &*b.shot(id).data.key == key).unwrap();
+        drop(shots);
+        assert!(!b.shot(shot).reached);
+        if let Some(tree) = tree {
+            let data = ProjectileData::clone(&b.shot(shot).data);
+            b.shot_mut(shot).data = Arc::new(ProjectileData { tree, ..data });
+        }
+        frames(&mut b, 60);
+        let atk = b.unit(enemy).atk().as_float();
+        [aim, beside].map(|id| {
+            let all = super::funnels::dealt(&b, enemy, id, start);
+            all.iter().filter(|&&lost| lost == atk).count()
+        })
+    };
+    assert_eq!(hits(2., None), [1, 1]);
+    assert_eq!(hits(0.3, None), [1, 0]);
+    let off = projectile_tree_without(key, "Selector");
+    assert_eq!(hits(2., Some(off)), [0, 0]);
+    let circle = |radius| {
+        let center = (0., 0.);
+        (Shape::Circle { center, radius }, Frame::BODY)
+    };
+    let two = Tree {
+        circles: vec![circle(1.5), circle(2.)],
+        ..Tree::default()
+    };
+    assert_eq!(hits(0.3, Some(Arc::new(two))), [1, 1]);
+}
