@@ -1739,6 +1739,10 @@ static TILE_FILTERS: &[TileFilter] = &[
         number: 29,
         shorten: tile::front_first,
     },
+    TileFilter {
+        number: 46,
+        shorten: tile::mcgraf_skill_3,
+    },
 ];
 
 /// The kind of filter for tiles `number`.
