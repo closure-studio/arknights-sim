@@ -80,7 +80,8 @@ fn board_element(text: &str) -> Option<i32> {
 pub(in crate::parts) fn recovery_type(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let who = target(o, "_target")?;
     let skip = o.bool("_skipInEPBreakRecoveryCheck")?;
-    // 32E213C dereferences the target before its null check; 31D4228 guarantees TARGET inside ForEachTargetInRange.
+    // 32E213C dereferences the target before its null check; 31D4228 guarantees TARGET inside ForEachTargetInRange,
+    // 3015A8C in the list of an ability that aims.
     let guaranteed = !site.names.is_empty()
         && (who == Target::BuffOwner
             || who == Target::ModifierTarget

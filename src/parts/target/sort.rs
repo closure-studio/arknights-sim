@@ -216,6 +216,22 @@ pub(in crate::parts) fn not_recovering(
     by_hatred(b, id, Fp::from(i32::from(b.unit(id).ep.recovering)))
 }
 
+/// HATRED_DES_COLD_FIRST_THEN_NOT_FROZEN 2B08DD4: a frozen one comes last even while it is also cold.
+pub(in crate::parts) fn frozen_last(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    use crate::entity::Flag;
+    let unit = b.unit(id);
+    let prior = if unit.has(Flag::Frozen) {
+        2
+    } else {
+        i32::from(!unit.has(Flag::Cold))
+    };
+    by_hatred(b, id, Fp::from(prior))
+}
+
 fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
     let weight = -battle.hatred(id);
     Some(Weights { prior, weight })

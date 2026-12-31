@@ -186,6 +186,17 @@ pub(in crate::parts) fn own_tokens(
     tiles.retain(|&at| character(b, selector, at).is_some_and(|id| tokens.contains(&id)));
 }
 
+/// _ExcludeOwnerRootTile 2B3B7D8 as a filter of its own (2B2F2F8). It neither draws nor cuts.
+pub(in crate::parts) fn without_own_root(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let owner = b.selector(s).owner.lock(b);
+    let root = owner.and_then(|id| b.root_tile(id));
+    tiles.retain(|&at| Some(at) != root);
+}
+
 /// _DoFilter 2B300F0: GetCharacter without the options, and all that is left shuffled once.
 pub(in crate::parts) fn empty_at_random(
     b: &mut BattleController,

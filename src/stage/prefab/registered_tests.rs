@@ -53,7 +53,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "UlpiaS3CastSkill" => "Respawning(",
         "CastSkillWithCost" => "Cost(None)",
         "RetriggerableCastSkillWithCost" => "Cost(Some(",
-        "ReplacementSkill" | "ReplacementSkillFixed" => "Next ",
+        "ReplacementSkill" | "ReplacementSkillFixed" | "ReplacementSkillAsAttack" => "Next ",
         "CastSkillWithLimitTimes" => "Ammo ",
         "CastSkillWithSuspendable" => "Suspend ",
         "PassiveSkill" => "Passive ",
@@ -100,6 +100,14 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         format!("{part:?}").starts_with(expected),
         "{name} built {part:?}"
     );
+}
+
+/// 26877B8 against 2A55B28.
+#[test]
+fn only_a_skill_that_stands_for_the_attack_is_of_its_family() {
+    use crate::entity::Family;
+    assert_eq!(skill_part("skchr_gnosis_1", &[]).family, Family::Attack);
+    assert_eq!(skill_part("skchr_kroos_1", &[]).family, Family::Skill);
 }
 
 #[derive(Default)]
@@ -368,6 +376,7 @@ fn shipped_skill_components_and_nodes() {
                 "skill/skchr_ccheal_1",
                 "skill/skchr_ceylon_1",
                 "skill/skchr_frncat_2",
+                "skill/skchr_gnosis_1",
                 "skill/skchr_hadiya_1",
                 "skill/skchr_kalts2_3",
                 "skill/skchr_laios_1",

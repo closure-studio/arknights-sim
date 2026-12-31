@@ -4,7 +4,7 @@ use super::modes::{ModeIndices, is_ability};
 use super::search::TriggerPrefab;
 use super::*;
 use crate::engine::Validator;
-use crate::entity::{SkillBehaviour, SkillClass, SkillFields};
+use crate::entity::{Family, SkillBehaviour, SkillClass, SkillFields};
 use crate::parts::{SKILL_BEHAVIOURS, SKILLS, find};
 use crate::read::Rule::Skills;
 use std::ops::Range;
@@ -21,6 +21,7 @@ pub(in crate::stage) struct SkillPrefab {
 
 pub(crate) struct SkillPart {
     pub class: Arc<dyn SkillClass>,
+    pub family: Family,
     pub fields: Arc<SkillFields>,
     pub(in crate::stage) trigger: Option<TriggerPrefab>,
     pub(in crate::stage) hide_range: bool,
@@ -453,8 +454,15 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     }
     let scale = ability::preview(main).1;
     d.close(&own);
+    // BasicSkill.familyGroup 2A55B28, which only this class overrides (26877B8).
+    let family = if name == "ReplacementSkillAsAttack" {
+        Family::Attack
+    } else {
+        Family::Skill
+    };
     Ok(SkillPart {
         class,
+        family,
         fields: Arc::new(fields),
         hide_range,
         trigger,

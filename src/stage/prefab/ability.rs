@@ -1007,6 +1007,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                 _,
             )
             | (_, "_projectileActions") => Preprocess::Shared,
+            (Some("AnimatedActionToTargetAbility"), "_actions") => Preprocess::Aimed,
             _ => Preprocess::None,
         };
         component_actions(

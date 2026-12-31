@@ -226,6 +226,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("NextAtkAdditionSkill", skill::addition),
     ("ReplacementSkill", skill::replace),
     ("ReplacementSkillFixed", skill::fixed),
+    ("ReplacementSkillAsAttack", skill::fixed),
 ];
 use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
@@ -592,6 +593,9 @@ nodes! {
     ("CheckCharacterInIdleState", super::node::r3_w3::state::idle),
     ("PlayUnitAnimation", super::node::r3_w3::state::play),
     ("CheckCharSkillAvailable", super::node::r3_w3::state::available),
+    ("CheckTargetGridPositionRowOrColWithBB", super::node::b3::grid_axis),
+    ("AddAttractToTargetRootTile", super::node::b3::attract_to_root),
+    ("AssignTokenCardCntToBB", super::node::b3::card_count),
     ("CheckTileOptions",live::tile_options),
     ("CheckTileTypeCntInAttackRange", super::node::r3_w3::tiles),
     ("CheckTileCntInAttackRange", super::node::r3_w3::tile_count),
@@ -2039,6 +2043,10 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::enemy_with_buff,
     },
     TileFilter {
+        number: 34,
+        shorten: tile::without_own_root,
+    },
+    TileFilter {
         number: 42,
         shorten: tile::matching_keys,
     },
@@ -2099,6 +2107,7 @@ static SORTS: &[Sort] = &[
     kind(37, sort::hp_then_ep),
     kind(38, sort::ep_then_hp),
     kind(39, sort::hp_then_newest),
+    kind(40, sort::frozen_last),
     kind(41, sort::grid_order),
     kind(42, sort::block_count),
     kind(43, sort::resistable),
