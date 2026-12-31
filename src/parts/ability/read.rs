@@ -272,10 +272,9 @@ impl Row<'_> {
             3 => Ok(Some(DamageType::Pure)),
             // 3019208 / 3035774 / 32222B8 / 273512C: still an ApplyDamage node.
             4 => Ok(Some(DamageType::Heal)),
-            _ => Err(self.reject(
-                key,
-                Abilities("require none, physical, magical, pure or heal damage"),
-            )),
+            // 32227B8 / 2735208: HP damage that only epDamageResistance reduces.
+            5 => Ok(Some(DamageType::Element)),
+            _ => Err(self.reject(key, Abilities("require a DamageType"))),
         }
     }
     fn attack_type(&mut self) -> Result<u8> {

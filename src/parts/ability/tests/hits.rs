@@ -13,7 +13,7 @@ fn a3_lumen_aura_keeps_a_typed_damage_node() {
     let a = attach(&mut b, id, from, &[]);
     assert!(b.damage_node(&a).is_some());
     let mut shipped = Shipped::open();
-    shipped.set(from.0, from.1, (from.2, "_damageType"), json!(5));
+    shipped.set(from.0, from.1, (from.2, "_damageType"), json!(6));
     assert!(
         shipped
             .ability(from.0, from.1, from.2)
@@ -22,6 +22,35 @@ fn a3_lumen_aura_keeps_a_typed_damage_node() {
             .to_string()
             .contains("_damageType")
     );
+}
+
+/// 32227B8, 2735208-2735310: ELEMENT takes HP, and only epDamageResistance reduces it.
+#[test]
+fn b3_ftshad_attack_deals_element_damage_to_hp() {
+    let from = (AssetKind::Token, "trap_221_ftshad", "MeleeAttack");
+    let pure = checks::changed(from, from.2, &[("_damageType", json!(3))]);
+    for (shipped, resistance, lost) in [
+        (&*SHIPPED, 0, 200),
+        (&*SHIPPED, 20, 160),
+        // 5 percent stay.
+        (&*SHIPPED, 100, 10),
+        (&pure, 20, 200),
+    ] {
+        let (mut b, id, target) = both();
+        dummy(&mut b, target);
+        b.overwrite_raw(id, Attribute::Atk, Fp::from(200), true);
+        for (own, value) in [
+            (Attribute::Def, 150),
+            (Attribute::Res, 90),
+            (Attribute::EpDamageResistance, resistance),
+        ] {
+            b.overwrite_raw(target, own, Fp::from(value), true);
+        }
+        let a = attach_of(shipped, &mut b, id, from, &[("atk_scale", 1.)]);
+        let start = b.trace().unwrap().len();
+        strike(&mut b, &a, target);
+        near(&dealt(&b, id, target, start), &[lost as f32]);
+    }
 }
 
 const BROWNB: (AssetKind, &str, &str) = (Character, "char_137_brownb", "BrownbTalent_1");
