@@ -15,6 +15,9 @@ use crate::read::{Field, Object, Result, Unused, every};
 use crate::stage::GridPosition;
 use std::sync::Arc;
 
+mod to_tiles;
+pub(in crate::parts) use to_tiles::read as to_tiles;
+
 /// The entry that takes the place of the `_projectileKey` of a node.
 pub(super) const KEY: &str = "projectile";
 
