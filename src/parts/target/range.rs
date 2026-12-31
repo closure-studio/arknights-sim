@@ -236,6 +236,7 @@ impl RangeClass for Locate {
 struct Boxes {
     /// `_rangeId` of a ConstBoxRange.
     id: Option<Arc<str>>,
+    extra: Option<String>,
     /// Without a known range its own colliders stay (2A942E8).
     own: Vec<Shape>,
     extendable: bool,
@@ -245,6 +246,19 @@ pub(in crate::parts) fn boxes(f: &mut dyn Fields, own: Colliders) -> Result<Arc<
     Ok(Arc::new(Boxes {
         extendable: f.truth("_extendable")?,
         id: None,
+        extra: None,
+        own: own.shapes,
+    }))
+}
+
+pub(in crate::parts) fn extra_boxes(
+    f: &mut dyn Fields,
+    own: Colliders,
+) -> Result<Arc<dyn RangeClass>> {
+    Ok(Arc::new(Boxes {
+        extendable: f.truth("_extendable")?,
+        id: None,
+        extra: f.word("_extraRangeId")?.filter(|s| !s.is_empty()),
         own: own.shapes,
     }))
 }
@@ -257,6 +271,7 @@ pub(in crate::parts) fn const_boxes(
     Ok(Arc::new(Boxes {
         extendable: f.truth("_extendable")?,
         id: Some(id?.unwrap_or_default().into()),
+        extra: None,
         own: own.shapes,
     }))
 }
@@ -270,9 +285,22 @@ impl RangeClass for Boxes {
             return;
         }
         let row = id.and_then(|id| table.get(&**id));
-        let shapes = row.map_or(&*self.own, |row| &row.boxes);
-        range.origin = Some(shapes.to_vec());
-        range.shapes = shapes.to_vec();
+        // 2A9955C / 2A99690: append distinct extra boxes in range order.
+        let shapes = if let Some(extra) = self
+            .extra
+            .as_deref()
+            .filter(|&x| Some(x) != id.map(AsRef::as_ref))
+        {
+            let mut boxes = row.map_or_else(Vec::new, |row| row.boxes.to_vec());
+            if let Some(other) = table.get(extra) {
+                boxes.extend_from_slice(&other.boxes);
+            }
+            boxes
+        } else {
+            row.map_or(&*self.own, |row| &row.boxes).to_vec()
+        };
+        range.origin = Some(shapes.clone());
+        range.shapes = shapes;
         range.loaded = id.cloned();
     }
     fn extended(&self, shapes: &[Shape], extend: Fp) -> Option<Vec<Shape>> {

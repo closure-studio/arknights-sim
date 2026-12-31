@@ -20,6 +20,7 @@ enum Action {
     Scale(Target, String, String),
     Replace(Target, Vec<i32>, crate::entity::DamageType),
     Profession(Target, Vec<String>),
+    Direction(Target, Target, i32, bool),
 }
 
 #[derive(Debug)]
@@ -124,6 +125,15 @@ pub(in crate::parts) fn profession(o: &mut Object<'_>, site: &mut Site<'_, '_>) 
     )))
 }
 
+pub(in crate::parts) fn direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::Direction(
+        target(o, "_sourceType")?,
+        target(o, "_targetType")?,
+        super::spatial::cardinal(o, true)?,
+        o.bool("_checkTargetIsFromDirection")?,
+    )))
+}
+
 impl ActionNode for Action {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -137,6 +147,25 @@ impl ActionNode for Action {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 32E4CB4 / 32E4E3C / 32E4E88–32E4F50
+            Self::Direction(from, to, default, swap) => {
+                let (Some(a), Some(c)) = (b.action_target(s, *from), b.action_target(s, *to))
+                else {
+                    return false;
+                };
+                let (a, c) = if *swap {
+                    (b.grid(c), b.grid(a))
+                } else {
+                    (b.grid(a), b.grid(c))
+                };
+                return match b.board(board).int("direction").unwrap_or(*default) {
+                    0 => a.row > c.row,
+                    1 => a.col > c.col,
+                    2 => a.row < c.row,
+                    3 => a.col < c.col,
+                    _ => false,
+                };
+            }
             // 32DA8FC / 40766A4
             Self::Profession(who, keys) => {
                 return b.action_target(s, *who).is_some_and(|id| {

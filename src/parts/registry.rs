@@ -546,6 +546,7 @@ nodes! {
     ("HpRatioTrigger",super::node::condition::hp_trigger),
     ("CheckEnemyCountWhenAttackDoCast", super::node::condition::attack_count),
     ("CheckEnemyDirection",super::node::spatial::enemy_direction),
+    ("IfTargetFromDirection", super::node::a3::direction),
     ("EnemyDurcarChangeDirection",super::node::durcar::turn),
     ("EnemyDurcarCheckOverlapWithHighland",super::node::durcar::overlap),
     ("CheckEnemyId",super::node::condition::enemy_id),
@@ -1022,6 +1023,7 @@ category! {RANGES, RangeReader, is_range, [
     ("DemetrGridPositionRange", range::demetr),
     ("Act38sideCustomBoxRange", range::carnival),
     ("AutoLoadBoxRange", range::boxes),
+    ("AutoLoadBoxRangeWithExtraRange", range::extra_boxes),
     ("CircleRange", range::circle),
     ("ConstBoxRange", range::const_boxes),
     ("EmptyRange", range::empty),
@@ -1710,6 +1712,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 18,
         shorten: tile::forward,
+    },
+    TileFilter {
+        number: 22,
+        shorten: tile::cardinal_neighbours,
     },
     TileFilter {
         number: 26,

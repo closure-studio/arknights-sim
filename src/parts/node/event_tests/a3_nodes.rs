@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn bgball_direction_compares_only_the_strict_board_axis() {
+    let list = node(
+        "bgball[reduce_damage_directional_left]",
+        "IfTargetFromDirection",
+        "_direction",
+    );
+    let (mut b, id, other, mut s) = owner();
+    s.modifier = Modifier::damage(
+        Fp::from(1),
+        &s.atk_info,
+        Some(ObjectPtr::new(&b, id)),
+        ObjectPtr::new(&b, other),
+    );
+    let h = b.boards.insert(Default::default());
+    assert!(!b.run_actions(&list, Some(&h), BUFF, &mut s));
+    b.write(Some(&h), "direction", V::Number(2.));
+    assert!(b.run_actions(&list, Some(&h), BUFF, &mut s));
+}
+
+#[test]
 fn ftshad_profession_uses_the_pair_not_the_current_attack() {
     let mut raw = row("trap_ftshad_overlapped", "FilterSubProfessionAttackType");
     let (mut b, id, _, mut s) = owner();

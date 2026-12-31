@@ -17,6 +17,37 @@ fn takes(b: &mut BattleController, v: &Validator, owner: InstanceId, target: Ins
 }
 
 #[test]
+fn a3_mlyss_extra_range_skips_duplicate_boxes() {
+    use super::super::{Seen, hierarchy, shipped::LEVEL_INPUTS};
+    let file = std::path::Path::new("prefab_data/token/token_10030_mlyss_wtrman.json");
+    let row = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let seen = Seen::default();
+    let h = hierarchy(file, &row, &LEVEL_INPUTS.schema, &seen).unwrap();
+    let c = h
+        .components
+        .values()
+        .find(|c| c.name.ends_with(".AutoLoadBoxRangeWithExtraRange"))
+        .unwrap();
+    let (_, data) = Faults::read(|f| super::read_range(f, &h, c)).unwrap();
+    let (mut b, _, _) = edited_neighbours(|_| {});
+    let range = b.make_free_range(data);
+    let mut count = |id: &str| {
+        b.reset_range(
+            &range,
+            &crate::engine::RangeOptions {
+                id: Some(id.into()),
+                radius: -1.,
+            },
+            &Default::default(),
+        );
+        b.grid_range(&range).shapes.len()
+    };
+    let single = count("0-1");
+    assert!(single > 0);
+    assert!(count("1-1") > single);
+}
+
+#[test]
 fn a3_ftshad_self_validator_only_accepts_owner() {
     use super::super::{Seen, hierarchy, shipped::LEVEL_INPUTS};
     let file = std::path::Path::new("prefab_data/token/trap_221_ftshad.json");
