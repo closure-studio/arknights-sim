@@ -307,10 +307,11 @@ fn read_selector(
             | "RandomSelector"
             | "EmpgrdTalentSelector"
     );
+    // 2B1520C resets it for a group too, whose boxes then lie beside those of its children.
+    let group = d.declares("_selectorGroup") || d.declares("_rangeSelectorsList");
     let ranged = !sequence
-        && !d.declares("_rangeSelectorsList")
         && (d.declares("_limitTargetNum") || hides)
-        && (!d.declares("_selectorGroup")
+        && (!group
             || h.components
                 .values()
                 .any(|c| c.owner == component.owner && modes::is_range(c.name)));

@@ -79,6 +79,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "Talent" | "ConstrainedTalent" | "HlslpSpHudPluginTalent" => "Ordinary",
         "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
         "HunterBulletBarPluginTalent" => "Ordinary",
+        "CommonUICardPluginTalent" | "Svash2Skchr3CardIconPluginTalent" => "Ordinary",
         "LpeoplFearHudPluginTalent" => "Ordinary",
         "SkillInfluencedTalent" => "Influenced",
         "SkillSyncedTalent" => "Synced",
@@ -355,6 +356,7 @@ fn shipped_skill_components_and_nodes() {
             };
             scan(&file, &raw, None);
             for key in [
+                "character/char_1045_svash2",
                 "character/char_1052_kalts2",
                 "character/char_4104_coldst",
                 "character/char_4182_oblvns",
