@@ -189,7 +189,7 @@ fn read(
         // A movement controller is a FriendComponent, not a Projectile.Behaviour, and the curves are neither.
         if matches!(
             part,
-            ShotPart::TimeSwitch | ShotPart::TileSwitch | ShotPart::Curves
+            ShotPart::TimeSwitch | ShotPart::TargetSwitch | ShotPart::TileSwitch | ShotPart::Curves
         ) {
             continue;
         }
@@ -306,7 +306,10 @@ fn read(
             c.owner
         });
         let result = match part {
-            ShotPart::TimeSwitch | ShotPart::TileSwitch | ShotPart::Curves => unreachable!(),
+            ShotPart::TimeSwitch
+            | ShotPart::TargetSwitch
+            | ShotPart::TileSwitch
+            | ShotPart::Curves => unreachable!(),
             ShotPart::Group => grouped::read(&mut row),
             ShotPart::Shown => {
                 parts.push((short(part_name), Arc::new(Shown)));

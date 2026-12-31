@@ -1,7 +1,7 @@
 //! A group's movements are references to child components, not independent shot behaviours.
 use super::*;
 use crate::parts::projectile::movement::{
-    Advanced, Aglna2, MoveType, Movement, SwitchAnimation, grouped::Group,
+    Advanced, Aglna2, MoveType, Movement, SwitchAnimation, grouped::Group, oblvns::Seeking,
 };
 use crate::parts::projectile::read::plain;
 use crate::read::Fields;
@@ -95,7 +95,10 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
         slot.component(h, "movement switch controller", |c| {
             matches!(
                 part(c),
-                Some((_, ShotPart::TimeSwitch | ShotPart::TileSwitch))
+                Some((
+                    _,
+                    ShotPart::TimeSwitch | ShotPart::TargetSwitch | ShotPart::TileSwitch
+                ))
             )
         })
     });
@@ -108,8 +111,30 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
     let path = row
         .f
         .below(&format!("{}[{}].", short(controller.name), controller.id));
+    // 2ED2768: each controller starts again only the functions that its shipped children have.
+    let tiles = matches!(part(controller), Some((_, ShotPart::TileSwitch)));
+    let stays = |way: &MoveType| match way {
+        MoveType::Angle(_) => tiles,
+        MoveType::Along(_) | MoveType::ToTarget(_) => !tiles,
+        _ => false,
+    };
+    if plains.iter().any(|child| stays(&child.kind.way)) {
+        let rule = Projectiles("require no movement by a function for this controller");
+        return Err(row.f.reject("_movements", rule));
+    }
+    if let Some((_, ShotPart::TargetSwitch)) = part(controller) {
+        let mut own = Row {
+            c: controller,
+            f: &path,
+            by: &mut reborrow(row.by),
+            ..*row
+        };
+        let read = seeking(&mut own, children)?;
+        controller.data.close(&path);
+        return Ok(Arc::new(read));
+    }
     let mut raw = Raw(&path, &controller.data);
-    let read: Arc<dyn ProjectilePart> = if let Some((_, ShotPart::TileSwitch)) = part(controller) {
+    let read: Arc<dyn ProjectilePart> = if tiles {
         if plains.len() != children.len() {
             let rule = Projectiles("require AdvancedMovement children for this controller");
             return Err(row.f.reject("_movements", rule));
@@ -124,12 +149,6 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
         }
         Arc::new(own)
     } else {
-        // 2ED2768: this controller does not start a function again here.
-        let functions = |way: &MoveType| matches!(way, MoveType::Along(_) | MoveType::ToTarget(_));
-        if plains.iter().any(|child| functions(&child.kind.way)) {
-            let rule = Projectiles("require no movement by a function for this controller");
-            return Err(row.f.reject("_movements", rule));
-        }
         Arc::new(timed(&path, &mut raw, children)?)
     };
     controller.data.close(&path);
@@ -220,5 +239,39 @@ fn tile_switch(
         col,
         target_row,
         target_col,
+    })
+}
+
+fn seeking(row: &mut Row<'_, '_, '_>, children: Vec<Arc<dyn ProjectilePart>>) -> Checked<Seeking> {
+    use crate::parts::projectile::read::ShotRow;
+    // UpdateTarget 2EE3E24, the only reader of the names, is not called by this class.
+    row.ignore(Unused::Native, &["_abilityNames"]);
+    let seconds = |row: &mut Row<'_, '_, '_>, name| {
+        let value = row.real(name)?;
+        let rule = Data("require FP-representable seconds");
+        row.f.check(value.abs() < 2147483648., name, rule);
+        Ok(value)
+    };
+    let straight = if row.truth("_useSwitchToTracingTime")? {
+        Some(seconds(row, "_switchToTracingTime")?)
+    } else {
+        row.ignore(Unused::Native, &["_switchToTracingTime"]);
+        None
+    };
+    Ok(Seeking {
+        group: Group {
+            children,
+            periods: Vec::new(),
+            keys: Vec::new(),
+            abilities: Vec::new(),
+            near: None,
+            inherit: false,
+        },
+        search: row.search("_selector", false)?,
+        through: row.truth("_traceThoughAndHitPassby")?,
+        pass_key: row.word("_hitPassbyTimeKey")?.unwrap_or_default(),
+        pass: seconds(row, "_hitPassbyTime")?,
+        straight,
+        period: seconds(row, "_tickTime")?,
     })
 }
