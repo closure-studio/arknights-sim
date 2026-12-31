@@ -849,6 +849,21 @@ fn shipped_component_readers() {
             "char_4195_radian",
             -7494231062172046021,
         ),
+        (
+            "ListenAmmoConsumeAbility",
+            "char_1041_angel2",
+            4674012643549766895,
+        ),
+        (
+            "Angel2CharacterMenuRelativeAbility",
+            "char_1041_angel2",
+            -473707941537520401,
+        ),
+        (
+            "MultiRangedAttackWithResetSpellCnt",
+            "char_1035_wisdel",
+            2275143083200507359,
+        ),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");

@@ -1585,6 +1585,131 @@ fn mirbst_throws_at_who_has_hurt_it_most() {
     }
 }
 
+/// 2B04CF0 and 2B0A2F4: who does not count for the order is left out, and draws a number all the same.
+#[test]
+fn chyue_and_whitw2_leave_out_who_walks() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let (first, second) = two_enemies(&mut b);
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    assert!([first, second].iter().all(|&id| b.moves_by_itself(id)));
+    let up = Buff {
+        key: "up".into(),
+        flags: vec![crate::entity::Flag::Levitate],
+        modifiers: vec![],
+        lifetime: None,
+    };
+    for (key, path, draws) in [
+        ("skill/skchr_chyue_2", -3367423628498580922, 0),
+        ("character/char_1038_whitw2", 7723503446556049725, 2),
+    ] {
+        let mut b = b.clone();
+        let s = selector(&mut b, owner, key, path);
+        b.selector_mut(&s).given.most = 9;
+        let pick = |b: &mut BattleController| {
+            let drawn = b.random_imp().drawn;
+            let mut found = vec![first, second];
+            b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+            assert_eq!(b.random_imp().drawn, drawn + draws, "{key}");
+            found
+        };
+        assert_eq!(pick(&mut b), [], "{key}");
+        b.add_buff(second, None, up.clone()).unwrap();
+        b.on_tick(|_, _| {});
+        assert_eq!(pick(&mut b), [second], "{key}");
+    }
+}
+
+/// 2AB91E4: around its owner, wherever the search was asked for.
+#[test]
+fn chen3_searches_around_herself() {
+    let (mut b, a, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_chen3_2", 3377923208129189322);
+    let mut targeting = b.targeting(b.unit(a).modes[0].attack.as_ref().unwrap());
+    targeting.range.id = Some("x-1".into());
+    b.reset_selector(&s, &targeting, None);
+    b.selector_mut(&s).given.most = 9;
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let own = b.ability_position(a);
+    let away = (own.0, own.1 - 3.);
+    for (at, found) in [(own, vec![enemy]), (away, vec![])] {
+        b.enemy_mut(enemy).place(at);
+        b.on_tick(|_, _| {});
+        assert_eq!(b.find_targets_at(&s, away, None), Some(found));
+    }
+}
+
+/// 2ABEBC8: the enemy whose instance UID the board of the ability names. Without a number everyone stays.
+#[test]
+fn the_tower_shoots_at_the_one_it_was_told() {
+    let (mut b, a, _) = edited_neighbours(|_| {});
+    let (first, second) = two_enemies(&mut b);
+    let key = "token/token_10053_radian_tower3";
+    let s = selector(&mut b, a, key, -263155587011366001);
+    b.selector_mut(&s).given.most = 9;
+    let attack = b.unit(a).modes[0].attack.clone().unwrap();
+    b.selector_mut(&s).ability = Some(attack.clone());
+    let board = b.ability(&attack).board.clone();
+    let uid = b.instance_uid(second).to_string();
+    for (text, expected) in [
+        (None, vec![first, second]),
+        (Some("none".to_owned()), vec![first, second]),
+        (Some(uid), vec![second]),
+        (Some("1".to_owned()), vec![]),
+    ] {
+        if let Some(text) = &text {
+            let text = crate::engine::BlackboardValue::String(text.clone());
+            b.write(Some(&board), "atk_target_uid", text);
+        }
+        let mut found = vec![first, second];
+        let class = b.selector(&s).class.clone();
+        class.post_filter(&mut b, &s, &mut found);
+        found.sort_by_key(|&id| id != first);
+        assert_eq!(found, expected, "{text:?}");
+    }
+}
+
+/// 2B2EBE4: the order around the point, for each way the owner faces, and what stays without one.
+#[test]
+fn angel2_ranks_the_tiles_around_the_point() {
+    use crate::parts::node::angel2::DeployPoint;
+    let (mut b, id, other) = edited_neighbours(|_| {});
+    let key = "character/char_1041_angel2";
+    let s = selector(&mut b, id, key, -5105766862556502801);
+    let grid = |row, col| crate::stage::GridPosition { row, col };
+    let all: Vec<_> = b.all_tiles().filter(|&g| b.bottom(g).is_none()).collect();
+    let rank = |b: &mut BattleController, most| {
+        b.selector_mut(&s).given.most = most;
+        let mut tiles = all.clone();
+        tiles.push(b.grid(other));
+        (crate::parts::tile_filters(36).unwrap().shorten)(b, &s, &mut tiles);
+        tiles
+    };
+    // 2B2EC5C: no point is there, so not even the limit counts.
+    assert_eq!(rank(&mut b, 1), all);
+    let mid = grid(2, 3);
+    let share = |b: &mut BattleController, at: crate::stage::GridPosition| {
+        let point = b.extra_data.insert(Box::new(DeployPoint(at.center())));
+        let c = b.card_of(id).unwrap();
+        b.card_shared(c).extra = Some(point);
+    };
+    share(&mut b, mid);
+    let (up, right, down, left) = (grid(3, 3), grid(2, 4), grid(1, 3), grid(2, 2));
+    for (way, expected) in [
+        (0, [mid, down, left, right, up]),
+        (1, [mid, left, up, down, right]),
+        (2, [mid, up, right, left, down]),
+        (3, [mid, right, down, up, left]),
+    ] {
+        b.unit_mut(id).direction = way;
+        assert_eq!(rank(&mut b, 9), expected, "{way}");
+        assert_eq!(rank(&mut b, 1), [mid]);
+    }
+    share(&mut b, grid(-1, 3));
+    assert_eq!(rank(&mut b, 1), all);
+}
+
 /// The validators of skchr_aglna2_3: 2B5097C, 2B53578 and 2B4D058.
 #[test]
 fn a_character_is_asked_for_its_blocking_and_its_shared_value() {

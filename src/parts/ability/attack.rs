@@ -10,8 +10,8 @@ use crate::engine::{
     wait_for_fixed_seconds, wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    AbilityEvent, AbilityRef, Aim, Assignment, Effects, MELEE, MountKind, ProjectileData, States,
-    TriggerId,
+    AbilityEvent, AbilityRef, Aim, Assignment, Effects, FinishReason, MELEE, MountKind,
+    ProjectileData, States, TriggerId,
 };
 use crate::parts::node::hit::Damage;
 use std::sync::Arc;
@@ -476,6 +476,28 @@ impl MultiAttack {
             b.ability_mut(&me).own.get_mut::<Sequence>().consumed += 1;
             Step::Done
         })
+    }
+}
+/// MultiRangedAttackWithResetSpellCnt.
+#[derive(Debug)]
+pub(crate) struct ResetSpells(pub Arc<dyn AbilityClass>);
+impl AbilityClass for ResetSpells {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(self.0.as_ref())
+    }
+    /// 303218C: after the callbacks of the base, and only if a cast has ended.
+    fn finish_cast(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        reason: FinishReason,
+        reset: bool,
+    ) -> bool {
+        let done = self.0.finish_cast(b, a, reason, reset);
+        if done {
+            b.ability_mut(a).cast.spells = 0;
+        }
+        done
     }
 }
 impl AbilityClass for MultiAttack {

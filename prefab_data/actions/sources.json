@@ -59485,6 +59485,14 @@
       ],
       "children": []
     },
+    "enemy_mirbst_b_skill_01_trail": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
+      "scripts": [
+        "EffectData_Advanced",
+        "ProjectileEffect"
+      ],
+      "children": []
+    },
     "enemy_mirbst_buff_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
       "scripts": [

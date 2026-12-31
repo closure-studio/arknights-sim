@@ -5,6 +5,8 @@ use crate::parts::ability::stone::{clear_requests, is_building};
 #[derive(Debug)]
 struct Stones {
     base: Ammo,
+    /// Path of `_ctrlAbility`
+    ability: i64,
     /// `_bulletDiscardCntKey`
     key: String,
 }
@@ -15,13 +17,13 @@ struct Delay(i32);
 pub(in crate::parts) fn stones(d: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Stones {
         base: fields(d, None)?,
+        ability: extra(d, "_ctrlAbility")?,
         key: d.word("_bulletDiscardCntKey")?.unwrap_or_default(),
     }))
 }
 impl Stones {
-    /// `_ctrlAbility`: the loader has checked that it is the first extra ability.
-    fn control(b: &Battle, id: Id) -> AbilityRef {
-        b.unit(id).parts[b.skill(id).extra[0].0].clone()
+    fn control(&self, b: &Battle, id: Id) -> AbilityRef {
+        extra_ability(b, id, self.ability).expect("checked by the loader")
     }
     /// OnDiscard 2A75870
     fn told(&self, b: &mut Battle, id: Id) {
@@ -84,7 +86,7 @@ impl SkillClass for Stones {
         let card = b.related_card(id, true);
         let card = card.filter(|&card| b.card_data(card).is_token());
         let more = card
-            .is_some_and(|card| b.card(card).stock != 0 || is_building(b, &Self::control(b, id)));
+            .is_some_and(|card| b.card(card).stock != 0 || is_building(b, &self.control(b, id)));
         if !more {
             self.stop(b, id);
         }
@@ -92,7 +94,7 @@ impl SkillClass for Stones {
     /// OnSkillEnd 2A759A4
     fn ended(&self, b: &mut Battle, id: Id) {
         self.base.ended(b, id);
-        clear_requests(b, &Self::control(b, id));
+        clear_requests(b, &self.control(b, id));
     }
 }
 
@@ -136,7 +138,7 @@ mod tests {
             spawned,
             crate::engine::SpawnResult::Succeeded(Some(_))
         ));
-        let ctrl = Stones::control(&b, id);
+        let ctrl = b.unit(id).parts[b.skill(id).extra[0].0].clone();
         let mut waited = 0;
         while !is_building(&b, &ctrl) {
             waited += 1;

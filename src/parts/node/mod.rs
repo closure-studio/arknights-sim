@@ -6,6 +6,7 @@ pub(super) mod a2;
 pub(super) mod a3;
 pub(super) mod a5;
 pub(super) mod ability_board;
+pub(super) mod angel2;
 pub(super) mod aoe_from_projectile;
 pub(super) mod aphris;
 pub(super) mod b1;
