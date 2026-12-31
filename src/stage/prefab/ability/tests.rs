@@ -830,7 +830,7 @@ fn shipped_component_readers() {
             }
             // The export does not have the lease effect yet.
             "TimedTileLeaseAbility" => record[72][2][68] = json!(""),
-            // The export does not have the effect of its template yet.
+            // The effect of its template is no matter of the component.
             "CachedBuffToCastTargetsBehaviour" => record[62][2][5][0][11] = json!("empty"),
             // One of its buffs replaces animations, which only the loader of a unit prepares.
             "UlpiaS3Ability" => record[134][2][11] = json!([]),

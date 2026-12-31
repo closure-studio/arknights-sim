@@ -4,7 +4,7 @@ use super::*;
 use crate::engine::{
     RangeData, Search, SelectorClass, SelectorData, Shape, TriggerClass, TriggerData,
 };
-use crate::entity::{Material, Searches, SelectorId, TriggerId};
+use crate::entity::{Frame, Material, Searches, SelectorId, TriggerId};
 use crate::math::EPS;
 use crate::parts::target::range::Colliders;
 use crate::parts::{RANGES, SELECTORS, TRIGGERS, find};
@@ -651,6 +651,28 @@ pub(super) fn shape(c: &Component<'_>, use_offset: bool) -> Option<Shape> {
     }
 }
 
+/// 2A9AAAC.
+fn overlap_fixed(h: &Hierarchy<'_>, owner: usize) -> bool {
+    let mut own = h.components.values().filter(|c| c.owner == owner);
+    own.any(|c| c.name == "CircleColliderOverlapFixed")
+}
+
+/// GetComponentsInChildren<CircleCollider2D>() of the root, each as a query looks for it (2A9A938) in its own object,
+/// and where that object lies.
+pub(super) fn circles(h: &Hierarchy<'_>) -> Vec<(Shape, Frame)> {
+    let on = |c: &&Component<'_>| {
+        let mut below = h.chain(c.owner).take_while(|&n| n != 0);
+        matches!(c.kind, Kind::CircleCollider2D { .. }) && below.all(|n| h.nodes[n].active)
+    };
+    let circles = h.components.values().filter(on);
+    circles
+        .filter_map(|c| {
+            let own = shape(c, overlap_fixed(h, c.owner))?;
+            Some((own, h.frame(c.owner, 0, |_| None).0))
+        })
+        .collect()
+}
+
 /// What a range on the object `owner` takes from it and, with `whole`, from those below it
 /// (PhysicsRange.FetchColliders 2AB1124), as it lies for a unit that faces up. In `physics` a circle lies where its
 /// offset says, and not where a query looks for it.
@@ -683,8 +705,7 @@ pub(super) fn colliders(
         let (frame, _) = h.frame(c.owner, owner, |_| None);
         check_axes(f, &frame);
         // Its centre is the object, whatever its offset, but for one that this moves (2A99E38, 2A9AAAC).
-        let mut near_by = h.components.values().filter(|o| o.owner == c.owner);
-        let fixed = near_by.any(|o| o.name == "CircleColliderOverlapFixed");
+        let fixed = overlap_fixed(h, c.owner);
         if let (true, Kind::CircleCollider2D { offset, .. }) = (shapes.is_empty(), &c.kind) {
             first = offset.map(f32::from_bits).into();
         }
