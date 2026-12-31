@@ -500,3 +500,27 @@ fn slow_down_stacks_on_the_first_buff_of_the_same_source() {
     slow(&mut b, second, "a", 0.6);
     assert_eq!(stacks(&b, "a[internal]", second), Some(1));
 }
+
+/// 33713AC–3371454, 3371C54: the tile of the shared board, and a card that is missing counts only if the node says so.
+#[test]
+fn monstr_leaves_her_token_where_she_stood() {
+    let mut raw = row("monstr_s_3_buff[respawn]", "SpawnTokenOnTargetTile");
+    raw["_buffs"] = json!([]);
+    raw["_sourceType"] = json!("SOURCE");
+    raw["_targetType"] = json!("SOURCE");
+    let any = checked_node(raw.clone(), "_forceSpawn");
+    raw["_returnIfSpawnFailed"] = json!(true);
+    let strict = checked_node(raw, "_forceSpawn");
+    // Nobody here has a token, so that only the tile decides `any`.
+    let (mut b, id, _, mut s) = owner();
+    s.source = Some(id);
+    for (row, col, found) in [(1., 1., true), (-1., 1., false)] {
+        b.shared_data(id).put("monstr_located_row", V::Number(row));
+        b.shared_data(id).put("monstr_located_col", V::Number(col));
+        assert_eq!(b.run_actions(&any, None, BUFF, &mut s), found);
+        assert!(!b.run_actions(&strict, None, BUFF, &mut s));
+    }
+    let enemy = moving_enemy(&mut b);
+    s.source = Some(enemy);
+    assert!(!b.run_actions(&any, None, BUFF, &mut s));
+}
