@@ -462,9 +462,16 @@ fn a_board_that_names_its_class_is_read_as_a_list() {
     let raw =
         token_projectile::prefab_node(AssetKind::Character, "char_2027_wang", "CreateBuffAllowAll");
     let mut bad = raw.clone();
-    let list = format!("{:?}", load(json!([raw])).unwrap());
+    let keys = [
+        "wang_stone1_t[damage]",
+        "wang_stone1_t[damage_audio]",
+        "empty",
+    ];
+    let templates = BTreeMap::from(keys.map(|key| (key.to_owned(), template(key))));
+    let load = |node| load_among(&templates, json!([node]), &mut None).0;
+    let list = format!("{:?}", load(raw).unwrap());
     assert!(list.contains("base_atk_scale"), "{list}");
     bad["_buff"]["blackboard"]["$type"] = json!("Torappu.Other");
-    let error = load(json!([bad])).unwrap_err().to_string();
+    let error = load(bad).unwrap_err().to_string();
     assert!(error.contains("blackboard"), "{error}");
 }
