@@ -6,7 +6,8 @@ use crate::engine::{
     Ask, BlackboardValue, BuffEvent, BuffId, Checks, Fp, InstanceId, ObjectPtr, OptionsData, Shape,
     TargetOptions, Validator,
 };
-use crate::entity::{Dictionary, PartRef, Payload, ProjectileEvent, Toucher};
+use crate::entity::{Dictionary, Frame, PartRef, Payload, ProjectileEvent, Toucher};
+use crate::math::EPS;
 use crate::stage::GridPosition;
 use crate::trace::Event;
 use std::sync::Arc;
@@ -118,21 +119,29 @@ impl BattleController {
         }
     }
 
-    /// Whether a collider of the projectile, which turns with it, overlaps the body of `target`.
+    /// What a query asks with for a collider of the projectile, which turns with it. 2A9AA1C, 2A9AB60: a box takes its
+    /// bounds in the world.
+    pub(in crate::engine::battle) fn shot_bounds(&self, id: InstanceId, shape: Shape) -> Shape {
+        let shot = self.shot(id);
+        let (c, s) = shot.facing;
+        let (u, v) = shot.across;
+        let depth = 1. - (u * u + v * v);
+        let across = (u * c - v * s, u * s + v * c);
+        shape.tilted((1., shot.tilt), 0.).in_frame(Frame {
+            axes: [across, (-s, c)],
+            x_depth: if depth > EPS { depth.sqrt() } else { 0. },
+            ..Frame::BODY
+        })
+    }
+    /// Whether a query of a collider of the projectile finds the body of `target`.
     pub(in crate::engine::battle) fn shot_touches(
         &self,
         id: InstanceId,
         shape: &Shape,
         target: InstanceId,
     ) -> bool {
-        let shot = self.shot(id);
-        let [x, y, _] = shot.position;
-        self.touches_root(
-            &shape.tilted((shot.across, shot.tilt)),
-            (x, y),
-            shot.facing,
-            target,
-        )
+        let [x, y, _] = self.shot(id).position;
+        self.touches_root(&self.shot_bounds(id, *shape), (x, y), (1., 0.), target)
     }
     /// Box2dPhysicsUtil.FindTargets_DISPOSE 2A99E38 of the colliders of a projectile.
     pub(crate) fn find_around(

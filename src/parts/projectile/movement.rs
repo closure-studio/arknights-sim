@@ -61,6 +61,9 @@ pub(crate) enum Turn {
     Rising,
     /// Neither, FaceToWithCameraForward 2BFEA1C: where its x axis is only a camera knows.
     Camera,
+    /// `_exactMatchCameraForward`, FaceTo3dForwardMajor 2BFE994: its z axis is that of the camera, and its y axis what
+    /// is left of the direction across that.
+    Exact,
 }
 /// The fields of BasicMovement.
 #[derive(Clone, Debug)]
@@ -583,25 +586,40 @@ impl Call<'_> {
         let Some(turn) = self.flight.turns.filter(|_| long > EPS) else {
             return;
         };
+        let (s, c) = crate::entity::Graphic::CAMERA_X;
+        let (fy, fz) = (-2. * s * c, 1. - 2. * s * s);
+        let ([x, y, z], long) = match turn {
+            Turn::Exact => {
+                let along = y * fy + z * fz;
+                let own = [x, y - along * fy, z - along * fz];
+                let long = length(own);
+                // LookRotation takes another axis then.
+                if long <= EPS {
+                    return;
+                }
+                (own, long)
+            }
+            _ => ([x, y, z], long),
+        };
         let flat = length([x, y, 0.]);
         let ((x, y), tilt) = match turn {
             Turn::Flat if flat > 0. => ((x / flat, y / flat), 1.),
             // The angle of (0, 0) is zero.
             Turn::Flat => ((1., 0.), 1.),
-            Turn::Rising | Turn::Camera if flat > 0. => ((x / flat, y / flat), flat / long),
+            Turn::Rising | Turn::Camera | Turn::Exact if flat > 0. => {
+                ((x / flat, y / flat), flat / long)
+            }
             // LookRotation of nothing turns nothing.
             Turn::Rising => ((0., 1.), 1.),
-            Turn::Camera => ((0., 1.), 0.),
+            Turn::Camera | Turn::Exact => ((0., 1.), 0.),
         };
         // 2BFEB20 / 2BFE978: local X is the normalized cross of flight and camera forward.
-        let across = if turn == Turn::Camera {
-            let (s, c) = crate::entity::Graphic::CAMERA_X;
-            let (fy, fz) = (-2. * s * c, 1. - 2. * s * s);
+        let across = if matches!(turn, Turn::Camera | Turn::Exact) {
             let [u, v, _] =
                 normalized([y * tilt * fz - z / long * fy, -x * tilt * fz, x * tilt * fy]).0;
-            (u * u + v * v).sqrt()
+            (u * y - v * x, u * x + v * y)
         } else {
-            1.
+            (1., 0.)
         };
         let shot = b.shot_mut(self.me.projectile);
         (shot.facing, shot.tilt, shot.across) = ((y, -x), tilt, across);

@@ -79,22 +79,23 @@ impl Shape {
             },
         }
     }
-    /// Project the body's local axes onto the physics plane.
-    pub(crate) fn tilted(self, (across, along): Vec2) -> Self {
+    /// Project the body's local axes onto the physics plane, where the x axis can go up by `slant`. A box does not
+    /// tell its slope.
+    pub(crate) fn tilted(self, (across, along): Vec2, slant: f32) -> Self {
         match self {
             Self::Circle {
                 center: (x, y),
                 radius,
             } => Self::Circle {
-                center: (x * across, y * along),
+                center: (x * across, x * slant + y * along),
                 radius,
             },
             Self::Box {
                 center: (x, y),
                 size: (width, height),
             } => Self::Box {
-                center: (x * across, y * along),
-                size: (width * across, height * along),
+                center: (x * across, x * slant + y * along),
+                size: (width * across.abs(), height * along),
             },
         }
     }
@@ -819,19 +820,12 @@ impl BattleController {
             battle.touches(shape, at, direction, id)
         })
     }
-    /// The shapes that a query of the range asks with. 2A9AA1C, 2A9AB60: that of a box takes its bounds in the world,
-    /// as the body of a projectile turns it.
+    /// The shapes that a query of the range asks with.
     pub(in crate::engine::battle) fn searched(&self, own: &Range) -> Vec<Shape> {
         let mut shapes = self.asked(own, self.range_direction(own));
         if let Some(id) = own.projectile.filter(|_| own.data.turns) {
-            let shot = self.shot(id);
-            let (c, s) = shot.facing;
-            let axes = [(c, s), (-s, c)];
             for shape in &mut shapes {
-                *shape = shape.tilted((shot.across, shot.tilt)).in_frame(Frame {
-                    axes,
-                    ..Frame::BODY
-                });
+                *shape = self.shot_bounds(id, *shape);
             }
         }
         shapes
