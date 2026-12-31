@@ -144,22 +144,7 @@ fn dynamic_ability_resolves_its_own_components_and_templates() {
     let record = Log::load(|log| p.dynamic_record(log, key)).unwrap();
     let row = shipped
         .reads(&[record], &board, |_, user, templates| {
-            let mut combat = p.combat(
-                user.log,
-                "enemy_1002_nsabr",
-                None,
-                |_| {
-                    (
-                        Arc::default(),
-                        crate::engine::RangeOptions {
-                            id: None,
-                            radius: -1.,
-                        },
-                    )
-                },
-                None,
-                vec![],
-            )?;
+            let mut combat = Shipped::combat("enemy_1002_nsabr");
             p.dynamic(user, &board, false, &mut combat, templates)
         })
         .unwrap();

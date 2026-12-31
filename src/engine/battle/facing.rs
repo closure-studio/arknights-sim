@@ -3,8 +3,29 @@
 use super::BattleController;
 use crate::engine::context::Layer;
 use crate::engine::{Arg, BuffEvent, InstanceId, UnitEvent};
-use crate::entity::Marker;
+use crate::entity::{Animation, Marker, Playback, Refusal, Timeline};
 use crate::math::{DIRECTIONS, Vec2, within};
+use crate::read::{Log, Rule::Abilities};
+use std::sync::Arc;
+
+/// What a skeleton hands over to the one that shows after it.
+struct Shown {
+    duration: f32,
+    looping: bool,
+    time: f32,
+    last: f32,
+}
+impl Shown {
+    fn of(p: &mut Playback, duration: f32) -> Self {
+        let track = p.spine.track();
+        Self {
+            duration,
+            looping: track.looping,
+            time: track.time,
+            last: track.last,
+        }
+    }
+}
 
 impl BattleController {
     pub(crate) fn face_point(&mut self, owner: InstanceId, (a, b): Vec2, forced: bool) {
@@ -83,49 +104,112 @@ impl BattleController {
             return;
         }
         let face = face.unwrap();
-        if !std::sync::Arc::ptr_eq(&face, &p.face) {
+        if !Arc::ptr_eq(&face, &p.face) {
             // 26B429C/4364: Spine can have consumed its queue without the bake following it.
             let duration = playing.faces[old].as_ref().unwrap().duration;
-            let mut next = playing.clone();
-            let src_loop = p.spine.track().looping;
-            if next.looping != src_loop {
-                std::sync::Arc::make_mut(&mut next).looping = src_loop;
-            }
-            let time = (duration > 0.)
-                .then(|| (p.spine.track().time / duration * face.duration).clamp(0., 1.));
-            p.face = face.clone();
-            let looping = std::mem::replace(&mut p.clip, next).looping;
-            p.start(&unit.clips, index, time);
-            // 26B431C → 2702674 hands over the name alone: the event clock keeps its own m_isLoop (2705C04).
-            if p.clip.looping != looping {
-                std::sync::Arc::make_mut(&mut p.clip).looping = looping;
-                p.loop_time = 0.;
-            }
-            let last = p.spine.track().last;
-            // 26A51A4/26B431C: the destination's timeline is already bound at 2705C28.
-            if p.clip.looping && last > p.elapsed {
-                let arg = p.by.clone().map_or(Arg::Nothing, Arg::Ability);
-                for &(when, marker) in face.markers.iter() {
-                    if marker == Marker::Attack && when > last {
-                        self.emit(UnitEvent::Attack, id, arg.clone());
-                        if self
-                            .unit(id)
-                            .playback
-                            .as_ref()
-                            .is_none_or(|p| !std::sync::Arc::ptr_eq(&p.face, &face))
-                        {
-                            return;
-                        }
+            let (next, from) = (playing.clone(), Shown::of(p, duration));
+            self.sync_track(id, next, face, index, from);
+        }
+    }
+
+    /// 26A92D4, 26B1000: the skeleton that shows now goes on with `next` where the one before it was.
+    fn sync_track(
+        &mut self,
+        id: InstanceId,
+        mut next: Arc<Animation>,
+        face: Arc<Timeline>,
+        index: usize,
+        from: Shown,
+    ) {
+        let unit = self.unit_mut(id);
+        let Some(p) = &mut unit.playback else { return };
+        if next.looping != from.looping {
+            Arc::make_mut(&mut next).looping = from.looping;
+        }
+        let time =
+            (from.duration > 0.).then(|| (from.time / from.duration * face.duration).clamp(0., 1.));
+        p.face = face.clone();
+        let looping = std::mem::replace(&mut p.clip, next).looping;
+        p.start(&unit.clips, index, time.map(|time| (time, from.last)));
+        // 26B431C → 2702674 hands over the name alone: the event clock keeps its own m_isLoop (2705C04).
+        if p.clip.looping != looping {
+            Arc::make_mut(&mut p.clip).looping = looping;
+            p.loop_time = 0.;
+        }
+        let last = p.spine.track().last;
+        // 26A51A4/26B431C: the destination's timeline is already bound at 2705C28.
+        if p.clip.looping && last > p.elapsed {
+            let arg = p.by.clone().map_or(Arg::Nothing, Arg::Ability);
+            for &(when, marker) in face.markers.iter() {
+                if marker == Marker::Attack && when > last {
+                    self.emit(UnitEvent::Attack, id, arg.clone());
+                    if self
+                        .unit(id)
+                        .playback
+                        .as_ref()
+                        .is_none_or(|p| !Arc::ptr_eq(&p.face, &face))
+                    {
+                        return;
                     }
                 }
             }
-            let unit = self.unit_mut(id);
-            let Some(p) = &mut unit.playback else { return };
-            p.spine.apply(index, &p.clip, 0.);
-            unit.mount_sample = Some(p.mount_sample());
-            // _ForceUpdateAnimation 26B1A48 → 270492C checks the new face at zero delta.
-            self.check_animation_markers(id);
         }
+        let unit = self.unit_mut(id);
+        let Some(p) = &mut unit.playback else { return };
+        p.spine.apply(index, &p.clip, 0.);
+        unit.mount_sample = Some(p.mount_sample());
+        // _ForceUpdateAnimation 26B1A48 → 270492C checks the new face at zero delta.
+        self.check_animation_markers(id);
+    }
+
+    /// MultiSpineAnimator.SwitchSpine 26AE680 → _SwapConfiguration 26AE78C.
+    pub(crate) fn switch_spine(&mut self, id: InstanceId, index: i32) {
+        let unit = self.unit_mut(id);
+        let Some(spines) = unit.combat.spines.clone() else {
+            return;
+        };
+        let index = match index {
+            -1 => (unit.spine + 1) % spines.len(),
+            _ => index as usize,
+        };
+        // 26AE72C-74C, a negative one included.
+        let Some((clips, body)) = spines.get(index).filter(|_| index != unit.spine) else {
+            return;
+        };
+        let old = std::mem::replace(&mut unit.spine, index);
+        (unit.clips, unit.body) = (clips.clone(), Some(body.clone()));
+        let new = unit.resting.remove(&index).unwrap_or_default();
+        let Some(p) = &mut unit.playback else {
+            if let Some(stopped) = &mut unit.stopped_spine {
+                // 26B10E8: nothing plays that the other could take over.
+                unit.resting.insert(old, std::mem::replace(stopped, new));
+            } else {
+                unit.mount_sample = unit.clips.reset_mounts(None);
+            }
+            return;
+        };
+        let key = unit.animator_state.as_ref().map(|(key, _)| key);
+        let next = key.and_then(|key| clips.0.get(key));
+        let Some((next, face)) = next.and_then(|n| Some((n.clone(), n.faces[0].clone()?))) else {
+            // 26B10CC, 26B1110: the skeletons part, and the bake keeps the name that the new one lacks.
+            let rule = "require the animation that plays in the skeleton switched to";
+            return self.refuse_spine(id, rule);
+        };
+        let playing = p.spine_clip().faces[0].as_ref();
+        let duration = playing.expect("playing skeleton has a track").duration;
+        let from = Shown::of(p, duration);
+        unit.resting
+            .insert(old, std::mem::replace(&mut p.spine, new));
+        self.sync_track(id, next, face, 0, from);
+    }
+
+    pub(crate) fn refuse_spine(&mut self, id: InstanceId, rule: &'static str) {
+        let refuse = |log: &Log| {
+            let class = "MultiSpineAnimator".as_ref();
+            Err(log.refuse(class, "_faces", Abilities(rule)))
+        };
+        let error = Log::load::<()>(refuse).unwrap_err();
+        self.refuse_mix(id, Refusal(Arc::new(error)));
     }
 
     /// Its graphic turns.

@@ -1026,6 +1026,8 @@ nodes! {
     ("SetDisappear", set_disappear),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
+    ("SwitchSubSpineConfig", super::node::unit::switch_spine),
+    ("AssignSubSpineConfigIndexToBB", super::node::unit::assign_spine),
     ("SwitchSide", switch_side),
     ("UpdateAbilityCoolDown", super::node::unit::cooldown),
     ("InterruptAbility", super::node::unit::interrupt),
@@ -1800,6 +1802,12 @@ pub(super) const SECONDARY: &[(i32, selector::PreferenceReader)] = &[
     (5, |_, _, _, _| selector::Preference::Way(selector::MELEE)),
 ];
 static TILE_FILTERS: &[TileFilter] = &[
+    // 2B31650: 30 asks SandboxCatchedAnimalManager first and leaves the tiles alone without one (2B31698); a stage
+    // that has it is refused.
+    TileFilter {
+        number: 30,
+        shorten: tile::all,
+    },
     TileFilter {
         number: 0,
         shorten: tile::all,

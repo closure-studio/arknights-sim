@@ -658,6 +658,19 @@ impl Animations {
         self.read_keys = true;
         Ok(())
     }
+    /// 26B0268: a row whose animation the loaded skeleton lacks is not valid, and counts as an absent key from then
+    /// on (26B05FC, 26B1BB4, 26B89E8).
+    pub(super) fn drop_invalid(&mut self) {
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.retain(|_, row| {
+            let faces = |row: &Row| {
+                let mut faces = (0..self.face_count()).filter_map(|i| self.face(&row.name, i));
+                faces.any(|face| face.duration.is_some())
+            };
+            row.as_ref().is_none_or(faces)
+        });
+        self.rows = rows;
+    }
     pub(super) fn runtime(&self, skeleton: &Graphic) -> Clips {
         let build = |name: &str, speed: f32, looping: bool| {
             let count = self.face_count();

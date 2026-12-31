@@ -16,8 +16,8 @@ pub(crate) struct EnemyPrefab {
     pub controller: Arc<dyn MoveControllerClass>,
     /// Where its animator is from its root.
     pub holder: (f32, f32),
-    /// Skeleton foot for the two facings. Other animators use GetMountPoint at OnStart.
-    pub soles: Option<[Vec2; 2]>,
+    /// Foot of each skeleton for the two facings. Other animators use GetMountPoint at OnStart.
+    pub soles: Vec<[Vec2; 2]>,
     pub body: BodySpec,
     /// `_delayToBorn` and `_onlyDelayToBornOnTileStart`.
     pub delay: f32,
@@ -98,6 +98,7 @@ const SHOWN: &[&str] = &[
     "ShadowController",
     "SimpleUnitAnimatorHooker",
     "SingleSpineAnimator",
+    "MultiSpineAnimator",
     "SpineEffectEmitter",
     "SpineMixExtraLayer", // 26A2D04 / 26A30E8
     "SpineSkinAudioHooker",
@@ -215,29 +216,42 @@ fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
 
 /// Where its animator is from its root, and where its foot is from there: that of the skeleton while its graphic looks
 /// right, and left, or the foot of an animator without one as far as the prefab tells.
-fn stand(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(Vec2, Option<[Vec2; 2]>)> {
+fn stand(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(Vec2, Vec<[Vec2; 2]>)> {
     let shape = || f.reject("_animator", Enemies("no reader of this animator"));
     let animator = super::combat::own_animator(h).ok_or_else(shape)?;
     let [x, y, _] = animator::holder(f, h, animator.owner)?;
     if animator::is_still(animator) {
-        return Ok(((x, y), None));
+        return Ok(((x, y), vec![]));
     }
-    let Kind::SingleSpineAnimator = animator.kind else {
-        return Err(shape());
+    let count = match short(animator.name) {
+        "SingleSpineAnimator" => 1,
+        "MultiSpineAnimator" => {
+            // What the others play is read with each of them.
+            let faces = animator.data.get("_faces").map_err(|_| shape())?;
+            let rows = faces.elements().map_err(|_| shape())?;
+            let others = rows.skip(1);
+            1 + others
+                .map(|row| row.ignore(Unused::Battle, &["animations"]))
+                .count()
+        }
+        _ => return Err(shape()),
     };
     let own = &f.below(&format!("{}.", short(animator.name)));
-    let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]), 0)?.graphic;
-    let soles = [false, true].map(|left| {
-        let pose = Pose {
-            holder: None,
-            left,
-            back: false,
-            turn: None,
-        };
-        let [u, v, _] = graphic.point([0.; 3], pose);
-        (u, v)
-    });
-    Ok(((x, y), Some(soles)))
+    let foot = |face| {
+        let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]), face)?.graphic;
+        Ok([false, true].map(|left| {
+            let pose = Pose {
+                holder: None,
+                left,
+                back: false,
+                turn: None,
+            };
+            let [u, v, _] = graphic.point([0.; 3], pose);
+            (u, v)
+        }))
+    };
+    let soles = (0..count).map(foot).collect::<Checked<_>>()?;
+    Ok(((x, y), soles))
 }
 
 fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {

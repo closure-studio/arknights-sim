@@ -877,3 +877,104 @@ fn a_marble_rolls_as_fast_as_it_moves_and_is_not_pushed_faster_than_its_limit() 
     // 2BB5C74: that of the body, as for any other enemy.
     assert_eq!(b.velocity(id), b.enemy(id).forced.velocity);
 }
+
+/// enemy_7047_xbdit in the place of the slimes of main_00-01, with each of its skeletons.
+fn many_spines() -> (BattleController, InstanceId) {
+    use crate::entity::Clips;
+    use crate::stage::prefab::shipped::Shipped;
+    let key = "enemy_7047_xbdit";
+    let (mut b, [id, _]) = slimes(|run, own| {
+        turn_into(run, own, key);
+        let (spines, combat) = (Shipped::spines(key), &mut run.enemies[own].combat);
+        let (clips, body) = &spines[0];
+        (combat.clips, combat.body) = (Clips::clone(clips), body.clone());
+        combat.spines = Some(spines);
+    });
+    advance_until(&mut b, |b| state(b, id) == EnemyState::Move);
+    (b, id)
+}
+
+/// _SyncAnimationState 26B1000: the skeleton that shows next goes on where the last one was.
+#[test]
+fn a_unit_with_many_skeletons_goes_on_in_the_one_it_switches_to() {
+    let (mut b, id) = many_spines();
+    run_for(&mut b, 5);
+    let spines = b.unit(id).combat.spines.clone().unwrap();
+    assert_eq!((spines.len(), b.unit(id).spine), (12, 0));
+    let shows = |b: &BattleController, i: usize| {
+        let unit = b.unit(id);
+        unit.spine == i && Arc::ptr_eq(&unit.clips, &spines[i].0)
+    };
+    // 26B1258: the same share of the length, and at most one second.
+    for (share, at) in [(0.4, 0.4), (3., 1.)] {
+        b.switch_spine(id, 0);
+        let p = b.unit_mut(id).playback.as_mut().unwrap();
+        assert_eq!(p.face.duration, 2.);
+        p.spine.track().time = share * p.face.duration;
+        b.switch_spine(id, 9);
+        assert!(plays(&b, id, "Move") && shows(&b, 9));
+        let p = b.unit_mut(id).playback.as_mut().unwrap();
+        let own = spines[9].0.0["Move"].faces[0].as_ref();
+        assert!(Arc::ptr_eq(&p.face, own.unwrap()));
+        assert_eq!(p.face.duration, 1.);
+        let time = p.spine.track().time;
+        assert!((time - at).abs() < 1e-5, "{time} {at}");
+        run_for(&mut b, 1);
+        let p = b.unit_mut(id).playback.as_mut().unwrap();
+        assert!(p.spine.track().time > at);
+    }
+    // 26AE72C-74C: no such one, or the same one.
+    for same in [9, 12, -2] {
+        b.switch_spine(id, same);
+        assert!(shows(&b, 9));
+    }
+    // 26AE708: -1 is the next one, and after the last one the first.
+    for next in [10, 11, 0] {
+        b.switch_spine(id, -1);
+        assert!(shows(&b, next));
+    }
+    // 2B7BF40 asks the skeleton that shows for the foot.
+    let soles = b.enemy(id).prefab.soles.clone();
+    let other = soles.iter().position(|own| *own != soles[0]).unwrap();
+    let feet = [0, other].map(|i| {
+        b.switch_spine(id, i as i32);
+        b.start_enemy_movement(id);
+        b.enemy(id).foot_offset()
+    });
+    assert_ne!(feet[0], feet[1]);
+    b.switch_spine(id, 0);
+    // 26B10CC: skeleton 1 has no Die.
+    assert!(b.has_clip(id, "Die"));
+    b.switch_spine(id, 1);
+    assert!(shows(&b, 1) && !b.has_clip(id, "Die"));
+    // 26B0268: skeleton 5 has a row for Attack and no such animation.
+    let attacks = |i: usize| spines[i].0.0.contains_key("Attack");
+    assert_eq!([4, 5, 6].map(attacks), [true, false, false]);
+}
+
+/// 3354FCC and 3350CCC, as the shipped template asks for them.
+#[test]
+fn a_node_draws_a_skeleton_and_another_one_writes_its_number() {
+    use super::super::live_tests::action;
+    let nodes = [2, 4].map(|i| action("enemy_xbdit[fake]", &format!("/ON_BUFF_START/{i}")));
+    let run = |b: &mut BattleController, id| {
+        let board = b.boards.insert(Blackboard::default());
+        let answers = nodes.each_ref().map(|node| {
+            let mut snapshot = Snapshot {
+                buff: Some(crate::engine::BuffId { target: id, uid: 0 }),
+                ..b.snapshot()
+            };
+            b.run_actions(node, Some(&board), BUFF, &mut snapshot)
+        });
+        (answers, b.board(Some(&board)).number("spine"))
+    };
+    let (mut b, id) = many_spines();
+    let drawn = b.random_imp().clone().range_int(1, 12);
+    assert_eq!(run(&mut b, id), ([true; 2], Some(drawn as f32)));
+    assert_eq!(b.unit(id).spine, drawn as usize);
+    // Another animator: neither a draw nor an entry.
+    let (mut b, [slime, _]) = slimes(|_, _| {});
+    let mut before = b.random_imp().clone();
+    assert_eq!(run(&mut b, slime), ([false; 2], None));
+    assert_eq!(b.random_imp().next(), before.next());
+}

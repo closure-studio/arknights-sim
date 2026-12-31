@@ -1,9 +1,10 @@
 //! Nodes that act on a unit, its skill or its abilities.
-use super::{ABILITY, MODE, Site, one_of, target};
+use super::{ABILITY, MODE, Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{
-    Arg, BattleController, Forces, Fp, InstanceId, Reason, UnitEvent, ability::Channel,
+    Arg, BattleController, BlackboardValue, Forces, Fp, InstanceId, Reason, UnitEvent,
+    ability::Channel,
 };
 use crate::entity::{AbilityRef, BattleSide, parse_direction};
 use crate::math::{DIRECTIONS, EPS, nds};
@@ -661,6 +662,99 @@ impl ActionNode for SwitchMode {
             self.restart && battle.alive_or_reborn(target),
             false,
         )
+    }
+}
+
+/// 3354FCC. Nothing else than a unit with a MultiSpineAnimator answers.
+#[derive(Debug)]
+struct SwitchSubSpineConfig {
+    target: ActionTargetType,
+    /// `None` draws one, never the first.
+    index: Option<(Option<String>, i32)>,
+}
+pub(in crate::parts) fn switch_spine(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_target")?;
+    let index = if node.bool("_defaultToRandom")? {
+        node.ignore(Unused::Native, &["_indexKey", "_index"]);
+        None
+    } else {
+        Some((optional_key(node, "_indexKey")?, node.int("_index")?))
+    };
+    Ok(Box::new(SwitchSubSpineConfig { target, index }))
+}
+/// How many skeletons its MultiSpineAnimator has.
+fn spines(b: &BattleController, id: InstanceId) -> Option<usize> {
+    Some(b.any_unit(id)?.combat.spines.as_ref()?.len())
+}
+impl ActionNode for SwitchSubSpineConfig {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let Some((id, count)) = target.and_then(|id| Some((id, spines(battle, id)?))) else {
+            return false;
+        };
+        if count == 0 {
+            battle.refuse_spine(id, "require the other skeletons of a token");
+            return false;
+        }
+        let index = match &self.index {
+            None => battle.random_imp().range_int(1, count as i32),
+            Some((key, own)) => {
+                let written = key.as_ref().and_then(|key| battle.board(board).int(key));
+                written.unwrap_or(*own)
+            }
+        };
+        battle.switch_spine(id, index);
+        true
+    }
+}
+
+/// 3350CCC.
+#[derive(Debug)]
+struct AssignSubSpineConfigIndexToBB {
+    target: ActionTargetType,
+    key: String,
+}
+pub(in crate::parts) fn assign_spine(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(AssignSubSpineConfigIndexToBB {
+        target: target(node, "_target")?,
+        key: node.string("_indexKey")?.into(),
+    }))
+}
+impl ActionNode for AssignSubSpineConfigIndexToBB {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let target = battle.action_target(snapshot, self.target);
+        let Some(id) = target.filter(|&id| spines(battle, id).is_some()) else {
+            return false;
+        };
+        let index = BlackboardValue::Number(battle.unit(id).spine as f32);
+        battle.write(board, &self.key, index);
+        true
     }
 }
 
