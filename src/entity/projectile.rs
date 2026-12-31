@@ -73,6 +73,10 @@ pub(crate) struct BaseFields {
     pub main: Option<Arc<str>>,
     pub fix_left: bool,
     pub reached_event: bool,
+    /// `_stopGraphicProjectileWhenClearMainEffect`: ClearMainEffectIfNot 29EBBD0 also stops the graphic half.
+    pub stops_graphic: bool,
+    /// `_clearMainEffectWhenReached`: the first arrival already does so (29EC7A0).
+    pub clears_on_reach: bool,
     pub eliminatable: Adjustable,
     pub adjustable: Adjustable,
     pub managed: bool,

@@ -1316,6 +1316,12 @@ pub(super) enum Area {
 
 /// AOEDamage 322E594: a hit and buffs for everyone in an area.
 #[derive(Debug)]
+enum Search {
+    Area(Area),
+    /// `_abilityName`: the selector of the first such ability of the source, around the target.
+    Ability(Option<String>),
+}
+#[derive(Debug)]
 struct AoeDamage {
     /// `_useAbilitySourceSide`: the sides are seen from the source of the snapshot.
     ability_side: bool,
@@ -1328,7 +1334,7 @@ struct AoeDamage {
     /// `_isNoSourceDamage`.
     nameless: bool,
     options: Arc<OptionsData>,
-    area: Area,
+    area: Search,
     /// `_excludeTarget` and `_checkTargetAlive`.
     others: bool,
     alive: bool,
@@ -1549,8 +1555,6 @@ pub(in crate::parts) fn aoe_damage(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    // Its ability is asked for a selector by name (322EC70).
-    require(node, Abilities, wants! { "_useAbilitySelector": "false" });
     let (damage, attack) = damage_fields(node)?;
     let way = way(node, "_sourceApplyWay")?;
     let damage_key = if node.bool("_useDamageFromBB")? {
@@ -1559,13 +1563,21 @@ pub(in crate::parts) fn aoe_damage(
         node.ignore(Unused::Native, &["_damageKey"]);
         None
     };
+    // 322EB94, 322EC4C.
     let area = if node.bool("_useRadius")? {
-        node.ignore(Unused::Native, &["_rangeId"]);
+        let others = ["_rangeId", "_useAbilitySelector", "_abilityName"];
+        node.ignore(Unused::Native, &others);
         let radius = node.get("_radius")?.float()?;
-        Area::Radius(radius, node.bool("_useDynamicTreeForRadius")?)
+        Search::Area(Area::Radius(radius, node.bool("_useDynamicTreeForRadius")?))
     } else {
         node.ignore(Unused::Native, &["_radius", "_useDynamicTreeForRadius"]);
-        Area::Range(optional_key(node, "_rangeId")?)
+        if node.bool("_useAbilitySelector")? {
+            node.ignore(Unused::Native, &["_rangeId"]);
+            Search::Ability(optional_key(node, "_abilityName")?)
+        } else {
+            node.ignore(Unused::Native, &["_abilityName"]);
+            Search::Area(Area::Range(optional_key(node, "_rangeId")?))
+        }
     };
     let most = optional_key(node, "_maxTargetCountKey")?;
     let most = if let Some(key) = most {
@@ -1588,7 +1600,6 @@ pub(in crate::parts) fn aoe_damage(
                 .map(|own| new_buff(node, own.object()?, found, site)),
         )?
     };
-    node.ignore(Unused::Native, &["_abilityName"]);
     let effects = &[
         "_createEffect",
         "_hitEffectKey",
@@ -1709,11 +1720,25 @@ impl ActionNode for AoeDamage {
         let Some(around) = battle.action_target(snapshot, self.target) else {
             return true;
         };
-        let options = TargetOptions::bind(Arc::clone(&self.options), battle, sees);
-        let mut found = self
-            .area
-            .find(battle, board, around, &options)
-            .unwrap_or_default();
+        let found = match &self.area {
+            Search::Area(area) => {
+                let options = TargetOptions::bind(Arc::clone(&self.options), battle, sees);
+                area.find(battle, board, around, &options)
+            }
+            Search::Ability(name) => {
+                let selector = name.as_ref().zip(source).and_then(|(name, id)| {
+                    let ability = battle.named_ability(id, name)?;
+                    battle.ability_selector(&ability)
+                });
+                // 322ED04 → 322E754.
+                let Some(selector) = selector else {
+                    return false;
+                };
+                let [x, y, _] = battle.root_position(around);
+                battle.find_targets_at(&selector, (x, y), None)
+            }
+        };
+        let mut found = found.unwrap_or_default();
         // 322F5CC and 2BF8654 read the attack of the source, which throws without one.
         if source.is_none() && self.damage_key.is_none() && !found.is_empty() {
             return false;

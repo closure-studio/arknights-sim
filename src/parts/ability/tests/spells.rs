@@ -1,7 +1,9 @@
 //! Attacks that repeat, splash or wait for their projectile, and what stands beside them.
 use super::checks::changed;
 use super::funnels::dummy;
+use super::hits::give;
 use super::*;
+use crate::engine::Flag;
 use crate::engine::ability::Channel;
 use crate::parts::ability::toggle::toggled;
 
@@ -688,4 +690,78 @@ fn a_toggle_counts_professions_and_attaches_its_children() {
     assert!(!b.ability(&child).attached);
     refusal(SHWAZ, class, "_professionMask", json!(1024));
     refusal(SHWAZ, class, "_forceToggleFlag", json!(1));
+}
+
+/// 3036818: the first cast of Gladiia's third skill only keeps where its target is, and the second one goes there.
+#[test]
+fn b3_glady_casts_the_second_time_where_the_first_has_looked() {
+    let from = (Skill, "skchr_glady_3", "RangedAttackWithDoubleConfirm");
+    let forced = (from.2, "_useCachedPositionForced");
+    let mut own = Shipped::open();
+    for keeps in [1, 0] {
+        own.set(from.0, from.1, forced, json!(keeps));
+        let (mut b, id, target) = both();
+        let a = attach_of(&own, &mut b, id, from, &[("duration", 1.)]);
+        let shots = |b: &BattleController| b.shots().iter().filter(|s| s.lock(b).is_some()).count();
+        let (before, seen) = (shots(&b), b.ability_position(target));
+        cast(&mut b, &a, target);
+        assert!(!b.ability(&a).cast.active);
+        assert_eq!(b.casts_at(&a), seen);
+        let now = (seen.0 + 0.4, seen.1);
+        b.set_position(target, now);
+        cast(&mut b, &a, target);
+        assert!(b.ability(&a).cast.active);
+        assert_eq!(b.input_target(&a).is_none(), keeps == 1);
+        assert_eq!(shots(&b), before);
+        // A disarmed one neither looks nor casts, and forgets.
+        b.interrupt_ability(&a);
+        cast(&mut b, &a, target);
+        give(&mut b, id, "stun", vec![Flag::Stunned]);
+        assert!(!b.cast_on(&a, Some(target), None, false));
+        assert!(!b.ability(&a).cast.active);
+    }
+}
+
+/// 322FC78: the drone of Ash hits everyone around where it ends, with another scale at a wall.
+#[test]
+fn b3_ash_hits_harder_at_a_wall() {
+    let from = (Skill, "skchr_ash_3", "RangedAttackWithExtraActions");
+    let board = [
+        ("atk_scale", 3.),
+        ("not_hitwall_scale", 4.),
+        ("hitwall_scale", 8.),
+        ("range_radius", 1.5),
+    ];
+    let lost = |wall: bool, radius: f32| {
+        let (mut b, id, target) = both();
+        let at = b.grid(id);
+        for i in 1..=4 {
+            let tile = crate::stage::GridPosition {
+                col: at.col - i,
+                ..at
+            };
+            b.tile_mut(tile).highland = wall && i == 3;
+        }
+        b.unit_mut(id).direction = 3;
+        let mut board = board;
+        board[3].1 = radius;
+        let a = attach_of(&Shipped::open(), &mut b, id, from, &board);
+        b.ability_mut(&a).range.id = Some("4-1".into());
+        b.release_from_blocker(target);
+        let (x, y) = at.center();
+        // Beside the end of the flight, out of reach of the flight itself.
+        let end = if wall { 2.5 } else { 4. };
+        b.set_position(target, (x - end, y + 1.45));
+        b.overwrite_raw(target, Attribute::Def, Fp::from(0), true);
+        b.overwrite_raw(target, Attribute::MaxHp, Fp::from(1_000_000), true);
+        b.unit_mut(target).hp = Fp::from(1_000_000);
+        cast(&mut b, &a, target);
+        frames(&mut b, 60);
+        (Fp::from(1_000_000) - b.unit(target).hp, b.unit(id).atk())
+    };
+    let (hit, atk) = lost(true, 1.5);
+    assert_eq!(hit, atk * Fp::from(8));
+    let (hit, atk) = lost(false, 1.5);
+    assert_eq!(hit, atk * Fp::from(4));
+    assert_eq!(lost(true, 0.5).0, Fp::from(0));
 }

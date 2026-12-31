@@ -756,6 +756,53 @@ fn a_skin_launches_the_logic_then_an_independent_graphic() {
     assert!(b.shot(logic).shared_board.is_none());
 }
 
+/// OnProjectileReached 29EB7E8 and OnProjectileStop 29EB570 clear the main effect; only
+/// `_stopGraphicProjectileWhenClearMainEffect` makes that stop the graphic half (29EBD00).
+#[test]
+fn a_logic_projectile_stops_its_graphic_only_with_the_flags_of_its_prefab() {
+    let shipped = crate::stage::prefab::shipped::Shipped::open();
+    // (key, stopped when the logic half arrives, stopped when it ends)
+    for (key, reached, ended) in [
+        ("projectile_snsant_s2_logic", true, true),
+        ("projectile_snsant_s1_logic", false, true),
+        ("projectile_chr_almond_s1_logic", false, true),
+        ("projectile_arrow", false, false),
+    ] {
+        let own = shipped.projectile(key).unwrap().base.clone();
+        let flies = || Simple {
+            stops_at_max: false,
+            forces_at_end: false,
+            ..simple(9.)
+        };
+        let mut data = made("logic", flies(), vec![moves(0.01)]);
+        (data.base.stops_graphic, data.base.clears_on_reach) =
+            (own.stops_graphic, own.clears_on_reach);
+        let (mut b, owner, buff, _) = carrier();
+        let index = b.character(owner).data;
+        let input = Arc::make_mut(&mut b.running_game().run);
+        input.shots.insert("logic".into(), Arc::new(data));
+        let visual = made("graphic", flies(), vec![moves(0.01)]);
+        input.shots.insert("graphic".into(), Arc::new(visual));
+        input.squad[index].replacements.insert(
+            "projectile_arrow".into(),
+            crate::entity::card::ShotPair {
+                logic: "logic".into(),
+                graphic: "graphic".into(),
+                muzzle: MountKind(5),
+                skin_logic: false,
+            },
+        );
+        let act = emit(json!({"_emitOnRootTile":true}));
+        assert!(run(&mut b, owner, buff, &[act]), "{key}");
+        let (logic, graphic) = (flying(&b, "logic")[0], flying(&b, "graphic")[0]);
+        b.reach(logic);
+        assert_eq!(b.shot(graphic).stopped, reached, "{key} reached");
+        assert!(!b.shot(logic).stopped);
+        b.stop_shot(logic);
+        assert_eq!(b.shot(graphic).stopped, ended, "{key} ended");
+    }
+}
+
 #[test]
 fn an_ability_tile_request_respects_the_root_and_the_previous_aim() {
     let (mut b, owner, buff, _) = carrier();

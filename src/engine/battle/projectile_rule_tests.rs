@@ -733,6 +733,11 @@ fn a_shot_gets_one_exit_with_zero_uid_when_the_target_is_recycled() {
         exits,
         [(recycled.frame, Some(Phase::CoroutineSimulateTick), 0)]
     );
+    // 49FD058 → 2A36DDC, then 49FD074: the listeners of OnRecycle run before the colliders go off.
+    let place = |found: &dyn Fn(&Event) -> bool| rows.iter().position(|r| found(&r.event));
+    let ledger = place(&|e| matches!(e, Event::Ledger { .. })).expect("the scheduler listens");
+    let exit = place(&|e| matches!(e, Event::Untouch { target: 0, .. })).unwrap();
+    assert!(ledger < exit, "ledger {ledger}, exit {exit}");
 }
 
 /// TrigOrQueueFixedPtrEvent: the UID of the target, then that of the part, then the weight, the heavier first.

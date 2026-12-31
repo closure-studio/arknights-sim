@@ -59,7 +59,7 @@ impl Talents {
         let mut combat = prefabs.combat(
             log,
             &m.character,
-            true,
+            plan.skin.as_deref(),
             |i| reaches[i].clone(),
             Some(templates),
             Vec::new(),

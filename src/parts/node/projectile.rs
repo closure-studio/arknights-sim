@@ -659,7 +659,7 @@ pub(in crate::parts) fn volley(
 }
 
 /// MapTileScope.Contains 2973608 and CheckTileValid 2970120, not path passability.
-fn valid(b: &BattleController, at: GridPosition) -> bool {
+pub(super) fn valid(b: &BattleController, at: GridPosition) -> bool {
     b.on_map(at)
         && b.mode.is_grid_valid(b, at)
         && !matches!(&*b.tile(at).key, "tile_empty" | "tile_acempty")

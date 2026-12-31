@@ -258,6 +258,16 @@ fn shipped_component_readers() {
         ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
         (
+            "Sbell2AttachListenerToTileAbility",
+            "char_1046_sbell2",
+            -1608487455922877623,
+        ),
+        (
+            "AuraWithHostAsSourceAbility",
+            "sktok_skadi2_1",
+            3328386347553164904,
+        ),
+        (
             "ColliderControllerAbility",
             "enemy_1236_bouncy_3",
             5611112594886837140,
@@ -575,6 +585,26 @@ fn shipped_component_readers() {
             -2830364345930879800,
         ),
         (
+            "FoamSpreadAuraAbility",
+            "char_4235_thumpy",
+            2178085198454802049,
+        ),
+        (
+            "CharacterSharedTileAuraAbility",
+            "char_1039_thorn2",
+            -8972178697481518183,
+        ),
+        (
+            "RangeLineEffectEmitter",
+            "char_1043_leizi2",
+            -488822022301362162,
+        ),
+        (
+            "TileEffectFollowRangeBehaviour",
+            "char_4246_dminon",
+            3964539958469740090,
+        ),
+        (
             "AirSupportLockEffectBehaviour",
             "enemy_1145_atkspd",
             6387098968381394391,
@@ -710,6 +740,11 @@ fn shipped_component_readers() {
             8031359943629071614,
         ),
         (
+            "RangedAttackWithDoubleConfirm",
+            "skchr_glady_3",
+            -5091373855863291267,
+        ),
+        (
             "RangedAttackWithExtraActions",
             "enemy_1128_spmage",
             -2922029948206872328,
@@ -829,6 +864,7 @@ fn shipped_component_readers() {
                         name,
                         "AttachListenerToTileAbility"
                             | "TimedTileLeaseAbility"
+                            | "Sbell2AttachListenerToTileAbility"
                             | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileOnceAbility"

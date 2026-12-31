@@ -157,6 +157,14 @@ impl BattleController {
         self.overflow_palsy(id, 0);
     }
 
+    /// GameObjectPool._RecycleInternal 49FCF50: OnRecycle with all its listeners (49FD058), then the object goes off
+    /// (49FD074), which ends the contacts of its colliders.
+    pub(crate) fn recycle_unit(&mut self, id: InstanceId) {
+        let old = ObjectPtr::new(self, id);
+        self.on_recycle(id);
+        self.recycle_colliders(id, old);
+    }
+
     /// DestroyEntity 2D8DF58 and BObject.DestroyMe 273C110.
     pub(crate) fn destroy_entity(&mut self, id: InstanceId, reason: Reason) {
         if !reason.is_death() && reason != Reason::ReachExit {

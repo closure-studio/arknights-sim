@@ -5,6 +5,7 @@ use crate::engine::{
 };
 use crate::entity::{Searches, Targeting};
 
+mod b5;
 mod filters;
 mod order;
 
@@ -125,7 +126,7 @@ fn nasti_checks_the_first_attack_only_with_a_trigger() {
         )
     };
     assert!(takes(&mut b));
-    b.unit_mut(owner).modes[0].trigger = None;
+    std::sync::Arc::make_mut(&mut b.unit_mut(owner).combat).modes[0].trigger = None;
     assert!(!takes(&mut b));
 }
 

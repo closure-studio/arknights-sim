@@ -35,6 +35,21 @@ pub(in crate::parts) fn hp_then_newest(
     })
 }
 
+/// AMMO_NOT_FULL_ASC_CREATED_TIME_DES_FIRST 2B0B274: only an affecting magazine that can take a round back
+/// comes first; everybody stays a candidate.
+pub(in crate::parts) fn ammo_not_full(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(!crate::parts::skill::Ammunition::recoverable(
+            b, id,
+        ))),
+        ..newest(b, id, source)?
+    })
+}
+
 /// KALSIT_M3_SELECTOR 2B0AA6C: linked, same uid and the id on the trait board all get priority zero.
 pub(in crate::parts) fn linked_hp(
     b: &mut BattleController,
@@ -81,6 +96,15 @@ pub(in crate::parts) fn hp_then_distance(
         prior: hp_ratio(b, id),
         ..dist_to_source_asc(b, id, source)?
     })
+}
+
+/// HP_RATIO_ASC_HATRED_DES 2B04214: full HP remains eligible.
+pub(in crate::parts) fn hp_then_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, hp_ratio(b, id))
 }
 
 /// HP_RATIO_ASC 2B04164.
@@ -343,6 +367,15 @@ pub(in crate::parts) fn unblocked(b: &mut BattleController, id: InstanceId, _: &
     by_hatred(b, id, Fp::from(i32::from(b.in_combat(id))))
 }
 
+/// HATRED_DES_BLOCKED_FIRST 2B06D18: the opposite of 22.
+pub(in crate::parts) fn blocked_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, Fp::from(i32::from(!b.in_combat(id))))
+}
+
 pub(in crate::parts) fn elite(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     let preferred = b.is_enemy(id) && matches!(b.enemy(id).level_type, 1 | 2);
     by_hatred(b, id, Fp::from(i32::from(!preferred)))
@@ -385,6 +418,18 @@ pub(in crate::parts) fn exclude_sleep_immune(
         return None;
     }
     hatred_des(b, id, source)
+}
+
+/// HATRED_DES_SLEEPING_LAST_EXCLUDE_SLEEP_IMMUNE 2B07794.
+pub(in crate::parts) fn sleeping_last(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(sleeping(b, id))),
+        ..exclude_sleep_immune(b, id, source)?
+    })
 }
 
 pub(super) fn sleeping(b: &BattleController, id: InstanceId) -> bool {
@@ -536,4 +581,38 @@ pub(in crate::parts) fn mass_des(
     _: &Reference,
 ) -> Own {
     by_hatred(battle, id, -Fp::from(battle.unit(id).mass_level()))
+}
+
+/// 2B0B9D0: a unit without a skill comes after everyone with SP.
+pub(in crate::parts) fn sp_ratio_then_newest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let prior = if b.unit(id).sp.max < 1 {
+        Fp::from(1)
+    } else {
+        -b.sp_ratio(id)
+    };
+    Some(Weights {
+        prior,
+        ..newest(b, id, source)?
+    })
+}
+
+/// 2B07494.
+pub(in crate::parts) fn nightmare_then_sleeping(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    const NIGHTMARE: u64 = 1 << 3;
+    let prior = if b.unit(id).attributes.flags.combo(NIGHTMARE, false) {
+        0
+    } else if sleeping(b, id) {
+        1
+    } else {
+        2
+    };
+    by_hatred(b, id, Fp::from(prior))
 }

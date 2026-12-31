@@ -6,18 +6,22 @@ use crate::engine::{
 };
 use crate::entity::{Aim, MountKind, PartRef, States};
 use crate::math::{DIRECTIONS, EPS};
+use crate::stage::GridPosition;
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 mod curves;
 pub(super) use curves::{BouncedCurve, Brigid};
+pub(in crate::parts) mod clemnt;
 pub(super) mod farthest;
 pub(super) mod grid;
 pub(crate) mod grouped;
+pub(in crate::parts) mod narant;
 pub(in crate::parts) mod orbit;
 pub(super) mod sector;
 mod start;
+pub(super) mod wall;
 pub(super) use orbit::Orbit;
 pub(super) use start::{Amiya, Bombd};
 
@@ -120,6 +124,8 @@ pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'sta
         c.set_up(b, start, target).map(|_| ())
     }
     fn born(&self, _: &mut BattleController, _: Call<'_>) {}
+    /// What Init does after the common part of it.
+    fn ready(&self, _: &mut BattleController, _: Call<'_>) {}
     /// v21 OnInitPose.
     fn pose(&self, b: &mut BattleController, c: Call<'_>) {
         self.tick(b, c, Fp::from(0));
@@ -193,6 +199,7 @@ impl<K: Moving> ProjectilePart for Movement<K> {
         }
         self.kind.pose(b, c);
         b.shot_mut(me.projectile).movement = Some(me.index);
+        self.kind.ready(b, c);
     }
     fn born(&self, b: &mut BattleController, me: PartRef) {
         self.kind.born(b, self.call(me));
@@ -337,34 +344,31 @@ pub(super) struct Highland {
     pub kinds: i32,
 }
 
-impl ProjectilePart for Highland {
-    fn init_state(&self, own: &mut States) {
-        own.add(None::<PartRef>);
-    }
-
-    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
-        // 2EA0034: GetComponent<BasicMovement> on the same object, not a child.
-        let shot = b.shot(me.projectile);
-        let nodes = &shot.data.shape_nodes;
-        let movement =
-            shot.parts.iter().enumerate().find(|(i, part)| {
-                nodes[*i] == nodes[me.index] && part.class.adjustable().is_some()
-            });
-        *b.shot_part_mut::<Option<PartRef>>(me) =
-            movement.map(|(index, _)| PartRef { index, ..me });
-    }
-
-    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
-        use crate::stage::GridPosition;
-        let Some(movement) = *b.shot_part::<Option<PartRef>>(me) else {
-            return;
-        };
+/// 2EA0034, 2EA0F98: GetComponent<BasicMovement> on the same object, not a child.
+fn beside(b: &BattleController, me: PartRef) -> Option<PartRef> {
+    let shot = b.shot(me.projectile);
+    let nodes = &shot.data.shape_nodes;
+    let mut parts = shot.parts.iter().enumerate();
+    parts
+        .find(|(i, part)| nodes[*i] == nodes[me.index] && part.class.adjustable().is_some())
+        .map(|(index, _)| PartRef { index, ..me })
+}
+/// The tile before a projectile that flies along an axis.
+struct Ahead {
+    /// Of [`DIRECTIONS`].
+    direction: Option<usize>,
+    distance: f32,
+    here: GridPosition,
+    next: GridPosition,
+}
+impl Ahead {
+    fn of(b: &BattleController, movement: PartRef) -> Self {
         let [dx, dy, _] = normalized(b.shot_part::<Motion>(movement).direction).0;
-        let [x, y, _] = b.shot(me.projectile).position;
+        let [x, y, _] = b.shot(movement.projectile).position;
         let direction = DIRECTIONS
             .iter()
             .position(|&(u, v)| (dx - u) * (dx - u) + (dy - v) * (dy - v) < EPS * EPS);
-        // 2EA0714: Repeat(position + 0.5, 1), complemented only for up/right.
+        // 2EA0714, 2EA12B8: Repeat(position + 0.5, 1), complemented only for up/right.
         let fraction = |p: f32| (p + 0.5) - (p + 0.5).floor();
         let distance = match direction {
             Some(0) => 1. - fraction(y),
@@ -373,15 +377,43 @@ impl ProjectilePart for Highland {
             Some(3) => fraction(x),
             _ => 100000.,
         };
-        if !(distance > self.eps && distance <= self.distance) {
-            return;
-        }
-        // 2EA0958 truncates the sum, not the projectile position.
-        let (u, v) = GridPosition::from_vector_position(x, y).center();
+        let here = GridPosition::from_vector_position(x, y);
+        // 2EA0958, 2EA15D8 truncate the sum, not the projectile position.
+        let (u, v) = here.center();
         let next = GridPosition {
             row: (v + dy) as i32,
             col: (u + dx) as i32,
         };
+        Self {
+            direction,
+            distance,
+            here,
+            next,
+        }
+    }
+}
+impl ProjectilePart for Highland {
+    fn init_state(&self, own: &mut States) {
+        own.add(None::<PartRef>);
+    }
+
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
+        *b.shot_part_mut::<Option<PartRef>>(me) = beside(b, me);
+    }
+
+    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+        let Some(movement) = *b.shot_part::<Option<PartRef>>(me) else {
+            return;
+        };
+        let Ahead {
+            direction,
+            distance,
+            next,
+            ..
+        } = Ahead::of(b, movement);
+        if !(distance > self.eps && distance <= self.distance) {
+            return;
+        }
         let hit = if b.stage().map.contains(next) {
             let tile = b.tile(next);
             self.highland && tile.highland || tile.kinds & self.kinds != 0
@@ -1161,6 +1193,104 @@ impl Moving for TokenRelay {
     }
 }
 
+/// Thorn2S2AdvancedMovement: once it is there, it drifts on for a while, away from its source.
+#[derive(Debug)]
+pub(crate) struct Thorn2S2 {
+    pub base: Advanced,
+    pub speed: f32,
+}
+#[derive(Clone, Default)]
+struct Drift {
+    speed: Fp,
+    time: Fp,
+    /// m_cachedOwnerPos.
+    source: Vec3,
+    direction: Vec3,
+    /// m_moveTimer, while it is valid.
+    left: Option<Fp>,
+}
+impl Moving for Thorn2S2 {
+    fn state(&self, own: &mut States) {
+        self.base.state(own);
+        own.add(Drift::default());
+    }
+    fn reset(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.reset(b, c);
+    }
+    fn set_up(
+        &self,
+        b: &mut BattleController,
+        c: Call<'_>,
+        start: &Aim,
+        target: &Aim,
+    ) -> Result<(), ()> {
+        self.base.set_up(b, c, start, target)
+    }
+    /// The end of Init 2EF3B90, behind that of the base.
+    fn ready(&self, b: &mut BattleController, c: Call<'_>) {
+        let speed = Fp::from_float(c.number(b, "projectile_move_speed", self.speed));
+        let time = Fp::from_float(c.number(b, "remaining_time", 0.));
+        // 2EF3D88: the tile below the source, not the source itself.
+        let tile = b
+            .shot_source(c.me.projectile)
+            .and_then(|id| b.root_tile(id));
+        let source = tile.map_or(c.position(b), |tile| b.tile_point(tile));
+        let own = b.shot_part_mut::<Drift>(c.me);
+        (own.speed, own.time, own.source) = (speed, time, source);
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        self.base.tick(b, c, dt);
+        // 2EF4088: the time runs before it is there as well.
+        let own = b.shot_part_mut::<Drift>(c.me);
+        let Some(left) = own.left.map(|left| left - dt) else {
+            return;
+        };
+        own.left = Some(left).filter(|left| *left > Fp::from(0));
+        if own.left.is_none() {
+            return;
+        }
+        let (direction, speed) = (own.direction, own.speed.as_float());
+        if b.shot(c.me.projectile).reached {
+            let mut at = c.position(b);
+            for (at, way) in at.iter_mut().zip(direction) {
+                *at += way * dt.as_float() * speed;
+            }
+            c.place(b, at);
+            let at = c.position(b);
+            c.own_mut(b).target = at;
+        }
+    }
+    fn commit(&self, b: &mut BattleController, c: Call<'_>, next: Vec3) -> bool {
+        self.base.commit(b, c, next)
+    }
+    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.check(b, c);
+    }
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        self.base.arrives(b, c)
+    }
+    /// 2EF3DC4.
+    fn arrive(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.arrive(b, c);
+        let motion = c.own(b);
+        let from = if matches!(self.base.way, MoveType::Line | MoveType::Distance) {
+            motion.origin
+        } else {
+            b.shot_part::<Drift>(c.me).source
+        };
+        let mut direction = normalized(difference(motion.target, from)).0;
+        direction[2] = 0.;
+        let own = b.shot_part_mut::<Drift>(c.me);
+        own.direction = direction;
+        own.left = Some(own.time).filter(|time| time.above(Fp::from(0)));
+    }
+    /// 2EF4008.
+    fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.stopped(b, c);
+        b.shot_part_mut::<Drift>(c.me).left = None;
+    }
+}
+
 /// ParacurveMovement (cs 762474).
 #[derive(Clone, Debug)]
 pub(crate) struct Paracurve {
@@ -1293,7 +1423,7 @@ impl Paracurve {
         true
     }
     /// 2EEF5CC, in a slot of its own.
-    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+    fn check(&self, b: &mut BattleController, c: Call<'_>, top: impl Moving + Clone) {
         if !c.reaches(b) {
             return;
         }
@@ -1308,7 +1438,7 @@ impl Paracurve {
         }
         let (me, kind, flight) = (c.me, self.clone(), c.flight.clone());
         b.shot_after(me.projectile, after, move |b, _| {
-            let (top, flight): (&dyn Moving, _) = (&kind, &flight);
+            let (top, flight): (&dyn Moving, _) = (&top, &flight);
             let c = Call { top, flight, me };
             if kind.comes_back && !b.shot_part::<Curve>(me).back {
                 kind.go_back(b, c);
@@ -1406,7 +1536,7 @@ impl Moving for Paracurve {
     }
     fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
         if Self::advance(b, c, dt) {
-            self.check(b, c);
+            self.check(b, c, self.clone());
         }
     }
     /// 2EEFCD8: only in the plane.

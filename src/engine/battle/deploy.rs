@@ -629,12 +629,14 @@ impl BattleController {
         self.drop_casts(id);
     }
     pub(super) fn release_dummy(&mut self, id: Id) {
+        let old = ObjectPtr::new(self, id);
         self.record(Event::CharRecycle {
             uid: self.instance_uid(id),
         });
         self.detach_unplaced(id);
         self.common_recycle(id);
         self.pool_character(id);
+        self.recycle_colliders(id, old);
     }
     pub(crate) fn pool_character(&mut self, id: Id) {
         let kept = self.unit(id).kept(self.ability_position(id));

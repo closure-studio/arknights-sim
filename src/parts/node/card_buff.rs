@@ -5,7 +5,7 @@ use crate::engine::{
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::entity::card::{CardBuff, Lifetime};
+use crate::entity::card::{CardBuff, CardState, Lifetime};
 use crate::parts::card::Selector;
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 
@@ -504,10 +504,57 @@ impl ActionNode for Contains {
             .any(|item| item.key == key && (uid.is_none() || item.uid == uid))
     }
 }
+/// FilterCardState.
+#[derive(Debug)]
+struct InState {
+    target: Target,
+    linked: bool,
+    state: i32,
+}
+pub(in crate::parts) fn in_state(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(InState {
+        target: target(v, "_target")?,
+        linked: v.bool("_filterTokenOrHostCard")?,
+        state: one_of(
+            v,
+            "_cardState",
+            &[
+                ("NONE", CardState::None as i32),
+                ("READY", CardState::Ready as i32),
+                ("USING", CardState::Using as i32),
+                ("RESPAWNING", CardState::Respawning as i32),
+                ("QUEUING", CardState::Queuing as i32),
+            ],
+            Data("require a card state"),
+        )?,
+    }))
+}
+impl ActionNode for InState {
+    // 32F4B4C.
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    /// 32F4BB4.
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        b.action_target(s, self.target)
+            .filter(|&id| b.is_character(id))
+            .and_then(|id| b.related_card(id, self.linked))
+            .is_some_and(|c| b.card(c).state as i32 == self.state)
+    }
+}
+
 #[derive(Debug)]
 enum Finish {
     Owner,
-    Host(Target, Option<String>),
+    /// FinishHostCardBuffByKey, and FinishTokenCardBuffByKey 31CDC48: both take the tokenOrHostUniqueId.
+    Linked(Target, Option<String>),
     DeckUid {
         uid: String,
         key: String,
@@ -533,8 +580,8 @@ pub(in crate::parts) fn finish_by_key(v: &mut Object<'_>, _: &mut Site<'_, '_>) 
         only: v.bool("_onlyOwner")?,
     }))
 }
-pub(in crate::parts) fn finish_host(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    Ok(Box::new(Finish::Host(
+pub(in crate::parts) fn finish_linked(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Finish::Linked(
         target(v, "_sourceType")?,
         optional_key(v, "_cardBuffKey")?,
     )))
@@ -552,7 +599,7 @@ pub(in crate::parts) fn finish_uid(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 impl ActionNode for Finish {
     fn allowed_source(&self) -> SourceType {
         match self {
-            Self::Host(..) | Self::DeckUid { .. } => ALL,
+            Self::Linked(..) | Self::DeckUid { .. } => ALL,
             _ => BUFF,
         }
     }
@@ -585,7 +632,7 @@ impl ActionNode for Finish {
             }
             return found;
         }
-        if let Self::Host(from, key) = self {
+        if let Self::Linked(from, key) = self {
             let Some(c) = b
                 .action_target(s, *from)
                 .and_then(|id| b.related_card(id, true))
@@ -651,7 +698,7 @@ impl ActionNode for Finish {
                 buffs.retain(|buff| match self {
                     Self::Owner => buff.source != Some(own) || buff.owner != owner,
                     Self::Key { key, .. } => key.as_ref().is_none_or(|k| k != &buff.key),
-                    Self::Host(..) | Self::DeckUid { .. } => unreachable!(),
+                    Self::Linked(..) | Self::DeckUid { .. } => unreachable!(),
                 });
                 b.recompute_card(c);
             }

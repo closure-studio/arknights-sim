@@ -616,14 +616,19 @@ impl BattleController {
         }
         self.unit_mut(id).buffs.clear();
         self.object_manager.unit_bodies.retain(|&other| other != id);
-        self.recycle_slot(id);
+        self.release_slot(id);
     }
 
     fn recycle_slot(&mut self, id: InstanceId) {
         let old = ObjectPtr::new(self, id);
+        self.release_slot(id);
+        self.recycle_colliders(id, old);
+    }
+
+    /// BObject.OnRecycle 273C25C.
+    fn release_slot(&mut self, id: InstanceId) {
         self.unregister_b_object(id);
         self.object_manager.instances[id.0].instance_uid = None;
-        self.recycle_colliders(id, old);
         self.object_manager.recycled.push(id);
     }
 

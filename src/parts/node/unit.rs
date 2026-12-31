@@ -1009,12 +1009,7 @@ impl ActionNode for ModifyRange {
             return false;
         }
         let key = if let Some(mode) = mode {
-            b.unit(from)
-                .modes
-                .get(mode)
-                .filter(|m| m.trigger.is_some())
-                .and_then(|m| m.attack.as_ref())
-                .and_then(|a| b.ability(a).range.id.clone())
+            b.mode_range_id(from, mode).cloned()
         } else {
             b.character_data(from).base_range.clone()
         };
@@ -1647,6 +1642,47 @@ impl ActionNode for TriggerAbility {
             battle.clear_excluded(&s);
         }
         casts || !self.counts
+    }
+}
+
+/// RandomCastAbility 328737C: one of its TriggerAbility nodes, whose result it returns.
+#[derive(Debug)]
+struct RandomCast(Vec<Box<dyn ActionNode>>);
+
+pub(in crate::parts) fn random_cast(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let list = node.get("_abilities")?;
+    if list.value.is_null() {
+        return Ok(Box::new(RandomCast(Vec::new())));
+    }
+    let nodes = crate::read::every(list.indexed()?.map(|entry| {
+        let mut entry = entry.object()?;
+        let node = trigger_ability(&mut entry, false);
+        entry.close();
+        node
+    }))?;
+    Ok(Box::new(RandomCast(nodes)))
+}
+
+impl ActionNode for RandomCast {
+    // 3287314.
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        node: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        kind: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        // 3287504: an empty list gives none, and a single entry comes without a draw.
+        b.random_imp()
+            .uniform(&self.0)
+            .is_some_and(|chosen| chosen.execute(b, node, board, kind, s))
     }
 }
 
