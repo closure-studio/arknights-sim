@@ -1282,7 +1282,7 @@ impl ActionNode for Condition {
                 if !b.is_enemy(id) {
                     return false;
                 }
-                let (x, y) = b.enemy(id).forced.velocity;
+                let (x, y) = b.velocity(id);
                 (x * x + y * y).sqrt() > 0.1
             }),
             Self::Moving(who) => b

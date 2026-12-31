@@ -294,7 +294,12 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         let below = &f.below(&format!("{class}."));
         let read = read(&mut Raw(below, &c.data));
         c.data.close(below);
-        read
+        let read = read?;
+        // 2BB61B0 and 269B530: each asks for the other.
+        let marbles = short(unit.name) == "MarblesLikeEnemy";
+        let rule = Enemies("require a MarblesLikeEnemy and its controller together");
+        f.check(marbles == read.marbles().is_some(), class, rule);
+        Ok(read)
     });
     let (stand, body) = (stand(f, h, unit), body(f, h));
     let block = block(f, &unit.data);
