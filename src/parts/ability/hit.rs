@@ -382,7 +382,8 @@ impl BattleController {
         deliver: bool,
         element: Option<(Fp, HitRef)>,
     ) {
-        let old = self.damage_node(a).expect("assigned attack");
+        let list = &self.ability(a).own.get::<BasicState>().0;
+        let old = list.as_ref().expect("assigned attack").main.state.clone();
         let flags = self.hit_state(&old).flags;
         let node = self.new_damage_node(a, kind, scale, flags);
         let ep = element.map(|(scale, previous)| {
