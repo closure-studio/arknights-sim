@@ -30,15 +30,27 @@ class ActionEffects(unittest.TestCase):
             inspect(bundle, 'path', 'key')
 
 
-    def test_only_a_finish_emitter_can_be_empty(self):
+    def of(self, name, **fields):
         root = dict(m_GameObject={'m_PathID': 1}, m_Enabled=1)
-        types = {2: 'Torappu.Battle.Effects.EmptyEffect', 3: 'Torappu.Battle.Effects.OnFinishEmitter'}
-        bundle = SimpleNamespace(name='test', roots={'path': 1}, hierarchy=lambda _: [2, 3], script=lambda _: True,
-                                 types=types, trees={2: root, 3: dict(root, _effects=[], _preDelay=0)})
-        self.assertEqual(inspect(bundle, 'path', 'key')['children'], [])
-        types[3] = 'Torappu.Battle.Effects.OnPlayEmitter'
+        return SimpleNamespace(name='test', roots={'path': 1}, hierarchy=lambda _: [2, 3], script=lambda _: True,
+                               types={2: 'Torappu.Battle.Effects.EmptyEffect', 3: f'Torappu.Battle.Effects.{name}'},
+                               trees={2: root, 3: dict(root, **fields)})
+
+    def test_an_immediate_emitter_can_be_empty(self):
+        self.assertEqual(inspect(self.of('OnFinishEmitter', _effects=[]), 'path', 'key')['children'], [])
+        self.assertEqual(inspect(self.of('OnPlayEmitter', _effects=[], _preDelay=0), 'path', 'key')['children'], [])
         with self.assertRaisesRegex(ValueError, 'immediate emitter'):
-            inspect(bundle, 'path', 'key')
+            inspect(self.of('OnPlayEmitter', _effects=[], _preDelay=1), 'path', 'key')
+
+    def test_a_switch_by_face_gathers_every_named_candidate(self):
+        fields = dict(_upEffect='up', _downEffect='', _leftEffect='left')
+        name = 'SwitchableEffectByFaceDirection'
+        self.assertEqual(inspect(self.of(name, **fields), 'path', 'key')['children'], ['up', 'left'])
+        self.assertEqual(inspect(self.of('SwitchableRightEffect', _rightEffect='r'), 'path', 'key')['children'], ['r'])
+        with self.assertRaisesRegex(ValueError, 'named direction effects'):
+            inspect(self.of(name, _upEffect='', _downEffect='', _leftEffect=''), 'path', 'key')
+        with self.assertRaisesRegex(ValueError, 'named right effect'):
+            inspect(self.of('SwitchableRightEffect', _rightEffect=''), 'path', 'key')
 
 
 class StackEffects(unittest.TestCase):
