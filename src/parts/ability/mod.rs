@@ -14,13 +14,16 @@ pub(crate) mod heal;
 pub(crate) mod hit;
 pub(in crate::parts) mod listen_ammo_consume;
 pub(crate) mod listener;
+pub(crate) mod lock;
 pub(crate) mod passive;
 pub(crate) mod projectile_aura;
 pub(crate) mod ranged;
 pub(crate) mod read;
 pub(crate) mod reload;
 pub(crate) mod stack;
+pub(in crate::parts) mod stand;
 pub(crate) mod steal;
+pub(crate) mod stone;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tile;

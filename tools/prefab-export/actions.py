@@ -141,6 +141,21 @@ def inspect(bundle, path, key):
             if not isinstance(right, str) or not right:
                 raise ValueError(f'{key}: require a named right effect')
             children.append(right)
+        elif root and name == 'Torappu.Battle.Effects.YuS3EffectBehaviour':
+            # 33A4824 lays this child on every tile of the row or column of the owner, without a draw (33A4FF8 gathers it).
+            grid = tree['_effectEachGrid']
+            if not isinstance(grid, str) or not grid:
+                raise ValueError(f'{key}: require a named grid effect')
+            children.append(grid)
+        elif root and name == 'Torappu.Battle.Effects.YuS3EffectWithEdgeBehaviour':
+            # 33A56EC: every frame of Unity it lays these by where the owner stands. Gathered in this order (33A6AE4).
+            sides = [tree[f] for f in ('_effectVerticalWhenAtWorldRight', '_effectVerticalWhenAtWorldLeft', '_effectWhenHorizontal',
+                                       '_effectEdgeWhenHorizontalLeft', '_effectEdgeWhenHorizontalRight',
+                                       '_effectEdgeWhenVerticalWorldLeftUp', '_effectEdgeWhenVerticalWorldLeftDown',
+                                       '_effectEdgeWhenVerticalWorldRightUp', '_effectEdgeWhenVerticalWorldRightDown')]
+            if not all(isinstance(k, str) and k for k in sides):
+                raise ValueError(f'{key}: require named edge effects')
+            children.extend(sides)
         elif root and name == 'Torappu.Battle.Effects.SwitchableEffectByFaceDirection':
             # 33ABF30 selects by the direction of the owner, without a draw. Gathered in this order (33AC570).
             faces = [tree[f] for f in ('_upEffect', '_downEffect', '_leftEffect')]

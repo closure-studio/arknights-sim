@@ -4,7 +4,7 @@ use super::modes::{ModeIndices, is_ability};
 use super::search::TriggerPrefab;
 use super::*;
 use crate::engine::Validator;
-use crate::entity::{SkillBehaviour, SkillClass, SkillFields};
+use crate::entity::{Family, SkillBehaviour, SkillClass, SkillFields};
 use crate::parts::{SKILL_BEHAVIOURS, SKILLS, find};
 use crate::read::Rule::Skills;
 use std::ops::Range;
@@ -21,6 +21,7 @@ pub(in crate::stage) struct SkillPrefab {
 
 pub(crate) struct SkillPart {
     pub class: Arc<dyn SkillClass>,
+    pub family: Family,
     pub fields: Arc<SkillFields>,
     pub(in crate::stage) trigger: Option<TriggerPrefab>,
     pub(in crate::stage) hide_range: bool,
@@ -286,8 +287,9 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         let signal = numbered.then(|| format!(".extra.{i}"));
         extra.push((c.ok_or_else(invalid)?.id, signal));
     }
-    // These cast one by themselves (2A75148, 2A6B574, 2A698B0), and find it among the extra abilities.
-    for name in ["_restoreAbility", "_redeployAbility"] {
+    // These cast one by themselves (2A75148, 2A75850, 2A6B574, 2A698B0), and find it
+    // among the extra abilities.
+    for name in ["_restoreAbility", "_ctrlAbility", "_redeployAbility"] {
         if d.declares(name) {
             let cast = reference(name)?.map(|c| c.id);
             if !extra.iter().any(|(id, _)| Some(*id) == cast) {
@@ -297,9 +299,10 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     }
     if counter.is_some_and(|c| {
         c.owner != skill.owner
-            && !extra
-                .iter()
-                .any(|(id, _)| h.components[&h.ids[id]].owner == c.owner)
+            && !extra.iter().any(|(id, _)| {
+                h.chain(c.owner)
+                    .any(|n| n == h.components[&h.ids[id]].owner)
+            })
     }) {
         return Err(own.reject(
             "_progressSource",
@@ -337,11 +340,21 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
                     .values()
                     .any(|a| a.owner == c.owner && is_ability(a))
     }) {
-        for field in ["_abilities", "_wrappedAbilities", "_abilityConfigs"] {
+        for field in [
+            "_abilities",
+            "_wrappedAbilities",
+            "_abilityConfigs",
+            "_buildStoneAbility",
+        ] {
             if !c.data.declares(field) {
                 continue;
             }
             let invalid = || own.reject(field, Data("require local abilities"));
+            if field == "_buildStoneAbility" {
+                let link = c.data.get(field).map_err(|_| invalid())?;
+                referenced.extend(link.target(&h.ids).map_err(|_| invalid())?);
+                continue;
+            }
             let entries = c.data.get(field).map_err(|_| invalid())?;
             for entry in entries.elements().map_err(|_| invalid())? {
                 let entry = if field == "_abilityConfigs" {
@@ -455,8 +468,15 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     }
     let scale = ability::preview(main).1;
     d.close(&own);
+    // BasicSkill.familyGroup 2A55B28, which only this class overrides (26877B8).
+    let family = if name == "ReplacementSkillAsAttack" {
+        Family::Attack
+    } else {
+        Family::Skill
+    };
     Ok(SkillPart {
         class,
+        family,
         fields: Arc::new(fields),
         hide_range,
         trigger,

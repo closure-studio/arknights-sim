@@ -18,6 +18,7 @@ pub(in crate::parts) mod linked;
 pub(in crate::parts) mod ranged;
 pub(crate) use ranged::chain_with_validators;
 pub(in crate::parts) mod sandbox;
+pub(in crate::parts) mod sfsui;
 
 /// Of SourceApplyWay.
 pub(in crate::parts) const MELEE: u8 = 1;
@@ -511,12 +512,17 @@ enum Filter {
     },
 }
 
+/// m_enemyKey.
+#[derive(Clone)]
+struct EnemyKey(String);
 #[derive(Debug)]
 struct EnemyOptions {
     levels: i32,
     motion: i32,
     way: i32,
     none: bool,
+    /// `_enemyKey`, and whether `_filterEnemyKeyMode` is Exclude.
+    key: Option<(String, bool)>,
     mode: Option<i32>,
     tag: Option<String>,
     buff: Option<(String, bool)>,
@@ -524,6 +530,8 @@ struct EnemyOptions {
     visible: bool,
     immune: Option<(crate::entity::Flag, bool)>,
     can_block: bool,
+    /// `_checkReachableToOwner`, with `_avoidObstacleLike`.
+    reach: Option<bool>,
 }
 
 pub(super) fn enemy_matches(
@@ -557,31 +565,31 @@ pub(in crate::parts) fn has_tag(b: &BattleController, id: InstanceId, tag: &str)
 
 pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let base = Advanced::read(f)?;
-    for key in [
-        "_filterByEnemiesKey",
-        "_checkReachableToOwner",
-        "_filterUnbalance",
-        "_filterEnemyMassLevel",
-    ] {
+    for key in ["_filterUnbalance", "_filterEnemyMassLevel"] {
         if f.truth(key)? {
             return Err(f.reject(key, Scope("require an additional enemy filter (P6)")));
         }
     }
     f.ignore(
         crate::read::Unused::Native,
-        &[
-            "_filterEnemyKeyMode",
-            "_enemyKey",
-            "_avoidObstacleLike",
-            "_massCompareType",
-            "_massLevel",
-        ],
+        &["_massCompareType", "_massLevel"],
     );
+    let modes = [("Include", 0), ("Exclude", 1)];
+    let key = if f.truth("_filterByEnemiesKey")? {
+        let own = f.word("_enemyKey")?.unwrap_or_default();
+        let rule = Scope("require to include or exclude the key");
+        Some((own, f.member("_filterEnemyKeyMode", &modes, rule)? == 1))
+    } else {
+        let unused = ["_filterEnemyKeyMode", "_enemyKey"];
+        f.ignore(crate::read::Unused::Native, &unused);
+        None
+    };
     // 2ABAE4C-2ABAE84: `_filterNotInUnbalance` only turns the immunity test around.
     let inverted = f.truth("_filterNotInUnbalance")?;
     let immune = super::options::switched_flag(f, "_filterAbnormalImmune", "_abnormalFlagImmune")?
         .map(|flag| (flag, inverted));
     let options = EnemyOptions {
+        key,
         immune,
         levels: f.whole("_enemyLevelMask")?,
         motion: f.whole("_motionMask")?,
@@ -600,6 +608,12 @@ pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn Sele
         no_combat: f.truth("_excludeInCombat")?,
         visible: f.truth("_excludeDisappeared")?,
         can_block: f.truth("_checkOwnerCanBlockEnemy")?,
+        reach: if f.truth("_checkReachableToOwner")? {
+            Some(f.truth("_avoidObstacleLike")?)
+        } else {
+            f.ignore(crate::read::Unused::Native, &["_avoidObstacleLike"]);
+            None
+        },
     };
     Ok(Arc::new(Plain(base, Filter::Enemy(options))))
 }
@@ -884,6 +898,21 @@ impl SelectorClass for Plain {
         }
         given
     }
+    fn set_data(&self, state: &mut crate::entity::States, board: &Blackboard) -> Given {
+        // 2ABA9A0
+        if let Filter::Enemy(EnemyOptions {
+            key: Some((own, _)),
+            ..
+        }) = &self.1
+        {
+            let key = EnemyKey(board.text("enemy_key").unwrap_or(own).to_owned());
+            match state.find_mut::<EnemyKey>() {
+                Some(own) => *own = key,
+                None => state.add(key),
+            }
+        }
+        self.read_board(board)
+    }
     fn ignores_hit_range(&self) -> bool {
         self.0.ignores_hit_range
     }
@@ -1127,12 +1156,19 @@ impl SelectorClass for Plain {
             let owner = selector.owner.lock(battle);
             // 2ABB12C: only a character can.
             let blocker = owner.filter(|&owner| battle.is_character(owner));
+            let goal = owner.map(|owner| battle.grid(owner));
             found.retain(|&id| {
                 if !enemy_matches(battle, id, o.levels, o.motion, o.way, o.none) {
                     return false;
                 }
                 let enemy = battle.enemy(id);
-                o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
+                // 2ABAC5C-2ABAC78
+                let named = o.key.as_ref().is_none_or(|(_, exclude)| {
+                    let key = selector.own.find::<EnemyKey>();
+                    key.is_some_and(|key| battle.unit_key(id) == key.0) != *exclude
+                });
+                named
+                    && o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
                     && o.tag.as_ref().is_none_or(|tag| enemy.tags.contains(tag))
                     && (!o.visible || enemy.state() != Some(crate::entity::EnemyState::Disappear))
                     && o.buff.as_ref().is_none_or(|(k, exclude)| {
@@ -1145,6 +1181,13 @@ impl SelectorClass for Plain {
                     && (!o.no_combat || !battle.in_combat(id))
                     && o.immune.is_none_or(|(flag, inverted)| {
                         battle.unit(id).attributes.flags.immune(flag) == inverted
+                    })
+                    // 2ABAD94-2ABADF4: by the motion of its data, whatever it does now.
+                    && o.reach.is_none_or(|avoid| {
+                        goal.is_some_and(|to| {
+                            let from = battle.grid(id);
+                            battle.stage().reachable(enemy.motion, from, to, avoid)
+                        })
                     })
                     // 2ABB140, 2ABB1A0.
                     && (!o.can_block
@@ -2104,6 +2147,26 @@ impl SelectorClass for InputOnly {
             ratios: (None, None),
         }
     }
+    /// As every RangeSelector it also finds tiles, and OnPostFilter 2B0E3E4 leaves them alone.
+    fn finds_units(&self) -> bool {
+        true
+    }
+    fn finds_tiles(&self) -> bool {
+        true
+    }
+    /// It extends RangeSelector, not TileSelector.
+    fn is_tile_selector(&self) -> bool {
+        false
+    }
+    /// 2B26288
+    fn validates_tile(
+        &self,
+        _: &BattleController,
+        _: &Selector,
+        _: crate::stage::GridPosition,
+    ) -> bool {
+        true
+    }
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
         let own = b.selector(s);
         let input = own
@@ -2289,6 +2352,10 @@ fn read_group(f: &mut dyn Fields, first: Option<Preference>) -> Result<Arc<dyn S
 impl SelectorClass for Group {
     fn read_board(&self, board: &Blackboard) -> Given {
         group_given(&self.limit, board)
+    }
+    /// 2B0D320: itself first. The boxes that it loads switch off those of its children (2A9448C).
+    fn reset_parent(&self) -> (bool, bool) {
+        (true, false)
     }
     fn find_targets(
         &self,

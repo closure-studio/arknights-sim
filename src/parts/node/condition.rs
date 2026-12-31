@@ -122,6 +122,9 @@ enum Condition {
     StayStill(Target),
     Resistable(Target),
     Zero(String),
+    /// Two texts of the board, whether they are to be equal, and whether without case.
+    SameText(Target, [String; 2], bool, bool),
+    AdvancedBuild(Target, i32),
     Float(String, f32),
     Text {
         key: String,
@@ -771,6 +774,24 @@ pub(in crate::parts) fn character_on_tile(o: &mut Object<'_>, _: &mut Site<'_, '
         o.bool("_checkProfessionCategories")?,
     )))
 }
+pub(in crate::parts) fn same_text(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mut key = |name: &'static str| Ok(o.word(name)?.unwrap_or_default());
+    let keys = [key("_valueKey")?, key("_valueKeyToCompare")?];
+    Ok(Box::new(Condition::SameText(
+        target(o, "_targetType")?,
+        keys,
+        o.bool("_checkIsEqual")?,
+        o.bool("_useOrdinalIgnoreCase")?,
+    )))
+}
+pub(in crate::parts) fn advanced_build(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let states = [("NONE", 0), ("IN_SPECIAL_BUILD", 1)];
+    let mask = o.mask("_mask", &states)?;
+    Ok(Box::new(Condition::AdvancedBuild(
+        target(o, "_ownerType")?,
+        mask,
+    )))
+}
 pub(in crate::parts) fn chess(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     o.bool("_filterGolden")?;
     target(o, "_targetType")?;
@@ -1136,6 +1157,24 @@ impl ActionNode for Condition {
                 });
                 others.count() as i32 >= least
             }
+            // 32D43C4: a missing text is an empty one.
+            Self::SameText(who, keys, equal, any_case) => {
+                if b.action_target(s, *who).is_none() || keys.iter().any(String::is_empty) {
+                    return false;
+                }
+                let [a, c] = keys.each_ref().map(|key| b.board(board).text(key));
+                let (a, c) = (a.unwrap_or_default(), c.unwrap_or_default());
+                let same = if *any_case {
+                    a.eq_ignore_ascii_case(c)
+                } else {
+                    a == c
+                };
+                same == *equal
+            }
+            // 333F6B4.
+            Self::AdvancedBuild(who, mask) => b
+                .operator(s, *who)
+                .is_some_and(|id| mask & !b.character(id).advanced_build == 0),
             // 32CAC0C / 2BF823C: both links must exist; only one has to match a card.
             Self::Linked(host, token) => {
                 let (Some(h), Some(t)) = (b.operator(s, *host), b.operator(s, *token)) else {

@@ -71,8 +71,9 @@ impl RangeClass for Composed {
         ask: &Ask<'_>,
     ) -> Option<Vec<InstanceId>> {
         let mut found = self.base.find_targets(b, range, at, ask);
-        for other in links(b, range).unwrap_or_default().to_vec() {
-            if let Some(others) = b.find_in_range(&other, at, ask) {
+        let linked = links(b, range).unwrap_or_default().to_vec();
+        for other in &linked {
+            if let Some(others) = b.find_in_range(other, at, ask) {
                 found.get_or_insert_default().extend(others);
             }
         }

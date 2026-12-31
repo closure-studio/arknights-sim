@@ -47,6 +47,7 @@ pub(crate) const GLOBAL_BUFFS: &[(&str, super::global::Reader)] = &[
 use super::env;
 pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Mainline12SightManager", env::sight_manager),
+    ("Mainline14LrdeadP2Manager", env::lrdead::read),
     ("Mainline15PrtsManager", env::prts),
     ("Mainline17Manager", env::mainline17::read),
     ("Mainline16Manager", env::shadow::read),
@@ -67,6 +68,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act46SideBattleManager", env::avalanche::read),
     ("Act55SideManager", env::trench::read),
     ("Act43SideBattleManager", env::shooting::read),
+    ("WangStoneTriggerManager", env::stone::stones),
     ("Act55SideBossManager", env::kingdom::read),
     ("Act44SideBattleManager", env::rush::read),
 ];
@@ -218,6 +220,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("RetriggerableCastSkillWithCost", skill::retrigger),
     ("CastSkillWithLimitTimes", skill::ammo),
     ("BurstCastSkill", skill::burst),
+    ("WangS3CastSkillWithLimitTimes", skill::stones),
     ("CastSkillWithSuspendable", skill::suspend),
     ("AutoCastablePassiveSkill", skill::auto_passive),
     ("PassiveSkill", skill::passive),
@@ -230,6 +233,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("NextAtkAdditionSkill", skill::addition),
     ("ReplacementSkill", skill::replace),
     ("ReplacementSkillFixed", skill::fixed),
+    ("ReplacementSkillAsAttack", skill::fixed),
 ];
 use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
@@ -314,6 +318,8 @@ talents! {
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
+    ("CommonUICardPluginTalent", talent::card_hud),
+    ("Svash2Skchr3CardIconPluginTalent", talent::card_icon_swap_hud),
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
     ("LpeoplFearHudPluginTalent", talent::sandbox_hud), // 2A8CBE0/2A8CCE4: HUD only
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
@@ -421,6 +427,7 @@ nodes! {
     ("CreateTileEffect",effect::tile),
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
     ("FinishTargetRootTileHoldingEffect",effect::finish_root),
+    ("ManageTileEffectAssociateWithTargetRoute",effect::route_end),
     ("AddTileBlackboard",live::add_tile),
     ("FilterTileBlackboard", super::node::filter_tile_blackboard::read),
     ("RewriteTileOptions",live::rewrite),
@@ -486,6 +493,9 @@ nodes! {
     ("Act27sideAddTilesToEnemySideBlackList", super::node::envs::bar_paint),
     ("Act27sideModifyAllAllyTileCachedSideType", super::node::envs::turn_paint),
     ("Act27sideModifyTileCachedSideType", super::node::envs::paint),
+    ("Act42SideShownMapHiddenArea", super::node::envs::show_area),
+    ("Mainline14TriggerSkill", super::node::envs::lrdead_skill),
+    ("Mainline14InformLrdeadDeath", super::node::envs::lrdead_died),
     ("Act29SideCheckCurrentAudioType", super::node::envs::music_is),
     ("Act29SideSwitchCurretnAudioType", super::node::envs::switch_music),
     ("Act31SideAddAreaPollute", super::node::envs::pollute),
@@ -604,6 +614,9 @@ nodes! {
     ("CheckCharacterInIdleState", super::node::r3_w3::state::idle),
     ("PlayUnitAnimation", super::node::r3_w3::state::play),
     ("CheckCharSkillAvailable", super::node::r3_w3::state::available),
+    ("CheckTargetGridPositionRowOrColWithBB", super::node::b3::grid_axis),
+    ("AddAttractToTargetRootTile", super::node::b3::attract_to_root),
+    ("AssignTokenCardCntToBB", super::node::b3::card_count),
     ("CheckTileOptions",live::tile_options),
     ("CheckTileInRange", super::node::tile_lookup::in_range),
     ("CheckCurrentTileEnemyRouteSpecificPoint", super::node::tile_lookup::route_end),
@@ -916,6 +929,18 @@ nodes! {
     ("AssignAbilityBlackboard", super::node::b5::assign_ability_blackboard),
     ("AssignMapPositionToBlackboard", super::node::b5::assign_map_position_to_blackboard),
     ("NightmareShowBuff", super::node::b5::nightmare_show_buff),
+    ("CheckGamePlayedTime", super::node::b5::played_time),
+    ("CheckSpecificEnemyCount", super::node::b5::enemy_count),
+    ("HealCurrentGiantBossViaMaxHpRatio", super::node::b5::heal_giant_boss),
+    ("IfSourceFromEnemyDirection", super::node::b5::source_from_direction),
+    ("HasCharacterInCertainDirection", super::node::b5::character_in_direction),
+    ("FaceToDirectionViaMoreTargets", super::node::b5::face_to_more),
+    ("RecordAbilityRemainingTime", super::node::b5::record_remaining),
+    ("CheckHasStands", super::node::stands::has_stands),
+    ("IsHostML12", super::node::stands::is_host),
+    ("ModifyBlackboardMainline12", super::node::stands::rewrite),
+    ("RegisterAsStand", super::node::stands::register),
+    ("RunActionsToWdslmAbilityTarget", super::node::stands::run),
     ("AssignSkinIdToBlackboard", super::node::b2::skin_id),
     ("CreateBuffUseOverrideBuffKey", super::node::buff::create_named),
     ("FilterCharacterLastDeathReason", super::node::b2::last_death),
@@ -1045,6 +1070,20 @@ nodes! {
     ("AssignCardRemainingCntToBlackboard", super::node::deck::remaining),
     ("CreateDeckBuff",super::node::deck::create),
     ("CreateDeckBuffWithDeckSelector", super::node::deck::create_by_selector),
+    ("AssignEffectKeyBySkinId", super::node::svash2::effect_key),
+    ("AssignModifierOriginAtkToBB", super::node::values::origin_atk),
+    ("AssignProjectileMapPosToBB", super::node::values::map_position),
+    ("CheckCanTriggerLikeAttack", super::node::svash2::like_attack),
+    ("CheckContainsTargetsInRangeId", super::node::svash2::in_range),
+    ("CreateBuffToCardUidCharacter", super::node::svash2::to_card),
+    ("CreateDeckBuffWithSelectOrder", super::node::deck::create_by_select_order),
+    ("FilterByBlackboardStrIsValue", super::node::condition::same_text),
+    ("FilterCharacterAdvancedBuildStateMask", super::node::condition::advanced_build),
+    ("Svash2EmitProjectileFixedDirection", super::node::svash2::bird),
+    ("SortDeck", super::node::deck::sort),
+    ("CreateDeckCardBuffsWithSelectOrderList", card_buff::by_select_order_list),
+    ("FilterByCardUidInBlackboard", super::node::svash2::present),
+    ("CreateBuffUseCardUidAsSource", super::node::svash2::from_card),
     ("FinishDeckBuffByKey",super::node::deck::finish),
     ("Svash2LRCardPositionSwap",super::node::deck::swap),
     ("Svash2RemoveCardOverrideByCardUid",super::node::deck::remove),
@@ -1131,6 +1170,8 @@ nodes! {
     ("SetDisappear", set_disappear),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
+    ("SwitchSubSpineConfig", super::node::unit::switch_spine),
+    ("AssignSubSpineConfigIndexToBB", super::node::unit::assign_spine),
     ("SwitchSide", switch_side),
     ("UpdateAbilityCoolDown", super::node::unit::cooldown),
     ("InterruptAbility", super::node::unit::interrupt),
@@ -1211,11 +1252,12 @@ category! {RANGES, RangeReader, is_range, [
     ("CrossTileRange", range::cross),
     ("CrossTileRangeWithDist", range::cross_distance),
     ("GridPositionRange", range::grid),
+    ("InfiniteLineRange", range::line),
     ("LiteCircleRange", range::lite_circle),
     ("PhysicsRange", range::physics),
     ("Thorn2PolygonRange", range::polygon),
 ] unbound [
-    "ArcCircleRange", "HollowInfiniteLineRange", "InfiniteLineRange",
+    "ArcCircleRange", "HollowInfiniteLineRange",
 ]}
 
 category! {SELECTORS, SelectorReader, is_selector, [
@@ -1290,6 +1332,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("SecondaryFilterGroupSelector", selector::secondary_group),
     ("SequenceGroupSelector", selector::sequence),
     ("InputTargetOnlySelector", selector::input_only),
+    ("SfsuiSkillSelector", selector::sfsui::sfsui),
     ("LatestDeployedAllyAttackRangeSelector", selector::latest),
     ("NearestRangeSelector", selector::nearest),
     ("SelfSelector", selector::itself),
@@ -1299,6 +1342,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("BobbTileSelector", tile::bobb),
     ("TargetRootTileSelector", tile::target_root),
     ("TileSelector", tile::tiles),
+    ("WangTileSelector", tile::stone::read),
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
     "AdvancedSelectorForSandboxV3Gather",
@@ -1316,8 +1360,8 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "EnemyOnlyBlockedSelector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector",
     "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
-    "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
-    "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector", "WangTileSelector",
+    "SmdeerTileSelector", "TargetOffsetTileSelector",
+    "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector",
 ]}
 
 /// `Torappu.Battle.<class>` of the triggers.
@@ -1450,6 +1494,11 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "ProjectileToTileWithExtraActionsAbility",
         Ability(ability::tile_projectile_actions),
     ),
+    (
+        "WangVisualStoneCtrlAbility",
+        Ability(ability::stone_control),
+    ),
+    ("WangVisualStoneMarkAbility", Ability(ability::stone_mark)),
     ("SpawnTokenOnTileAbility", Ability(ability::tile_instance)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("EbnhlzS2SpawnTokenAbility", Ability(ability::charged_token)),
@@ -1480,6 +1529,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("DummyRangeAbility", Ability(ability::dummy_range)),
     ("EmptyAbility", Ability(ability::empty)),
     ("EmptyActiveAbility", Ability(ability::empty_active)),
+    ("WdslmsStandAbility", Ability(ability::stand)),
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
     ("ReloadAnimatedAbility", Ability(ability::reload_animated)),
     (
@@ -1583,6 +1633,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
     ("InstantActionToOwnerAbility", Ability(ability::instant)),
+    ("LockTargetAbility", Ability(ability::lock_target)),
     ("GloballUniqueBuffAbility", Ability(ability::unique)),
     (
         "GlobalUniqueBuffToTargetsBySelectorAbility",
@@ -1888,6 +1939,12 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         "ChangeStateWithHighlandBehaviour",
         Acts(projectile::highland),
     ),
+    // 2EC856C, 2EC89E0, 2EC92CC, 2EC9064: only effects.
+    ("Svash2ProjectileEffectBehaviour", Shown),
+    (
+        "FaceProjectileRotationToTargetDirection",
+        Acts(super::projectile::face_target::read),
+    ),
     ("ChainLightningHitBehaviour", Acts(projectile::chain)),
     // 2E9D4A8, 2E9D2DC: the line is owned by the display part, not a second hit.
     ("ChainLightningEffectBehaviour", Shown),
@@ -1970,6 +2027,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("ShpkgBurstHitBehaviour", Acts(projectile::shpkg_burst)),
     ("ShpkgRayHitBehaviour", Acts(projectile::shpkg_ray)),
     ("SelectorHitBehaviour", Acts(projectile::selects)),
+    ("WangStoneHitBehaviour", Acts(projectile::stone)),
     (
         "DistanceSelectorHitBehaviour",
         Acts(projectile::distance_hits),
@@ -2010,6 +2068,12 @@ pub(super) const SECONDARY: &[(i32, selector::PreferenceReader)] = &[
     (5, |_, _, _, _| selector::Preference::Way(selector::MELEE)),
 ];
 static TILE_FILTERS: &[TileFilter] = &[
+    // 2B31650: 30 asks SandboxCatchedAnimalManager first and leaves the tiles alone without one (2B31698); a stage
+    // that has it is refused.
+    TileFilter {
+        number: 30,
+        shorten: tile::all,
+    },
     TileFilter {
         number: 0,
         shorten: tile::all,
@@ -2107,6 +2171,10 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::enemy_with_buff,
     },
     TileFilter {
+        number: 34,
+        shorten: tile::without_own_root,
+    },
+    TileFilter {
         number: 36,
         shorten: tile::around_deploy_point,
     },
@@ -2171,6 +2239,7 @@ static SORTS: &[Sort] = &[
     kind(37, sort::hp_then_ep),
     kind(38, sort::ep_then_hp),
     kind(39, sort::hp_then_newest),
+    kind(40, sort::frozen_last),
     kind(41, sort::grid_order),
     kind(42, sort::block_count),
     kind(43, sort::resistable),
@@ -2196,6 +2265,7 @@ static SORTS: &[Sort] = &[
     kind(65, sort::sp_loss_hp),
     kind(66, sort::ammo_not_full),
     kind(68, sort::res_des),
+    kind(70, sort::exit_farthest),
     kind(73, sort::sleeping_last),
     kind(74, sort::hp_then_hatred),
     kind(75, sort::hp_fly_first),

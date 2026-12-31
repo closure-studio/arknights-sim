@@ -297,6 +297,16 @@ fn shipped_component_readers() {
             -6246642720565642605,
         ),
         (
+            "WangVisualStoneCtrlAbility",
+            "char_2027_wang",
+            6576521731785301832,
+        ),
+        (
+            "WangVisualStoneMarkAbility",
+            "char_2027_wang",
+            -6028288888388968632,
+        ),
+        (
             "SpawnTokenOnTileAbility",
             "enemy_1505_frstar",
             -1292838784057510164,
@@ -663,6 +673,11 @@ fn shipped_component_readers() {
             -8124825205455715790,
         ),
         (
+            "WdslmsStandAbility",
+            "enemy_1542_wdslm",
+            -3648310526488036544,
+        ),
+        (
             "SummonEnemyToTileAbility",
             "enemy_1141_merbow",
             -974275331335665197,
@@ -797,6 +812,7 @@ fn shipped_component_readers() {
             "skchr_bryota_2",
             -6953814720423788158,
         ),
+        ("LockTargetAbility", "char_1047_halo2", 95532209140534968),
         (
             "GloballUniqueBuffAbility",
             "enemy_5054_dqxi",
@@ -949,6 +965,7 @@ fn shipped_component_readers() {
                             | "ProjectileToTileOnceAbility"
                             | "ProjectileToTileAbility"
                             | "ProjectileToTileWithExtraActionsAbility"
+                            | "WangVisualStoneMarkAbility"
                             | "SpawnTokenOnTileAbility"
                             | "SpawnTokenOnTileByIDAbility"
                             | "EbnhlzS2SpawnTokenAbility"

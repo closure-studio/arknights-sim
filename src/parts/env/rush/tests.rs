@@ -170,6 +170,8 @@ fn the_dearest_card_is_free_until_the_rush_time_ends_or_its_operator_goes() {
     assert_eq!(taken(&b), 1);
     let hers = place(&mut b, dear, Grid { row: 3, col: 4 });
     assert_eq!(taken(&b), 1);
+    // 288FCAC stores UNTIL_NEXT_SPAWN: the deployment takes the deck buff from the card (2796A7C).
+    assert_eq!(free(&b, dear).2, 0);
     let period = b.card(card(&b, dear)).period;
     let mut gone = b.clone();
     frames(&mut b, 16);

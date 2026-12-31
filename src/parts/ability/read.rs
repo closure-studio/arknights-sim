@@ -8,7 +8,7 @@ use super::listener::{Attach, Part, Setting};
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
     action, attack, aura, buff, charge, fallen, funnel, group, heal, passive, projectile_aura,
-    stack, steal, tile, toggle, trace, unique, wrapper,
+    stack, steal, stone, tile, toggle, trace, unique, wrapper,
 };
 use crate::engine::ability::{
     AbilityClass, Animated, BehaviourClass, BuffList, Clock, EasyToStart, Face, ResetAt,
@@ -103,6 +103,8 @@ pub(crate) trait AbilityRow: Fields {
     /// A separate selector referred to by `name`, of tiles or units.
     fn selector(&mut self, name: &'static str, tiles: bool) -> Result<Option<SelectorId>>;
     fn checker(&mut self, name: &'static str) -> Result<Arc<dyn Checker>>;
+    /// The key of an environment that the ability loads by itself.
+    fn environment(&mut self, name: &'static str) -> Result<String>;
     fn listeners(&mut self) -> Result<Vec<Arc<dyn Part>>>;
     /// Keep a shared tile effect for playback, or clear a verified visual without a global index.
     fn shared_effect(&self, name: &str, key: &mut String) -> Result<()>;
@@ -655,8 +657,30 @@ pub(in crate::parts) fn tile_projectiles(r: &mut Row<'_>) -> Result<Class> {
     }))
 }
 pub(in crate::parts) fn tile_projectile_actions(r: &mut Row<'_>) -> Result<Class> {
+    let projectile = with_actions(r)?;
+    tiles(r, projectile.base.base.base.base.force_face, projectile)
+}
+pub(in crate::parts) fn stone_mark(r: &mut Row<'_>) -> Result<Class> {
+    let base = with_actions(r)?;
+    let failed = r.actions("_actionsOnMarkFailed")?;
+    tiles(
+        r,
+        base.base.base.base.base.force_face,
+        stone::Mark { base, failed },
+    )
+}
+pub(in crate::parts) fn stone_control(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Native, &["_useDynamicAttackType"]);
+    r.add_children("_buildStoneAbility")?;
+    let own = stone::Control {
+        base: r.animated()?,
+        env: r.environment("_envSystemId")?,
+        extra: r.whole("_extraBuildCnt")?,
+    };
+    tiles(r, own.base.force_face, own)
+}
+fn with_actions(r: &mut Row<'_>) -> Result<ranged::WithActions<tile::Projectile>> {
     let base = read_tile_projectile(r)?;
-    let force = base.base.base.base.force_face;
     // GatherProjectiles 305725C includes the keys used by extra nodes.
     for key in r.words("_extraProjectileKeys")? {
         if !key.is_empty() {
@@ -667,13 +691,12 @@ pub(in crate::parts) fn tile_projectile_actions(r: &mut Row<'_>) -> Result<Class
     let actions = r.actions("_extraActions")?;
     // 30571DC/218: unlike RangedAttackWithExtraActions, only replace a hit with a nonempty hit list.
     let alone = r.truth("_overwriteHitObjectActions")? && event == 0 && !actions.is_empty();
-    let projectile = ranged::WithActions {
+    Ok(ranged::WithActions {
         base,
         event,
         actions,
         alone,
-    };
-    tiles(r, force, projectile)
+    })
 }
 fn spawned_buffs(r: &mut Row<'_>) -> Result<BuffList> {
     if r.truth("_addBuffsToSpawnedToken")? {
@@ -1991,6 +2014,9 @@ pub(in crate::parts) fn creep_log(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(false)))
 }
+pub(in crate::parts) fn stand(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(super::stand::Stand(r.truth("_isHost")?)))
+}
 pub(in crate::parts) fn dummy_range(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::DummyRange))
 }
@@ -2945,6 +2971,22 @@ pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {
         buff: r.buff("_uniqueBuff", false)?,
         base: r.animated()?,
         clear_on_end: r.truth("_removeBuffWhenCastEnd")?,
+    }))
+}
+pub(in crate::parts) fn lock_target(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_lineAudio"]);
+    let interval = r.real("_interval")?;
+    // 30811B4: another one never updates.
+    let rule = Data("require an interval above 0");
+    r.check(interval > 0., "_interval", rule);
+    let mut line = r.text("_lineEffect")?;
+    if !line.is_empty() {
+        r.shared_effect("_lineEffect", &mut line)?;
+    }
+    Ok(Arc::new(super::lock::LockTarget {
+        buff: r.buff("_buff", false)?,
+        interval: Fp::from_float(interval),
+        line,
     }))
 }
 pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {

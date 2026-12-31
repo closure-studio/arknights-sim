@@ -252,6 +252,10 @@ fn flying<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Flying {
     b.ability_mut(a).own.get_mut()
 }
 
+/// m_projectiles.
+pub(super) fn tracked<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Vec<ObjectPtr> {
+    &mut flying(b, a).shots
+}
 pub(super) fn track(b: &mut BattleController, a: &AbilityRef, id: InstanceId) {
     let shot = ObjectPtr::new(b, id);
     flying(b, a).shots.push(shot);
@@ -594,11 +598,15 @@ impl<K: RangedKind, D: DamageKind> Ranged<K, D> {
     pub(super) fn forget_shots(&self, b: &mut BattleController, a: &AbilityRef) {
         flying(b, a).shots.clear();
     }
-    pub(super) fn shoot(&self, b: &mut BattleController, a: &AbilityRef, target: Aim) {
-        let Some(id) = self.kind.create(b, a, &self.own, target) else {
-            return;
-        };
+    pub(super) fn shoot(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Aim,
+    ) -> Option<InstanceId> {
+        let id = self.kind.create(b, a, &self.own, target)?;
         track(b, a, id);
+        Some(id)
     }
     fn to_first_places(&self, b: &BattleController, a: &AbilityRef) -> bool {
         self.kind.first_places() && b.ability(a).cast.spells >= 1

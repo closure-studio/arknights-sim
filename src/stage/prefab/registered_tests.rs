@@ -54,7 +54,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "Chen3S2CastSkill" => "Redeploy ",
         "CastSkillWithCost" => "Cost(None)",
         "RetriggerableCastSkillWithCost" => "Cost(Some(",
-        "ReplacementSkill" | "ReplacementSkillFixed" => "Next ",
+        "ReplacementSkill" | "ReplacementSkillFixed" | "ReplacementSkillAsAttack" => "Next ",
         "CastSkillWithLimitTimes" => "Ammo ",
         "CastSkillWithSuspendable" => "Suspend ",
         "PassiveSkill" => "Passive ",
@@ -74,11 +74,13 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "ModifySpDataAfterSkillCast" => "ModifySp ",
         "MarblesPhysicalTalent" => "Physical",
         "BurstCastSkill" => "Ammo ",
+        "WangS3CastSkillWithLimitTimes" => "Stones ",
         "ChantWithProjectileBeforeSkill" => "Chant ",
         "ChantBeforeSkill" => "Chant ",
         "Talent" | "ConstrainedTalent" | "HlslpSpHudPluginTalent" => "Ordinary",
         "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
         "HunterBulletBarPluginTalent" => "Ordinary",
+        "CommonUICardPluginTalent" | "Svash2Skchr3CardIconPluginTalent" => "Ordinary",
         "LpeoplFearHudPluginTalent" => "Ordinary",
         "SkillInfluencedTalent" => "Influenced",
         "SkillSyncedTalent" => "Synced",
@@ -101,6 +103,14 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         format!("{part:?}").starts_with(expected),
         "{name} built {part:?}"
     );
+}
+
+/// 26877B8 against 2A55B28.
+#[test]
+fn only_a_skill_that_stands_for_the_attack_is_of_its_family() {
+    use crate::entity::Family;
+    assert_eq!(skill_part("skchr_gnosis_1", &[]).family, Family::Attack);
+    assert_eq!(skill_part("skchr_kroos_1", &[]).family, Family::Skill);
 }
 
 #[derive(Default)]
@@ -347,6 +357,7 @@ fn shipped_skill_components_and_nodes() {
             };
             scan(&file, &raw, None);
             for key in [
+                "character/char_1045_svash2",
                 "character/char_1052_kalts2",
                 "character/char_4104_coldst",
                 "character/char_4182_oblvns",
@@ -371,6 +382,7 @@ fn shipped_skill_components_and_nodes() {
                 "skill/skchr_ccheal_1",
                 "skill/skchr_ceylon_1",
                 "skill/skchr_frncat_2",
+                "skill/skchr_gnosis_1",
                 "skill/skchr_hadiya_1",
                 "skill/skchr_kalts2_3",
                 "skill/skchr_laios_1",
@@ -384,6 +396,7 @@ fn shipped_skill_components_and_nodes() {
                 "skill/skchr_swire2_1",
                 "skill/skchr_threye_1",
                 "skill/skchr_ulpia_3",
+                "skill/skchr_wang_3",
                 "skill/sktok_bqmleea",
                 "skill/sktok_mhlbmb",
                 "skill/sktok_spawnp",

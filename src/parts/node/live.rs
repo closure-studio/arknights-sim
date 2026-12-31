@@ -333,7 +333,7 @@ pub(in crate::parts) fn trigger(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
         keys,
     )))
 }
-fn compare(cond: &[bool; 3], lhs: Fp, rhs: Fp) -> bool {
+pub(super) fn compare(cond: &[bool; 3], lhs: Fp, rhs: Fp) -> bool {
     cond[if lhs.below(rhs) {
         0
     } else if lhs.above(rhs) {

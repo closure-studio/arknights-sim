@@ -6,7 +6,7 @@ use crate::parts::behaviour::counter::Count;
 use b1_nodes::{advance, hosted};
 use std::sync::Arc;
 
-fn another(b: &mut Battle, first: InstanceId) -> InstanceId {
+pub(super) fn another(b: &mut Battle, first: InstanceId) -> InstanceId {
     let route = b.cursor(b.main_cursor(first)).route.clone();
     let main = crate::engine::scheduler::MAIN;
     b.spawn_with_route(main, "enemy_1000_gopro_2", route, &Default::default())

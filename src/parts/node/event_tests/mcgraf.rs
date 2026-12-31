@@ -3,6 +3,7 @@ use super::aphris::{TOKEN, game};
 use super::w3_r3::deployed;
 use super::*;
 use crate::engine::{PlayerSide, Reason};
+use crate::entity::card::{Card, CardState};
 use crate::stage::GridPosition;
 
 const HIDDEN: &str = "deck_default_hidden";
@@ -107,6 +108,25 @@ fn mcnist_hides_and_shows_the_card_of_its_token() {
     assert!(b.run_actions(&show, None, BUFF, &mut s));
     assert_eq!(has(&b), ["other"]);
     b.card_mut(c).reasons.clear();
+
+    // 278D1E4: a card without a copy, or one that is out, is hidden without a reason.
+    for hides in [
+        |card: &mut Card| card.stock = 0,
+        |card: &mut Card| card.state = CardState::None,
+        |card: &mut Card| card.state = CardState::Using,
+    ] {
+        let mut b = b.clone();
+        hides(b.card_mut(c));
+        assert!(b.run_actions(&show, None, BUFF, &mut s));
+        assert!(!b.run_actions(&soft, None, BUFF, &mut s));
+        assert!(has(&b).is_empty());
+        assert!(b.run_actions(&hard, None, BUFF, &mut s));
+        assert_eq!(has(&b), [HIDDEN]);
+    }
+    // The absence of its host is no such state.
+    let mut alone = b.clone();
+    alone.card_mut(c).host_present = false;
+    assert!(!alone.run_actions(&show, None, BUFF, &mut s));
 
     // One without a token has no such card.
     let (mut other, id, mut t) = deployed("char_102_texas", 0, 3);

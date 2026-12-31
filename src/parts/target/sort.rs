@@ -216,6 +216,22 @@ pub(in crate::parts) fn not_recovering(
     by_hatred(b, id, Fp::from(i32::from(b.unit(id).ep.recovering)))
 }
 
+/// HATRED_DES_COLD_FIRST_THEN_NOT_FROZEN 2B08DD4: a frozen one comes last even while it is also cold.
+pub(in crate::parts) fn frozen_last(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    use crate::entity::Flag;
+    let unit = b.unit(id);
+    let prior = if unit.has(Flag::Frozen) {
+        2
+    } else {
+        i32::from(!unit.has(Flag::Cold))
+    };
+    by_hatred(b, id, Fp::from(prior))
+}
+
 fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
     let weight = -battle.hatred(id);
     Some(Weights { prior, weight })
@@ -282,6 +298,23 @@ pub(in crate::parts) fn cross_hatred(
         return None;
     }
     hatred_des(b, id, source)
+}
+
+/// DIST_TO_EXIT_DES 2B0B508: only enemies, the farthest from the exit first (distToExit 2B794D8).
+pub(in crate::parts) fn exit_farthest(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    if !b.is_enemy(id) {
+        return None;
+    }
+    let at = b.move_cursor(id);
+    let distance = match b.has_cursor(at) {
+        true => b.cursor(at).estimate(b.stage(), b.enemy(id).map_position()),
+        false => 0.,
+    };
+    plain(Fp::from_float(-distance))
 }
 
 /// HATRED_DES 2B04A04.

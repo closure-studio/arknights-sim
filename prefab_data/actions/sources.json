@@ -26722,6 +26722,15 @@
       ],
       "children": []
     },
+    "common_invisible": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "ColorModifier",
+        "PauseEffectIf"
+      ],
+      "children": []
+    },
     "common_invisible_02": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
@@ -149209,6 +149218,14 @@
       ],
       "children": []
     },
+    "svash2_eagle_flyToHand_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "ProjectileEffect",
+        "Svash2FlyToPredefinedTokenCard"
+      ],
+      "children": []
+    },
     "svash2_eagle_fly_01": {
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
       "scripts": [
@@ -149330,6 +149347,15 @@
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "svash2_skill_01_shield_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "OnFinishAnime"
       ],
       "children": []
     },
@@ -149521,6 +149547,15 @@
       ],
       "children": []
     },
+    "svash2_skill_03_buff_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "ParticleEffect",
+        "TriggerAnimatorWhenFinish",
+        "FollowDirection"
+      ],
+      "children": []
+    },
     "svash2_skill_03_buff_weapon_01_sale#20": {
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
       "scripts": [
@@ -149634,6 +149669,17 @@
       "scripts": [
         "FxDelay",
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "svash2_skill_03_range_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnFinishAnime",
+        "FollowTileHeight",
+        "FxUVRotation",
+        "FxUVRotation"
       ],
       "children": []
     },
@@ -153724,6 +153770,18 @@
       "bundle": "battle/prefabs/effects/tile.5eca8b.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tile_end_special": {
+      "bundle": "battle/prefabs/effects/tile.5eca8b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxDelay",
+        "MeshColorizer",
+        "MeshColorizer",
+        "MeshColorizer",
+        "MeshColorizer"
       ],
       "children": []
     },
@@ -162664,6 +162722,13 @@
       "children": []
     },
     "token_wang_skill_01_hit_buff": {
+      "bundle": "pkgrps/btl_pfb_fx_token_3.cf3a7d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "token_wang_skill_02_hit": {
       "bundle": "pkgrps/btl_pfb_fx_token_3.cf3a7d.ab",
       "scripts": [
         "ParticleEffect"
@@ -178649,7 +178714,28 @@
       ],
       "children": []
     },
+    "yu_skill3_range_01": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_L_end": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "yu_skill3_range_01_L_end_nian#12": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_R_end": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",
       "scripts": [
         "ParticleEffect"
@@ -178670,7 +178756,28 @@
       ],
       "children": []
     },
+    "yu_skill3_range_01_l": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_l_D_end": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "yu_skill3_range_01_l_D_end_nian#12": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_l_U_end": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",
       "scripts": [
         "ParticleEffect"
@@ -178700,7 +178807,28 @@
       ],
       "children": []
     },
+    "yu_skill3_range_01_r": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_r_D_end": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "yu_skill3_range_01_r_D_end_nian#12": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_r_U_end": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",
       "scripts": [
         "ParticleEffect"
@@ -178713,6 +178841,36 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "yu_skill3_range_01_root": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FinishEffectViaOwnerBuff",
+        "YuS3EffectWithEdgeBehaviour"
+      ],
+      "children": [
+        "yu_skill3_range_01_r",
+        "yu_skill3_range_01_l",
+        "yu_skill3_range_01",
+        "yu_skill3_range_01_L_end",
+        "yu_skill3_range_01_R_end",
+        "yu_skill3_range_01_l_U_end",
+        "yu_skill3_range_01_l_D_end",
+        "yu_skill3_range_01_r_U_end",
+        "yu_skill3_range_01_r_D_end"
+      ]
+    },
+    "yu_skill3_range_01_source": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "EmptyEffect",
+        "YuS3EffectBehaviour",
+        "FinishEffectViaOwnerBuff"
+      ],
+      "children": [
+        "yu_skill3_range_01_root"
+      ]
     },
     "yu_talent_01": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",

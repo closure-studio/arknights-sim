@@ -9,7 +9,7 @@ use crate::entity::{AbilityRef, BattleSide, BuffData};
 use crate::parts::{buff, node::User};
 use crate::read::{Field, Fields, Object, Result, Rule::Data, Unused, every};
 use crate::stage::{
-    GameData, GridPosition as Grid, PrefabData,
+    GameData, GridPosition as Grid, PrefabData, Tile,
     effects::{Effects, board},
 };
 use std::sync::Arc;
@@ -18,6 +18,7 @@ pub(crate) mod avalanche;
 pub(crate) mod carnival;
 pub(crate) mod gems;
 pub(super) mod kingdom;
+pub(super) mod lrdead;
 pub(super) mod mainline17;
 pub(crate) mod music;
 pub(crate) mod paint;
@@ -27,6 +28,7 @@ pub(super) mod rush;
 pub(crate) mod shadow;
 pub(crate) mod shooting;
 mod sight;
+pub(crate) mod stone;
 #[cfg(test)]
 mod tests;
 pub(super) mod trench;
@@ -202,6 +204,33 @@ impl Manager for Prts {
 /// 28407D0/28409E0: only boss boards change tile options or build checks.
 struct Sleep;
 impl Manager for Sleep {}
+/// HiddenAreaManager, on boss boards alone: the tiles of each area by its key.
+#[derive(Clone, Default)]
+struct Hidden {
+    areas: Vec<(String, Vec<Grid>)>,
+    /// m_cachedOptions: what each was when it was hidden last (28894F4).
+    cached: std::collections::BTreeMap<(i32, i32), Tile>,
+}
+/// ShowHiddenAreaByKey 28410F4: false without such an area.
+pub(super) fn show_area(b: &mut B, system: &str, area: &str) -> bool {
+    let Some(own) = b.env(system).and_then(|s| s.find::<Hidden>()) else {
+        return false;
+    };
+    let Some((_, tiles)) = own.areas.iter().find(|(key, _)| key == area) else {
+        return false;
+    };
+    let tile = |at: &Grid| (*at, own.cached[&(at.row, at.col)].clone());
+    for (at, tile) in tiles.iter().map(tile).collect::<Vec<_>>() {
+        b.try_tile(at, tile.clone(), true);
+        // 2889948: the options come once more, now with what a device on the tile makes of them.
+        b.invoke_async_fixed_seconds(
+            None,
+            move |b| b.refresh_options_only(at, tile.conditions, b.bottom_trap(at)),
+            1.,
+        );
+    }
+    true
+}
 pub(crate) fn sleep(o: &mut Object<'_>, _: &mut Load<'_>) -> Result<Arc<dyn Manager>> {
     o.ignore(
         Unused::Battle,
@@ -240,10 +269,14 @@ impl Component for Sleep {
             }
         }
         let tiles = b.all_tiles().collect::<Vec<_>>();
-        for (_, rects) in areas {
+        let mut hidden = Hidden::default();
+        for (key, rects) in areas {
+            let mut own = vec![];
             for (rows, cols) in rects {
                 for &at in &tiles {
                     if rows.contains(&at.row) && cols.contains(&at.col) {
+                        own.push(at);
+                        hidden.cached.insert((at.row, at.col), b.tile(at).clone());
                         // 2889530–53C: keep buildability, clear passability, set HIDE.
                         let mut tile = b.tile(at).clone();
                         tile.passable = 0;
@@ -252,7 +285,9 @@ impl Component for Sleep {
                     }
                 }
             }
+            hidden.areas.push((key, own));
         }
+        b.env_state(me).add(hidden);
         let check: crate::parts::tile::Handler = Arc::new(Sleep);
         for at in tiles {
             if matches!(&*b.tile(at).key, "tile_sleep_road" | "tile_sleep_wall") {

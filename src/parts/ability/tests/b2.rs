@@ -135,6 +135,30 @@ fn merbow_uses_the_air_support_base_as_route_source() {
     assert_eq!((route.start, route.end), (b.grid(start), end));
 }
 
+/// 305A0A4: InputTargetOnlySelector finds tiles as well, but is no TileSelector, so the unit it finds is the source.
+#[test]
+fn llstone_summons_on_the_unit_that_has_its_buff() {
+    let (mut b, target, id) = both();
+    let from = (Enemy, "enemy_6005_llstone", "SummonEnemyToTileAbility");
+    let mut own = Shipped::open();
+    // The first of them is the skill, which aims at tiles; the other is PassiveDurance.
+    own.drop(from.0, from.1, from.2);
+    // Its fystone is not in this level.
+    let key = b.enemy(id).prefab_key().to_owned();
+    own.set(from.0, from.1, (from.2, "_enemyKey"), json!(key));
+    let a = attach_of(&own, &mut b, id, from, &[]);
+    b.ability_mut(&a).cast.input = Some(ObjectPtr::new(&b, target));
+    let before = b.tables().of_type(true).len();
+    b.cast_start(&a);
+    b.cast_end(&a, FinishReason::Normal);
+    let spawned = &b.tables().of_type(true)[before..];
+    assert_eq!(spawned.len(), 1);
+    let at = b.grid(target);
+    assert_ne!(b.grid(id), at);
+    let route = &b.cursor(b.main_cursor(spawned[0])).data;
+    assert_eq!((route.start, route.end), (at, at));
+}
+
 /// 305A0A8 / 305B5DC: the equipment uses the cached tiles only on normal completion.
 #[test]
 fn vtcar_summons_on_its_selected_tiles_unless_interrupted() {

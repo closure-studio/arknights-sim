@@ -418,8 +418,11 @@ impl BattleController {
         }
         true
     }
-    /// 3018330
+    /// 3018330, of an AbstractBasicAttack.
     pub(crate) fn change_damage_kind(&mut self, a: &AbilityRef, kind: DamageType) {
+        if self.damage_node(a).is_none() {
+            return;
+        }
         let Some(BasicState(Some(list), _)) = self.ability(a).own.find::<BasicState>() else {
             return;
         };

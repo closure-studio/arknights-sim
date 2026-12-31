@@ -652,6 +652,89 @@ fn a_selector_below_the_body_searches_as_the_flight_turns_it() {
     assert_eq!(found((1., 0.)), found((0., 1.)).map(|on| !on));
 }
 
+/// 2BFEA1C: up the camera leaves its x axis in the plane, to the right it tilts that by its own angle.
+#[test]
+fn a_box_that_turns_with_the_camera_is_searched_by_its_bounds() {
+    let shipped = crate::stage::prefab::shipped::Shipped::open();
+    let shot = shipped.projectile("projectile_enemy_xi_s").unwrap();
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    b.unit_mut(one).body.as_mut().unwrap().radius = 0.1;
+    let mut launched = |way: (f32, f32)| {
+        let id = b
+            .launch(Launch {
+                data: &shot,
+                from: Origin::Ability(a.clone()),
+                start: Aim::Directed([4., 4., 0.], way),
+                target: Aim::Directed([4., 4., 0.], way),
+            })
+            .unwrap();
+        let range = crate::parts::projectile::selector::range_of(&b, id, 1);
+        let range = b.grid_range(&range).clone();
+        let sizes: Vec<_> = b
+            .searched(&range)
+            .iter()
+            .map(|shape| match *shape {
+                Shape::Box { size, .. } => size,
+                Shape::Circle { .. } => unreachable!(),
+            })
+            .collect();
+        // The hit of the same box.
+        let long = Shape::Box {
+            center: (0., 0.),
+            size: (5., 1.),
+        };
+        let [x, y, _] = b.shot(id).position;
+        let hits = [(0., 2.1), (0., 2.4)].map(|(dx, dy)| {
+            b.set_position(one, (x + dx, y + dy));
+            b.shot_touches(id, &long, one)
+        });
+        (sizes, hits)
+    };
+    let near = |own: Vec<(f32, f32)>, sizes: [(f32, f32); 2]| {
+        let mut pairs = own.iter().zip(sizes);
+        own.len() == 2 && pairs.all(|(a, b)| (a.0 - b.0).abs() + (a.1 - b.1).abs() < 1e-5)
+    };
+    let (up, across) = launched((0., 1.));
+    assert!(near(up, [(1., 5.), (5., 1.)]));
+    assert_eq!(across, [false, false]);
+    let tilted = 0.75f32.sqrt();
+    let (right, across) = launched((1., 0.));
+    assert!(near(right, [(5., tilted), (1., 5. * tilted)]));
+    assert_eq!(across, [true, false]);
+}
+
+/// 2BFEB20: x is the direction across the forward axis of the camera, and both leave the plane in a flight that rises.
+#[test]
+fn a_flight_that_rises_leaves_the_axes_of_its_body_slanted() {
+    let key = "projectile_portlexi";
+    let mut own = crate::stage::prefab::shipped::Shipped::open();
+    crate::stage::prefab::shipped::silence(&mut own, key);
+    let record: serde_json::Value = serde_json::from_str(own.record(key)).unwrap();
+    let kind = crate::stage::AssetKind::Projectile;
+    let body = serde_json::json!([0, record[1][0]]);
+    own.set(kind, key, ("SimpleProjectile", "_bodyTransform"), body);
+    let beside = serde_json::json!(["3f000000", "00000000"]);
+    own.set(kind, key, ("CircleCollider2D", "m_Offset"), beside);
+    let traces = serde_json::json!(1);
+    own.set(kind, key, ("AdvancedMovement", "_moveType"), traces);
+    let shot = own.projectile(key).unwrap();
+    let (mut b, a, _) = field(shot.clone());
+    let id = b
+        .launch(Launch {
+            data: &shot,
+            from: Origin::Ability(a),
+            start: Aim::Fixed([2., 2., 0.]),
+            target: Aim::Fixed([5., 2., 4.]),
+        })
+        .unwrap();
+    run_for(&mut b, 2);
+    let shot = b.shot(id);
+    let near = |a: (f32, f32), b| crate::math::within(a, b, 1e-3);
+    assert!(near(shot.facing, (0., -1.)), "{:?}", shot.facing);
+    assert!((shot.tilt - 0.6).abs() < 1e-3, "{}", shot.tilt);
+    assert!(near(shot.across, (0.7206, -0.5547)), "{:?}", shot.across);
+}
+
 #[test]
 fn a_loaded_circle_touches_the_border_at_its_offset_not_its_query_center() {
     let shipped = crate::stage::prefab::shipped::Shipped::open();

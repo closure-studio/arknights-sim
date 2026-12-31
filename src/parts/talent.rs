@@ -56,6 +56,16 @@ pub(super) fn card_icon_hud(d: &mut dyn Fields) -> Result<Class> {
     );
     ordinary(d)
 }
+/// Svash2Skchr3CardIconPluginTalent 2A915D4/2A9165C: the price table that NeedShow fills is its own.
+pub(super) fn card_icon_swap_hud(d: &mut dyn Fields) -> Result<Class> {
+    d.ignore(Unused::Battle, &["_deckSelectorRight"]);
+    card_icon_hud(d)
+}
+/// CommonUICardPluginTalent 2A89B1C/2A89C7C: UI-only card HUD plugin.
+pub(super) fn card_hud(d: &mut dyn Fields) -> Result<Class> {
+    d.ignore(Unused::Battle, &["_isAlwaysAttachedPlugin"]);
+    sandbox_hud(d)
+}
 pub(super) fn ordinary(_: &mut dyn Fields) -> Result<Class> {
     Ok(Arc::new(Ordinary))
 }

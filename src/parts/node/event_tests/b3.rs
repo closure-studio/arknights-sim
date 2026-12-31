@@ -293,3 +293,185 @@ fn b3_mutdek_spawns_at_the_place_of_the_board() {
     assert_eq!(spawns(&marked, free.row, true), (true, here));
     assert_eq!(spawns(&others, free.row, false), (true, None));
 }
+
+/// 32F5B30: the template of 能天使's bomb compares the source of the modifier with the cell on its board.
+#[test]
+fn a_grid_row_or_column_is_compared_with_the_board() {
+    let same = "CheckTargetGridPositionRowOrColWithBB";
+    let raw: Vec<_> = {
+        let mut found = Vec::new();
+        for (row, compare) in [(true, "LE"), (false, "GT")] {
+            let mut node = super::row("check_at_tile", same);
+            node["_checkRow"] = json!(row);
+            node["_blackboardKey"] = json!(if row { "row" } else { "col" });
+            node["_compareType"] = json!(compare);
+            found.push(load(json!([node])).unwrap());
+        }
+        found
+    };
+    let (mut b, id, _, mut s) = owner();
+    s.target = Some(id);
+    assert_eq!(b.grid(id), crate::stage::GridPosition { row: 3, col: 5 });
+    let board = b.boards.insert(Blackboard::default());
+    for (list, key, cases) in [
+        (&raw[0], "row", [(2., false), (3., true), (4., true)]),
+        (&raw[1], "col", [(4., true), (5., false), (6., false)]),
+    ] {
+        // Not on the board: it is compared with zero.
+        let zero = key == "col";
+        assert_eq!(b.run_actions(list, Some(&board), BUFF, &mut s), zero);
+        for (value, expected) in cases {
+            b.write(Some(&board), key, V::Number(value));
+            assert_eq!(b.run_actions(list, Some(&board), BUFF, &mut s), expected);
+        }
+    }
+    s.target = None;
+    assert!(!b.run_actions(&raw[0], Some(&board), BUFF, &mut s));
+}
+
+/// 335A8E8: the way leads to the root tile of the source, and ends with the buff.
+#[test]
+fn attraction_leads_to_the_root_tile_of_the_source() {
+    let list = node(
+        "abnormal_buff[attracted]",
+        "AddAttractToTargetRootTile",
+        "_sourceType",
+    );
+    let (mut b, id, other, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, other));
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    let root = b.root_tile(other).unwrap();
+    assert_eq!(root, crate::stage::GridPosition { row: 4, col: 5 });
+    assert_eq!(b.enemy(enemy).attractions, [(s.buff.unwrap(), root)]);
+    // An operator has no way to turn from.
+    s.buff = Some(attach(&mut b, id, other));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    assert_eq!(b.enemy(enemy).attractions.len(), 1);
+}
+
+/// 31AB478-31AB4B4: her token and she herself lead to the same card; what stays in it is not what it can hold.
+#[test]
+fn the_card_of_a_token_gives_its_stock_or_its_most() {
+    let key = "wang_s3_charge_token";
+    let mut raw = row(key, "AssignTokenCardCntToBB");
+    assert_eq!(raw["_countKey"], "max_cnt");
+    let most = load(json!([raw.clone()])).unwrap();
+    raw["_assignMaxCount"] = json!(false);
+    raw["_countKey"] = json!("remaining_cnt");
+    let left = load(json!([raw])).unwrap();
+    let (mut b, token, host, mut s) = b1_nodes::hosted(("char_400_weedy", 2), true);
+    let card = b.token_card(host).unwrap();
+    b.card_mut(card).max_stack = 5;
+    b.card_mut(card).stock = 2;
+    let board = b.boards.insert(Blackboard::default());
+    for id in [host, token] {
+        s.buff = Some(attach(&mut b, id, id));
+        b.write(Some(&board), "max_cnt", V::Number(0.));
+        b.write(Some(&board), "remaining_cnt", V::Number(0.));
+        assert!(b.run_actions(&most, Some(&board), BUFF, &mut s));
+        assert!(b.run_actions(&left, Some(&board), BUFF, &mut s));
+        assert_eq!(b.board(Some(&board)).int("max_cnt"), Some(5));
+        assert_eq!(b.board(Some(&board)).int("remaining_cnt"), Some(2));
+    }
+    // An operator without a token has no such card.
+    let (mut b, id, _, mut s) = owner();
+    let board = b.boards.insert(Blackboard::default());
+    s.buff = Some(attach(&mut b, id, id));
+    assert!(!b.run_actions(&most, Some(&board), BUFF, &mut s));
+    assert_eq!(b.board(Some(&board)).int("max_cnt"), None);
+}
+
+/// 32E7CF0 and 32E80C8: the stone asks whether it stands in the range of its host, whatever that one may attack.
+#[test]
+fn a_token_asks_for_the_range_of_its_host_without_the_options() {
+    let raw = row("wang_stone1_t_1[trigger]", "CheckEntityInAttackRange");
+    let list = load(json!([raw.clone()])).unwrap();
+    let mut own = raw.clone();
+    own["_useSourceHost"] = json!(false);
+    let own = load(json!([own])).unwrap();
+    let mut overlap = raw;
+    overlap["_useOverlap"] = json!(true);
+    let overlap = load(json!([overlap])).unwrap();
+    let (mut b, token, host, mut s) = b1_nodes::hosted(("char_400_weedy", 2), true);
+    s.buff = Some(attach(&mut b, token, token));
+    let selector = b.mode_selector(host).unwrap();
+    let tiles = b.find_tiles(&selector);
+    let all: Vec<_> = b.all_tiles().collect();
+    let outside = all.into_iter().find(|at| !tiles.contains(at)).unwrap();
+    for (at, expected) in [(tiles[0], true), (outside, false)] {
+        b.character_mut(token).tile = at;
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), expected);
+        // She attacks enemies only, so that the leg with the options never takes the token.
+        assert!(!b.run_actions(&overlap, None, BUFF, &mut s));
+    }
+    // Without a host there is no range, though the host has the tile in its own.
+    b.character_mut(token).tile = tiles[0];
+    s.buff = Some(attach(&mut b, host, host));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    assert!(b.run_actions(&own, None, BUFF, &mut s));
+}
+
+/// 3015A8C: the spell of 傀影异格 runs its list once for each target, so that the target is never missing.
+#[test]
+fn a_spell_that_aims_checks_the_recovery_of_its_target() {
+    use crate::entity::{AbilityEvent, Element};
+    use crate::stage::{AssetKind::Skill, prefab::shipped::Shipped};
+    let class = "AnimatedActionToTargetAbility";
+    let found = Shipped::open().ability(Skill, "skchr_phatm2_3", class);
+    let found = found.unwrap();
+    let (mut b, id, other, mut s) = owner();
+    b.unit_mut(id).searches = std::sync::Arc::new(found.searches);
+    b.set_up_searches(id);
+    let a = b.make_abilities(id, &found.specs).pop().unwrap();
+    let class = b.ability(&a).class.clone();
+    let list = class.event_actions(&b, &a, AbilityEvent::SpellOn).unwrap();
+    s.target = Some(other);
+    let mut first = |recovering, element| {
+        let ep = &mut b.unit_mut(other).ep;
+        (ep.recovering, ep.element) = (recovering, Some(element));
+        let source = crate::engine::action::FROM_ABILITY;
+        b.run_node(&list, 0, true, None, source, &mut s)
+    };
+    assert_eq!(first(true, Element::Sanity), Some(true));
+    assert_eq!(first(false, Element::Sanity), Some(false));
+    assert_eq!(first(true, Element::Fire), Some(false));
+}
+
+/// The stones of 望 write the allowed source of a class, which has no setter, into their files.
+#[test]
+fn a_written_allowed_source_has_to_be_that_of_the_class() {
+    let mut raw = row("wang_stone1_t_1[trigger]", "AssignGridPositionToBlackboard");
+    raw["allowedSource"] = json!("ALL");
+    let list = load(json!([raw.clone()])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    s.buff = Some(attach(&mut b, id, id));
+    let board = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert_eq!(b.board(Some(&board)).int("row"), Some(3));
+    assert_eq!(b.board(Some(&board)).int("col"), Some(5));
+    raw["allowedSource"] = json!("FROM_BUFF");
+    let why = load(json!([raw])).unwrap_err().to_string();
+    assert!(why.contains("allowedSource"), "{why}");
+}
+
+/// The board of what the stones of 望 give is a list that names its class. No other class is one.
+#[test]
+fn a_board_that_names_its_class_is_read_as_a_list() {
+    use crate::stage::AssetKind;
+    let raw =
+        token_projectile::prefab_node(AssetKind::Character, "char_2027_wang", "CreateBuffAllowAll");
+    let mut bad = raw.clone();
+    let keys = [
+        "wang_stone1_t[damage]",
+        "wang_stone1_t[damage_audio]",
+        "empty",
+    ];
+    let templates = BTreeMap::from(keys.map(|key| (key.to_owned(), template(key))));
+    let load = |node| load_among(&templates, json!([node]), &mut None).0;
+    let list = format!("{:?}", load(raw).unwrap());
+    assert!(list.contains("base_atk_scale"), "{list}");
+    bad["_buff"]["blackboard"]["$type"] = json!("Torappu.Other");
+    let error = load(bad).unwrap_err().to_string();
+    assert!(error.contains("blackboard"), "{error}");
+}

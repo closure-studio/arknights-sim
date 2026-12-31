@@ -9,7 +9,7 @@ use crate::engine::{
     wait_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    AbilityRef, Aim, Assignment, BattleSide, Effects, ProjectileData, States, TargetSource,
+    AbilityRef, Aim, Assignment, BattleSide, Effects, HitRef, ProjectileData, States, TargetSource,
 };
 use crate::stage::{GridPosition as Grid, Member};
 use std::sync::Arc;
@@ -250,6 +250,10 @@ impl AbilityClass for Projectile {
             self.base.forget_shots(b, a);
         }
         self.base.base.base.cast_start(b, a);
+    }
+    /// ProjectileToTileAbility is a CastOnTileAbility and no AbstractBasicAttack (32291A4, 314E684, 2B6E530).
+    fn damage_node(&self, _: &B, _: &AbilityRef) -> Option<HitRef> {
+        None
     }
     fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, _: &Effects) {
         self.base.shoot(b, a, Aim::Tile(at));

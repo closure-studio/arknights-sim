@@ -58,6 +58,21 @@ class ActionEffects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'named right effect'):
             inspect(self.of('SwitchableRightEffect', _rightEffect=''), 'path', 'key')
 
+    def test_the_grid_of_yu_gathers_its_named_child(self):
+        name = 'YuS3EffectBehaviour'
+        self.assertEqual(inspect(self.of(name, _effectEachGrid='g'), 'path', 'key')['children'], ['g'])
+        with self.assertRaisesRegex(ValueError, 'named grid effect'):
+            inspect(self.of(name, _effectEachGrid=''), 'path', 'key')
+        sides = dict(_effectVerticalWhenAtWorldRight='r', _effectVerticalWhenAtWorldLeft='l', _effectWhenHorizontal='h',
+                     _effectEdgeWhenHorizontalLeft='hl', _effectEdgeWhenHorizontalRight='hr',
+                     _effectEdgeWhenVerticalWorldLeftUp='lu', _effectEdgeWhenVerticalWorldLeftDown='ld',
+                     _effectEdgeWhenVerticalWorldRightUp='ru', _effectEdgeWhenVerticalWorldRightDown='rd')
+        name = 'YuS3EffectWithEdgeBehaviour'
+        self.assertEqual(inspect(self.of(name, **sides), 'path', 'key')['children'],
+                         ['r', 'l', 'h', 'hl', 'hr', 'lu', 'ld', 'ru', 'rd'])
+        with self.assertRaisesRegex(ValueError, 'named edge effects'):
+            inspect(self.of(name, **(sides | dict(_effectWhenHorizontal=''))), 'path', 'key')
+
 
 class StackEffects(unittest.TestCase):
     def test_switch_and_every_stack_candidate_are_checked_in_gather_order(self):

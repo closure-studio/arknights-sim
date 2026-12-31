@@ -133,6 +133,8 @@ enum Where {
         hold: bool,
     },
     Finish(Option<(String, String)>, Target),
+    /// The tile where the route of an enemy ends, with whether its effect goes instead of coming.
+    RouteEnd(Target, bool),
 }
 #[derive(Debug)]
 struct Create {
@@ -167,7 +169,7 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     };
     // 32BB474: an empty tile key can still take an unverified value from the board.
     let action = dynamic
-        || matches!(at, Where::Projectile { .. })
+        || matches!(at, Where::Projectile { .. } | Where::RouteEnd(..))
         || matches!(at, Where::Map { .. }) && prefabs.visual_action(key);
     let (index, file) = if action && prefabs.effects.is_none() {
         (
@@ -643,6 +645,27 @@ impl ActionNode for Create {
                 b.spawn_preview(sid, route, None, None);
                 true
             }
+            Where::RouteEnd(source, delete) => {
+                let who = b.action_target(s, *source).filter(|&id| b.is_enemy(id));
+                let Some(id) = who.filter(|_| !self.key.is_empty()) else {
+                    return false;
+                };
+                let route = &b.cursor(b.main_cursor(id)).route;
+                let end = b.stage().routes.get(route).data.end;
+                if !b.on_map(end) {
+                    return false;
+                }
+                if *delete {
+                    b.finish_tile_effect(end, &self.key, false);
+                    return true;
+                }
+                // 32BE390: created on the holder of the tile without a source.
+                let Some(effect) = self.index.create(b, &self.key, None, None, false) else {
+                    return false;
+                };
+                b.hold_tile_effect(end, self.key.clone(), effect);
+                true
+            }
             Where::Finish(coords, target) => {
                 if let Some(g) = grid(
                     coords,
@@ -654,6 +677,17 @@ impl ActionNode for Create {
             }
         }
     }
+}
+
+/// ManageTileEffectAssociateWithTargetRoute 32BE110: without `_useRouteEndPosition` it does nothing.
+pub(in crate::parts) fn route_end(
+    o: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let field = o.get("_useRouteEndPosition")?;
+    field.require(field.bool()?, Data("require true"))?;
+    let at = Where::RouteEnd(target(o, "_source")?, o.bool("_isDelete")?);
+    read(o, site, at)
 }
 
 /// FinishTargetRootTileHoldingEffect 32BDEB0.

@@ -693,9 +693,16 @@ impl Fields for Object<'_> {
         result
     }
     fn each(&mut self, name: &'static str, read: Reader<'_>) -> Result<()> {
-        let list = self.get(name)?;
+        let mut list = self.get(name)?;
         if list.value.is_null() {
             return Ok(());
+        }
+        // The JSON of an action names the class of a list that is no plain one (Json.NET `$content`).
+        if list.value["$type"] == "Torappu.Blackboard" {
+            let mut own = list.object()?;
+            own.ignore(Unused::Native, &["$type"]);
+            list = own.get("$content")?;
+            own.close();
         }
         let each = every(list.indexed()?.map(|item| {
             let mut item = item.object()?;
