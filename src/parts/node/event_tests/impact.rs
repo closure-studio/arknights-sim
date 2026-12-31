@@ -58,6 +58,16 @@ fn r4_a1_forcer_checks_the_attack_scale_with_strict_epsilon() {
 }
 
 #[test]
+fn a0_dirctr_hook_requires_a_verified_effect() {
+    let mut effect = row("enemy_dirctr_t[scale]", "CreateEffect");
+    assert_eq!(effect["_effectKey"], "enemy_dirctr_A_hit_01");
+    load(json!([effect])).unwrap();
+    effect["_effectKey"] = json!("missing_dirctr_effect");
+    let why = load(json!([effect])).unwrap_err().to_string();
+    assert!(why.contains("missing_dirctr_effect"), "{why}");
+}
+
+#[test]
 fn dirctr_reads_the_break_type_before_phatm2_sees_recovery() {
     let early = node(
         "enemy_dirctr_t[aura2]",

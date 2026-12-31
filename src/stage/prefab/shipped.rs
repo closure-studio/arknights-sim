@@ -1554,6 +1554,126 @@ fn refused(why: std::result::Result<Arc<ProjectileData>, LoadError>) -> (String,
 }
 
 #[test]
+fn a0_only_an_unshared_selector_lender_can_omit_its_projectile() {
+    let own = Shipped::open();
+    let p = &own.prefabs;
+    for (kind, key, name) in [
+        (AssetKind::Token, "trap_148_amblls", "DamageAmy"),
+        (AssetKind::Enemy, "enemy_1559_vtlionk", "s2range"),
+        (AssetKind::Enemy, "enemy_9032_aclionk", "s2range"),
+    ] {
+        let log = Log::default();
+        let record = p.value(&log, kind, key).unwrap().unwrap();
+        let graph = p.graph(&log, key).unwrap();
+        let read = |record: &Value| {
+            let board = Blackboard::default();
+            own.reads(&[record], &board, |f, user, templates| {
+                p.with_hierarchy(user.log, record, |h| {
+                    let (&index, _) = h
+                        .components
+                        .iter()
+                        .find(|(_, c)| {
+                            h.nodes[c.owner].name == name && short(c.name) == "RangedAttack"
+                        })
+                        .unwrap();
+                    let mut parts = Components::unit(h, graph);
+                    let mut src = Sources {
+                        hierarchy: h,
+                        searches: &mut Searches::default(),
+                        prefabs: p,
+                        board: &board,
+                        user,
+                        templates: Some(templates),
+                        clips: None,
+                        hooks: &[],
+                        skill: None,
+                    };
+                    let id = parts.read(f, &mut src, index)?;
+                    let spec = &parts.specs[id.0];
+                    assert_eq!(&*spec.meta.name, name);
+                    assert!(spec.selector.is_some());
+                    Ok(spec.path)
+                })
+            })
+        };
+        let id = read(record).unwrap();
+        let mut shared = record.clone();
+        set_field(
+            &p.schema,
+            shared.as_array_mut().unwrap(),
+            None,
+            "_attack",
+            json!([0, id]),
+        );
+        let why = read(&shared).unwrap_err().to_string();
+        assert!(
+            why.contains("_projectileKey") && why.contains("require the prefab"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a0_draw_free_tile_and_delayed_projectile_effects() {
+    let mut own = Shipped::open();
+    let from = (
+        AssetKind::Character,
+        "char_2025_shu",
+        "AttachListenerToTileAbility",
+    );
+    // DoFarm is the second listener; its settings are unchanged.
+    own.drop(from.0, from.1, from.2);
+    own.ability(from.0, from.1, from.2).unwrap();
+    own.change(from.0, from.1, |_, rows| {
+        let setting = rows
+            .iter_mut()
+            .flat_map(|r| r[2].as_array_mut().unwrap())
+            .find(|v| v[0][0] == "shu_talent_buff_01")
+            .unwrap();
+        setting[0][0] = json!("missing_shu_effect");
+    });
+    let why = own
+        .ability(from.0, from.1, from.2)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(why.contains("missing_shu_effect"), "{why}");
+
+    let key = "projectile_chr_tocka_t2";
+    let unverified = |own: &Shipped| {
+        let board = Blackboard::default();
+        own.reads(&[], &board, |f, user, t| {
+            for shot in [key, "projectile_chr_logos_t"] {
+                own.prefabs.projectile(
+                    f,
+                    shot,
+                    Launcher {
+                        board: &board,
+                        user,
+                        templates: Some(t),
+                        within: None,
+                    },
+                )?;
+            }
+            assert!(t.delays.delayed);
+            Ok(t.delays
+                .unverified
+                .iter()
+                .any(|(_, path)| path.contains(key)))
+        })
+        .unwrap()
+    };
+    assert!(!unverified(&own));
+    own.set(
+        AssetKind::Projectile,
+        key,
+        ("SimpleProjectile", "_mainEffect"),
+        json!("marcil_skill_03_range_01"),
+    );
+    assert!(unverified(&own));
+}
+
+#[test]
 fn a_delayed_main_effect_requires_draw_free_actions() {
     let mut own = Shipped::open();
     let shot = "projectile_chr_logos_t";

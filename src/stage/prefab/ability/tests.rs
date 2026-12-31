@@ -750,12 +750,7 @@ fn shipped_component_readers() {
                 record[76][1] = json!("Torappu.Battle.TargetValidator");
                 record[76][2].as_array_mut().unwrap().truncate(5);
             }
-            // The export does not have the effects of these two yet.
-            "AttachListenerToTileAbility" => {
-                let settings = record[101][2].as_array_mut().unwrap();
-                let is = |v: &Value| v.to_string().contains("shu_talent_buff_01");
-                *settings.iter_mut().find(|v| is(v)).unwrap() = json!([]);
-            }
+            // The export does not have the lease effect yet.
             "TimedTileLeaseAbility" => record[72][2][68] = json!(""),
             // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.
             "TraceTargetAbility" => {
