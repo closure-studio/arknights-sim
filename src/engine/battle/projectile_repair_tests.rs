@@ -325,7 +325,6 @@ fn extra_birth_retires_only_the_current_shot_of_the_shared_card() {
             self.0.stopped(b, id);
         }
     }
-    assert!(crate::parts::find(crate::parts::PROJECTILES, "Thorn2ExtraProjectile").is_none());
     let (mut b, id) = twice();
     let card = b.card_of(id).unwrap();
     let talent =

@@ -323,6 +323,18 @@ pub(in crate::parts) fn block_count(
     by_hatred(b, id, -Fp::from(b.block_cnt(id)))
 }
 
+/// BLOCK_COUNT_ASC_CREATED_TIME_DES_FIRST 2B0A744.
+pub(in crate::parts) fn block_count_then_newest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(b.block_cnt(id)),
+        ..newest(b, id, source)?
+    })
+}
+
 /// 2B0A890: class before hatred. 2B02188: DEFAULT gap.
 pub(in crate::parts) fn character_first(
     b: &mut BattleController,

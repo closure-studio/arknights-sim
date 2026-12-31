@@ -160,7 +160,7 @@ mod tests {
     use crate::stage::prefab::shipped::{LEVEL_INPUTS, Shipped};
     use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};
 
-    /// She stands at (4, 5) of main_01-01 and looks to the left, with the level that enables her second talent.
+    /// She stands at (3, 5) of main_01-01 and looks to the left, with the level that enables her second talent.
     fn deployed(edit: impl FnOnce(&mut Run)) -> (Battle, Id) {
         let input = Input {
             squad: vec![Member {
@@ -179,7 +179,7 @@ mod tests {
                 stamp: 40_f32.to_bits(),
                 op: 0,
                 card: 1,
-                tile: GridPosition { row: 4, col: 5 },
+                tile: GridPosition { row: 3, col: 5 },
                 direction: 3,
             }],
         };
@@ -193,10 +193,6 @@ mod tests {
         }
         let id = b.operators().next().expect("deployed").0;
         (b, id)
-    }
-    fn range_of(b: &Battle, a: &AbilityRef) -> RangeRef {
-        let selector = b.ability(a).selector.as_ref().unwrap();
-        b.selector(selector).range.clone().unwrap()
     }
 
     /// 2A79338, 2A79468: the attack finds each tile in its own range and once more in that of the talent, which has
@@ -215,7 +211,9 @@ mod tests {
                 }
             });
             let attack = b.unit(id).modes[0].attack.clone().unwrap();
-            let range = range_of(&b, &attack);
+            let mut ranges = Vec::new();
+            below(&b, &attack, &mut ranges);
+            let range = ranges[0].clone();
             let at = b.grid(id).center();
             let own = b.grid_range(&range).tiles(&b, at).len();
             assert!(own > 1);

@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
+mod a3;
 mod a5;
 mod a6;
 mod around;
@@ -39,6 +40,7 @@ mod leizi2;
 mod listeners;
 mod spells;
 mod steals;
+mod summons;
 mod traces;
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);

@@ -62,6 +62,36 @@ impl BehaviourClass for FinishActions {
     }
 }
 
+/// PolygonProjectileToTile: one projectile to its own unit, between the tiles of all that it has cast on.
+#[derive(Debug)]
+pub(crate) struct PolygonEmitter {
+    pub shot: Arc<ProjectileData>,
+    pub mount: MountKind,
+}
+impl BehaviourClass for PolygonEmitter {
+    /// 3152150
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, _: usize, event: AbilityEvent) {
+        if event != AbilityEvent::SpellOn {
+            return;
+        }
+        let Some(owner) = b.ability(a).owner.lock(b) else {
+            return;
+        };
+        let targets = b.ability(a).cast.targets.iter();
+        let targets = targets.filter_map(|target| b.root_tile(target.lock(b)?));
+        let tiles = targets.collect();
+        let shot = b.launch(Launch {
+            data: &self.shot,
+            from: Origin::Ability(a.clone()),
+            start: b.aim_at(owner, self.mount),
+            target: Aim::Unit(ObjectPtr::new(b, owner)),
+        });
+        if let Some(shot) = shot {
+            crate::parts::projectile::polygon::add_tiles(b, shot, tiles);
+        }
+    }
+}
+
 /// SimpleProjectileEmitter
 #[derive(Debug)]
 pub(crate) struct Emitter {

@@ -100,8 +100,35 @@ pub(in crate::parts) fn current(b: &BattleController, owner: InstanceId) -> Opti
     }
 }
 /// hasTraceTarget 30BC78C.
-fn has_target(b: &BattleController, a: &AbilityRef) -> bool {
+pub(in crate::parts) fn has_target(b: &BattleController, a: &AbilityRef) -> bool {
     target(b, a).is_some_and(|id| b.alive(id)) && own(b, a).tile.is_some()
+}
+/// The setters of BaseTraceTargetAbility.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::parts) enum Switch {
+    /// SetEnableTrace 30B8080.
+    Whole,
+    /// SetEnableTraceTarget 30BCB40.
+    Targets,
+    /// SetEnableTraceTile 30BCBC0.
+    Tiles,
+}
+pub(in crate::parts) fn enable(b: &mut BattleController, a: &AbilityRef, what: Switch, on: bool) {
+    let own = own_mut(b, a);
+    *match what {
+        Switch::Whole => &mut own.on,
+        Switch::Targets => &mut own.targets,
+        Switch::Tiles => &mut own.tiles,
+    } = on;
+}
+/// MarkTraceReached 30BCA40.
+pub(in crate::parts) fn mark_reached(b: &mut BattleController, a: &AbilityRef) {
+    let at = cursor(b, a);
+    b.cursor_mut(at).marked = true;
+}
+#[cfg(test)]
+pub(in crate::parts) fn follow(b: &mut BattleController, a: &AbilityRef, id: InstanceId) {
+    own_mut(b, a).target = Some(ObjectPtr::new(b, id));
 }
 /// enableTraceTarget 3102FD8.
 fn traces(b: &BattleController, a: &AbilityRef) -> bool {

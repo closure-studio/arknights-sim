@@ -116,7 +116,7 @@ fn orchd2_blade_hits_with_the_attack_of_its_launch() {
         ("atk_scale_magic", 1.),
         ("projectile_atk_scale", 0.5),
     ];
-    for (shipped, damage) in [(Shipped::open(), 150), (own, 450)] {
+    for (shipped, damage) in [(Shipped::open(), 150.), (own, 450.)] {
         let data = shipped.projectile(key).unwrap();
         let (mut b, attack, target) = field(&board);
         let owner = b.ability_owner(&attack);
@@ -145,6 +145,6 @@ fn orchd2_blade_hits_with_the_attack_of_its_launch() {
             b.common_tick_shot(shot, Fp::from_raw(1 << (26 + 2 * step)));
         }
         assert!(b.was_hit(shot, target));
-        assert_eq!(b.unit(target).hp, Fp::from(1000 - damage));
+        assert_eq!(b.unit(target).hp.as_float(), 1000. - damage);
     }
 }

@@ -57,16 +57,6 @@ pub(super) fn buffs(
                 &d.get("buff").map_err(|_| list())?,
                 place,
             )
-        } else if matches!(field, "_buffs" | "_activeBuffs")
-            && is_ability(ability)
-            && d.value("buffKey").is_some_and(|key| key == "")
-        {
-            // 2BFC260–280: only an inline component resolves by templateKey alone.
-            let own = crate::parts::buff::component_request(&mut Raw(&at, &d))?;
-            if let Request::Own(data) = &own {
-                place(&at, data);
-            }
-            Ok(own)
         } else {
             request(&at, &d, place)
         }
@@ -200,7 +190,9 @@ mod tests {
             shipped.set(AssetKind::Enemy, id, (class, "_buffs"), list);
             shipped.ability(AssetKind::Enemy, id, class)
         };
-        load(json!(""), 0, "empty").unwrap();
+        for key in ["", "two words"] {
+            load(json!(key), 0, "empty").unwrap();
+        }
         load(json!("sluggish[inf]"), 1, "").unwrap();
         let malformed = "buffKey: require a field of its type";
         let missing = "require an entry with this key";
@@ -209,7 +201,13 @@ mod tests {
             (json!(""), 1, "empty", "buffKey: require one word"),
             (Value::Null, 1, "empty", malformed),
             (json!("not_a_buff"), 1, "empty", missing),
-            (json!("two words"), 0, "empty", "buffKey: require one word"),
+            (json!("two words"), 1, "empty", "buffKey: require one word"),
+            (
+                json!("two\twords"),
+                0,
+                "empty",
+                "buffKey: require printable ASCII",
+            ),
             (Value::Null, 0, "empty", malformed),
             (json!(""), 0, "", "templateKey: require a key"),
             (json!(""), 0, "not_a_template", unknown),

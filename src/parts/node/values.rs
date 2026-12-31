@@ -25,6 +25,11 @@ enum Rounding {
 #[derive(Debug)]
 enum Assign {
     Existing(String),
+    Left {
+        target: Target,
+        buff: String,
+        key: String,
+    },
     Funnel {
         reset: bool,
     },
@@ -65,6 +70,8 @@ enum Assign {
         integer: bool,
     },
     Defaults(Vec<(String, Value, bool)>),
+    Attributes(Target, [f32; 5], i32),
+    Created(Target, Option<String>),
     UiScale(Target),
     Remaining {
         attr: Attribute,
@@ -85,6 +92,13 @@ pub(in crate::parts) fn existing(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     Ok(Box::new(Assign::Existing(
         o.string("_extraDurationKey")?.into(),
     )))
+}
+pub(in crate::parts) fn left(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Left {
+        target: target(o, "_targetType")?,
+        buff: o.string("_buffKey")?.into(),
+        key: o.string("_blackboardKey")?.into(),
+    }))
 }
 pub(in crate::parts) fn funnel(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::Funnel {
@@ -204,6 +218,31 @@ pub(in crate::parts) fn defaults(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     }))?;
     Ok(Box::new(Assign::Defaults(entries)))
 }
+/// The keys of AssignAttributeDefaultValueToBlackboard beside `block_cnt`, 333043C–33304EC.
+const ATTRIBUTES: [(&str, &str); 5] = [
+    ("max_hp", "_maxHpValue"),
+    ("atk", "_atkValue"),
+    ("def", "_defValue"),
+    ("attack_speed", "_attackSpeedValue"),
+    ("magic_resistance", "_magicResistanceValue"),
+];
+pub(in crate::parts) fn attribute_defaults(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mut values = [0.; 5];
+    for (value, (_, field)) in values.iter_mut().zip(ATTRIBUTES) {
+        *value = o.float(field)?;
+    }
+    Ok(Box::new(Assign::Attributes(
+        target(o, "_target")?,
+        values,
+        o.int("_blockCnt")?,
+    )))
+}
+pub(in crate::parts) fn created(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Created(
+        target(o, "_targetType")?,
+        optional_key(o, "_blackboardKey")?,
+    )))
+}
 // 3255BA4–C20: only a UI transform changes, and even a missing mount succeeds.
 pub(in crate::parts) fn ui_scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     one_of(
@@ -291,6 +330,17 @@ impl ActionNode for Assign {
                     return false;
                 };
                 b.write(board, key, Value::Number(buff.existing.as_float()));
+            }
+            // 3198120
+            Self::Left { target, buff, key } => {
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                let own = b.enabled_buffs(id, buff, By::Anyone).next();
+                let Some(own) = own.and_then(|own| b.unit(id).buffs.state(own.uid)) else {
+                    return false;
+                };
+                b.write(board, key, Value::Number(own.remaining.as_float()));
             }
             // 332E760: only the source's MultiFunnelTrait qualifies.
             Self::Funnel { reset } => {
@@ -512,6 +562,26 @@ impl ActionNode for Assign {
                         b.write(board, key, value.clone());
                     }
                 }
+            }
+            // 3330274: a present value is written back; the block count goes through an int.
+            Self::Attributes(who, values, block) => {
+                if b.action_target(s, *who).is_none() {
+                    return false;
+                }
+                for (value, (key, _)) in values.iter().zip(ATTRIBUTES) {
+                    let value = b.board(board).number(key).unwrap_or(*value);
+                    b.write(board, key, Value::Number(value));
+                }
+                let block = b.board(board).int("block_cnt").unwrap_or(*block);
+                b.write(board, "block_cnt", Value::Number(block as f32));
+            }
+            // 31A8848, 2B5D670, 2B7CB7C
+            Self::Created(who, key) => {
+                let Some((key, id)) = key.as_ref().zip(b.action_target(s, *who)) else {
+                    return false;
+                };
+                let time = b.unit(id).created.as_float();
+                b.write(board, key, Value::Number(time));
             }
             // 31BE0F8 / 273DC44: only the explicit end-time branch clamps the ratio.
             Self::Remaining {

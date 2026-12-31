@@ -148,6 +148,8 @@ pub(crate) trait Choosing:
     fn force(&self) -> bool {
         false
     }
+    /// OnProjectileReached, after that of SelectorHitBehaviour.
+    fn reached(&self, _: &mut BattleController, _: PartRef) {}
     /// DoSelectTargetToHit, here 2EBD0C0.
     fn choose(&self, b: &mut BattleController, own: &Selects, me: PartRef, at: Vec2) {
         for target in Selects::find(b, me, at) {
@@ -448,6 +450,7 @@ impl<K: Choosing> ProjectilePart for Selected<K> {
         if self.own.on_reach {
             self.choose(b, me);
         }
+        self.kind.reached(b, me);
     }
     fn stopped(&self, b: &mut BattleController, me: PartRef) {
         if self.own.on_stop && !b.shot(me.projectile).eliminated {

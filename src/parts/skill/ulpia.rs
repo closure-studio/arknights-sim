@@ -260,6 +260,7 @@ mod tests {
     use crate::engine::{CardRef, PlayerSide, Spawn, SpawnResult};
     use crate::stage::prefab::shipped::LEVEL_INPUTS;
     use crate::stage::{GameData, Input, Member, Run};
+    use crate::trace::Event;
 
     /// With the slot of a player, from which her token has its own.
     const ULPIA: u32 = 0x8000_0001;
@@ -289,6 +290,7 @@ mod tests {
         };
         let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
         let mut b = Battle::new(0);
+        b.record_trace();
         b.start_game(run.into());
         let [one, two] = [ULPIA, OTHER].map(|n| b.find_card(PlayerSide::Default, n).unwrap());
         (b, one, two)
@@ -376,9 +378,10 @@ mod tests {
         assert!(!b.skill_affecting(back) && !b.alive(token));
     }
 
-    /// 31CA97C: the respawn recycles the buff of which the next nodes run, and her token still comes.
+    /// 31CA97C: the respawn takes the slot of the buff of which the next nodes run, and her token still comes.
+    /// 274D738: this buff has started, so that who gave it gets none.
     #[test]
-    fn monstr_leaves_her_token_after_the_respawn_has_recycled_the_buff() {
+    fn monstr_leaves_her_token_after_the_respawn_has_taken_the_slot_of_the_buff() {
         let (mut b, card, _) = battle("char_4179_monstr");
         let at = GridPosition { row: 4, col: 3 };
         let id = place(&mut b, card, at);
@@ -386,10 +389,13 @@ mod tests {
         let there = GridPosition { row: 3, col: 4 };
         let token = b.find_card(PlayerSide::Default, 0x4000_0001).unwrap();
         place(&mut b, token, there);
+        let old = b.instance_uid(id);
         let id = cast(&mut b, id);
         assert_eq!(b.root_tile(id), Some(there));
         let token = b.bottom(at).expect("her token");
         assert_eq!(b.character_data(token).linked, b.character(id).card_uid);
+        let none = Event::BuffOn { uid: old, buff: 0 };
+        assert!(b.trace().unwrap().iter().any(|r| r.event == none));
     }
 
     /// 2A74798 and 2A747F0: somebody else on the first tile, without the buff of a token, takes the place.

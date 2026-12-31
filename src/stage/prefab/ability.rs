@@ -970,7 +970,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         self.each("_extraBuffs", &mut |group| {
             let mut buffs = Vec::new();
             group.each("buffDatas", &mut |data| {
-                buffs.push(crate::parts::buff::component_request(data)?);
+                buffs.push(crate::parts::buff::request(data, |_, _| {})?);
                 Ok(())
             })?;
             groups.push(buffs);
@@ -1178,6 +1178,25 @@ impl AbilityRow for Row<'_, '_, '_> {
         let range = super::search::range(self.f, h, component.owner)?;
         Ok(self.sources.searches.range(range))
     }
+    fn target_ranges(&mut self, key: &'static str) -> Checked<Vec<crate::entity::RangeId>> {
+        let h = self.sources.hierarchy;
+        let rule = || self.f.reject(key, Data("require local ranges"));
+        let list = self.c.data.get(key).map_err(|_| rule())?;
+        let mut found = Vec::new();
+        for item in list.elements().map_err(|_| rule())? {
+            // 314B148 passes over an empty place.
+            let Some(k) = item.target(&h.ids).map_err(|_| rule())? else {
+                continue;
+            };
+            let c = h.components.get(&k);
+            let c = c
+                .filter(|c| super::modes::is_range(c.name))
+                .ok_or_else(rule)?;
+            found.push(super::search::range(self.f, h, c.owner)?);
+        }
+        let searches = &mut self.sources.searches;
+        Ok(found.into_iter().map(|own| searches.range(own)).collect())
+    }
     fn range(&mut self) -> Checked<()> {
         self.touches = true;
         Ok(())
@@ -1250,11 +1269,10 @@ impl AbilityRow for Row<'_, '_, '_> {
     }
     fn linked_counters(&self) -> Checked<Vec<i64>> {
         let h = self.sources.hierarchy;
-        let extra = class(self.c) == Some("TriggerExtraBehaviours");
-        let field = if extra {
-            "_behaviours"
-        } else {
-            "_linkedBehaviour"
+        let (field, expected, listed) = match class(self.c) {
+            Some("TriggerExtraBehaviours") => ("_behaviours", "BuffTriggerEventCounter", true),
+            Some("AbilityBehaviourEventLink") => ("_behavioursToLink", "AbilityEventCounter", true),
+            _ => ("_linkedBehaviour", "AbilityEventCounter", false),
         };
         let invalid = || {
             self.f.reject(
@@ -1262,7 +1280,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                 Data("require one local event counter per linked ability"),
             )
         };
-        let keys = if extra {
+        let keys = if listed {
             let list = self.c.data.get(field).map_err(|_| invalid())?;
             list.elements()
                 .map_err(|_| invalid())?
@@ -1272,11 +1290,6 @@ impl AbilityRow for Row<'_, '_, '_> {
             reference(self.f, h, &self.c.data, field)?
                 .into_iter()
                 .collect()
-        };
-        let expected = if extra {
-            "BuffTriggerEventCounter"
-        } else {
-            "AbilityEventCounter"
         };
         keys.into_iter()
             .map(|key| {

@@ -1,4 +1,4 @@
-//! GroupedMovement 2EE1648, driven by MovementSwitchControllerBasedOnTime 2EE69B4.
+//! GroupedMovement 2EE1648, driven by MovementSwitchControllerBasedOnTime 2EE69B4 or by [`Aglna2`].
 use super::*;
 use crate::engine::PeriodicTimer;
 
@@ -20,6 +20,7 @@ struct Switch {
     timer: Option<PeriodicTimer>,
     jumped: bool,
     seeking: oblvns::Control,
+    control: aglna2::Control,
 }
 
 impl Switch {
@@ -38,6 +39,12 @@ impl Switch {
 impl Group {
     pub(super) fn seeking(b: &mut BattleController, me: PartRef) -> &mut oblvns::Control {
         &mut b.shot_part_mut::<Switch>(me).seeking
+    }
+    pub(super) fn control(b: &mut BattleController, me: PartRef) -> &mut aglna2::Control {
+        &mut b.shot_part_mut::<Switch>(me).control
+    }
+    pub(super) fn index(b: &BattleController, me: PartRef) -> usize {
+        b.shot_part::<Switch>(me).index
     }
     // Only the active child occupies the part slot, so a nested stop sees that same child.
     pub(super) fn select(&self, b: &mut BattleController, me: PartRef, index: usize) {
@@ -170,11 +177,12 @@ impl ProjectilePart for Group {
         state.restart();
     }
     fn born(&self, b: &mut BattleController, me: PartRef) {
+        let now = Self::index(b, me);
         for (i, child) in self.children.iter().enumerate() {
             self.select(b, me, i);
             child.born(b, me);
         }
-        self.select(b, me, 0);
+        self.select(b, me, now);
     }
     fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
         self.update(b, me, dt);

@@ -111,6 +111,9 @@ fn leizi2_thunder_hits_with_its_modifier_key() {
     let owner = b.ability_owner(&a);
     let at = tiles(&b, owner)[0];
     b.set_position(target, at.center());
+    // An enemy is on the list of its tile from its own tick on, and the range of the thunder asks that list.
+    b.on_tick(|_, _| {});
+    assert!(b.units_on(at).contains(&target));
     b.overwrite_raw(owner, Attribute::Atk, Fp::from(100), true);
     b.overwrite_raw(target, Attribute::Res, Fp::from(50), true);
     b.overwrite_raw(target, Attribute::MaxHp, Fp::from(10000), true);
@@ -130,21 +133,26 @@ fn leizi2_thunder_hits_with_its_modifier_key() {
     }
     let shots = b.shots().into_iter().filter_map(|p| p.lock(&b));
     let shot = shots.into_iter().find(|&id| aimed(&b, id) == at).unwrap();
+    // Its movement reaches at once and tells so after its delay of 0.15 seconds.
+    let ptr = crate::engine::ObjectPtr::new(&b, shot);
     for _ in 0..10 {
-        b.common_tick_shot(shot, crate::engine::FIXED_DELTA_TIME_FP);
+        if let Some(shot) = ptr.lock(&b) {
+            b.common_tick_shot(shot, crate::engine::FIXED_DELTA_TIME_FP);
+        }
     }
     assert_eq!(*seen.lock().unwrap(), [true]);
     // 100 * 2 less the half.
-    assert_eq!(b.unit(target).hp, Fp::from(9900));
+    assert_eq!(b.unit(target).hp.as_float(), 9900.);
 }
 
 /// 304C994, 304CD3C, 332D374: the rings follow each other after 0, one, two times the delay, and a highland keeps the
 /// time but gets nothing. The buff has 0.07 with her first skill, and otherwise 0.25 of the ability itself.
 #[test]
 fn leizi2_casts_on_all_her_tiles_in_rings() {
-    // The third wait of 0.25 is 0.5, just 15 frames, where the last digit would decide.
+    // A wait is as many frames as its seconds have thirtieths, rounded: 0.07 are 2.1 and 0.14 are 4.2; of 0.25 it is
+    // 7.5, which goes to the even 8. Nothing at all is still one frame.
     for (key, frames) in [
-        ("leizi2_s_1", &[0, 1, 4, 9][..]),
+        ("leizi2_s_1", &[0, 1, 3, 7][..]),
         ("another", &[0, 1, 9][..]),
     ] {
         let (mut b, a, _) = thunder(&[("max_cnt", 100.)]);
@@ -235,7 +243,7 @@ fn leizi2_throws_four_balls_from_the_tile_of_her_target() {
                 if ball(&b, shot) && seen.iter().all(|(own, ..)| *own != ptr) {
                     let (x, y) = b.shot(shot).start_at;
                     assert_eq!((x, y), (2., 3.));
-                    let (x, y) = b.shot(shot).facing;
+                    let (x, y) = crate::parts::projectile::movement::heading(&b, shot);
                     seen.push((ptr, frame, (x.round(), y.round())));
                 }
             }
@@ -243,9 +251,9 @@ fn leizi2_throws_four_balls_from_the_tile_of_her_target() {
         let first = seen[0].1;
         let found = seen.iter().map(|&(_, frame, way)| (frame - first, way));
         let found: Vec<_> = found.collect();
-        // 0.28 are 8.4 frames.
+        // 0.28 are 8.4 frames, which are rounded.
         let ways = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)];
-        let wanted: Vec<_> = (0..count).map(|i| (9 * i as i32, ways[i])).collect();
+        let wanted: Vec<_> = (0..count).map(|i| (8 * i as i32, ways[i])).collect();
         assert_eq!(found, wanted, "{detached}");
     }
 }

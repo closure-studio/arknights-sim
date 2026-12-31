@@ -68,25 +68,6 @@ fn a_locked_highland_attack_needs_no_unity_clock() {
 }
 
 #[test]
-fn a_link_to_another_ability_cannot_be_skipped() {
-    use crate::read::Failure;
-    use crate::stage::AssetKind::Character;
-    use crate::stage::prefab::shipped::Shipped;
-    let mut shipped = Shipped::open();
-    let key = "char_1052_kalts2";
-    let read = |s: &Shipped| s.ability(Character, key, "RangedAttack");
-    let why = read(&shipped).err().unwrap();
-    let [other, Failure::Unregistered { class, .. }] = why.failures() else {
-        panic!("{why}");
-    };
-    assert_eq!(class, "Torappu.Battle.AbilityBehaviourEventLink");
-    assert!(other.to_string().contains("Kalts2Selector"));
-    shipped.drop(Character, key, "AbilityBehaviourEventLink");
-    let without = read(&shipped).err().unwrap();
-    assert_eq!(without.to_string(), other.to_string());
-}
-
-#[test]
 fn shipped_component_readers() {
     let p = &PrefabData::open(Path::new("prefab_data")).unwrap();
     let data = GameData::open(Path::new("data")).unwrap();
@@ -230,6 +211,11 @@ fn shipped_component_readers() {
         ),
         ("MultiMeleeHeal", "char_1016_agoat2", 298229981973768067),
         ("BehaviourLink", "char_4213_skybx", 3994000615512210703),
+        (
+            "AbilityBehaviourEventLink",
+            "char_1052_kalts2",
+            5536853904920632927,
+        ),
         (
             "TriggerExtraBehaviours",
             "char_1032_excu2",
@@ -466,6 +452,16 @@ fn shipped_component_readers() {
             1714448674687758424,
         ),
         (
+            "SharedBlackboardGridRangeBehaviour",
+            "char_1015_aglna2",
+            -7166977784919950501,
+        ),
+        (
+            "FilterBuffCountFitToggleChecker",
+            "shu_equip_2_2_p2",
+            -5595931477404371834,
+        ),
+        (
             "SharedCharacterRangeBehaviour",
             "char_4228_closur",
             -7728196263897149934,
@@ -625,6 +621,16 @@ fn shipped_component_readers() {
             "AirSupportReachExitChecker",
             "enemy_1145_atkspd",
             -8920277957281313321,
+        ),
+        (
+            "SummonEnemyToTargetAbility",
+            "enemy_1574_xdagt",
+            2962151062295676483,
+        ),
+        (
+            "ScreenEffectEmitter",
+            "enemy_1575_xdmon",
+            -8124825205455715790,
         ),
         (
             "SummonEnemyToTileAbility",

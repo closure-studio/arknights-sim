@@ -8,6 +8,7 @@ use crate::entity::{
     SkillBehaviour, SkillClass, SkillEvent,
 };
 mod ammo;
+pub(in crate::parts) mod kalts2;
 mod ulpia;
 use crate::read::{Fields, Log, Result, Rule::Skills, Unused};
 use crate::stage::SkillType;

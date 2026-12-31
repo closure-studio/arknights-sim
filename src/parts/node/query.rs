@@ -482,6 +482,45 @@ impl ActionNode for CharacterInRange {
     }
 }
 
+/// CheckOtherCharacterInRange 32EAA5C: whoever is of the side of the source, enemies too if it has changed sides.
+#[derive(Debug)]
+struct OtherInRange(ActionTargetType, String);
+
+pub(in crate::parts) fn other_in_range(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(OtherInRange(
+        target(o, "_source")?,
+        optional_key(o, "_rangeId")?.unwrap_or_default(),
+    )))
+}
+
+impl ActionNode for OtherInRange {
+    // 32EA9F4.
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(me) = b.action_target(s, self.0).filter(|&id| b.is_character(id)) else {
+            return false;
+        };
+        let unit = b.unit(me);
+        let area = Coverage::tiles(b, me, &self.1, unit.direction);
+        b.tables()
+            .of_side(unit.side)
+            .iter()
+            .any(|&id| id != me && b.alive(id) && area.contains(b, id))
+    }
+}
+
 #[derive(Debug)]
 struct InRange {
     source: ActionTargetType,

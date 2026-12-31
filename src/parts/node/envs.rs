@@ -18,8 +18,10 @@ use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
 use std::sync::Arc;
 
+pub(in crate::parts) mod avalanche;
 pub(in crate::parts) mod carnival;
 pub(in crate::parts) mod shadow;
+pub(in crate::parts) mod shooting;
 
 type Node = Result<Box<dyn ActionNode>>;
 

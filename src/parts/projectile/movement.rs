@@ -11,8 +11,12 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+mod aglna2;
 pub(super) mod angle;
+pub(crate) mod course;
 mod curves;
+pub(crate) use aglna2::{Aglna2, SwitchAnimation};
+use course::{Course, Curves};
 pub(super) use curves::{BouncedCurve, Brigid};
 pub(in crate::parts) mod clemnt;
 pub(super) mod edges;
@@ -811,8 +815,9 @@ impl Moving for NetCatcher {
     }
 }
 
-/// `_moveType` of AdvancedMovement. Those after FUNC_ANGLE_AND_TIME are missing parts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `_moveType` of AdvancedMovement. The others from FUNC_WAVE on compute their way from a function and are missing
+/// parts.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MoveType {
     None,
     Trace,
@@ -820,7 +825,12 @@ pub(crate) enum MoveType {
     Line,
     Direction,
     Distance,
+    /// FUNC_ANGLE_AND_TIME.
     Angle(angle::Wave),
+    /// FUNC_CURVE_AND_X_LENGTH.
+    Along(Arc<Curves>),
+    /// FUNC_TURN_AND_WAVE_TO_TARGET.
+    ToTarget(Arc<Curves>),
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Advanced {
@@ -856,6 +866,7 @@ struct Moved {
     ending: Option<CoroutineId>,
     /// movementCalculator, of a way by a function.
     wave: Option<angle::Own>,
+    course: Course,
 }
 impl Advanced {
     fn own(b: &mut BattleController, me: PartRef) -> &mut Moved {
@@ -892,13 +903,56 @@ impl Advanced {
         Self::own(b, me).speed = if over { last } else { next };
     }
 
+    /// MovementCalculator.Init 2ED3DEC of a movement by a function, and before it the target of one that has one
+    /// (2ED1B70, 2ED27E8).
+    fn plot(&self, b: &mut BattleController, c: Call<'_>, from: Vec3) -> Option<()> {
+        let course = match &self.way {
+            MoveType::Along(curves) => Course::along(curves, from, c.own(b).direction),
+            MoveType::ToTarget(curves) => {
+                let target = c.top.trace_point(b, c)?;
+                c.own_mut(b).target = target;
+                let side = b.dice(0.5);
+                Course::to_target(curves, from, c.own(b).direction, target, side)
+            }
+            _ => return Some(()),
+        };
+        Self::own(b, c.me).course = course;
+        Some(())
+    }
+    /// SetUnReached 2ED2668.
+    fn unreach(b: &mut BattleController, me: PartRef) {
+        let own = Self::own(b, me);
+        own.waited = false;
+        if let Some(ending) = own.ending.take() {
+            b.stop_battle_coroutine(ending);
+        }
+        b.shot_part_mut::<Motion>(me).reached = false;
+        b.shot_mut(me.projectile).reached = false;
+    }
+
     /// The next position of OnTick 2ED036C.
     fn next(&self, b: &mut BattleController, c: Call<'_>, tick: Fp) -> Option<Vec3> {
         let dt = tick.as_float();
         let position = c.position(b);
         let direction = c.own(b).direction;
-        Some(match self.way {
+        Some(match &self.way {
             MoveType::None => position,
+            MoveType::Along(curves) | MoveType::ToTarget(curves) => {
+                let course = &mut Self::own(b, c.me).course;
+                match self.way {
+                    MoveType::Along(_) => course.go_along(curves, dt),
+                    _ => course.go_to_target(curves, dt),
+                }
+                let (at, direction) = (course.at, course.direction());
+                c.own_mut(b).direction = direction;
+                // 2ED0560: any step at all.
+                Self::own(b, c.me).speed = if dt <= 0. {
+                    0.
+                } else {
+                    length(difference(at, position)) / dt
+                };
+                at
+            }
             MoveType::Line | MoveType::Distance => {
                 let ratio = b.shot(c.me.projectile).time_ratio();
                 let own = c.own(b);
@@ -924,7 +978,7 @@ impl Advanced {
                 let target = c.top.trace_point(b, c)?;
                 c.own_mut(b).target = target;
                 let (mut to, long) = normalized(difference(target, position));
-                if self.way == MoveType::TraceInLifetime {
+                if matches!(self.way, MoveType::TraceInLifetime) {
                     c.own_mut(b).direction = to;
                     let shot = b.shot(c.me.projectile);
                     let by = long / (shot.life - shot.time).as_float();
@@ -1040,7 +1094,7 @@ impl Moving for Advanced {
         own.turn = turn;
         own.aims = !matches!(
             self.way,
-            MoveType::None | MoveType::Direction | MoveType::Angle(_)
+            MoveType::None | MoveType::Direction | MoveType::Angle(_) | MoveType::Along(_)
         );
         match self.way {
             // 2ED19E0: the point of the class itself, which can lie beside the target.
@@ -1063,6 +1117,10 @@ impl Moving for Advanced {
                 let own = Self::own(b, c.me);
                 let speed = Fp::from_float(own.speed);
                 own.wave = Some(angle::Own::start(speed, origin, direction, drawn));
+            }
+            MoveType::Along(_) | MoveType::ToTarget(_) => {
+                let from = c.own(b).origin;
+                self.plot(b, c, from).ok_or(())?;
             }
             MoveType::None | MoveType::Line | MoveType::Direction => {}
         }
@@ -1108,7 +1166,11 @@ impl Moving for Advanced {
     }
     /// 2ED1ECC.
     fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
-        let arrived = b.shot_part::<Moved>(c.me).aims && near(c.own(b).target, c.position(b));
+        let (target, at) = (c.own(b).target, c.position(b));
+        // 2ED1FAC: a wave also comes in the plane.
+        let there =
+            near(target, at) || matches!(self.way, MoveType::ToTarget(_)) && near_flat(target, at);
+        let arrived = b.shot_part::<Moved>(c.me).aims && there;
         if arrived {
             c.top.arrive(b, c);
         }
@@ -1206,7 +1268,7 @@ impl Moving for TokenRelay {
     }
     fn trace_point(&self, b: &BattleController, c: Call<'_>) -> Option<Vec3> {
         let own = b.shot_part::<RelayState>(c.me);
-        if own.flying_to_token && self.base.way == MoveType::Trace {
+        if own.flying_to_token && matches!(self.base.way, MoveType::Trace) {
             Some(own.token_position)
         } else {
             c.trace_point(b)
@@ -1220,7 +1282,7 @@ impl Moving for TokenRelay {
     }
     fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
         let own = b.shot_part::<RelayState>(c.me);
-        if own.flying_to_token && self.base.way == MoveType::Trace {
+        if own.flying_to_token && matches!(self.base.way, MoveType::Trace) {
             if near(c.own(b).target, c.position(b)) {
                 let pos = own.token_position;
                 c.place(b, pos);
