@@ -345,16 +345,13 @@ fn a_target_in_the_range_or_blocked_must_be_one_that_she_can_select() {
     let enemy = walker(&mut b, near);
     assert!(runs(&mut b, &list) && runs(&mut b, &free));
     let mut hidden = b.clone();
-    hidden.add_buff(
-        enemy,
-        None,
-        crate::engine::Buff {
-            key: "hidden".into(),
-            lifetime: None,
-            modifiers: vec![],
-            flags: vec![crate::entity::Flag::Camouflage],
-        },
-    );
+    let camouflage = crate::engine::Buff {
+        key: "hidden".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![crate::entity::Flag::Camouflage],
+    };
+    hidden.add_buff(enemy, None, camouflage).unwrap();
     assert!(!runs(&mut hidden, &list) && runs(&mut hidden, &any));
     // Out of a range of one tile only a blocked one counts.
     b.write(Some(&board), "range_id", V::String("0-1".into()));
@@ -369,7 +366,6 @@ fn a_target_in_the_range_or_blocked_must_be_one_that_she_can_select() {
 #[test]
 fn a_buff_finds_the_characters_of_a_card_but_no_tokens() {
     let mut raw = row("svash2_s_3", "CreateBuffToCardUidCharacter");
-    let key = raw["_buff"]["templateKey"].as_str().unwrap().to_owned();
     // It would be gone before the next line.
     raw["_buff"]["lifeTimeType"] = json!("INFINITY");
     let (list, templates) = templated(raw, "_cardUidKey");
