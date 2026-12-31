@@ -25596,6 +25596,17 @@
       ],
       "children": []
     },
+    "closur_skill_03_airplane_01": {
+      "bundle": "battle/prefabs/effects/closur.e57a43.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "FinishEffectViaOwnerBuff",
+        "TriggerAnimatorWhenFinish",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
     "closur_skill_03_buff_01": {
       "bundle": "battle/prefabs/effects/closur.e57a43.ab",
       "scripts": [
