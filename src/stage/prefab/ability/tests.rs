@@ -270,6 +270,11 @@ fn shipped_component_readers() {
             -8224115691563363686,
         ),
         (
+            "ProjectileToTileOnceAbility",
+            "enemy_1527_martyr",
+            6108632807524445719,
+        ),
+        (
             "ProjectileToTileAbility",
             "enemy_1537_mhrors",
             -935584263901804391,
@@ -816,6 +821,7 @@ fn shipped_component_readers() {
                             | "TimedTileLeaseAbility"
                             | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
+                            | "ProjectileToTileOnceAbility"
                             | "ProjectileToTileAbility"
                             | "ProjectileToTileWithExtraActionsAbility"
                             | "SpawnTokenOnTileAbility"

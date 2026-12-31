@@ -14,6 +14,30 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn a4_martyr_orders_columns_before_descending_rows() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "projectile/projectile_enemy_martyr_scan",
+        2690677162430811746,
+    );
+    let at = b.grid(owner);
+    for (col, first) in [(at.col, other), (at.col + 1, owner)] {
+        b.character_mut(other).tile = crate::stage::GridPosition {
+            col,
+            row: at.row + 1,
+        };
+        let mut found = vec![owner, other];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found[0], first);
+    }
+}
+
+#[test]
 fn a4_xi_duplicates_the_last_before_truncation() {
     let (mut b, owner, id) = edited_neighbours(|_| {});
     let s = selector(&mut b, owner, "enemy/enemy_1517_xi", 1690917297072151237);

@@ -172,6 +172,28 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
 }
 
 #[test]
+fn a4_martyr_launches_once_per_tile_even_after_reset() {
+    let (mut b, id, _) = two();
+    let a = attach(
+        &mut b,
+        id,
+        (Enemy, "enemy_1527_martyr", "ProjectileToTileOnceAbility"),
+        &[],
+    );
+    let at = b.grid(id);
+    for (col, launches) in [(at.col, 1), (at.col, 0), (at.col + 1, 1)] {
+        b.reset(&a);
+        let before = b.shots().len();
+        b.cast_on_tile(
+            &a,
+            crate::stage::GridPosition { col, ..at },
+            &b.ability_effects(&a),
+        );
+        assert_eq!(b.shots().len(), before + launches);
+    }
+}
+
+#[test]
 fn a4_oxi_decay_holds_then_decreases_and_detaches() {
     let (mut b, id, _) = two();
     let a = attach(

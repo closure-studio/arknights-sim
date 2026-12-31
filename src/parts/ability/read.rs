@@ -544,6 +544,22 @@ fn read_tile_projectile(r: &mut Row<'_>) -> Result<tile::Projectile> {
         clear: r.truth("_finishProjectileWhenCastStart")?,
     })
 }
+pub(in crate::parts) fn tile_once(r: &mut Row<'_>) -> Result<Class> {
+    // 3056AD8, 3056F2C: switching selectors is a separate direct cast.
+    if r.selector("_subTileSelector", true)?.is_some() {
+        return Err(r.reject(
+            "_subTileSelector",
+            Abilities("require no secondary direct cast"),
+        ));
+    }
+    let projectile = read_tile_projectile(r)?;
+    tiles(
+        r,
+        projectile.base.base.base.force_face,
+        tile::Once(projectile),
+    )
+}
+
 pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
     let projectile = read_tile_projectile(r)?;
     tiles(r, projectile.base.base.base.force_face, projectile)
