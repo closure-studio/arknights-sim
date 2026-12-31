@@ -111,6 +111,19 @@ fn load_among(
     *plan = t.animation;
     (list, t.read)
 }
+#[test]
+fn animator_exclude_key_nodes_are_registered() {
+    let _ = node(
+        "makoto_forbid_idle",
+        "ModifyAnimatorHookerExcludeKey",
+        "_excludeAnimKeys",
+    );
+    let _ = node(
+        "makoto_forbid_idle",
+        "RemoveAnimatorHookerExcludeKey",
+        "_excludeAnimKeys",
+    );
+}
 pub(super) fn node(key: &str, name: &str, bad_field: &str) -> ActionList {
     checked_node(row(key, name), bad_field)
 }

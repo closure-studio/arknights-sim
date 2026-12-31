@@ -6,7 +6,7 @@ use crate::engine::{
 };
 use crate::entity::AnimationChange;
 use crate::parts::effect::{FILE, Index};
-use crate::read::{Object, Result, Rule::Data, Unused};
+use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
 use serde_json::Value;
 use std::sync::Arc;
@@ -14,6 +14,8 @@ use std::sync::Arc;
 #[derive(Debug)]
 enum Animator {
     Replace(Target, Option<AnimationChange>),
+    Exclude(Target, Vec<String>, bool),
+    RemoveExclude(Target, Vec<String>),
     Skin(Target, String, bool),
 }
 
@@ -67,6 +69,27 @@ pub(in crate::parts) fn replace_pairs(
     Ok(Box::new(Animator::Replace(who, Some(change))))
 }
 
+pub(in crate::parts) fn exclude_keys(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Animator::Exclude(
+        target(o, "_target")?,
+        o.words("_excludeAnimKeys")?,
+        o.bool("_isOverwrite")?,
+    )))
+}
+
+pub(in crate::parts) fn remove_exclude_keys(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Animator::RemoveExclude(
+        target(o, "_target")?,
+        o.words("_excludeAnimKeys")?,
+    )))
+}
+
 pub(in crate::parts) fn skin(
     o: &mut Object<'_>,
     _: &mut Site<'_, '_>,
@@ -90,7 +113,10 @@ impl ActionNode for Animator {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let (Self::Replace(who, _) | Self::Skin(who, ..)) = self;
+        let (Self::Replace(who, _)
+        | Self::Exclude(who, ..)
+        | Self::RemoveExclude(who, _)
+        | Self::Skin(who, ..)) = self;
         let Some(id) = b
             .action_target(s, *who)
             .filter(|&id| b.any_unit(id).is_some())
@@ -101,6 +127,8 @@ impl ActionNode for Animator {
             Self::Replace(_, change) => change
                 .as_ref()
                 .is_some_and(|c| b.change_animation_pairs(id, c)),
+            Self::Exclude(_, keys, overwrite) => b.modify_animation_excluded(id, keys, *overwrite),
+            Self::RemoveExclude(_, keys) => b.remove_animation_excluded(id, keys),
             Self::Skin(_, key, fail) => b.unit_mut(id).set_spine_skin(key, *fail),
         }
     }

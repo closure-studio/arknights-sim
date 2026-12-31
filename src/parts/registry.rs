@@ -731,6 +731,8 @@ nodes! {
     ("SwitchDirection", super::node::spatial::switch_direction),
     ("SwitchSourceDirection", super::node::spatial::switch),
     ("ModifyAnimatorHookerReplacePair", super::node::effect::replace_pairs),
+    ("ModifyAnimatorHookerExcludeKey", super::node::effect::exclude_keys),
+    ("RemoveAnimatorHookerExcludeKey", super::node::effect::remove_exclude_keys),
     ("SetSpineSkin", super::node::effect::skin),
     ("FilterAbilitySpellCnt", super::node::condition::spell_count),
     ("FilterAbilityValidCastTargetCnt", super::node::condition::valid_targets),

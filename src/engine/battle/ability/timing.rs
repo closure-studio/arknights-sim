@@ -447,6 +447,52 @@ impl BattleController {
             Step::Done
         })
     }
+    pub(crate) fn modify_animation_excluded(
+        &mut self,
+        id: InstanceId,
+        keys: &[String],
+        overwrite: bool,
+    ) -> bool {
+        if !overwrite && keys.is_empty() {
+            return false;
+        }
+        let unit = self.unit_mut(id);
+        let Some((path, defaults)) = unit
+            .modes
+            .get(unit.mode)
+            .and_then(|mode| mode.animations.first().filter(|h| h.when.is_none()))
+            .map(|h| (h.path, h.excluded.clone()))
+        else {
+            return false;
+        };
+        if overwrite {
+            unit.animation_excluded.insert(path, keys.to_vec());
+        } else {
+            let excluded = unit.animation_excluded.entry(path).or_insert(defaults);
+            for key in keys {
+                if !excluded.contains(key) {
+                    excluded.push(key.clone());
+                }
+            }
+        }
+        true
+    }
+
+    pub(crate) fn remove_animation_excluded(&mut self, id: InstanceId, keys: &[String]) -> bool {
+        let unit = self.unit_mut(id);
+        let Some((path, defaults)) = unit
+            .modes
+            .get(unit.mode)
+            .and_then(|mode| mode.animations.first().filter(|h| h.when.is_none()))
+            .map(|h| (h.path, h.excluded.clone()))
+        else {
+            return false;
+        };
+        let excluded = unit.animation_excluded.entry(path).or_insert(defaults);
+        excluded.retain(|key| !keys.iter().any(|other| other == key));
+        true
+    }
+
     /// SimpleUnitAnimatorHooker.ChangeReplaceAnimPairs 26B2B94.
     pub(crate) fn change_animation_pairs(
         &mut self,
