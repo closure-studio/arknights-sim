@@ -102,7 +102,8 @@ fn create_token(b: &mut B, a: &AbilityRef, g: Grid) {
         ..Spawn::default()
     };
     if let SpawnResult::Succeeded(Some(_)) = b.spawn_card(card, g, LEFT, how) {
-        b.card_mut(card).remaining = Some(Fp::default());
+        // 2788140: ResetRespawnTime(false) takes the period of the panel, without card buffs.
+        b.card_mut(card).reset_respawn(false);
     }
 }
 
