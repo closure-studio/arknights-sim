@@ -23,6 +23,7 @@ pub(super) mod durcar;
 pub(super) mod effect;
 pub(super) mod element;
 pub(super) mod enemy;
+pub(super) mod enemy_facing;
 pub(super) mod envs;
 #[cfg(test)]
 mod event_tests;

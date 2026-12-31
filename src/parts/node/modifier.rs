@@ -1,7 +1,7 @@
 //! Nodes that change a hit or a heal, or make one.
 use super::buff::new_buff;
 use super::flow::options;
-use super::{Site, one_of, optional_key, require, target, wants};
+use super::{Site, one_of, optional_key, target};
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, AttackInfo, Snapshot};
 use crate::engine::{
@@ -12,7 +12,7 @@ use crate::entity::{
     ADDITION, AbilityBuff, BUFF_ATTACK, BuffData, DamageType, Flag, MELEE, NORMAL, RANGED, SPLASH,
 };
 use crate::parts::target::Comparison;
-use crate::read::Rule::{Abilities, Data, Projectiles};
+use crate::read::Rule::{Abilities, Data};
 use crate::read::{Object, Result, Unused, every};
 use std::sync::Arc;
 
@@ -457,6 +457,8 @@ struct AtkScaleUp {
     /// Without one it does nothing (3228680).
     key: Option<String>,
     absent: f32,
+    /// `_filterProjectileKey`.
+    projectile: Option<String>,
     /// `_cancelIfAtkScaleZero`.
     cancels: bool,
     /// `_overwriteAtkScale`.
@@ -467,7 +469,7 @@ pub(in crate::parts) fn atk_scale_up(
     node: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    require(node, Projectiles, wants! { "_filterProjectileKey": "\"\"" });
+    let projectile = optional_key(node, "_filterProjectileKey");
     let way = if node.bool("_filterApplyWay")? {
         Some((way(node, "_applyWay")?, node.bool("_filterNoneApplyWay")?))
     } else {
@@ -486,6 +488,7 @@ pub(in crate::parts) fn atk_scale_up(
         way,
         key: key?,
         absent: absent?,
+        projectile: projectile?,
         cancels: cancels?,
         overwrites: overwrites?,
     }))
@@ -518,6 +521,13 @@ impl ActionNode for AtkScaleUp {
             } {
                 return false;
             }
+        }
+        // 32287DC–3228824
+        if self.projectile.as_ref().is_some_and(|key| {
+            let shot = snapshot.projectile;
+            shot.is_none_or(|id| *battle.shot(id).data.key != **key)
+        }) {
+            return false;
         }
         let info = &mut snapshot.atk_info;
         if self.cancels && info.atk_scale == Fp::from(0) {

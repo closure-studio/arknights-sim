@@ -1157,6 +1157,8 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
 const BUILT: &[(&str, &str)] = &[
     ("CacheAtkToBBBehaviour", "CacheAtk"),
     ("ScaleAtkScaleViaTimeRatioBehaviour", "TimeScale"),
+    ("Act43sideMoveScaleBehaviour", "ShootingScale"),
+    ("SummonEnemyBehaviour", "Summon"),
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -1408,8 +1410,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         (!matches!(part, crate::parts::projectile::read::ShotPart::TimeSwitch)).then_some(*name)
     });
     let mut own = Shipped::open();
-    let known =
-        |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
+    let known = |name: &&str| *name != NEW && !PULLS.contains(name);
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
@@ -1466,6 +1467,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_crossbow",
         "projectile_enemy_catapt",
         "projectile_enemy_csbln",
+        "projectile_enemy_crgun",
         "projectile_chr_electric_shock",
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",
