@@ -1542,6 +1542,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
 pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
     ("BounceProjectile", projectile::bounce),
     ("HarpoonProjectile", projectile::harpoon_projectile),
+    ("LaserProjectile", projectile::laser_projectile),
     ("LassoProjectile", projectile::lasso),
     ("NetCatcherProjectile", projectile::net),
     ("SimpleProjectile", projectile::simple),
