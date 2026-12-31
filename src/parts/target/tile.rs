@@ -1086,8 +1086,14 @@ impl SelectorClass for TargetRelated {
     fn checks_tile_hit_range(&self) -> bool {
         self.base.check_hit
     }
+    fn finds_units(&self) -> bool {
+        self.base.finds_units()
+    }
     fn finds_tiles(&self) -> bool {
         true
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        self.base.post_filter(b, s, found);
     }
     fn validates_tile(&self, b: &BattleController, s: &Selector, at: GridPosition) -> bool {
         self.base.validates_tile(b, s, at)
