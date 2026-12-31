@@ -242,12 +242,7 @@ fn a_fire_flies_both_ways_to_the_edge_that_explodes_only_in_the_last_phase() {
         };
         (done, new.into_iter().map(of).collect::<Vec<_>>())
     };
-    let both = |edge| {
-        (
-            true,
-            vec![((5.5, 3.).into(), edge), ((4.5, 3.).into(), edge)],
-        )
-    };
+    let both = |edge| (true, vec![((5.5, 3.), edge), ((4.5, 3.), edge)]);
     assert_eq!(shots(&mut b), both(true));
     state(&mut b).unwrap().last_phase = false;
     assert_eq!(shots(&mut b), both(false));

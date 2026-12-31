@@ -907,3 +907,66 @@ fn a_marble_rolls_as_fast_as_it_moves_and_is_not_pushed_faster_than_its_limit() 
     // 2BB5C74: that of the body, as for any other enemy.
     assert_eq!(b.velocity(id), b.enemy(id).forced.velocity);
 }
+
+/// 269AE34 with the table 269B364. The first one runs at the second one: 3 x 0.6 x sqrt(4) + 3 - 1 = 5.6, or 56 of
+/// a hit, is level 2. The second one stands: 1 - 3 is below zero, and level 0 is not enough against its mass.
+#[test]
+fn b1_two_marbles_that_meet_push_each_other_by_speed_and_mass() {
+    // Their body is that of a marble, and their key still that of the slime.
+    let key = SLIME;
+    let shipped = || shipped_act("ymgpck_t[push_enemy]", "MarblesApplyForceWithTarget");
+    let meet = |node| {
+        let (mut b, [id, other]) = marbles();
+        for (unit, x, mass, velocity) in [(id, 3., 1, (2., 0.)), (other, 4., 3, (0., 0.))] {
+            b.set_position(unit, (x, 3.));
+            b.overwrite_raw(unit, Attribute::MassLevel, Fp::from(mass), true);
+            b.overwrite_raw(unit, Attribute::MoveSpeed, Fp::from(4), true);
+            let enemy = b.enemy_mut(unit);
+            enemy.steering.velocity = velocity;
+            enemy.forced.velocity = (0., 0.);
+        }
+        let own = b.put(other, Some(id), alone("hit"));
+        assert!(run(&mut b, other, own, &[node]));
+        let pushed = [id, other].map(|unit| b.enemy(unit).forced.velocity);
+        let speeds = [id, other].map(|unit| b.unit(unit).attributes.raw.get(Attribute::MoveSpeed));
+        (pushed, speeds[0] < Fp::from(4), speeds[1] < Fp::from(4))
+    };
+    let ([(x, y), still], first, second) = meet(shipped());
+    assert!(x < 0. && y.abs() < 1e-6 && still == (0., 0.));
+    assert!(first && !second);
+    // A quarter turn to the left of the way back.
+    let ([(turned, down), _], ..) = meet(shipped().with("angle", 90.));
+    assert!(turned.abs() < 1e-5 && (down - x).abs() < 1e-5);
+    let extra = |from: &str| {
+        let node = shipped().says("source", from).says("target", key);
+        meet(node.says("delta_force", "3")).0
+    };
+    let [_, (away, _)] = extra(key);
+    assert!(away > 0.);
+    assert_eq!(extra("enemy_10111_ymgpck"), [(x, y), still]);
+}
+
+/// 316B2F4: a push of level 2 - 1 to the left, and only a marble loses speed by it.
+#[test]
+fn b1_a_box_pushes_a_marble_one_way_and_slows_it() {
+    let push = |rolls: bool, force: f32| {
+        let (mut b, [id, by]) = if rolls { marbles() } else { slimes(|_, _| {}) };
+        b.overwrite_raw(id, Attribute::MassLevel, Fp::from(1), true);
+        b.overwrite_raw(by, Attribute::BaseForceLevel, Fp::from(0), true);
+        b.overwrite_raw(id, Attribute::MoveSpeed, Fp::from(1), true);
+        b.enemy_mut(id).forced.velocity = (0., 0.);
+        let own = b.put(id, Some(by), alone("box"));
+        let node = shipped_act("trap_boxnma_t[push]", "YmgpckKnockBackWithDirection");
+        let node = node.but("_direction", "LEFT".into()).with("force", force);
+        let done = run(&mut b, id, own, &[node]);
+        let speed = b.unit(id).attributes.raw.get(Attribute::MoveSpeed);
+        (
+            done,
+            b.enemy(id).forced.velocity.0 < 0.,
+            speed < Fp::from(1),
+        )
+    };
+    assert_eq!(push(true, 2.), (true, true, true));
+    assert_eq!(push(false, 2.), (true, true, false));
+    assert_eq!(push(true, -2.), (false, false, false));
+}

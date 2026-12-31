@@ -1028,6 +1028,8 @@ nodes! {
     ("Knockback", knockback),
     ("KnockBackWithCharacterDirection", super::node::unit::directional_knockback),
     ("KnockBackWithDirection", super::node::unit::cardinal_knockback),
+    ("YmgpckKnockBackWithDirection", super::node::unit::marbles_knockback),
+    ("MarblesApplyForceWithTarget", super::node::marbles::collide),
     ("DragTowardSource", super::node::unit::drag),
     ("ModifyAttributeDataRangeOverride", override_range),
     ("ModifyCharacterLimit", modify_character_limit),

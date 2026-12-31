@@ -43,6 +43,7 @@ pub(super) mod lease;
 pub(crate) mod level;
 pub(super) mod live;
 pub(super) mod log;
+pub(super) mod marbles;
 pub(super) mod modifier;
 pub(super) mod palsy;
 pub(super) mod player;
