@@ -1358,6 +1358,11 @@ fn a_mixed_pair_of_animations_is_refused_only_if_the_unit_plays_both() {
         let error = error.inspect(|e| assert!(e.contains(&expected), "{e}"));
         error.is_some() && data.modes(key).is_ok()
     };
+    // A loop never ends for the third to follow; the silent pose that ships there would do.
+    let loop_default = |animator: &mut Value| {
+        let mut rows = animator[2][4].as_array_mut().unwrap().iter_mut();
+        rows.find(|row| row[0] == "Default").unwrap()[2] = json!(1);
+    };
     for (pair, expected) in [
         (json!(["Attack", "Move_Loop", "Default", "", "", 0]), true),
         (json!(["Move_Loop", "Combat", "Default", "", "", 0]), true),
@@ -1377,6 +1382,7 @@ fn a_mixed_pair_of_animations_is_refused_only_if_the_unit_plays_both() {
         let mut objects = r.as_array_mut().unwrap().iter_mut();
         let animator = objects.find(|o| o[1] == ANIMATOR).unwrap();
         *field(animator, "_mixSettings") = json!([pair]);
+        loop_default(animator);
         let (_export, data) = edited(&[NCBOW], "enemy", NCBOW, &r);
         assert_eq!(
             refused(&data, rejection(&data, NCBOW), NCBOW),
@@ -1393,6 +1399,7 @@ fn a_mixed_pair_of_animations_is_refused_only_if_the_unit_plays_both() {
         let class = "Torappu.Battle.CharacterAnimator";
         let animator = objects.find(|o| o[1] == class).unwrap();
         *field(animator, "_mixSettings") = json!([[source, "Skill", "Default", "", "", 0]]);
+        loop_default(animator);
         let (_export, data) = edited(&[NCBOW], "skin", &skin, &r);
         let why = |mode| unsupported(&data, UnitRef::Member(&squad[0]), mode);
         let found = [0, 1].map(|mode| refused(&data, why(mode), SPOT));
