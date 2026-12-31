@@ -18,6 +18,7 @@ pub(in crate::parts) mod linked;
 pub(in crate::parts) mod ranged;
 pub(crate) use ranged::chain_with_validators;
 pub(in crate::parts) mod sandbox;
+pub(in crate::parts) mod sfsui;
 
 /// Of SourceApplyWay.
 pub(in crate::parts) const MELEE: u8 = 1;
@@ -2079,6 +2080,22 @@ impl SelectorClass for InputOnly {
             options: Some(self.0.clone()),
             ratios: (None, None),
         }
+    }
+    /// As every RangeSelector it also finds tiles, and OnPostFilter 2B0E3E4 leaves them alone.
+    fn finds_units(&self) -> bool {
+        true
+    }
+    fn finds_tiles(&self) -> bool {
+        true
+    }
+    /// 2B26288
+    fn validates_tile(
+        &self,
+        _: &BattleController,
+        _: &Selector,
+        _: crate::stage::GridPosition,
+    ) -> bool {
+        true
     }
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
         let own = b.selector(s);

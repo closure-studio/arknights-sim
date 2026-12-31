@@ -51,6 +51,7 @@ mod kalts2;
 mod mcgraf;
 mod next;
 mod spatial;
+mod stands;
 mod thorn2;
 mod tile_lookup;
 mod tiles_r4;

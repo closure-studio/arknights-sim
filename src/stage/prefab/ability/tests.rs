@@ -658,6 +658,11 @@ fn shipped_component_readers() {
             -8124825205455715790,
         ),
         (
+            "WdslmsStandAbility",
+            "enemy_1542_wdslm",
+            -3648310526488036544,
+        ),
+        (
             "SummonEnemyToTileAbility",
             "enemy_1141_merbow",
             -974275331335665197,
