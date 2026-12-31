@@ -1585,6 +1585,131 @@ fn mirbst_throws_at_who_has_hurt_it_most() {
     }
 }
 
+/// 2B04CF0 and 2B0A2F4: who does not count for the order is left out, and draws a number all the same.
+#[test]
+fn chyue_and_whitw2_leave_out_who_walks() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let (first, second) = two_enemies(&mut b);
+    for _ in 0..30 {
+        b.on_tick(|_, _| {});
+    }
+    assert!([first, second].iter().all(|&id| b.moves_by_itself(id)));
+    let up = Buff {
+        key: "up".into(),
+        flags: vec![crate::entity::Flag::Levitate],
+        modifiers: vec![],
+        lifetime: None,
+    };
+    for (key, path, draws) in [
+        ("skill/skchr_chyue_2", -3367423628498580922, 0),
+        ("character/char_1038_whitw2", 7723503446556049725, 2),
+    ] {
+        let mut b = b.clone();
+        let s = selector(&mut b, owner, key, path);
+        b.selector_mut(&s).given.most = 9;
+        let pick = |b: &mut BattleController| {
+            let drawn = b.random_imp().drawn;
+            let mut found = vec![first, second];
+            b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+            assert_eq!(b.random_imp().drawn, drawn + draws, "{key}");
+            found
+        };
+        assert_eq!(pick(&mut b), [], "{key}");
+        b.add_buff(second, None, up.clone()).unwrap();
+        b.on_tick(|_, _| {});
+        assert_eq!(pick(&mut b), [second], "{key}");
+    }
+}
+
+/// 2AB91E4: around its owner, wherever the search was asked for.
+#[test]
+fn chen3_searches_around_herself() {
+    let (mut b, a, _) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_chen3_2", 3377923208129189322);
+    let mut targeting = b.targeting(b.unit(a).modes[0].attack.as_ref().unwrap());
+    targeting.range.id = Some("x-1".into());
+    b.reset_selector(&s, &targeting, None);
+    b.selector_mut(&s).given.most = 9;
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let own = b.ability_position(a);
+    let away = (own.0, own.1 - 3.);
+    for (at, found) in [(own, vec![enemy]), (away, vec![])] {
+        b.enemy_mut(enemy).place(at);
+        b.on_tick(|_, _| {});
+        assert_eq!(b.find_targets_at(&s, away, None), Some(found));
+    }
+}
+
+/// 2ABEBC8: the enemy whose instance UID the board of the ability names. Without a number everyone stays.
+#[test]
+fn the_tower_shoots_at_the_one_it_was_told() {
+    let (mut b, a, _) = edited_neighbours(|_| {});
+    let (first, second) = two_enemies(&mut b);
+    let key = "token/token_10053_radian_tower3";
+    let s = selector(&mut b, a, key, -263155587011366001);
+    b.selector_mut(&s).given.most = 9;
+    let attack = b.unit(a).modes[0].attack.clone().unwrap();
+    b.selector_mut(&s).ability = Some(attack.clone());
+    let board = b.ability(&attack).board.clone();
+    let uid = b.instance_uid(second).to_string();
+    for (text, expected) in [
+        (None, vec![first, second]),
+        (Some("none".to_owned()), vec![first, second]),
+        (Some(uid), vec![second]),
+        (Some("1".to_owned()), vec![]),
+    ] {
+        if let Some(text) = &text {
+            let text = crate::engine::BlackboardValue::String(text.clone());
+            b.write(Some(&board), "atk_target_uid", text);
+        }
+        let mut found = vec![first, second];
+        let class = b.selector(&s).class.clone();
+        class.post_filter(&mut b, &s, &mut found);
+        found.sort_by_key(|&id| id != first);
+        assert_eq!(found, expected, "{text:?}");
+    }
+}
+
+/// 2B2EBE4: the order around the point, for each way the owner faces, and what stays without one.
+#[test]
+fn angel2_ranks_the_tiles_around_the_point() {
+    use crate::parts::node::angel2::DeployPoint;
+    let (mut b, id, other) = edited_neighbours(|_| {});
+    let key = "character/char_1041_angel2";
+    let s = selector(&mut b, id, key, -5105766862556502801);
+    let grid = |row, col| crate::stage::GridPosition { row, col };
+    let all: Vec<_> = b.all_tiles().filter(|&g| b.bottom(g).is_none()).collect();
+    let rank = |b: &mut BattleController, most| {
+        b.selector_mut(&s).given.most = most;
+        let mut tiles = all.clone();
+        tiles.push(b.grid(other));
+        (crate::parts::tile_filters(36).unwrap().shorten)(b, &s, &mut tiles);
+        tiles
+    };
+    // 2B2EC5C: no point is there, so not even the limit counts.
+    assert_eq!(rank(&mut b, 1), all);
+    let mid = grid(2, 3);
+    let share = |b: &mut BattleController, at: crate::stage::GridPosition| {
+        let point = b.extra_data.insert(Box::new(DeployPoint(at.center())));
+        let c = b.card_of(id).unwrap();
+        b.card_shared(c).extra = Some(point);
+    };
+    share(&mut b, mid);
+    let (up, right, down, left) = (grid(3, 3), grid(2, 4), grid(1, 3), grid(2, 2));
+    for (way, expected) in [
+        (0, [mid, down, left, right, up]),
+        (1, [mid, left, up, down, right]),
+        (2, [mid, up, right, left, down]),
+        (3, [mid, right, down, up, left]),
+    ] {
+        b.unit_mut(id).direction = way;
+        assert_eq!(rank(&mut b, 9), expected, "{way}");
+        assert_eq!(rank(&mut b, 1), [mid]);
+    }
+    share(&mut b, grid(-1, 3));
+    assert_eq!(rank(&mut b, 1), all);
+}
+
 /// The validators of skchr_aglna2_3: 2B5097C, 2B53578 and 2B4D058.
 #[test]
 fn a_character_is_asked_for_its_blocking_and_its_shared_value() {
@@ -1653,6 +1778,159 @@ fn a_character_is_asked_for_its_blocking_and_its_shared_value() {
     let board = b.ability(&a).board.clone();
     b.write(Some(&board), "value", Number(1.));
     assert!(takes(&mut b, &shared, owner));
+}
+
+const SFSUI: &str = "enemy/enemy_1526_sfsui";
+/// Two operators and the boss that looks for them, with one of its selectors.
+fn sfsui(path: i64) -> (BattleController, [InstanceId; 3], SelectorRef) {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, SFSUI, path);
+    b.selector_mut(&s).given.most = 2;
+    (b, [a, c, owner], s)
+}
+fn left(b: &mut BattleController, s: &SelectorRef, mut found: Vec<InstanceId>) -> Vec<InstanceId> {
+    b.selector(s).class.clone().post_filter(b, s, &mut found);
+    found
+}
+
+/// The offset of all of them is (1, 1), and the operators are on (3, 5), which is lowland, and (4, 5).
+#[test]
+fn b5_sfsui_prefers_columns_only_among_the_wanted_buildable_type() {
+    let (mut b, [a, c, owner], s) = sfsui(2377651708017712704);
+    for (id, buildable) in [(a, 1), (c, 1)] {
+        b.character_mut(id).build_condition.buildable = buildable;
+    }
+    // Level with the point is the upper one, and both are in its column.
+    b.set_position(owner, (3., 3.));
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    b.set_position(owner, (3., 2.));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    // Without the type somebody comes after all that have it.
+    b.character_mut(a).build_condition.buildable = 2;
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    // Then only the hatred counts.
+    b.character_mut(c).build_condition.buildable = 2;
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(-1));
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+}
+
+#[test]
+fn b5_sfsui_measures_the_distance_and_adds_256_without_the_type() {
+    let (mut b, [a, c, owner], s) = sfsui(4791319876694187584);
+    for id in [a, c] {
+        b.character_mut(id).build_condition.buildable = 2;
+    }
+    b.set_position(owner, (3., 4.));
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    b.set_position(owner, (3., 1.));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    // The distance still orders those without it, which the kind by columns leaves to the hatred.
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    b.character_mut(a).build_condition.buildable = 1;
+    b.character_mut(c).build_condition.buildable = 1;
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    b.character_mut(c).build_condition.buildable = 2;
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    b.selector_mut(&s).given.most = 1;
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c]);
+}
+
+#[test]
+fn b5_sfsui_cuts_first_whoever_has_not_been_cut() {
+    let (mut b, [a, c, owner], s) = sfsui(-3118660670653653440);
+    for id in [a, c] {
+        b.character_mut(id).build_condition.buildable = 1;
+    }
+    b.set_position(owner, (3., 2.));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    let cut = Buff {
+        key: "sfsui_power_slash_debuff".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    b.add_buff(a, None, cut).unwrap().unwrap();
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+}
+
+fn cells(b: &mut BattleController, s: &SelectorRef) -> Vec<(i32, i32)> {
+    let tiles = b.find_tiles_at(s, (0., 0.));
+    tiles.into_iter().map(|at| (at.row, at.col)).collect()
+}
+
+#[test]
+fn b5_sfsui_takes_the_lowland_of_the_second_column_to_its_right() {
+    let (mut b, [.., owner], s) = sfsui(6808672791641071168);
+    b.set_position(owner, (2., 3.));
+    let map = b.map();
+    let (height, width) = (map.height as i32, map.width as i32);
+    let expected: Vec<_> = (0..height)
+        .filter(|&row| !b.tile(crate::stage::GridPosition { row, col: 4 }).highland)
+        .map(|row| (row, 4))
+        .collect();
+    assert!(!expected.is_empty() && expected.len() < height as usize);
+    assert_eq!(cells(&mut b, &s), expected);
+    b.set_position(owner, (width as f32 - 1., 3.));
+    assert!(cells(&mut b, &s).is_empty());
+}
+
+#[test]
+fn b5_sfsui_goes_right_until_an_operator_or_from_no_highland() {
+    use crate::stage::GridPosition;
+    let (mut b, [a, _, owner], s) = sfsui(2069231303352262208);
+    // Two columns to the right of (3, 1), in the row of the first operator and the two around it.
+    let width = b.map().width as i32;
+    b.set_position(owner, (1., 3.));
+    let row = |b: &mut BattleController, s: &SelectorRef, row| {
+        let tiles = cells(b, s).into_iter();
+        tiles
+            .filter(|at| at.0 == row)
+            .map(|at| at.1)
+            .collect::<Vec<_>>()
+    };
+    for col in 3..width {
+        b.tile_mut(GridPosition { row: 3, col }).highland = false;
+    }
+    assert_eq!(row(&mut b, &s, 3), [3, 4]);
+    // Neither one that is not of the default category nor one of its own side ends the row; the latter keeps its tile.
+    b.character_mut(a).category = 2;
+    let whole: Vec<_> = (3..width).collect();
+    assert_eq!(row(&mut b, &s, 3), whole);
+    let side = b.unit(a).side;
+    b.unit_mut(a).side = b.unit(owner).side;
+    let without: Vec<_> = (3..width).filter(|&col| col != 5).collect();
+    assert_eq!(row(&mut b, &s, 3), without);
+    b.unit_mut(a).side = side;
+    // Only the first tile must be lowland.
+    b.tile_mut(GridPosition { row: 3, col: 4 }).highland = true;
+    assert_eq!(row(&mut b, &s, 3), whole);
+    b.tile_mut(GridPosition { row: 3, col: 3 }).highland = true;
+    assert!(row(&mut b, &s, 3).is_empty());
+}
+
+/// The trigger of the token that the mandra calls asks its selector for tiles.
+#[test]
+fn b5_mandra_finds_every_tile_with_the_selector_of_the_input_alone() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1523_mandra",
+        2381605633716693809,
+    );
+    let class = b.selector(&s).class.clone();
+    assert!(class.finds_tiles() && class.finds_units());
+    let mut tiles = vec![b.grid(other), b.grid(owner)];
+    let before = tiles.clone();
+    assert!(class.validates_tile(&b, b.selector(&s), tiles[0]));
+    class.post_filter_tiles(&mut b, &s, &mut tiles);
+    assert_eq!(tiles, before);
+    // Of the units it still keeps the input alone.
+    b.selector_mut(&s).input = Some(other);
+    assert_eq!(left(&mut b, &s, vec![owner, other]), [other]);
 }
 
 /// 2B08DD4: cold, then neither, then frozen, and among equals the hatred.

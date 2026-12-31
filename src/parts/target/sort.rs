@@ -355,6 +355,18 @@ pub(in crate::parts) fn not_stunned(
     by_hatred(b, id, Fp::default())
 }
 
+/// ONLY_LEVITATED_HATRED_DES 2B04CF0
+pub(in crate::parts) fn levitated(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    if !b.unit(id).has(crate::entity::Flag::Levitate) {
+        return None;
+    }
+    hatred_des(b, id, source)
+}
+
 /// BLOCK_COUNT_DES 2B06990: capacity, not the number currently blocked.
 pub(in crate::parts) fn block_count(
     b: &mut BattleController,
@@ -630,6 +642,16 @@ pub(in crate::parts) fn wounded_random(
 /// RANDOM 2B05E18: one draw of `randomImp` for each candidate, be it the only one.
 pub(in crate::parts) fn random(battle: &mut BattleController, _: InstanceId, _: &Reference) -> Own {
     plain(Fp::from_float(battle.random_imp().value()))
+}
+
+/// STAY_STILL_RANDOM 2B0A2F4: whoever moves takes a random number too.
+pub(in crate::parts) fn still_random(
+    battle: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let weights = random(battle, id, source);
+    weights.filter(|_| crate::parts::node::condition::stays_still(battle, id))
 }
 
 /// MASS_DES 2B08048, then the hatred.

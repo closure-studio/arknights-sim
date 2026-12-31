@@ -35,6 +35,10 @@ COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'Fx
             'FunnelHitEffect',
             # 338A14C sets a parameter of its own Animator from the board of a buff (3387BBC).
             'SetAnimatorFloatByCondition', 'BuffProgressFloatSource',
+            # 338B9FC, 338BBBC, 338BC9C: only the color of its owner, held while it plays.
+            'ColorModifier',
+            # 3E6E610, Start alone: the colors of its own mesh.
+            'MeshColorizer',
             # 33B4360 only sets a trigger of its own Animator (33B4504), whose hashes 33B450C and 33B4654 make.
             'TriggerAnimatorWhenFinish',
             # 33A8008 tweens itself to a card (33A86C8); its end 33A84B0 only tells the interface (33A85DC, event 21).
@@ -281,7 +285,7 @@ class Check:
                    and sum(s in ROOTS for s in scripts) == 1
                    and ('EffectData_Projectile' not in scripts or 'ProjectileEffect' in scripts)
                    and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer',
-                                                                       'FollowTileHeight', 'EffectData_Projectile',
+                                                                       'FollowTileHeight', 'EffectData_Projectile', 'EffectData_Advanced',
                                                                        'SyncEffectScaleWithAuraRangeRadius',
                                                                        'EffectRandomRotate'},
                    f'actions: unverified component or missing child of {key}')

@@ -668,6 +668,11 @@ fn shipped_component_readers() {
             -8124825205455715790,
         ),
         (
+            "WdslmsStandAbility",
+            "enemy_1542_wdslm",
+            -3648310526488036544,
+        ),
+        (
             "SummonEnemyToTileAbility",
             "enemy_1141_merbow",
             -974275331335665197,
@@ -843,6 +848,21 @@ fn shipped_component_readers() {
             "ToggleablePassiveAbilityGroup",
             "char_4195_radian",
             -7494231062172046021,
+        ),
+        (
+            "ListenAmmoConsumeAbility",
+            "char_1041_angel2",
+            4674012643549766895,
+        ),
+        (
+            "Angel2CharacterMenuRelativeAbility",
+            "char_1041_angel2",
+            -473707941537520401,
+        ),
+        (
+            "MultiRangedAttackWithResetSpellCnt",
+            "char_1035_wisdel",
+            2275143083200507359,
         ),
     ] {
         assert!(names.remove(name), "{name}");

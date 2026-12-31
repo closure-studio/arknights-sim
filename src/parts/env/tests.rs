@@ -406,15 +406,47 @@ fn a_script_of_an_environment_knows_a_rally_point_from_another_device() {
         let own = |rally| TokenData { rally, ..PLAIN };
         Arc::make_mut(&mut b.running_game().run).squad[data].token = rally.map(own);
         assert_eq!(run(&mut b, id, &ask, &[]).0, rally == Some(true));
+        // 32F66BC: its mode is the other category, which a unit of another class can have too.
+        let mode = ("_checkIsInRallyPointMode", Value::from(true));
+        let waits = node("enemy_mhrors_clean_area", "IsRallyPoint", &[mode]).unwrap();
+        assert!(!run(&mut b, id, &waits, &[]).0);
+        b.character_mut(id).category = 2;
+        assert_eq!(run(&mut b, id, &waits, &[]).0, rally == Some(true));
     }
-    let mode = ("_checkIsInRallyPointMode", Value::from(true));
-    let refused = node("enemy_mhrors_clean_area", "IsRallyPoint", &[mode]);
-    assert!(
-        refused
-            .unwrap_err()
-            .to_string()
-            .contains("InRallyPointMode")
-    );
+}
+
+/// 335A450, 2888570 and 2889948: only the asked area comes back, at once and with a device a second later.
+#[test]
+fn an_area_that_a_boss_level_hides_comes_back_by_its_number() {
+    let key = "env_act42side_level_ctrl";
+    let (one, two) = (Grid { row: 1, col: 2 }, Grid { row: 2, col: 8 });
+    let number = |key, value| (key, V::Number(value));
+    let show = node("hlctrl_a[show_next]", "Act42SideShownMapHiddenArea", &[]).unwrap();
+    for boss in [true, false] {
+        let board = [
+            number("level", if boss { 1. } else { 0. }),
+            ("rect_1", V::String("(1,2),(1,2)".into())),
+            ("rect_2", V::String("(2,8),(2,8)".into())),
+        ];
+        let (mut b, id, _) = neighbours(managers(key, &board).unwrap(), |_| {});
+        let before = [one, two].map(|at| b.tile(at).conditions);
+        assert_eq!(before == [16; 2], boss);
+        assert_eq!(run(&mut b, id, &show, &[number("rect_index", 1.)]).0, boss);
+        assert!(!run(&mut b, id, &show, &[number("rect_index", 3.)]).0);
+        assert!(!run(&mut b, id, &show, &[]).0);
+        if boss {
+            assert_eq!(b.tile(two).conditions, 16);
+            let own = b.tile(one);
+            assert_ne!(own.conditions, 16);
+            assert!(own.passable != 0);
+            // Whatever has changed them within the second is undone.
+            b.tile_mut(one).conditions = 256;
+            frames(&mut b, 25);
+            assert_eq!(b.tile(one).conditions, 256);
+            frames(&mut b, 10);
+            assert_ne!(b.tile(one).conditions, 256);
+        }
+    }
 }
 #[test]
 fn fever_ensure_creates_the_manager_once_without_a_buff_owner() {

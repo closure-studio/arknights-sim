@@ -1,7 +1,7 @@
 use super::{Site, find, flag, one_of, optional_key, target};
 use crate::engine::{
-    Attribute, BattleController, BlackboardValue, By, EnemyState, Flag, Fp, OptionsData,
-    PlayerSide, Reason, TargetOptions,
+    Attribute, BattleController, BlackboardValue, By, EnemyState, Flag, Fp, InstanceId,
+    OptionsData, PlayerSide, Reason, TargetOptions,
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
@@ -149,6 +149,22 @@ enum Threshold {
     Board(String, f32),
 }
 
+/// 27BA584, 2B8AE5C, 2BC2F44: Trap -> true; Enemy -> (!Move || hanging) && !Blink && !Unbalance && !Born && !Reborn.
+pub(in crate::parts) fn stays_still(b: &BattleController, id: InstanceId) -> bool {
+    if b.unit(id).class.token_data().is_some_and(|t| t.trap) {
+        return true;
+    }
+    if !b.is_enemy(id) {
+        return false;
+    }
+    let e = b.enemy(id);
+    let state = e.state();
+    (!matches!(state, Some(EnemyState::Move)) || e.move_hanging())
+        && !matches!(
+            state,
+            Some(EnemyState::Blink | EnemyState::Unbalance | EnemyState::Born | EnemyState::Reborn)
+        )
+}
 pub(in crate::parts) fn route_end(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::RouteEnd(target(o, "_targetType")?)))
 }
@@ -1602,27 +1618,10 @@ impl ActionNode for Condition {
             Self::Resistable(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| crate::parts::target::sort::has_resistable(b, id)),
-            // 32F26D4, 27BA584, 2B8AE5C, 2BC2F44: Trap -> true; Enemy -> (!Move || hanging) && !Blink && !Unbalance && !Born && !Reborn.
-            Self::StayStill(who) => b.action_target(s, *who).is_some_and(|id| {
-                if b.unit(id).class.token_data().is_some_and(|t| t.trap) {
-                    return true;
-                }
-                if !b.is_enemy(id) {
-                    return false;
-                }
-                let e = b.enemy(id);
-                let state = e.state();
-                (!matches!(state, Some(EnemyState::Move)) || e.move_hanging())
-                    && !matches!(
-                        state,
-                        Some(
-                            EnemyState::Blink
-                                | EnemyState::Unbalance
-                                | EnemyState::Born
-                                | EnemyState::Reborn
-                        )
-                    )
-            }),
+            // 32F26D4
+            Self::StayStill(who) => b
+                .action_target(s, *who)
+                .is_some_and(|id| stays_still(b, id)),
             // 32D17F0, 27AF360: CheckTargetEpIsFull::Execute and Entity::get_epIsFull.
             Self::EpFull(who, element) => b.action_target(s, *who).is_some_and(|id| {
                 let max = b.max_ep(id);

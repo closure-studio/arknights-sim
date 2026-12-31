@@ -217,7 +217,7 @@ fn free_card(b: &mut B, key: &str, card: CardRef, without_sp: bool) {
         given: AbilityBuff { data, board },
         in_hand: false,
         off_hand: false,
-        next: false,
+        next: true,
         ignore_special: false,
         on_switch: true,
     });

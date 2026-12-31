@@ -26722,6 +26722,15 @@
       ],
       "children": []
     },
+    "common_invisible": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "ColorModifier",
+        "PauseEffectIf"
+      ],
+      "children": []
+    },
     "common_invisible_02": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [
@@ -59473,6 +59482,14 @@
       "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_mirbst_b_skill_01_trail": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_15.694873.ab",
+      "scripts": [
+        "EffectData_Advanced",
+        "ProjectileEffect"
       ],
       "children": []
     },
@@ -153753,6 +153770,18 @@
       "bundle": "battle/prefabs/effects/tile.5eca8b.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tile_end_special": {
+      "bundle": "battle/prefabs/effects/tile.5eca8b.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FxDelay",
+        "MeshColorizer",
+        "MeshColorizer",
+        "MeshColorizer",
+        "MeshColorizer"
       ],
       "children": []
     },
