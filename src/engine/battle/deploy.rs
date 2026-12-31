@@ -391,7 +391,7 @@ impl BattleController {
         self.check_cell(at, check, ignore_advanced)
     }
     // 2996D04 asks the live bottom's build condition, not the incoming card's try-overlap switch.
-    fn accepts_build(&self, at: Grid, d: &CharacterData, manual: bool) -> bool {
+    pub(crate) fn accepts_build(&self, at: Grid, d: &CharacterData, manual: bool) -> bool {
         self.bottom(at)
             .filter(|&id| self.alive_or_dying(id))
             .is_none_or(|id| self.can_overlap(at, d, &self.character(id).build_condition, manual))

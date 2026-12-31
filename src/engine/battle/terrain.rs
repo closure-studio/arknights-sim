@@ -173,6 +173,10 @@ impl B {
             holds.retain(|(k, _)| k != key);
         }
     }
+    /// Tile.FinishHoldEffect 299AF3C, whatever their keys.
+    pub(crate) fn finish_tile_effects(&mut self, g: Grid) {
+        self.live(g).holds.clear();
+    }
     pub(crate) fn share_tile_effect(
         &mut self,
         g: Grid,
