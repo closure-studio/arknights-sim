@@ -587,6 +587,67 @@ fn cnvber_drains_only_a_marked_walker_in_the_circle() {
     reject(key, Event::BuffStart, "_postFilter", |l| {
         l[0]["_limitCount"] = json!(true);
         l[0]["_count"] = json!(1);
-        l[0]["_postFilter"] = json!("HATRED_DES_SLEEPING_LAST_EXCLUDE_SLEEP_IMMUNE");
+        l[0]["_postFilter"] = json!("HP_RATIO_ASC");
     });
+}
+
+/// 31C88E8 ranks only with `_limitCount`, which the shipped node leaves off; 2B07794 puts who sleeps last and
+/// drops who is immune to it.
+#[test]
+fn cnvber_drains_all_in_the_circle_but_under_a_limit_the_sleeping_last() {
+    let key = "enemy_cnvber[sp]";
+    let data = enemy_data("enemy_10039_cnvber");
+    let bb = &data.skills[0].board.as_ref().unwrap().blackboard;
+    let sleep = |combos, combo_immunes| {
+        let mut data = BuffData::from(Buff {
+            key: "sleep".into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        });
+        data.masks.combos = combos;
+        data.masks.combo_immunes = combo_immunes;
+        Arc::new(data)
+    };
+    let (asleep, immune) = (sleep(1, 0), sleep(0, 1));
+    // Whether the hated and the other one lose SP, with what each of them has.
+    let drained = |limit: Option<i32>, given: [Option<&Arc<BuffData>>; 2]| {
+        let loaded = read(key, Event::BuffStart, &["enemy_cnvber[fire]"], |l| {
+            l[0]["_postFilter"] = json!("HATRED_DES_SLEEPING_LAST_EXCLUDE_SLEEP_IMMUNE");
+            if let Some(count) = limit {
+                l[0]["_limitCount"] = json!(true);
+                l[0]["_count"] = json!(count);
+            }
+        });
+        let (mut b, hated, other) = pair(loaded.unwrap());
+        for (id, given) in [hated, other].into_iter().zip(given) {
+            let mark = Buff {
+                key: "enemy_cnvfire[passive]".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            };
+            b.add_buff(id, None, mark).unwrap().unwrap();
+            let sp = &mut b.unit_mut(id).sp;
+            sp.max = 10;
+            sp.kinds = 1;
+            sp.set(Fp::from(5));
+            if let Some(data) = given {
+                b.create_buff((id, Some(id)), data, Blackboard::default(), None, None)
+                    .unwrap();
+            }
+        }
+        b.unit_mut(hated)
+            .overwrite(Attribute::TauntLevel, Fp::from(1));
+        attach(&mut b, other, other, key, bb.clone());
+        [hated, other].map(|id| b.unit(id).sp.value() == Fp::from(2))
+    };
+    let (asleep, immune) = (Some(&asleep), Some(&immune));
+    assert_eq!(drained(None, [asleep, immune]), [true, true]);
+    assert_eq!(drained(Some(1), [None, None]), [true, false]);
+    assert_eq!(drained(Some(1), [asleep, None]), [false, true]);
+    assert_eq!(drained(Some(2), [asleep, None]), [true, true]);
+    assert_eq!(drained(Some(1), [asleep, asleep]), [true, false]);
+    assert_eq!(drained(Some(1), [asleep, immune]), [true, false]);
+    assert_eq!(drained(Some(2), [asleep, immune]), [true, false]);
 }

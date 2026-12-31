@@ -1568,6 +1568,7 @@ fn enemy_options_filter_before_the_limit_and_the_trigger_checks_visibility() {
                 "_filterByEnemiesKey":false, "_checkReachableToOwner":false,
                 "_checkOwnerCanBlockEnemy":false, "_filterUnbalance":false,
                 "_filterNotInUnbalance":false, "_filterAbnormalImmune":false,
+                "_abnormalFlagImmune":0,
                 "_filterEnemyMassLevel":false, "_enemyLevelMask":mask, "_motionMask":3,
                 "_applyWay":255, "_allowNoneApplyWay":true, "_filterByEnemiesMode":false,
                 "_enemyMode":0, "_filterByEnemiesTag":false, "_enemyTag":"",
