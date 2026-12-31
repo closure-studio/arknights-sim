@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"token_10007_phatom_twin_sale#4_SkeletonData","pathID":982476966394072476},
+"skeletonJSON":{"name":"token_10007_phatom_twin_sale#4.skel","pathID":-6843124570344810742},
+"hash":"qAjNOIi9L2Z5+/OtH/p6ToZhBYg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f5dddde",[["3e888889","OnAttack"]]],
+["Attack_2","3f666666",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill","3f800000",[["00000000","OnAttack"],["3e888889","OnStart"],["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

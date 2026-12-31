@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_271_spikes_winter#2_SkeletonData","pathID":8407786264872978260},
+"skeletonJSON":{"name":"char_271_spikes_winter#2.skel","pathID":5404162758168376221},
+"hash":"wknzZqDEzh1nMmzgxoXjdzr1mOA",
+"version":"3.8.99",
+"animations":[
+["Attack_01","3faaaaab",[["3f111111","OnAttack"]]],
+["Combat","3faaaaab",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f4ccccd",[]],
+["Idle","40c00000",[]],
+["Skill_01","3faaaaab",[["3f111111","OnAttack"],["3f555555","OnAttack"]]],
+["Skill_02","3faaaaab",[["3f111111","OnAttack"]]],
+["Start","3f555555",[["3e6eeeef","OnStart"]]]
+]
+}

@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_358_lisa_epoque#22_SkeletonData","pathID":6772121564571402814},
+"skeletonJSON":{"name":"char_358_lisa_epoque#22.skel","pathID":-5463240076549211054},
+"hash":"3xI2pf/wt9oqbyrNwMSVSFhj6hE",
+"version":"3.8.99",
+"animations":[
+["Attack","3fb77777",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f777777",[]],
+["Idle","4105ddde",[]],
+["Skill2","3fddddde",[["3f4ccccd","OnAttack"]]],
+["Skill3_Begin","3f000000",[]],
+["Skill3_End","3f666666",[]],
+["Skill3_Loop","3f911111",[["3f111111","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

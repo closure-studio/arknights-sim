@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_366_acdrop_summer#21_SkeletonData","pathID":4509101177099616199},
+"skeletonJSON":{"name":"char_366_acdrop_summer#21.skel","pathID":-3669497623362260957},
+"hash":"v+YRlRHa41P3AIdXOk6eORglyPg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40555555",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

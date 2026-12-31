@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_332_archet_shining#1_SkeletonData","pathID":-1355561693830182764},
+"skeletonJSON":{"name":"char_332_archet_shining#1.skel","pathID":-7660744943698751361},
+"hash":"je7/uuX8hQTxKiDneJg/ikY3+cs",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill_1","3f99999a",[["3f111111","OnAttack"]]],
+["Skill_2","3faaaaab",[["3f333333","OnAttack"]]],
+["Skill_3","3f9dddde",[["3f088889","OnAttack"]]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

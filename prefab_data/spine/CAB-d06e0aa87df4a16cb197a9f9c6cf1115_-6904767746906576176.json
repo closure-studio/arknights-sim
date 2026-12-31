@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_106_franka_ncg#1_SkeletonData","pathID":-6904767746906576176},
+"skeletonJSON":{"name":"char_106_franka_ncg#1.skel","pathID":-3153072325973320167},
+"hash":"3plhCAc4oUtTFF3Oas1KQTG03Zg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40666666",[]],
+["Skill","3f955555",[["3eeeeeef","OnAttack"]]],
+["Skill_Down","3f955555",[["3eeeeeef","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

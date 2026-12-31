@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_101_sora_epoque#17_SkeletonData","pathID":7791152898718876033},
+"skeletonJSON":{"name":"char_101_sora_epoque#17.skel","pathID":8718323585785870348},
+"hash":"8C0UcB+/1/96O24oBq81ffDG1nU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[["00000000","beat"]]],
+["Die","3f800000",[["00000000","beat"]]],
+["Idle","412aaaab",[["00000000","beat"],["40b9999a","beat"],["412aaaab","beat"]]],
+["Start","405dddde",[["00000000","beat"],["3eddddde","beat"],["3f5dddde","beat"],["3fa66666","beat"],["3fddddde","beat"],["400aaaab","beat"],["40266666","beat"],["40422222","beat"],["40555555","beat"],["405dddde","beat"]]],
+["Stun","3f800000",[]]
+]
+}

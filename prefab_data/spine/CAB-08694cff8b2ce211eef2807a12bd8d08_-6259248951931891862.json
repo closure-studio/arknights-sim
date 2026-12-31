@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_341_sntlla_summer#15_SkeletonData","pathID":-6259248951931891862},
+"skeletonJSON":{"name":"char_341_sntlla_summer#15.skel","pathID":-2438089262181318264},
+"hash":"2X7sCOLNgfteRF/BYeXdQ3PgYhA",
+"version":"3.8.99",
+"animations":[
+["Attack","4039999a",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Skill_Begin","3f000000",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Loop","3f800000",[["00000000","OnAttack"]]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

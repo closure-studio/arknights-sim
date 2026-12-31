@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_4119_wanqin_epoque#41_SkeletonData","pathID":3771380543926808323},
+"skeletonJSON":{"name":"char_4119_wanqin_epoque#41.skel","pathID":-3302129116121767559},
+"hash":"wfFeL9+c2fw7wE9Mo/L97ZlTKg8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f9dddde",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_Begin","3f19999a",[]],
+["Skill_End","3e99999a",[]],
+["Skill_Loop","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

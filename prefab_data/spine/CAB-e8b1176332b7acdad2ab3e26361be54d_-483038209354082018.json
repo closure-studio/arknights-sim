@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_400_weedy_snow#2_SkeletonData","pathID":-483038209354082018},
+"skeletonJSON":{"name":"char_400_weedy_snow#2.skel","pathID":475628360036857036},
+"hash":"U7lB8etQxRzvXsFT/EFtAuDyvW4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill","3f99999a",[["3eeeeeef","OnAttack"]]],
+["Skill_3","3f955555",[["3eaaaaab","OnAttack"]]],
+["Skill_2_Attack","3f800000",[["3e4ccccd","OnAttack"]]],
+["Skill_2_Begin","3e6eeeef",[]],
+["Skill_2_Idle","3faaaaab",[]]
+]
+}

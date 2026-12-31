@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_201_moeshd_summer#4_SkeletonData","pathID":-1567136313611338051},
+"skeletonJSON":{"name":"char_201_moeshd_summer#4.skel","pathID":-6871930716895555292},
+"hash":"xQbXJrtQUqud8sMtpvPgjyu/89k",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

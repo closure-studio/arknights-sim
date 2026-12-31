@@ -77,6 +77,27 @@ impl Ammunition {
         })
     }
 
+    /// AbilityEventCounter::ManualTriggerCountEvent (31219C4) via CastSkillWithLimitTimes.currentProgressSource.
+    pub(crate) fn manual_trigger_count_event(b: &mut Battle, id: crate::engine::InstanceId) {
+        let mode = b.unit(id).mode_index();
+        let Some((a, i)) = b
+            .skill(id)
+            .state
+            .own
+            .find::<Self>()
+            .and_then(|ammo| ammo.current(mode))
+        else {
+            return;
+        };
+        if !b.affecting(&a) {
+            return;
+        }
+        if let Some(event) = b.behaviour::<Count>(&a, i).event {
+            let class = b.ability(&a).behaviours[i].class.clone();
+            class.event(b, &a, i, event);
+        }
+    }
+
     // 2A66414, 311FD00: only the sum across modes is capped.
     pub(in crate::parts) fn remaining(&self, b: &Battle) -> i32 {
         let Some((_, a, i)) = self.sources.first() else {

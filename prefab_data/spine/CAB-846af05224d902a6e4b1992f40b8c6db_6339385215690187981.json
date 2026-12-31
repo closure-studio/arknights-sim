@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_188_helage_boc#2_SkeletonData","pathID":6339385215690187981},
+"skeletonJSON":{"name":"char_188_helage_boc#2.skel","pathID":-2012073381422268886},
+"hash":"YFPRR8QuSLF7eAhXaRkNMs8eq6w",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Skill","3faaaaab",[["3f111111","OnAttack"],["3f333333","OnAttack"]]],
+["Skill_2","3f955555",[["3f19999a","OnAttack"],["3f2aaaab","OnAttack"]]],
+["Skill_3_Begin","3e4ccccd",[]],
+["Skill_3_End","3e4ccccd",[]],
+["Skill_3_Loop","3fa22222",[["3eaaaaab","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

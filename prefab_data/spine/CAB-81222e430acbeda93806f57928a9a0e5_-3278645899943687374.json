@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_115_headbr_marthe#2_SkeletonData","pathID":-3278645899943687374},
+"skeletonJSON":{"name":"char_115_headbr_marthe#2.skel","pathID":-5737050174197618724},
+"hash":"lrA88fQou58GGAuG2nQcMY5imiQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3fb77777",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","404ccccd",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

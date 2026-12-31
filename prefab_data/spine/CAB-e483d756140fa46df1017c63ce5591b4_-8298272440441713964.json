@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_185_frncat_wild#7_SkeletonData","pathID":-8298272440441713964},
+"skeletonJSON":{"name":"char_185_frncat_wild#7.skel","pathID":-6676171011704884315},
+"hash":"yz4hQ5VtaGe4v0z5cRjMNPlt/Xc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eeeeeef","OnAttack"]]],
+["Attack_2","3f99999a",[["3ebbbbbc","OnAttack"],["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

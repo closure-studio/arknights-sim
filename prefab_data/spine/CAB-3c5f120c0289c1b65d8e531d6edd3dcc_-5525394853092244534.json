@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_226_hmau_nian#4_SkeletonData","pathID":-5525394853092244534},
+"skeletonJSON":{"name":"char_226_hmau_nian#4.skel","pathID":8518111388963847811},
+"hash":"hItJslBqlMNIgtEpz039U3flPzQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill","3f800000",[["3ecccccd","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_349_chiave_race#2_SkeletonData","pathID":8878111376749059661},
+"skeletonJSON":{"name":"char_349_chiave_race#2.skel","pathID":-6062874695409148263},
+"hash":"jt2Mto/GKuDU55xvX/990HpjRGg",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa22222",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill","3faaaaab",[["3f2aaaab","OnAttack"]]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4163_rosesa_game#7_SkeletonData","pathID":8354683205166733074},
+"skeletonJSON":{"name":"char_4163_rosesa_game#7.skel","pathID":-3842918701692654817},
+"hash":"BQBTmSNxknIkzAVzVj41JXSb6/c",
+"version":"3.8.99",
+"animations":[
+["Attack","3feaaaab",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3feaaaab",[["3eddddde","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Idle","402aaaab",[]],
+["Skill_2_Loop","3fc00000",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

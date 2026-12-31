@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_240_wyvern_game#4_SkeletonData","pathID":9084355958816237656},
+"skeletonJSON":{"name":"char_240_wyvern_game#4.skel","pathID":-5990928168656375576},
+"hash":"v0FbhyzOwuCNxItGCIrgDFxy/kY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

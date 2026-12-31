@@ -32,9 +32,20 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 /tmp/prefab-venv/bin/python tools/prefab-export/export.py <安装包> <拉取目录> <新目录> --records tests/prefab_records.txt
 ```
 
-要全部战斗资源时加 `--all`：所有敌人、干员、召唤物和装置、技能、模组、弹道、地块、全局 Buff、环境系统、动态能力，以及它们的烘焙和骨架，不看两份名单。只改外观的皮肤（名字带 `#`）不导。缺包时照常导出其余记录，缺的包列为 `to pull`。约 6 分钟，输出约 210 MB。
+要全部战斗资源时加 `--all`：所有敌人、干员、召唤物和装置、技能、模组、弹道、地块、全局 Buff、环境系统、动态能力，以及它们的皮肤、烘焙和骨架，不看两份名单。包括名字带 `#` 的资源；皮肤可能改变事件和挂点。缺包时照常导出其余记录，缺的包列为 `to pull`。
 
 `globalbuff`、`envsystem`、`dynamicability` 三类目前只有导出和检查，`src/stage/prefab.rs` 还不能读取。
+
+## 补导皮肤
+
+已有不含 `#` 的全量导出及 `spine_mix.json` 时，在同版副本上追加。末尾可列单位 ID（召唤物需单列），不列就补齐其余包；同时补导 `#` 弹道。按原 `bundles.txt` 复核索引和共用包；新增包的字节数和 SHA-256 写入 `prefab_data/skin_bundles.txt`，摘要写入 `manifest.source`。不替换已有记录。
+
+```sh
+/tmp/prefab-venv/bin/python tools/prefab-export/skins.py <安装包> <拉取目录> docs/evidence/stage/bundles.txt <新目录>/prefab_data
+python3 tools/prefab-export/check.py <新目录>/prefab_data
+```
+
+`skins/character/<单位>/<皮肤>.prefab` 与对应烘焙都以 `<单位>_<皮肤>` 为键，保留重复的单位 ID。干员取 `tmplId` 或 `charId`，皮肤取小写 `battleSkin.skinOrPrefabId`；召唤物取 `tokenSkinMap` 的 `tokenId` 和小写 `tokenSkinId`。无动画的 `EmptyAnimator` 没有烘焙或骨架。装置主题仍用 `skins/trap/` 下的文件名，不加单位前缀。动作索引只证明原键，不证明可选皮肤的 `_replaceEffectPairs` 目标；读取皮肤时必须另行核对替换。
 
 ## 单位动作特效
 
@@ -53,6 +64,9 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 # 补导弹道拖尾、背面切换和光环范围特效；背面子键已在索引中。
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
   archet_skill_03_trail archet_skill_01_start_02 enemy_lrmm_center_01 enemy_lrmm_range_01
+# 按增益层数切换的多子特效，自动递归核验切换特效和每个候选。
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data common_061_numb_01
+/tmp/prefab-venv/bin/python tools/prefab-export/test_actions.py
 python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/actions <新目录>/prefab_data/actions
 ```
@@ -63,7 +77,9 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --all data
 ```
 
-只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或 `ProjectileEffect`（随机转角取自 `UnityEngine.Random`，33B7FD8）。根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、`SyncEffectScaleWithAuraRangeRadius`（只读光环半径，缩放特效）、`SwitchableBackEffect`（检查 `_backEffect` 子键）、即时的 `OnPlayEmitter`、结束时发出全部子特效的 `OnFinishEmitter`、`RandomEmitter`、`LineEffectEmitterDynamic`、即时粒子根上的单个 `EmitterRandomGroup`（按原顺序保留候选，所有子键必须无战斗随机步骤）和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、弹道特效、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
+只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或 `ProjectileEffect`（随机转角取自 `UnityEngine.Random`，33B7FD8）。根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、`SyncEffectScaleWithAuraRangeRadius`（只读光环半径，缩放特效）、`SwitchableBackEffect`（检查 `_backEffect` 子键）、即时的 `OnPlayEmitter`、结束时发出全部子特效的 `OnFinishEmitter`、`RandomEmitter`、`LineEffectEmitterDynamic`、即时粒子根上的单个 `EmitterRandomGroup`（按原顺序保留候选，所有子键必须无战斗随机步骤）和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、弹道特效、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的默认皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
+
+`SwitchableMultiEffectByBuffStackCnt` 按层数取第一个满足比较条件的候选（33ADB4C–33ADC20），没有随机选择。索引按 `GatherEffects`（33AE01C）顺序收录非空的 `_switchEffect` 和 `_effects[].effect`；任一子键有战斗随机步骤就拒绝。
 
 补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
@@ -125,7 +141,7 @@ adb -s <设备> pull "$remote/<包名>" "<拉取目录>/<包名>"
 ## 检查
 
 - `export.py`：所选的键都须有记录；引用都须落在本包或外部文件；投射物按字段名和按字符串两种选法须一致；所读包内的全部烘焙和 `.skel` 都须能解析，`.skel` 还须恰好读到末字节。
-- `check.py`：不使用导出器代码。核对摘要和文件清单、每个值与类型树、每个引用，并把烘焙事件与 `.skel` 的事件键逐位比较。
+- `check.py`：不使用导出器代码。核对摘要和文件清单、每个值与类型树、每个引用，并把烘焙事件与 `.skel` 的事件键逐位比较。部分 `#` 皮肤有挂点但所有面的烘焙事件表都为空；这种情况下单列只在 `.skel` 有事件的片段数，不填补烘焙数据。非空表仍要求逐项相同。
 - 确定性：用不同的 `PYTHONHASHSEED` 导出两次，`diff -r` 应无输出。
 
 | 文件 | 内容 |

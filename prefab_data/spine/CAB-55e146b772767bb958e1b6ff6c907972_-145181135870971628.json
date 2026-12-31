@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_473_mberry_epoque#14_SkeletonData","pathID":-145181135870971628},
+"skeletonJSON":{"name":"char_473_mberry_epoque#14.skel","pathID":5426585632548991707},
+"hash":"KyWjBanreoiATX9Bvxmo6uK66QE",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","41555555",[]],
+["Skill","3f955555",[["3f111111","OnAttack"]]],
+["Skill1_End","3eddddde",[]],
+["Skill1_Loop","3f800000",[]],
+["Skill1_Start","3eaaaaab",[]],
+["Start","3f911111",[["3e6eeeef","OnStart"]]]
+]
+}

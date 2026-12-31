@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_449_glider_epoque#17_SkeletonData","pathID":-7139570965762714929},
+"skeletonJSON":{"name":"char_449_glider_epoque#17.skel","pathID":-1694560161384904394},
+"hash":"uKU9gE/Io6p+DoFTFta0EdFwOZc",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f666666","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f955555",[]],
+["Idle","402aaaab",[]],
+["Skill","3faaaaab",[["3f2aaaab","OnAttack"]]],
+["Start","3f800000",[["3f2aaaab","OnStart"]]],
+["skill_2_Begin","3f2aaaab",[]],
+["skill_2_End","3eaaaaab",[]],
+["skill_2_Loop","3f800000",[["3eaaaaab","OnAttack"]]]
+]
+}

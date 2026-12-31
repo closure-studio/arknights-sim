@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_196_sunbr_summer#1_SkeletonData","pathID":-2841799439205517963},
+"skeletonJSON":{"name":"char_196_sunbr_summer#1.skel","pathID":1161505872387025791},
+"hash":"+lzFK4DBsk9dsGZToBWdxZXed0c",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Skill","3faaaaab",[["3eddddde","OnAttack"]]],
+["Skill_2_Begin","3f555555",[]],
+["Skill_2_End","3f955555",[]],
+["Skill_2_Loop","40800000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

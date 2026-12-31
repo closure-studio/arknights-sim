@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_209_ardign_snow#1_SkeletonData","pathID":4290602962817026825},
+"skeletonJSON":{"name":"char_209_ardign_snow#1.skel","pathID":7933737530308310527},
+"hash":"LzUfY0eqMNwt96rPRpQUpRBOb/E",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3ebbbbbc","OnStart"]]]
+]
+}

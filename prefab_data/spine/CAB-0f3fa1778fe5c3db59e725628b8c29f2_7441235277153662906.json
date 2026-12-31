@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"token_10053_radian_tower3_game#8_SkeletonData","pathID":7441235277153662906},
+"skeletonJSON":{"name":"token_10053_radian_tower3_game#8.skel","pathID":2175243463766692336},
+"hash":"gwPBx31mrbLvlRlPDCLvhLLF9C4",
+"version":"3.8.99",
+"animations":[
+["Attack","40000000",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Skill_Begin","3eaaaaab",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Idle","3f2aaaab",[]],
+["Skill_Loop","40000000",[["3e6eeeef","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

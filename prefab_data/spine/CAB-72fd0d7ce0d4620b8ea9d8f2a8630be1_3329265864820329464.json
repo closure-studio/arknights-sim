@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_121_lava_sale#9_SkeletonData","pathID":3329265864820329464},
+"skeletonJSON":{"name":"char_121_lava_sale#9.skel","pathID":-6257888840892802985},
+"hash":"PQeeJ+4c3Kt1O29HSUn9eK+TQOw",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc88889",[["3f555555","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40aaaaab",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

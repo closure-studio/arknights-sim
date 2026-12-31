@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4071_peper_whirlwind#5_SkeletonData","pathID":1258815489106114515},
+"skeletonJSON":{"name":"char_4071_peper_whirlwind#5.skel","pathID":-6539677302831668153},
+"hash":"vqFBrIQ4U8lh0IcN4ZYHaAxOa64",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_2_Begin","3e888889",[]],
+["Skill_2_End","3e888889",[]],
+["Skill_2_Idle","3faaaaab",[]],
+["Skill_2_Loop","3f955555",[["3e888889","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

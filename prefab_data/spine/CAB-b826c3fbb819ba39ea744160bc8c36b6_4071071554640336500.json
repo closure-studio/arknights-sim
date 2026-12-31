@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"token_10034_ray_sndbst_summer#22_SkeletonData","pathID":4071071554640336500},
+"skeletonJSON":{"name":"token_10034_ray_sndbst_summer#22.skel","pathID":147025485857878013},
+"hash":"y2cdkOrJseWUgLZgNySrbWkZlXs",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3d888889","OnStart"]]]
+]
+}
