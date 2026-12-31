@@ -1,10 +1,12 @@
 //! Pulling projectiles and the behaviour that pulls on hit.
 use super::class::Link;
 use super::selector::{Choosing, Selected, Selects};
+use crate::engine::ability::BehaviourClass;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
 use crate::engine::{BattleController, Forces, Fp, InstanceId, ObjectPtr, Routine, Step};
-use crate::entity::{Aim, PartRef, States};
+use crate::entity::{AbilityRef, Aim, PartRef, PartState, States};
 use crate::math::{DIRECTIONS, Vec2, norm};
+use std::sync::Arc;
 
 /// One of them that pulls an enemy to a place, with the force that it has from afar.
 #[derive(Clone, Copy)]
@@ -26,7 +28,7 @@ impl Pull {
         target: InstanceId,
         place: Vec2,
     ) -> Option<Self> {
-        let level = match b.shot_source(by) {
+        let level = match source_of(b, by) {
             Some(source) => b.force_level(source, target, level),
             None => level - b.unit(target).mass_level(),
         };
@@ -78,13 +80,22 @@ impl Pull {
     fn holds(&self, b: &BattleController) -> bool {
         let alive = |id: Option<InstanceId>| id.is_some_and(|id| b.alive(id));
         let by = self.by.lock(b);
-        by.is_some_and(|by| alive(b.shot_source(by))) && alive(self.target.lock(b))
+        by.is_some_and(|by| alive(source_of(b, by))) && alive(self.target.lock(b))
+    }
+}
+
+/// Who has launched the projectile `by`; PullCastTargets pulls by its owner itself.
+fn source_of(b: &BattleController, by: InstanceId) -> Option<InstanceId> {
+    if b.is_projectile(by) {
+        b.shot_source(by)
+    } else {
+        Some(by)
     }
 }
 
 /// CheckTargetWithinBlockRange 2BFA868, shrunk.
 fn within_block(b: &BattleController, by: ObjectPtr, target: InstanceId) -> bool {
-    let source = by.lock(b).and_then(|by| b.shot_source(by));
+    let source = by.lock(b).and_then(|by| source_of(b, by));
     let source = source.filter(|&source| !b.is_enemy(source));
     source.is_some_and(|source| b.within_block_range(source, target, 0.05))
 }
@@ -195,6 +206,104 @@ impl ProjectilePart for PullsTarget {
     }
     fn stopped(&self, b: &mut BattleController, me: PartRef) {
         let_go(b, me.projectile, false);
+    }
+}
+
+/// PullCastTargets, beside an ability: its owner pulls each enemy that a spell reaches.
+#[derive(Debug)]
+pub(crate) struct PullsCast {
+    pub offset: f32,
+    pub duration: f32,
+    pub key: Arc<str>,
+    pub forces: Forces,
+}
+/// m_pullForceLevel and m_pullRemainingTimeList.
+#[derive(Clone, Default)]
+struct Casts {
+    level: i32,
+    left: Vec<Fp>,
+}
+impl BehaviourClass for PullsCast {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Casts::default())
+    }
+    /// 3147E9C.
+    fn init(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        b.behaviour_mut::<Casts>(a, i).left.clear();
+    }
+    /// 3147DF4: without the key it keeps the level.
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        if let Some(level) = b.board(Some(&b.ability(a).board)).int(&self.key) {
+            b.behaviour_mut::<Casts>(a, i).level = level;
+        }
+    }
+    /// 3148198.
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, dt: Fp) {
+        for left in &mut b.behaviour_mut::<Casts>(a, i).left {
+            *left = (*left - dt).max(Fp::from(0));
+        }
+    }
+    /// 3147F48, then _DoLink 314860C.
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        target: Option<InstanceId>,
+    ) {
+        let Some(target) = target.filter(|&id| b.is_enemy(id)) else {
+            return;
+        };
+        let owner = b.ability_owner(a);
+        let (u, v) = DIRECTIONS[usize::from(b.unit(owner).direction)];
+        let [x, y, _] = b.root_position(owner);
+        let place = (x + u * self.offset, y + v * self.offset);
+        let by = ObjectPtr::new(b, owner);
+        let target = ObjectPtr::new(b, target);
+        let (a, forces) = (a.clone(), self.forces.clone());
+        let duration = Fp::from_float(self.duration);
+        let host = b.ability(&a).behaviours[i].host;
+        let mut waited = false;
+        let mut link: Option<(Pull, usize)> = None;
+        let routine = Routine::new(move |b: &mut BattleController| {
+            if !std::mem::replace(&mut waited, true) {
+                return Step::Yield;
+            }
+            let (Some(owner), Some(whom)) = (by.lock(b), target.lock(b)) else {
+                return Step::Done;
+            };
+            let goes = match &mut link {
+                None => {
+                    let level = b.behaviour::<Casts>(&a, i).level;
+                    // 3148A74: too weak, it ends without EndPull.
+                    let Some(pull) = Pull::new(b, &forces, level, owner, whom, place) else {
+                        return Step::Done;
+                    };
+                    let left = &mut b.behaviour_mut::<Casts>(&a, i).left;
+                    left.push(duration);
+                    link = Some((pull, left.len() - 1));
+                    true
+                }
+                // 31487B8: its time is over.
+                Some((_, at)) if b.behaviour::<Casts>(&a, i).left[*at] <= Fp::from(0) => {
+                    b.stop_pull_early(whom, by);
+                    false
+                }
+                Some((pull, _)) => {
+                    let rests = pull.has_it(b, whom, 0., false);
+                    if rests {
+                        b.stop_pull_early(whom, by);
+                    }
+                    pull.go(b, whom, rests)
+                }
+            };
+            if goes && link.as_ref().is_some_and(|(pull, _)| pull.holds(b)) {
+                return Step::Yield;
+            }
+            b.end_pull(whom, by);
+            Step::Done
+        });
+        b.start_battle_coroutine(Some(host), routine);
     }
 }
 

@@ -257,6 +257,10 @@ fn b3_mutdek_spawns_at_the_place_of_the_board() {
     raw["_tokenToSpawn"] = token["_tokenToSpawn"].clone();
     let list = checked_node(raw.clone(), "_rangeId");
     raw["_validTileBlackboard"] = json!("marked");
+    // projectile_enemy_fthlgj_s2 has the trust under its other name.
+    let inst = raw["_tokenToSpawn"]["inst"].as_object_mut().unwrap();
+    let favor = inst.remove("favorPoint").unwrap();
+    inst.insert("favorBattlePhase".into(), favor);
     let marked = load(json!([raw])).unwrap();
     raw["_validTileBlackboard"] = json!(null);
     raw["_excludeTileInBlackboard"] = json!(true);

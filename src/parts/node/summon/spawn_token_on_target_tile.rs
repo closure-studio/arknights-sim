@@ -119,15 +119,7 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Par
         o.ignore(Unused::Native, &["_tokenToSpawn"]);
         Instance::Board
     } else {
-        let favor = if o.field.value["_tokenToSpawn"]["inst"]
-            .get("favorPoint")
-            .is_some()
-        {
-            "favorPoint"
-        } else {
-            "favorBattlePhase"
-        };
-        Instance::Serialized(crate::parts::unit::token(o, favor)?)
+        Instance::Serialized(crate::parts::unit::token(o, super::favor(o))?)
     };
     let buffs = register(o, site, &instance)?;
     Ok(Box::new(Spawn {

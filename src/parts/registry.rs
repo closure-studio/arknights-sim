@@ -1482,6 +1482,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("TriggerExtraBehaviours", ability::behaviour_link),
     ("BuffTriggerEventCounter", ability::buff_counter),
     ("ActionToOwner", ability::owner_actions),
+    ("PullCastTargets", ability::pulls_cast),
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),
     ("ExtraPassiveBuff", ability::extra_passive),

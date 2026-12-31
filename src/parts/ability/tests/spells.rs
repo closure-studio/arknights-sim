@@ -794,3 +794,55 @@ fn b3_fthlgj_takes_its_tiles_one_by_one() {
     let (seen, tiles) = run(0);
     assert_eq!(seen, [tiles.clone(), tiles.clone(), tiles]);
 }
+
+/// 3147F48, 314860C, 3148198: skchr_acspec_3 pulls whom it hits to half a tile before its owner, for 0.5 seconds.
+#[test]
+fn b3_acspec_pulls_the_targets_of_its_spell() {
+    let run = |force: f32, duration: Option<&str>| {
+        let from = (Skill, "skchr_acspec_3", "MeleeAttack");
+        let mut own = Shipped::open();
+        if let Some(duration) = duration {
+            let field = ("PullCastTargets", "_pullDuration");
+            own.set(from.0, from.1, field, json!(duration));
+        }
+        let (mut b, id, _) = two();
+        let target = loop {
+            if let Some((id, _)) = b.enemies().find(|&(id, _)| b.moves_by_itself(id)) {
+                break id;
+            }
+            assert!(b.fixed_frame_cnt() < 1500);
+            frames(&mut b, 1);
+        };
+        b.unit_mut(id).direction = 3;
+        let [x, y, _] = b.root_position(id);
+        b.set_position(target, (x - 3., y));
+        b.update_current_tile(target, false);
+        b.overwrite_raw(target, Attribute::MassLevel, Fp::from(0), true);
+        let a = attach_of(&own, &mut b, id, from, &[("force", force)]);
+        let behaviours = &b.ability(&a).behaviours;
+        let i = behaviours
+            .iter()
+            .position(|own| format!("{:?}", own.class).contains("PullsCast"));
+        let i = i.unwrap();
+        let class = behaviours[i].class.clone();
+        class.cast_on_target(&mut b, &a, i, Some(target));
+        let by = ObjectPtr::new(&b, id);
+        let mut held = Vec::new();
+        for step in 1..=25 {
+            frames(&mut b, 1);
+            if b.enemy(target).forced.pulls.contains(&by) {
+                held.push(step);
+            }
+        }
+        (held, x - b.root_position(target)[0])
+    };
+    let (held, away) = run(0., None);
+    // Registered in step 1 and begun in step 2. FP(1/30) is a little less than that, so 0.5 seconds take 16 ticks.
+    assert_eq!(held, (2..=16).collect::<Vec<_>>());
+    // By itself it walks less than a tile.
+    assert!(away < 1., "{away}");
+    // Three levels below the zero there is no force, and without time it never begins.
+    assert!(run(-4., None).0.is_empty());
+    let (held, away) = run(0., Some("00000000"));
+    assert!(held.is_empty() && away > 2., "{away}");
+}
