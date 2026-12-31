@@ -14,6 +14,52 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn a4_cello_excludes_recovering_targets_before_ranking() {
+    let (mut b, owner, id) = edited_neighbours(|_| {});
+    let s = selector(&mut b, owner, "skill/skchr_cello_1", -5649663231431694221);
+    for recovering in [false, true] {
+        b.unit_mut(id).ep.recovering = recovering;
+        let mut found = vec![id];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found.is_empty(), recovering);
+    }
+}
+
+#[test]
+fn a4_electric_checks_tag_after_time_and_uid() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let id = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "token/trap_019_electric", 464403851046762726);
+    let targeting = b.targeting(b.unit(owner).modes[0].attack.as_ref().unwrap());
+    b.unit_mut(owner).created = Fp::from(2);
+    b.reset_selector(&s, &targeting, None);
+    b.unit_mut(owner).created = Fp::from(0);
+    for (time, tagged, keep) in [
+        (1, false, false),
+        (1, true, true),
+        (2, true, b.instance_uid(id) < b.instance_uid(owner)),
+        (3, true, false),
+    ] {
+        b.unit_mut(id).created = Fp::from(time);
+        b.enemy_mut(id).tags = if tagged {
+            vec!["electric".into()]
+        } else {
+            vec![]
+        }
+        .into();
+        let mut found = vec![id];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(!found.is_empty(), keep);
+    }
+}
+
+#[test]
 fn turdus_skill_prefers_low_hp_before_distance_even_at_full_hp() {
     let (mut b, far, near) = edited_neighbours(|_| {});
     let s = selector(&mut b, near, "skill/skchr_turdus_2", 5396064924380344434);

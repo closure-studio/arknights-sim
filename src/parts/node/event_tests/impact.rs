@@ -3,6 +3,23 @@ use crate::engine::{CancelReason, context::AttackInfo};
 use crate::entity::{DamageType, Element};
 
 #[test]
+fn a4_oxi_only_allows_listed_cancellations() {
+    let list = node(
+        "oxi_s_2_guard_manager",
+        "FilterDamageCancellation",
+        "_allowedCancelReasons",
+    );
+    let (mut b, id, _, mut s) = owner();
+    let info = AttackInfo::new(Fp::from(100), DamageType::Pure, Fp::from(1));
+    for (reason, accept) in [(CancelReason::Miss, true), (CancelReason::Blocked, false)] {
+        s.modifier = Modifier::damage(Fp::from(7), &info, None, ObjectPtr::new(&b, id));
+        assert!(b.run_actions(&list, None, BUFF, &mut s));
+        assert!(s.modifier.cancel(reason));
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), accept);
+    }
+}
+
+#[test]
 fn r4_a1_humus_records_current_shield_only_with_an_owner() {
     let read = node("humus_t_1", "AssignEntityEsIntoBlackboard", "_targetType");
     let (mut b, id, _, mut s) = owner();

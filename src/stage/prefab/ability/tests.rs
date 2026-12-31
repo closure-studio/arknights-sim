@@ -700,6 +700,11 @@ fn shipped_component_readers() {
             3491081106900890868,
         ),
         (
+            "SpSkillAvailableCntChecker",
+            "skchr_pepe_1",
+            6437157089011865696,
+        ),
+        (
             "SpRatioToggleChecker",
             "char_422_aurora",
             -7649740056849518887,

@@ -28,6 +28,7 @@ enum OnModifier {
     ZeroScale(Option<u8>),
     AttackAddition(Option<String>, Option<DamageType>, f32),
     CancelledBy(CancelReason),
+    Cancellation(bool, Vec<CancelReason>),
     HpFloor,
     IsDamage,
     Resistance { mask: Option<u32>, fixed: f32 },
@@ -60,23 +61,38 @@ pub(in crate::parts) fn ensure(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node
     Ok(Box::new(OnModifier::Ensure(optional_key(n, "_key")?)))
 }
 
-fn cancel_reason(n: &mut Object<'_>) -> Result<CancelReason> {
+const REASONS: &[(&str, CancelReason)] = {
     use CancelReason::*;
-    one_of(
-        n,
-        "_reason",
-        &[
-            ("NONE", None),
-            ("UNHURTABLE", Unhurtable),
-            ("MISS", Miss),
-            ("BLOCKED", Blocked),
-            ("BLOCKED_WITH_DAMAGE_NUMBER", BlockedWithDamageNumber),
-            ("INTERRUPT", Interrupt),
-            ("HIT_FAILED", HitFailed),
-            ("MINUS_HEALTH", MinusHealth),
-        ],
-        Data("require a CancelReason"),
-    )
+    &[
+        ("NONE", None),
+        ("UNHURTABLE", Unhurtable),
+        ("MISS", Miss),
+        ("BLOCKED", Blocked),
+        ("BLOCKED_WITH_DAMAGE_NUMBER", BlockedWithDamageNumber),
+        ("INTERRUPT", Interrupt),
+        ("HIT_FAILED", HitFailed),
+        ("MINUS_HEALTH", MinusHealth),
+    ]
+};
+
+fn cancel_reason(n: &mut Object<'_>) -> Result<CancelReason> {
+    one_of(n, "_reason", REASONS, Data("require a CancelReason"))
+}
+
+pub(in crate::parts) fn cancellation(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let field = n.get("_allowedCancelReasons")?;
+    let reasons = if field.value.is_null() {
+        Vec::new()
+    } else {
+        every(field.indexed()?.map(|item| {
+            super::find(REASONS, item.string()?)
+                .ok_or_else(|| item.reject(Data("require a CancelReason")))
+        }))?
+    };
+    Ok(Box::new(OnModifier::Cancellation(
+        n.bool("_acceptUncancelled")?,
+        reasons,
+    )))
 }
 
 pub(in crate::parts) fn cancel(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -164,6 +180,15 @@ impl ActionNode for OnModifier {
             // 3275DD0: cancellation doesn't change the damage type.
             Self::IsDamage => return m.is_damage(),
             Self::CancelledBy(reason) => return m.is_cancelled() && m.cancel_reason() == *reason,
+            // 32DB254, allowedSource 32DB1EC.
+            Self::Cancellation(accept, reasons) => {
+                return m.is_damage()
+                    && if m.is_cancelled() {
+                        reasons.contains(&m.cancel_reason())
+                    } else {
+                        *accept
+                    };
+            }
             // DamageFixedValueResistance 322D500: the resistance is already signed.
             Self::Resistance { mask, fixed } => {
                 if m.is_cancelled() || !m.is_damage() || mask.is_some_and(|v| !within(v, m.damage))

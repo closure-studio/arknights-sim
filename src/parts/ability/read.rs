@@ -2155,6 +2155,16 @@ pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         initial: r.truth("_setInitialToggle")?.then_some(initial),
     }))
 }
+pub(in crate::parts) fn available_count(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
+    r.check_fp_override("cnt")?;
+    Ok(Arc::new(checker::AvailableCount {
+        count: Fp::from_float(r.fp_number("_compCnt")?),
+        delay: r.seconds("_restoreDelay")?,
+        waits: r.truth("_waitForSkillFinished")?,
+        op: crate::parts::target::Comparison::read(r, "_condType")?,
+    }))
+}
 pub(in crate::parts) fn sp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
     r.check_fp_override("delay")?;
     r.check_fp_override("sp_ratio")?;
