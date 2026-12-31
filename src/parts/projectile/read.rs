@@ -1266,7 +1266,7 @@ pub(in crate::parts) fn graphic_follow(r: &mut Row<'_>) -> Result<Arc<dyn Projec
         Unused::Battle,
         &["_follower", "_priority", "_policy", "_restoreOnEnd"],
     );
-    Ok(Arc::new(super::Shown))
+    Ok(Arc::new(super::graphic_follow::Carries))
 }
 pub(in crate::parts) fn reach_condition(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let on = r.whole("_reachOn")?;

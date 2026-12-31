@@ -1,10 +1,10 @@
 //! The parts of the projectiles of char_1015_aglna2.
 use crate::engine::{
-    BattleController, BlackboardValue, Fp, InstanceId, PlayerSide, Spawn, SpawnResult,
+    BattleController, BattleError, BlackboardValue, Fp, InstanceId, PlayerSide, Spawn, SpawnResult,
     edited_neighbours,
     projectile::{Launch, Origin},
 };
-use crate::entity::{Aim, ProjectileData};
+use crate::entity::{Aim, MountKind, ProjectileData};
 use crate::stage::prefab::shipped::{LEVEL_INPUTS, Shipped, silence};
 use crate::stage::{AssetKind, GameData, GridPosition, Input, Member, Run};
 use serde_json::{Value, json};
@@ -212,5 +212,57 @@ fn a_flight_goes_to_the_tile_of_the_shared_board() {
         let board = b.shared_data(owner);
         let there = ["aglna2_target_row", "aglna2_target_col"].map(|key| board.int(key));
         assert_eq!(there, [Some(end.row), Some(end.col)]);
+    }
+}
+
+/// 2BD275C: her mount points are where the wave is, so nobody else may aim at one of them, and she may not start a
+/// shot, until it is over.
+#[test]
+fn a_wave_that_carries_its_source_refuses_who_needs_a_mount_point_of_it() {
+    let (b, owner, other) = edited_neighbours(|_| {});
+    let (wave, bolt) = (shipped(WAVE, &[]), shipped("projectile_crossbow", &[]));
+    let shoot = |b: &mut BattleController, from: InstanceId, at: InstanceId| {
+        let attack = b.unit(from).modes[0].attack.clone().unwrap();
+        let shot = b.launch(Launch {
+            data: &bolt,
+            from: Origin::Ability(attack),
+            start: Aim::Fixed([0.; 3]),
+            target: b.aim_at(at, MountKind::HIT),
+        });
+        assert_eq!(b.shot_target(shot.unwrap()), Some(at));
+    };
+    for (before, from, at, refused) in [
+        (false, other, owner, true),
+        (true, other, owner, true),
+        (false, other, other, false),
+        (false, owner, other, true),
+        (true, owner, other, false),
+    ] {
+        for stops in [false, true] {
+            let mut b = b.clone();
+            if before {
+                shoot(&mut b, from, at);
+            }
+            let flight = launch(&mut b, owner, &wave);
+            if !before {
+                shoot(&mut b, from, at);
+            }
+            assert!(b.game().unwrap().checked_result().is_ok());
+            if stops {
+                b.stop_shot(flight);
+            } else {
+                b.common_tick_shot(flight, DT);
+            }
+            let case = (before, from == owner, at == owner, stops);
+            match b.game().unwrap().checked_result() {
+                Err(BattleError::Mode(error)) => {
+                    assert!(refused, "{case:?}");
+                    assert_eq!(error.uid, b.instance_uid(owner));
+                    let text = error.reason().to_string();
+                    assert!(text.contains("mount points that follow"), "{text}");
+                }
+                result => assert!(result.is_ok() && !refused, "{case:?}"),
+            }
+        }
     }
 }

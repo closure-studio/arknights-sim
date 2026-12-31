@@ -1256,7 +1256,7 @@ const BUILT: &[(&str, &str)] = &[
     ("AttachToTarget", "Movement/AttachTo"),
     ("AuraHitBehaviour", "AuraHit"),
     ("SourceRangeSnapshotBehaviour", "Snapshot"),
-    ("SourceGraphicFollowBehaviour", "Shown"),
+    ("SourceGraphicFollowBehaviour", "Carries"),
     ("ProjectileReachConditionBehaviour", "Reach"),
     ("StopOnSourceSkillInactiveBehaviour", "WithSkill"),
     ("RespawnProjectileAuraBehaviour", "Respawn"),

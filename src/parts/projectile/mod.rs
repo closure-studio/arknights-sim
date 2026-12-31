@@ -17,6 +17,7 @@ mod condition;
 pub(crate) mod extra;
 pub(super) mod face_target;
 pub(crate) mod funnel;
+mod graphic_follow;
 pub(crate) mod hit;
 mod keyframes;
 #[cfg(test)]
