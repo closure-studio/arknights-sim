@@ -8,6 +8,7 @@ use crate::entity::AnimationChange;
 use crate::parts::effect::{FILE, Index};
 use crate::read::{Object, Result, Rule::Data, Unused};
 use crate::stage::GridPosition as Grid;
+use serde_json::Value;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -146,6 +147,19 @@ fn coords(o: &mut Object<'_>) -> Result<Option<(String, String)>> {
     let (row, col) = (o.string("_tileKeyRow")?, o.string("_tileKeyCol")?);
     Ok((!row.is_empty() && !col.is_empty()).then(|| (row.into(), col.into())))
 }
+/// Whether these actions put the effect on a tile that holds it (32BB738). Its end is then only FinishMe (299B2C4).
+fn holds(actions: &Value, key: &str) -> bool {
+    match actions {
+        Value::Array(list) => list.iter().any(|v| holds(v, key)),
+        Value::Object(fields) => {
+            actions["$type"].as_str().map(super::node_name) == Some("CreateTileEffect")
+                && actions["_holdIt"] == true
+                && actions["_effectKey"] == key
+                || fields.values().any(|v| holds(v, key))
+        }
+        _ => false,
+    }
+}
 fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn ActionNode>> {
     let prefabs = site.t.prefabs;
     let preview = matches!(at, Where::Preview(..));
@@ -170,7 +184,11 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     // 32BB474: an empty tile key can still take an unverified value from the board.
     let action = dynamic
         || matches!(at, Where::Projectile { .. } | Where::RouteEnd(..))
-        || matches!(at, Where::Map { .. }) && prefabs.visual_action(key);
+        || matches!(at, Where::Map { .. }) && prefabs.visual_action(key)
+        || matches!(at, Where::Finish(..)) && prefabs.visual_action(key) && {
+            let own = site.names.last();
+            own.is_some_and(|(name, _)| holds(&site.t.raw[*name]["eventToActions"], key))
+        };
     let (index, file) = if action && prefabs.effects.is_none() {
         (
             &prefabs.action_effects,
