@@ -627,6 +627,16 @@ fn shipped_component_readers() {
             -8920277957281313321,
         ),
         (
+            "SummonEnemyToTargetAbility",
+            "enemy_1574_xdagt",
+            2962151062295676483,
+        ),
+        (
+            "ScreenEffectEmitter",
+            "enemy_1575_xdmon",
+            -8124825205455715790,
+        ),
+        (
             "SummonEnemyToTileAbility",
             "enemy_1141_merbow",
             -974275331335665197,

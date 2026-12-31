@@ -40,6 +40,7 @@ mod b6;
 mod b6_nodes;
 mod by_card;
 mod durcar;
+mod enemy_words;
 mod grants;
 mod impact;
 mod next;

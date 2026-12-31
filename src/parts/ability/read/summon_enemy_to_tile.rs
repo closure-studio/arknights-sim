@@ -1,11 +1,12 @@
-//! SummonEnemyToTileAbility: the source selector is independent of the cast's targeting.
+//! SummonEnemyToTileAbility and SummonEnemyToTargetAbility: the source selector is independent of the cast's targeting.
 use super::{Class, Row, visual_marker};
 use crate::engine::{
     BattleController as B, BattleEvent, InstanceId, Listener, ObjectPtr, UnitEvent,
     ability::{AbilityClass, Animated, BuffList},
     scheduler::summon::{RouteSpawn, RuntimeSpawn},
 };
-use crate::entity::{AbilityRef, Assignment, FinishReason, SelectorId, States};
+use crate::entity::{AbilityRef, Assignment, Effects, FinishReason, SelectorId, States};
+use crate::parts::node::enemy::location;
 use crate::read::{Result, Rule::Data};
 use crate::stage::{GridPosition as Grid, map::MotionMode};
 use std::sync::Arc;
@@ -33,17 +34,20 @@ struct Summon {
     clear: bool,
 }
 
+fn motion(r: &mut Row<'_>) -> Result<MotionMode> {
+    Ok(match r.whole("_motionMode")? {
+        0 => MotionMode::Walk,
+        1 => MotionMode::Fly,
+        _ => return Err(r.reject("_motionMode", Data("require WALK or FLY"))),
+    })
+}
 pub(in crate::parts) fn read(r: &mut Row<'_>) -> Result<Class> {
     visual_marker(r, "_summonTileEffect")?;
     // TileSelector also implements the entity overload. OnCastStart distinguishes the two.
     let source = r
         .selector("_sourceSelector", false)?
         .ok_or_else(|| r.reject("_sourceSelector", Data("require a local source selector")))?;
-    let mode = match r.whole("_motionMode")? {
-        0 => MotionMode::Walk,
-        1 => MotionMode::Fly,
-        _ => return Err(r.reject("_motionMode", Data("require WALK or FLY"))),
-    };
+    let mode = motion(r)?;
     let key = r.text("_enemyKey")?;
     let mut pool = r.words("_randomEnemys")?;
     if r.truth("_randomEnemy")? {
@@ -105,6 +109,22 @@ impl Cache {
     }
 }
 
+/// 3059788 and 3057DB8: the owner's once-listener survives detaching the ability.
+fn finish_with(b: &mut B, a: &AbilityRef, owner: InstanceId) {
+    let me = a.clone();
+    let finish: Listener = Arc::new(move |b, _| {
+        for child in cache(b, &me).children.clone() {
+            if let Some(id) = child.lock(b) {
+                b.suicide(id, true, true);
+            }
+        }
+        cache_mut(b, &me).children.clear();
+    });
+    b.unit_mut(owner)
+        .events
+        .listen(UnitEvent::Finish, true, &finish);
+}
+
 impl AbilityClass for Summon {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)
@@ -131,19 +151,7 @@ impl AbilityClass for Summon {
         state.max = max;
         state.pool = self.random.clone();
         if self.finish {
-            // 3059788: the owner's once-listener survives detaching the ability.
-            let me = a.clone();
-            let finish: Listener = Arc::new(move |b, _| {
-                for child in cache(b, &me).children.clone() {
-                    if let Some(id) = child.lock(b) {
-                        b.suicide(id, true, true);
-                    }
-                }
-                cache_mut(b, &me).children.clear();
-            });
-            b.unit_mut(owner)
-                .events
-                .listen(UnitEvent::Finish, true, &finish);
+            finish_with(b, a, owner);
         }
         if self.clear && cache(b, a).listener.is_none() {
             // 3059B00: release only the first matching instance, not others of the same key.
@@ -320,6 +328,162 @@ impl Summon {
                 .uniform(&pool)
                 .expect("nonempty pool")
                 .clone()
+        }
+    }
+}
+
+#[derive(Debug)]
+enum From {
+    Target,
+    Selector(SelectorId),
+    /// The keys of the board with a tile each, of which some can be missing.
+    Board(Vec<String>),
+}
+#[derive(Debug)]
+struct ToTarget {
+    base: Animated,
+    source: From,
+    key: String,
+    mode: MotionMode,
+    flags: RouteSpawn,
+    wait: f32,
+    offset: f32,
+    zero_end: bool,
+    buffs: BuffList,
+    /// How many from a tile, and from how many tiles, each with the key that can say otherwise.
+    count: (i32, Option<String>),
+    tiles: (i32, Option<String>),
+    load: bool,
+    finish: bool,
+}
+pub(in crate::parts) fn to_target(r: &mut Row<'_>) -> Result<Class> {
+    visual_marker(r, "_lineEffectKey")?;
+    let selector = r.selector("_sourceSelector", false)?;
+    let keys = r.words("_sourceGridKeys")?;
+    let from_board = r.truth("_getSourceGridFromBB")?;
+    let source =
+        if r.truth("_selectTargetAsSource")? {
+            From::Target
+        } else if from_board {
+            From::Board(keys)
+        } else {
+            From::Selector(selector.ok_or_else(|| {
+                r.reject("_sourceSelector", Data("require a local source selector"))
+            })?)
+        };
+    Ok(Arc::new(ToTarget {
+        base: r.animated()?,
+        source,
+        key: r.text("_enemyKey")?,
+        mode: motion(r)?,
+        flags: RouteSpawn {
+            harmless: r.truth("_unharmful")?,
+            always_killed: r.truth("_alwaysCountAsKilled")?,
+            summon: true,
+            ..Default::default()
+        },
+        wait: r.real("_waitTime")?,
+        offset: r.real("_offset")?,
+        zero_end: r.truth("_noEndPosition")?,
+        buffs: r.buffs("_buffsToEnemy")?,
+        count: (r.whole("_summonCount")?, r.word("_summonCountKey")?),
+        tiles: (r.whole("_sourceGridCount")?, r.word("_sourceGridCountKey")?),
+        load: r.truth("_loadValueFromBB")?,
+        finish: r.truth("_finishSummonedWhenOwnerFinish")?,
+    }))
+}
+impl AbilityClass for ToTarget {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Cache::default());
+    }
+    /// 3057A8C
+    fn set_data(&self, b: &mut B, a: &AbilityRef, owner: InstanceId, data: &Assignment) {
+        self.base.set_data(b, a, owner, data);
+        let board = b.board(Some(&b.ability(a).board));
+        let given = board.text("enemy_key").filter(|_| self.load);
+        let key = given.unwrap_or(&self.key).to_owned();
+        cache_mut(b, a).key = key;
+        if self.finish {
+            finish_with(b, a, owner);
+        }
+    }
+    /// 3057C64
+    fn reset(&self, b: &mut B, a: &AbilityRef) {
+        self.base.reset(b, a);
+        cache_mut(b, a).children.clear();
+        if let From::Selector(source) = self.source {
+            let selector = b.unit(b.ability_owner(a)).selectors[source.0].clone();
+            b.reset_selector(&selector, &b.targeting(a), None);
+        }
+    }
+    /// 30581CC
+    fn cast_on_target(
+        &self,
+        b: &mut B,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        effects: &Effects,
+    ) {
+        self.base.cast_on_target(b, a, target, effects);
+        let mut starts: Vec<_> = match &self.source {
+            From::Target => target.map(|id| b.grid(id)).into_iter().collect(),
+            From::Board(keys) => {
+                let board = b.board(Some(&b.ability(a).board));
+                let texts = keys.iter().filter_map(|key| board.text(key));
+                texts.filter_map(location).collect()
+            }
+            From::Selector(source) => {
+                let selector = b.unit(b.ability_owner(a)).selectors[source.0].clone();
+                let found = b.find_targets(&selector);
+                let first = found.and_then(|found| found.first().copied());
+                first.map(|id| b.grid(id)).into_iter().collect()
+            }
+        };
+        if starts.is_empty() {
+            return;
+        }
+        let end = if self.zero_end {
+            Some(Grid { row: 0, col: 0 })
+        } else {
+            target.and_then(|id| b.root_tile(id))
+        };
+        let Some(end) = end else { return };
+        let board = b.board(Some(&b.ability(a).board));
+        let [count, tiles] = [&self.count, &self.tiles]
+            .map(|(own, key)| key.as_ref().and_then(|key| board.int(key)).unwrap_or(*own));
+        if tiles > starts.len() as i32 {
+            return;
+        }
+        let tiles = tiles.max(0) as usize;
+        b.random_imp().shuffle(&mut starts, tiles);
+        for &start in &starts[..tiles] {
+            for _ in 0..count {
+                let request = RuntimeSpawn {
+                    host: b.ability(a).owner.lock(b),
+                    start,
+                    end,
+                    mode: self.mode,
+                    wait: self.wait,
+                    offset: self.offset,
+                    avoid_highland: false,
+                    custom: None,
+                    grant: None,
+                    spawn: self.flags.clone(),
+                };
+                let key = cache(b, a).key.clone();
+                let Some(id) = b.spawn_runtime(b.current_sid(), &key, request) else {
+                    continue;
+                };
+                for buff in self.buffs.iter() {
+                    b.give_ability_buff(a, id, buff);
+                }
+                let child = ObjectPtr::new(b, id);
+                cache_mut(b, a).children.push(child);
+            }
         }
     }
 }

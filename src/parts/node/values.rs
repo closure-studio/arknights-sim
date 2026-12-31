@@ -25,6 +25,11 @@ enum Rounding {
 #[derive(Debug)]
 enum Assign {
     Existing(String),
+    Left {
+        target: Target,
+        buff: String,
+        key: String,
+    },
     Funnel {
         reset: bool,
     },
@@ -85,6 +90,13 @@ pub(in crate::parts) fn existing(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     Ok(Box::new(Assign::Existing(
         o.string("_extraDurationKey")?.into(),
     )))
+}
+pub(in crate::parts) fn left(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Assign::Left {
+        target: target(o, "_targetType")?,
+        buff: o.string("_buffKey")?.into(),
+        key: o.string("_blackboardKey")?.into(),
+    }))
 }
 pub(in crate::parts) fn funnel(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::Funnel {
@@ -291,6 +303,17 @@ impl ActionNode for Assign {
                     return false;
                 };
                 b.write(board, key, Value::Number(buff.existing.as_float()));
+            }
+            // 3198120
+            Self::Left { target, buff, key } => {
+                let Some(id) = b.action_target(s, *target) else {
+                    return false;
+                };
+                let own = b.enabled_buffs(id, buff, By::Anyone).next();
+                let Some(own) = own.and_then(|own| b.unit(id).buffs.state(own.uid)) else {
+                    return false;
+                };
+                b.write(board, key, Value::Number(own.remaining.as_float()));
             }
             // 332E760: only the source's MultiFunnelTrait qualifies.
             Self::Funnel { reset } => {
