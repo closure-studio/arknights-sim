@@ -134,6 +134,7 @@ fn mayer_module_grants_only_the_first_slot_and_counts_other_live_instances_on_fi
             potential: 0,
             skill: 0,
             skill_level: 7,
+            skin: None,
             module: Some(Module {
                 id: "uniequip_002_otter".into(),
                 level: 1,

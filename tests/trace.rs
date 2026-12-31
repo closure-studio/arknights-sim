@@ -440,6 +440,25 @@ fn parse_names_the_invalid_run_field() {
 }
 
 #[test]
+fn member_skin_is_an_optional_final_token_with_or_without_a_module() {
+    let text = |tail: &str| {
+        FULL.replacen(
+            "F 0",
+            &format!("member 7 char_212_ansel 1 55 0 0 0 1{tail}\nF 0"),
+            1,
+        )
+    };
+    for module in ["", " boots 3"] {
+        let source = text(&format!("{module} skin=char_212_ansel@summer#1"));
+        let trace = Trace::parse(&source).unwrap();
+        assert_eq!(trace.to_string(), source);
+    }
+    for tail in [" skin=", " skin=a skin=b", " skin=a 3", " boots 3 skin="] {
+        assert_rejected(&text(tail), 4, "member skin");
+    }
+}
+
+#[test]
 fn member_lines_carry_a_skill_level_that_matches_the_skill() {
     let text =
         |member: &str| FULL.replacen("F 0", &format!("member 7 ant 1 55 0 0 {member}\nF 0"), 1);

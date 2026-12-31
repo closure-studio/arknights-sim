@@ -1770,6 +1770,7 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
         favor: 0,
         skill: 0,
         skill_level: 1,
+        skin: None,
         module: Some(super::Module {
             id: "uniequip_002_ghost".into(),
             level: 2,

@@ -39,6 +39,7 @@ fn member(character: &str, phase: usize, level: i32, skill: i32, skill_level: i3
         potential: 0,
         skill,
         skill_level,
+        skin: None,
         module: None,
     }
 }

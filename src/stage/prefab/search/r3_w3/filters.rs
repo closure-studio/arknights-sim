@@ -157,6 +157,7 @@ fn inside_checks_ammo_without_requiring_an_active_cast() {
             potential: 0,
             skill: 0,
             skill_level: 1,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {
@@ -246,6 +247,7 @@ fn minima_selectors_rank_opposite_crowds_before_hatred_and_fall_back_to_owner() 
                 potential: 0,
                 skill: -1,
                 skill_level: 0,
+                skin: None,
                 module: None,
             })
             .collect(),
@@ -695,6 +697,7 @@ fn x40_wisdel_and_nearl_load_with_their_linked_tokens() {
                 potential: 0,
                 skill: 2,
                 skill_level: 10,
+                skin: None,
                 module: None,
             }],
             operations: vec![],
@@ -722,6 +725,7 @@ fn x38_preset_pillar_falls_away_from_the_operator_who_hits_it() {
             potential: 0,
             skill: 0,
             skill_level: 1,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {
