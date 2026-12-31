@@ -1,4 +1,7 @@
 use super::*;
+use crate::engine::By;
+use crate::engine::action::ActionList;
+use crate::engine::context::Snapshot;
 use crate::parts::node::event_tests::owner;
 use crate::parts::target::tile::necromancer::{next_tile, push};
 
@@ -187,4 +190,49 @@ fn thumpy_foam_spreads_forward_first_and_anew_at_each_attachment() {
     wall(&mut b, 3, 5);
     let a = mount(&mut b, 3.);
     assert_eq!(lies(&b, &a), tiles(&[(3, 4), (4, 4)]));
+}
+
+/// CreateBuffInRange._useCurrentModeRange: the range is that of the unit's current mode, at the target.
+#[test]
+fn dminon_makes_enemies_unevadeable_only_in_the_range_of_the_current_mode() {
+    let (key, e, mark) = ("dminon_s_2", Event::BuffTrigger, "dminon_s_2[unevadeable]");
+    let loaded = read(key, e, &[mark], |_| {}).unwrap();
+    let (mut base, _, from) = edited_neighbours(|r| r.templates.extend(loaded.clone()));
+    let enemy = base.enemies().find(|&(id, _)| base.alive(id)).unwrap().0;
+    let tile = base.grid(from);
+    base.enemy_mut(enemy).place(tile.center());
+    let attack = base.unit(from).modes[base.unit(from).mode_index()]
+        .attack
+        .clone()
+        .unwrap();
+    let mut s = base.snapshot();
+    s.buff = Some(attach(&mut base, from, from, key, Blackboard::default()));
+    let board = base.boards.insert(Blackboard::default());
+    let count = |range: Option<&str>, at: (f32, f32), l: &ActionList, s: &Snapshot| {
+        let mut b = base.clone();
+        b.ability_mut(&attack).range.id = range.map(Into::into);
+        b.enemy_mut(enemy).place(at);
+        let ran = b.run_actions(l, Some(&board), BUFF, &mut s.clone());
+        (ran, b.enabled_buffs(enemy, mark, By::Anyone).count())
+    };
+    let list = &loaded[key].lists[&e];
+    let ((x, y), here) = (tile.center(), tile.center());
+    // x-5 has the four neighbours, 0-1 only the own tile.
+    assert_eq!(count(Some("x-5"), (x + 1., y), list, &s), (true, 1));
+    assert_eq!(count(Some("0-1"), (x + 1., y), list, &s), (true, 0));
+    assert_eq!(count(Some("0-1"), here, list, &s), (true, 1));
+    // Without a range the node fails (31B7700).
+    assert_eq!(count(None, here, list, &s), (false, 0));
+
+    // The range of the target needs a character, that of the source does not.
+    for (of_target, want) in [(false, (true, 1)), (true, (false, 0))] {
+        let edited = read(key, e, &[mark], |l| {
+            l[0]["_targetType"] = json!("TARGET");
+            l[0]["_useTargetRangeInsteadOfSource"] = json!(of_target);
+        })
+        .unwrap();
+        let mut s = s.clone();
+        s.target = Some(enemy);
+        assert_eq!(count(Some("0-1"), here, &edited[key].lists[&e], &s), want);
+    }
 }
