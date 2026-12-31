@@ -72,6 +72,10 @@ impl BattleController {
         }
         self.deal_reached(id);
         // 29EB7E8.
+        self.clear_when_reached(id);
+    }
+    /// _TryClearMainEffectWhenReachedIfNot 29EC7FC.
+    pub(crate) fn clear_when_reached(&mut self, id: InstanceId) {
         if self.shot(id).data.base.clears_on_reach {
             self.clear_main_effect(id);
         }
@@ -115,8 +119,6 @@ impl BattleController {
         });
         let class = self.shot(id).data.class.clone();
         class.stopped(self, id);
-        // Before the logic half is recycled, so its pointer can still lock.
-        self.clear_main_effect(id);
         self.recycle_shot(id);
     }
 
@@ -151,5 +153,7 @@ impl BattleController {
             self.run_shot_actions(id, ProjectileEvent::Stop, None);
         }
         self.each_part(id, |battle, class, me| class.stopped(battle, me));
+        // 29EB570: before what a class adds to its base, as the release of a harpoon (29D8718).
+        self.clear_main_effect(id);
     }
 }
