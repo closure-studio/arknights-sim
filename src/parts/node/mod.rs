@@ -55,6 +55,7 @@ pub(super) mod skill;
 pub(super) mod spatial;
 pub(super) mod steal;
 pub(super) mod summon;
+pub(super) mod thorn2;
 pub(super) mod tile_range;
 pub(super) mod unit;
 pub(super) mod values;
