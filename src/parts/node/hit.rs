@@ -75,7 +75,8 @@ impl<D: DamageKind> ActionNode for Damage<D> {
         let Some(mut hit) = self.calculate(b, s.source, target, s.main_target) else {
             return false;
         };
-        super::modifier::add_keys(&mut hit, None, b, board);
+        let key = b.hit_state(&self.state).key;
+        super::modifier::add_keys(&mut hit, key, b, board);
         b.apply_modifier(target, &mut hit, false)
     }
 }

@@ -1195,8 +1195,11 @@ const BUILT: &[(&str, &str)] = &[
     ("ScanMovement", "Movement/Scan"),
     ("SelectorForScanHitBehaviour", "Scan"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("AdvancedMovementWithOffset", "Movement/WithOffset"),
+    ("DistanceSelectorHitBehaviour", "ByDistance"),
     ("GroupedMovement", "Group"),
     ("FarthestPointMovement", "Movement/Farthest"),
+    ("ReboundMovement", "Movement/Rebound"),
     ("TargetTileLRFarthestMovement", "Movement/Edges"),
     ("SubProjectileToTileBeforeReachBehaviour", "OnNewTiles"),
     ("NearestHighlandWallBottomMovement", "Movement/WallBottom"),
@@ -1258,6 +1261,7 @@ const BUILT: &[(&str, &str)] = &[
     ("ShpkgBurstHitBehaviour", "Selected/Burst"),
     ("ShpkgRayHitBehaviour", "Selected/Ray"),
     ("SequenceEffectBehaviour", "Shown"),
+    ("StopWithAnimBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
     ("Thorn2S2AdvancedMovement", "Movement/Thorn2S2"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
@@ -1432,8 +1436,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     // A movement controller is read via GroupedMovement and the curves via the movement beside them, not attached as
     // a behaviour.
     let parts = PROJECTILE_PARTS.iter().filter_map(|(name, part)| {
-        use crate::parts::projectile::read::ShotPart::{Curves, TileSwitch, TimeSwitch};
-        (!matches!(part, TimeSwitch | TileSwitch | Curves)).then_some(*name)
+        use crate::parts::projectile::read::ShotPart::{
+            Curves, TargetSwitch, TileSwitch, TimeSwitch,
+        };
+        (!matches!(part, TimeSwitch | TargetSwitch | TileSwitch | Curves)).then_some(*name)
     });
     let mut own = Shipped::open();
     let known = |name: &&str| *name != NEW && !PULLS.contains(name);
@@ -1445,6 +1451,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_s2_logic",
         "projectile_bombd",
         "projectile_chr_dminon_dead",
+        "projectile_char_leizi2_s3_logic",
+        "projectile_chr_orchd2_s1",
+        "projectile_chr_orchd2_s3",
+        "projectile_chr_orchd2_t",
         "projectile_chr_roland",
         "projectile_snsant_s2",
         "projectile_chr_cetsyr_talent",
