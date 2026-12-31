@@ -6,7 +6,7 @@ use crate::engine::{Blackboard, Fp, RangeOptions};
 use crate::entity::card::{Deployment, Overlap, TokenData};
 use crate::entity::{
     Assignment, Body, Clips, Combat, ComponentKey, Family, Graphic, ModeSpec, MountKind, Refusal,
-    Searches,
+    Searches, Spines,
 };
 use crate::parts::node::{Templates, User};
 use crate::read::Fields;
@@ -222,10 +222,12 @@ impl AnimationPlan {
         }
         let clips = &model.animations;
         p.judge(log, key, "animations.", |f| {
-            let mut used = BTreeSet::new();
+            let (mut used, mut timed) = (BTreeSet::new(), BTreeSet::new());
             let check = |from: &str, to: &str, mounts: &[MountKind], pose: bool| {
                 clips.check_timing(f, to, mounts, self.required.contains(from), pose);
             };
+            // An AnimationEmitBehaviour only plays its clip.
+            let waits = |key: &str| self.mounts.contains_key(key) && !self.emitted.contains(key);
             for (index, mode) in combat.modes.iter().enumerate() {
                 if mode.refusal.is_some() {
                     continue;
@@ -239,6 +241,9 @@ impl AnimationPlan {
                 for name in requests {
                     if let Some(to) = hook.map_or(Some(name), |h| h.key(name)) {
                         used.insert(to);
+                        if waits(name) {
+                            timed.insert(to);
+                        }
                         if self.emitted.contains(name) {
                             check(name, to, &self.mounts[name], false);
                         }
@@ -261,6 +266,9 @@ impl AnimationPlan {
                             check(from, to, mounts.map_or(&[][..], Vec::as_slice), pose);
                         }
                         used.insert(to.as_str());
+                        if waits(from) {
+                            timed.insert(to.as_str());
+                        }
                     }
                     // Overwriting also exposes keys which used to be replaced.
                     if change.overwrite {
@@ -274,11 +282,14 @@ impl AnimationPlan {
                                 check(from, from, mounts, false);
                             }
                             used.insert(from.as_str());
+                            if waits(from) {
+                                timed.insert(from.as_str());
+                            }
                         }
                     }
                 }
             }
-            clips.check_mixes(f, used.into_iter());
+            clips.check_timed_mixes(f, used.into_iter(), &timed);
             Ok(())
         })
     }
@@ -409,6 +420,12 @@ pub(super) fn own_animator<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component
 }
 fn turning<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
     own_animator(h).filter(|c| ANIMATORS.contains(&c.name))
+}
+/// How many skeletons its MultiSpineAnimator has, if it has one.
+fn many_spines(h: &Hierarchy<'_>) -> Option<usize> {
+    let own = turning(h).filter(|c| c.name == ANIMATORS[3])?;
+    let faces = own.data.value("_faces").and_then(Value::as_array);
+    Some(faces.map_or(0, Vec::len))
 }
 fn switcher<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
     let own = turning(h)?.data.get("_faceSwitcher").ok()?;
@@ -924,13 +941,7 @@ impl FighterData {
     }
 
     pub(super) fn bake(&mut self, h: &Hierarchy<'_>, record: Field<'_>) -> Checked<()> {
-        let multi = turning(h).filter(|c| c.name == ANIMATORS[3]);
-        if let Some(c) = multi {
-            let count = c
-                .data
-                .value("_faces")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
+        if let Some(count) = many_spines(h) {
             self.animations
                 .bake_selected(record, Some((self.spine_index, count)))
         } else {
@@ -1022,7 +1033,9 @@ impl FighterData {
             }
         }
         let enemy = root_enemy(h);
-        let Some(own) = turning(h).filter(|c| !enemy || c.name == ANIMATORS[0]) else {
+        let Some(own) =
+            turning(h).filter(|c| !enemy || [ANIMATORS[0], ANIMATORS[3]].contains(&c.name))
+        else {
             return;
         };
         let holder = if enemy {
@@ -1562,6 +1575,74 @@ impl PrefabData {
         Faults::read(check).map_err(|broken| self.broken(log, key, path, &broken))
     }
 
+    /// What the skeleton `spine_index` of a MultiSpineAnimator plays.
+    fn other_spine(
+        &self,
+        log: &Log,
+        kind: AssetKind,
+        key: &str,
+        h: &Hierarchy<'_>,
+        spine_index: usize,
+    ) -> Checked<FighterData> {
+        let bundle = self.entry(kind, key).unwrap().bundle.as_deref();
+        let mut selected = FighterData {
+            spine_index,
+            local_graphic: true,
+            radius: self.fighter(key).radius,
+            ..Default::default()
+        };
+        let name = match kind {
+            AssetKind::Enemy => key.to_owned(),
+            _ => format!("{key}_default"),
+        };
+        let bake = self.value(log, AssetKind::Bake, &name)?.ok_or_else(|| {
+            self.reject(log, key, "BakeMuzzleData", Data("require this bake record"))
+        })?;
+        let file = &self.entry(AssetKind::Bake, &name).unwrap().file;
+        selected.bake(h, Field::root(log, file, bake))?;
+        selected.graphic(log, h, false, self, bundle);
+        if !selected.invalid.is_empty() {
+            return Err(self.broken(log, key, "", &selected.invalid));
+        }
+        if let Some(bundle) = bundle {
+            selected.bind_skeletons(log, bundle, self)?;
+        }
+        if let Some(missing) = self.missing_skeletons_for(log, key, &selected) {
+            return Err(missing);
+        }
+        selected.animations.drop_invalid();
+        Ok(selected)
+    }
+
+    /// Those of a MultiSpineAnimator after the first. select_spine fixes that of a token before the battle.
+    fn other_spines(
+        &self,
+        log: &Log,
+        key: &str,
+        h: &Hierarchy<'_>,
+    ) -> Checked<Option<Vec<FighterData>>> {
+        let enemy = self.unit_kind(key) == Some(AssetKind::Enemy);
+        let own = many_spines(h).map(|count| if enemy { 1..count } else { 0..0 });
+        let read = |i| self.other_spine(log, AssetKind::Enemy, key, h, i);
+        own.map(|own| own.map(read).collect()).transpose()
+    }
+    /// Each skeleton that an enemy can switch to. A token has none.
+    fn spines(
+        &self,
+        log: &Log,
+        key: &str,
+        (clips, body): (&Clips, &Body),
+        others: &[FighterData],
+    ) -> Checked<Spines> {
+        let enemy = self.unit_kind(key) == Some(AssetKind::Enemy);
+        let first = enemy.then(|| Ok((Arc::new(clips.clone()), body.clone())));
+        let others = others.iter().map(|own| {
+            let (clips, body, _) = self.stand_for(log, key, own)?;
+            Ok((Arc::new(clips), body))
+        });
+        first.into_iter().chain(others).collect()
+    }
+
     /// What it plays, how it can be hit, and its switcher's logical side, if any.
     // 283D698/283DAA8 and 26AE844: this index is fixed for all instances of the preset.
     pub(in crate::stage) fn select_spine(
@@ -1575,49 +1656,19 @@ impl PrefabData {
             return Ok(());
         }
         let kind = AssetKind::Token;
-        let Some(record) = self.entry(kind, key) else {
+        if self.entry(kind, key).is_none() {
             return Ok(());
-        };
+        }
         let raw = self.value(log, kind, key)?.unwrap();
         self.with_hierarchy(log, raw, |h| {
-            let Some(animator) = turning(h).filter(|c| c.name == ANIMATORS[3]) else {
-                return Ok(());
-            };
-            let count = animator
-                .data
-                .value("_faces")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
             let spine_index = index as usize;
-            if spine_index >= count {
+            if many_spines(h).is_none_or(|count| spine_index >= count) {
                 return Ok(());
             }
-            let mut selected = FighterData {
-                spine_index,
-                local_graphic: true,
-                radius: self.fighter(key).radius,
-                ..Default::default()
-            };
-            let name = format!("{key}_default");
-            let bake = self.value(log, AssetKind::Bake, &name)?.ok_or_else(|| {
-                self.reject(log, key, "BakeMuzzleData", Data("require this bake record"))
-            })?;
-            let file = &self.entry(AssetKind::Bake, &name).unwrap().file;
-            selected.bake(h, Field::root(log, file, bake))?;
-            selected.graphic(log, h, false, self, record.bundle.as_deref());
-            if !selected.invalid.is_empty() {
-                return Err(self.broken(log, key, "", &selected.invalid));
-            }
-            if let Some(bundle) = record.bundle.as_deref() {
-                selected.bind_skeletons(log, bundle, self)?;
-            }
+            let selected = self.other_spine(log, kind, key, h, spine_index)?;
             if !selected.has_faces() {
-                return Err(self.reject(
-                    log,
-                    key,
-                    "_faces",
-                    Data("require a local loaded skeleton"),
-                ));
+                let rule = Data("require a local loaded skeleton");
+                return Err(self.reject(log, key, "_faces", rule));
             }
             let (clips, body, left) = self.stand_for(log, key, &selected)?;
             // No in-flight synchronization here: only the initial pose is active on allocation.
@@ -1754,6 +1805,7 @@ impl PrefabData {
             }
             let mut pending: Vec<_> = mode.attack.into_iter().chain(mode.combat).collect();
             let mut seen = BTreeSet::new();
+            let mut timed = BTreeSet::new();
             while let Some(ComponentKey(index)) = pending.pop() {
                 if !seen.insert(index) {
                     continue;
@@ -1775,6 +1827,7 @@ impl PrefabData {
                     continue;
                 }
                 let c = &h.components[&h.ids[&ability.path]];
+                let waits = !c.data.empty("_animKey") || !c.data.is("_waitForAttackEvent", 0);
                 for (key, timing) in keys {
                     let Some(name) = play(key) else { continue };
                     if *timing != ClipTiming::Untimed {
@@ -1783,13 +1836,16 @@ impl PrefabData {
                         for hook in mode.animations.iter().filter(|h| h.when.is_some()) {
                             if let Some(to) = hook.key(key) {
                                 clips.check_timing(f, to, &mounts, required, false);
+                                timed.extend(waits.then(|| to.to_owned()));
                             }
                         }
                         clips.check_timing(f, &name, &mounts, required, false);
+                        timed.extend(waits.then_some(name));
                     }
                 }
             }
-            clips.check_mixes(f, used.iter().map(String::as_str));
+            let timed = timed.iter().map(String::as_str).collect();
+            clips.check_timed_mixes(f, used.iter().map(String::as_str), &timed);
             Ok(())
         })
     }
@@ -1877,6 +1933,7 @@ impl PrefabData {
         let (clips, body, left) = self.stand_for(log, key, model)?;
         let record = self.value(log, self.unit_kind(key).unwrap(), key)?.unwrap();
         self.with_hierarchy(log, record, |h| {
+            let others = self.other_spines(log, key, h)?;
             let mut searches = Searches::default();
             let mut parts = Components::unit(h, graph);
             let mut modes = Vec::new();
@@ -1909,7 +1966,9 @@ impl PrefabData {
                     let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
                         read_mode(f, &mut parts, &mut src, def, range.clone(), (key, i))
                     })?;
-                    self.check_clips(log, (key, model), h, &mut parts, &spec, def)?;
+                    for model in std::iter::once(model).chain(others.iter().flatten()) {
+                        self.check_clips(log, (key, model), h, &mut parts, &spec, def)?;
+                    }
                     Ok(spec)
                 };
                 let mode = if i == 0 {
@@ -2029,6 +2088,7 @@ impl PrefabData {
                     super::ability::actions(f, data, name, &board, user, templates)
                 })
             });
+            let spines = others.map(|own| self.spines(log, key, (&clips, &body), &own));
             Ok(Combat {
                 // A unit without fixtures still has a GameObject, but no collider tree.
                 root_layer: h.nodes[0].layer,
@@ -2047,6 +2107,7 @@ impl PrefabData {
                 enemy_skills: Vec::new(),
                 trait_board: None,
                 clips,
+                spines: spines.transpose()?,
                 body,
                 left,
                 clears_shots: self.fighter(key).clears_shots,
@@ -2230,6 +2291,31 @@ impl shipped::Shipped {
     pub(crate) fn clips(key: &str) -> Arc<Clips> {
         let (clips, ..) = Log::load(|log| shipped::LEVEL_INPUTS.stand(log, key)).unwrap();
         Arc::new(clips)
+    }
+    /// The unit without the data of a level.
+    pub(crate) fn combat(key: &str) -> Combat {
+        let options = |_| {
+            let range = RangeOptions {
+                id: None,
+                radius: -1.,
+            };
+            (Arc::default(), range)
+        };
+        let read = |log: &Log| shipped::LEVEL_INPUTS.combat(log, key, None, options, None, vec![]);
+        Log::load(read).unwrap()
+    }
+    /// What the skeletons of an enemy play, whatever its abilities need.
+    pub(crate) fn spines(key: &str) -> Spines {
+        let own = &shipped::LEVEL_INPUTS;
+        let read = |log: &Log| {
+            let (clips, body, _) = own.stand_for(log, key, own.checked_model(log, key, None)?)?;
+            let record = own.value(log, AssetKind::Enemy, key)?.unwrap();
+            own.with_hierarchy(log, record, |h| {
+                let others = own.other_spines(log, key, h)?.unwrap();
+                own.spines(log, key, (&clips, &body), &others)
+            })
+        };
+        Log::load(read).unwrap()
     }
     /// The same as if no legacy clip had been exported.
     pub(crate) fn clips_without_legacy(key: &str) -> Arc<Clips> {

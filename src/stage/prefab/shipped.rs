@@ -144,22 +144,7 @@ fn dynamic_ability_resolves_its_own_components_and_templates() {
     let record = Log::load(|log| p.dynamic_record(log, key)).unwrap();
     let row = shipped
         .reads(&[record], &board, |_, user, templates| {
-            let mut combat = p.combat(
-                user.log,
-                "enemy_1002_nsabr",
-                None,
-                |_| {
-                    (
-                        Arc::default(),
-                        crate::engine::RangeOptions {
-                            id: None,
-                            radius: -1.,
-                        },
-                    )
-                },
-                None,
-                vec![],
-            )?;
+            let mut combat = Shipped::combat("enemy_1002_nsabr");
             p.dynamic(user, &board, false, &mut combat, templates)
         })
         .unwrap();
@@ -195,7 +180,7 @@ pub(crate) struct ShippedAbility {
 }
 
 impl Shipped {
-    fn record(&self, key: &str) -> &str {
+    pub(crate) fn record(&self, key: &str) -> &str {
         self.prefabs
             .asset_record(AssetKind::Projectile, key)
             .unwrap()
@@ -886,6 +871,33 @@ fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
     assert!(why.contains("require this clip in the skeleton"), "{why}");
 }
 
+/// The third mode of phatm2 idles in a queued loop that opens with its marker, and its attack runs on `_preDelay`.
+#[test]
+fn a_queued_loop_that_opens_with_a_marker_needs_an_attack_without_it() {
+    let key = "char_1042_phatm2";
+    let refused = |p: &PrefabData| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        let modes = p.check_modes(key, graph, None).into_iter();
+        modes
+            .map(|why| why.map(|why| why.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(refused(&LEVEL_INPUTS), [None, None, None]);
+    let mut own = Shipped::open();
+    own.change(AssetKind::Character, key, |own, rows| {
+        let class = "Torappu.Battle.Abilities.MeleeAttack";
+        let fields = own.prefabs.schema[class].tree[3].as_array().unwrap();
+        let waits = fields.iter().position(|f| f[1] == "_waitForAttackEvent");
+        let attack = rows.iter_mut().find(|r| r[0] == -349624819848431350_i64);
+        attack.unwrap()[2][waits.unwrap()] = json!(1);
+    });
+    decode_unit(&mut own.prefabs, key);
+    let modes = refused(&own.prefabs);
+    assert_eq!(modes[..2], [None, None]);
+    let why = modes[2].as_ref().unwrap();
+    assert!(why.contains("_mixSettings"), "{why}");
+}
+
 #[test]
 fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     let mut own = Shipped::open();
@@ -1151,6 +1163,7 @@ pub(super) const CARD_QUERIES: &[(&str, &str, &str)] = &[
         "SharedValue { key: \"aglna2_respawn\", value: 0.0, value_key: \"value\"",
     ),
     ("CrossTileRange", "enemy/enemy_2157_shadvr", "Cross {"),
+    ("InfiniteLineRange", "skill/skchr_yu_3", "Line {"),
     (
         "CrossTileRangeWithDist",
         "enemy/enemy_10258_dsjccs",
@@ -1263,6 +1276,7 @@ const BUILT: &[(&str, &str)] = &[
     ("SequenceEffectBehaviour", "Shown"),
     ("StopWithAnimBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
+    ("WangStoneHitBehaviour", "StoneHit"),
     ("Thorn2S2AdvancedMovement", "Movement/Thorn2S2"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
     ("TokenRelayAudioBehaviour", "Shown"),
@@ -1466,6 +1480,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_leizi",
         "projectile_chr_lemuen_s2",
         "projectile_portlexi",
+        "projectile_chr_wang_stone1_logic",
         "projectile_angel",
         "projectile_chr_archet_s1",
         "projectile_chr_archet_s1_2",
@@ -1862,20 +1877,11 @@ fn a_delayed_main_effect_requires_draw_free_actions() {
 #[test]
 fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
     let mut own = Shipped::open();
-    // Neighbours and a range that come with P6.
-    let (logos, yu) = (AssetKind::Character, AssetKind::Skill);
+    // A neighbour that comes with P6.
+    let logos = AssetKind::Character;
     let thorn = "thorn2_equip_1_1_p1";
     // Its buff still requires FilterAbilityFamily and InterruptAbility.
     own.drop(logos, "char_4133_logos", "BuffDuringCastingFixed");
-    own.change(yu, "skchr_yu_3", |_, record| {
-        for part in record
-            .iter_mut()
-            .filter(|part| part[1] == "Torappu.Battle.InfiniteLineRange")
-        {
-            part[1] = json!("Torappu.Battle.EmptyRange");
-            part[2].as_array_mut().unwrap().truncate(5);
-        }
-    });
     for (kind, key, class, found) in [
         (
             AssetKind::Enemy,
@@ -1884,13 +1890,13 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             "class: Rotating {",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_chyue_3",
             "RangedAttack",
             "class: Ranged { base: BasicAttack",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_kroos_1",
             "MultiRangedAttack",
             "kind: Several { later: [], last: None, mounts: [], first_places: false }",
@@ -1902,19 +1908,19 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             "class: Eliminate(",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_logos_3",
             "ProjectileAuraAbility",
             "class: ProjectileAura(Check { graphic_exclude: false, side: 2,",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_logos_3",
             "ProjectileAuraAbility",
             "behaviours: [MoveScale(1.0)]",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_yu_3",
             "ProjectileAuraAbility",
             "behaviours: [ProbEliminate { on_enter: true }]",
@@ -2515,7 +2521,7 @@ fn an_offset_is_refused_only_if_a_collider_moves_with_it() {
 
 /// Its circle lies beside the body, so which way that turns about the flight would matter.
 #[test]
-fn a_body_that_turns_to_the_camera_is_refused_only_beside_its_axis() {
+fn a_body_turns_to_the_camera_if_that_moves_a_collider() {
     let mut own = Shipped::open();
     let key = "projectile_portlexi";
     silence(&mut own, key);
@@ -2535,8 +2541,14 @@ fn a_body_that_turns_to_the_camera_is_refused_only_beside_its_axis() {
     own.set(SHOT, key, circle, json!(["00000000", "3f000000"]));
     assert!(turns(&own).contains("turns: Some(Camera)"));
     own.set(SHOT, key, circle, json!(["3f000000", "00000000"]));
-    let (path, _) = refused(own.projectile(key));
-    assert!(path.ends_with("_freezeRotationXY"), "{path}");
+    assert!(turns(&own).contains("turns: Some(Camera)"));
+    own.set(
+        SHOT,
+        key,
+        ("AdvancedMovement", "_exactMatchCameraForward"),
+        json!(1),
+    );
+    assert!(turns(&own).contains("turns: Some(Exact)"));
     for (field, turn) in [
         ("_freezeRotationZ", "Rising"),
         ("_freezeRotationXY", "Flat"),

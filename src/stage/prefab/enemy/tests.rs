@@ -382,3 +382,15 @@ fn an_enemy_without_a_link_takes_the_first_animator_below_it() {
     let why = place(lost).unwrap_err().to_string();
     assert!(why.contains("_animator"), "{why}");
 }
+
+#[test]
+fn a_const_muzzle_of_an_enemy_stays_where_it_is() {
+    for key in [
+        "enemy_1590_muama",
+        "enemy_1591_mutwin",
+        "enemy_1591_mutwin_2",
+    ] {
+        let why = within(record(key), read).err().map(|e| e.to_string());
+        assert!(!why.unwrap_or_default().contains("ConstMuzzle"), "{key}");
+    }
+}

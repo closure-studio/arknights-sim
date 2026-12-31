@@ -92,6 +92,9 @@ impl Body {
         other.map(|(_, frame)| frame).or(self.graphic.as_ref())
     }
 }
+/// What each skeleton of a unit plays and shows.
+pub(crate) type Spines = Arc<[(Arc<Clips>, Body)]>;
+
 /// What the prefab configures for combat.
 #[derive(Clone)]
 pub(crate) struct Combat {
@@ -115,6 +118,9 @@ pub(crate) struct Combat {
     pub actions: ActionList,
     pub trait_board: Option<Arc<Blackboard>>,
     pub clips: Clips,
+    /// What each skeleton of a MultiSpineAnimator plays and shows, the first that of `clips` and `body`. Empty
+    /// for a token, whose preset selects one for good.
+    pub spines: Option<Spines>,
     /// FaceSwitcher._defaultLOrR, absent without a switcher.
     pub left: Option<bool>,
     /// `_clearProjectileWhenDead`: what it has launched ends when it leaves.
@@ -309,6 +315,9 @@ pub(crate) struct Unit {
     pub frozen_animation: Option<(Arc<str>, f32)>,
     pub stopped_bake: Option<Arc<super::Timeline>>,
     pub stopped_spine: Option<Box<super::animation::SpineState>>,
+    /// MultiSpineAnimator.m_activeSpineIndex, 0 after each Init (26AEC10), and what the others last played.
+    pub spine: usize,
+    pub resting: BTreeMap<usize, super::animation::SpineState>,
     /// The last local pose sampled by BakeMuzzleController, even after OnAnimatorStop (2705910).
     pub mount_sample: Option<MountSample>,
     /// First Unity animation to touch each mount's transform chain.
@@ -681,6 +690,8 @@ impl Unit {
             frozen_animation: None,
             stopped_bake: None,
             stopped_spine: None,
+            spine: 0,
+            resting: BTreeMap::new(),
             // On first use Reset precedes TryInitialize (2BCBCEC, 273BCC4 → 26BADBC).
             mount_sample: kept
                 .last
@@ -1086,6 +1097,7 @@ mod tests {
             enemy_skills: Vec::new(),
             trait_board: None,
             clips: Clips::default(),
+            spines: None,
             default_mode: 0,
             strike: None,
             common_radius: -1.,

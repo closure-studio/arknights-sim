@@ -326,8 +326,8 @@ impl Playback {
             .name
     }
     /// AnimationName 9432AE4 leaves a matching loop alone; only a turn seeks it (26B4424).
-    pub fn start(&mut self, clips: &Clips, index: usize, sync: Option<f32>) {
-        let last = self.spine.track().last;
+    /// `sync` has the time of the skeleton that showed before and its last applied one.
+    pub fn start(&mut self, clips: &Clips, index: usize, sync: Option<(f32, f32)>) {
         self.spine.index = index;
         let track = self.spine.track();
         let continuing = self.clip.looping && track.matches(&self.face, true);
@@ -336,15 +336,15 @@ impl Playback {
         track.looping = requested.looping;
         track.current = Some(self.clip.clone());
         if !continuing {
-            track.start(clips, index, &self.face, sync.unwrap_or_default());
-        } else if let Some(time) = sync {
+            track.start(clips, index, &self.face, sync.map_or(0., |s| s.0));
+        } else if let Some((time, _)) = sync {
             track.time = time;
         }
         // 2702818/284C: during an event the applied track is one step behind the event clock.
         self.loop_time = if self.clip.looping { track.time } else { 0. };
         self.elapsed = self.face.time(self.clip.looping, track.time);
         // 26B43AC / 93FD064 sets both clocks; 270548C skips only strictly older markers.
-        let before = if sync.is_some() {
+        let before = if let Some((_, last)) = sync {
             track.last = last;
             track.next_last = last;
             last

@@ -162662,6 +162662,13 @@
       ],
       "children": []
     },
+    "token_wang_skill_02_hit": {
+      "bundle": "pkgrps/btl_pfb_fx_token_3.cf3a7d.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "token_wang_skill_02_hit_02": {
       "bundle": "pkgrps/btl_pfb_fx_token_3.cf3a7d.ab",
       "scripts": [
@@ -178641,7 +178648,28 @@
       ],
       "children": []
     },
+    "yu_skill3_range_01": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_L_end": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "yu_skill3_range_01_L_end_nian#12": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_R_end": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",
       "scripts": [
         "ParticleEffect"
@@ -178662,7 +178690,28 @@
       ],
       "children": []
     },
+    "yu_skill3_range_01_l": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_l_D_end": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "yu_skill3_range_01_l_D_end_nian#12": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_l_U_end": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",
       "scripts": [
         "ParticleEffect"
@@ -178692,7 +178741,28 @@
       ],
       "children": []
     },
+    "yu_skill3_range_01_r": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_r_D_end": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
     "yu_skill3_range_01_r_D_end_nian#12": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "yu_skill3_range_01_r_U_end": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",
       "scripts": [
         "ParticleEffect"
@@ -178705,6 +178775,36 @@
         "ParticleEffect"
       ],
       "children": []
+    },
+    "yu_skill3_range_01_root": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FinishEffectViaOwnerBuff",
+        "YuS3EffectWithEdgeBehaviour"
+      ],
+      "children": [
+        "yu_skill3_range_01_r",
+        "yu_skill3_range_01_l",
+        "yu_skill3_range_01",
+        "yu_skill3_range_01_L_end",
+        "yu_skill3_range_01_R_end",
+        "yu_skill3_range_01_l_U_end",
+        "yu_skill3_range_01_l_D_end",
+        "yu_skill3_range_01_r_U_end",
+        "yu_skill3_range_01_r_D_end"
+      ]
+    },
+    "yu_skill3_range_01_source": {
+      "bundle": "battle/prefabs/effects/yu.071af3.ab",
+      "scripts": [
+        "EmptyEffect",
+        "YuS3EffectBehaviour",
+        "FinishEffectViaOwnerBuff"
+      ],
+      "children": [
+        "yu_skill3_range_01_root"
+      ]
     },
     "yu_talent_01": {
       "bundle": "battle/prefabs/effects/yu.071af3.ab",

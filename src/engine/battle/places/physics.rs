@@ -185,14 +185,17 @@ impl BattleController {
             at: self.range_position(id, range),
             facing: turned_up((1., 0.), (4 - self.range_direction(range)) % 4),
             tilt: (1., 1.),
+            slant: 0.,
         }
     }
     fn shot_pose(&self, id: InstanceId) -> Pose {
         let shot = self.shot(id);
+        let (across, slant) = shot.across;
         Pose {
             at: shot.position,
             facing: shot.facing,
-            tilt: (shot.across, shot.tilt),
+            tilt: (across, shot.tilt),
+            slant,
         }
     }
     pub(crate) fn moved_colliders(&mut self, id: InstanceId) {
@@ -346,6 +349,7 @@ impl BattleController {
                             at: self.root_position(id),
                             facing: (1., 0.),
                             tilt: (1., 1.),
+                            slant: 0.,
                         },
                         shape,
                     },
@@ -368,6 +372,7 @@ impl BattleController {
                         at: object.shifted(node, unit.direction, self.root_position(id)),
                         facing: turned_up((1., 0.), (4 - d) % 4),
                         tilt: (1., 1.),
+                        slant: 0.,
                     };
                     let body = Some((id, object.child(node.body)));
                     if node.body.is_none() && order.turned(p.index, pose) {
@@ -400,7 +405,7 @@ impl BattleController {
                             body: rigid,
                             layer: node.layer,
                             pose,
-                            shape: f.shape.unwrap_or(shapes[0]).tilted(pose.tilt),
+                            shape: f.shape.unwrap_or(shapes[0]).tilted(pose.tilt, pose.slant),
                             target: None,
                         },
                     );
@@ -415,7 +420,7 @@ impl BattleController {
                             body: rigid,
                             layer,
                             pose,
-                            shape: shape.tilted(pose.tilt),
+                            shape: shape.tilted(pose.tilt, pose.slant),
                             target: None,
                         },
                     );
@@ -493,7 +498,7 @@ impl BattleController {
                     body,
                     layer,
                     pose,
-                    shape: shape.tilted(pose.tilt),
+                    shape: shape.tilted(pose.tilt, pose.slant),
                     target: None,
                 };
                 order.watch(p.index, proxy, owner.clone(), serial);
