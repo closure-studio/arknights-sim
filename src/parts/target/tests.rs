@@ -923,3 +923,44 @@ fn the_self_hp_gate_excludes_equality() {
     b.unit_mut(owner).hp = b.unit(owner).hp - Fp::from(1);
     assert_eq!(b.find_targets(&s).unwrap(), [owner]);
 }
+
+#[test]
+fn target_root_tile_selector_drives_unit_selector_trigger_with_tile_post_filter() {
+    let (mut b, first, second) = edited_neighbours(|_| {});
+    let owner = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let mut searches = Searches::default();
+    let slot = shipped_trigger(
+        "enemy/enemy_10047_shrknt_2",
+        -4225817563341114940,
+        &mut searches,
+    );
+    b.unit_mut(owner).searches = searches.into();
+    b.set_up_searches(owner);
+    let trigger = b.unit(owner).triggers[slot.0].clone();
+    let targeting = Targeting {
+        ability: None,
+        board: Default::default(),
+        purpose: 0,
+        range: RangeOptions {
+            id: None,
+            radius: 3.0,
+        },
+    };
+    b.reset_trigger(&trigger, &targeting);
+    let at = b.ability_position(first);
+    b.set_position(owner, at);
+    assert!(b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), Some(first));
+    b.set_position(owner, (99., 99.));
+    assert!(!b.search_trigger(&trigger, true));
+    assert_eq!(b.trigger_target(&trigger), None);
+    let s = b.trigger(&trigger).selector.clone().unwrap();
+    b.unit_mut(second)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    let mut found = vec![first, second];
+    b.selector(&s)
+        .class
+        .clone()
+        .post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [second, first]);
+}
