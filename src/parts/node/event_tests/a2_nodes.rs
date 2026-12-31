@@ -2,6 +2,90 @@ use super::*;
 use crate::engine::{Buff, CancelReason, Flag};
 
 #[test]
+fn crosly_reads_main_lifetime_and_its_own_stun_mask() {
+    let key = "crosly_e_003_t2[status-resist]";
+    let flags = node(key, "CheckBuffAbnormalFlags", "_abnormalFlags");
+    let duration = node(key, "CheckIfDurationBuff", "_buffType");
+    let assign = node(key, "AssignBuffLifeTimeToBB", "_blackboardKey");
+    let (mut b, id, _, mut s) = owner();
+    let h = b.boards.insert(Blackboard::default());
+    assert!(!b.run_actions(&assign, Some(&h), BUFF, &mut s));
+    for (flag, time, stunned, timed) in [
+        (Flag::Cold, Some(3), false, true),
+        (Flag::Stunned, Some(3), true, true),
+        (Flag::Stunned, None, true, false),
+    ] {
+        let mut b = b.clone();
+        s.main_buff = b
+            .add_buff(
+                id,
+                Some(id),
+                Buff {
+                    key: "status".into(),
+                    lifetime: time.map(Fp::from),
+                    modifiers: vec![],
+                    flags: vec![flag],
+                },
+            )
+            .unwrap();
+        b.on_tick(|_, _| {});
+        assert_eq!(b.run_actions(&flags, None, BUFF, &mut s), stunned);
+        assert_eq!(b.run_actions(&duration, None, BUFF, &mut s), timed);
+        assert!(b.run_actions(&assign, Some(&h), BUFF, &mut s));
+        if timed {
+            assert_eq!(b.board(Some(&h)).number("old_duration"), Some(3.));
+        }
+    }
+}
+
+#[test]
+fn cerber_compares_the_uid_written_to_the_source_buff() {
+    let key = "cerber_e_002[damage]";
+    let write = node(key, "AssignUidToBuffBlackBoard", "_blackBoardKey");
+    let check = node(key, "IsSourceBlackboardEqualWithUnitUid", "_blackboardKey");
+    let (mut b, id, other, mut s) = owner();
+    assert!(!b.run_actions(&write, None, BUFF, &mut s));
+    let own = b
+        .add_buff(
+            id,
+            Some(id),
+            Buff {
+                key: "cerber_e_002[init_table]".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![],
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+    assert!(b.run_actions(&write, None, BUFF, &mut s));
+    assert_eq!(
+        b.board(b.unit(id).buffs.board(own.uid)).text("target_uid"),
+        Some(b.instance_uid(other).to_string().as_str())
+    );
+    assert!(b.run_actions(&check, None, BUFF, &mut s));
+    s.target = Some(id);
+    assert!(!b.run_actions(&check, None, BUFF, &mut s));
+}
+
+#[test]
+fn cqbw_requires_a_live_modifier_reference_and_matching_motion() {
+    let name = "IfModifierTarget";
+    let key = "cqbw_e_003_t";
+    let list = node(key, name, "_motionMask");
+    let (mut b, id, _, mut s) = owner();
+    s.modifier = Modifier::heal(Fp::from(1), None, ObjectPtr::new(&b, id));
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    let mut fly = row(key, name);
+    fly["_motionMask"] = json!("FLY_ONLY");
+    let fly = load(json!([fly])).unwrap();
+    assert!(!b.run_actions(&fly, None, BUFF, &mut s));
+    s.modifier.cancel(CancelReason::Miss);
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
 fn excu2_reads_maximum_not_remaining() {
     use crate::parts::behaviour::counter::Count;
     let key = "excu2_e_t_2";
