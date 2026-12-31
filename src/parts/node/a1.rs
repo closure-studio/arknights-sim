@@ -1,11 +1,12 @@
 //! Package a1 action nodes.
-use super::{Site, optional_key, target};
+use super::{BuffKey, Site, one_of, optional_key, target};
 use crate::engine::{
-    BattleController as Battle, BlackboardValue as Value, By,
-    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    BattleController as Battle, BlackboardValue as Value, By, Fp,
+    action::{ALL, ActionNode, BoardRef, FROM_PROJECTILE, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::read::{Object, Result, Unused};
+use crate::parts::target::Comparison;
+use crate::read::{Object, Result, Rule::Data, Unused};
 
 type Node = Result<Box<dyn ActionNode>>;
 
@@ -325,6 +326,244 @@ impl ActionNode for AssignHostBlackboardToBuffBlackboard {
     }
 }
 
+/// CheckCharacterIsMannuallySpawned (Execute 32D9A74, allowedSource 32D9A0C).
+#[derive(Debug)]
+struct CheckCharacterIsManuallySpawned(Target);
+
+pub(in crate::parts) fn check_character_is_manually_spawned(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Node {
+    Ok(Box::new(CheckCharacterIsManuallySpawned(target(
+        node,
+        "_ownerType",
+    )?)))
+}
+
+impl ActionNode for CheckCharacterIsManuallySpawned {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        battle
+            .action_target(snapshot, self.0)
+            .filter(|&id| battle.is_character(id))
+            .is_some_and(|id| battle.character(id).manual)
+    }
+}
+
+/// FinishTokenBuffsById (Execute 31C3D20, allowedSource 31C3CB8).
+#[derive(Debug)]
+struct FinishTokenBuffsById {
+    source: Target,
+    key: BuffKey,
+    dec_cnt_if_stack: bool,
+    update_override_map: bool,
+}
+
+pub(in crate::parts) fn finish_token_buffs_by_id(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Node {
+    let source = target(node, "_sourceType")?;
+    let key = BuffKey::read(node, "_buffKey", "_loadFromBlackboard")?;
+    let dec_cnt_if_stack = node.bool("_decCntIfStack")?;
+    let update_override_map = node.bool("_updateOverrideMap")?;
+    Ok(Box::new(FinishTokenBuffsById {
+        source,
+        key,
+        dec_cnt_if_stack,
+        update_override_map,
+    }))
+}
+
+impl ActionNode for FinishTokenBuffsById {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle
+            .action_target(snapshot, self.source)
+            .filter(|&id| battle.is_character(id))
+        else {
+            return false;
+        };
+        let key = self.key.get(battle, board);
+        let tokens: Vec<_> = battle.token_or_host(id).take(128).collect();
+        if let Some(key) = key {
+            for token in tokens {
+                if self.dec_cnt_if_stack {
+                    battle.unstack_buffs(token, &key, None, (1, self.update_override_map));
+                } else {
+                    battle.remove_buffs(token, &key, None);
+                }
+            }
+        }
+        true
+    }
+}
+
+/// CheckCharacterSkillType (Execute 32EDA08, allowedSource 32ED9A0).
+#[derive(Debug)]
+struct CheckCharacterSkillType {
+    skill_type: i32,
+    target: Target,
+}
+
+pub(in crate::parts) fn check_character_skill_type(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Node {
+    let skill_type = one_of(
+        node,
+        "_skillType",
+        &[("PASSIVE", 0), ("MANUAL", 1), ("AUTO", 2)],
+        Data("require a SkillType"),
+    )?;
+    let target = target(node, "_targetType")?;
+    Ok(Box::new(CheckCharacterSkillType { skill_type, target }))
+}
+
+impl ActionNode for CheckCharacterSkillType {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        battle
+            .action_target(snapshot, self.target)
+            .filter(|&id| battle.is_character(id) && battle.has_skill(id))
+            .is_some_and(|id| battle.skill(id).kind as i32 == self.skill_type)
+    }
+}
+
+/// CheckDistanceToProjectileCenter (Execute 327DAFC, allowedSource 327DA94).
+#[derive(Debug)]
+struct CheckDistanceToProjectileCenter {
+    target: Target,
+    cond: Comparison,
+    dist_key: Option<String>,
+    use_buff_projectile: bool,
+}
+
+pub(in crate::parts) fn check_distance_to_projectile_center(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Node {
+    let target = target(node, "_targetType")?;
+    let cond = Comparison::read(node, "_condType")?;
+    let dist_key = optional_key(node, "_distBbKey")?;
+    let use_buff_projectile = node.bool("_useBuffProjectile")?;
+    Ok(Box::new(CheckDistanceToProjectileCenter {
+        target,
+        cond,
+        dist_key,
+        use_buff_projectile,
+    }))
+}
+
+impl ActionNode for CheckDistanceToProjectileCenter {
+    fn allowed_source(&self) -> SourceType {
+        FROM_PROJECTILE
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = battle.action_target(snapshot, self.target) else {
+            return false;
+        };
+        let proj = if self.use_buff_projectile {
+            snapshot
+                .buff
+                .and_then(|own| battle.unit(own.target).buffs.state(own.uid)?.projectile)
+                .and_then(|p| p.lock(battle))
+        } else {
+            snapshot.projectile
+        };
+        let Some(proj) = proj else {
+            return false;
+        };
+        let limit = board
+            .and_then(|h| {
+                self.dist_key
+                    .as_deref()
+                    .and_then(|k| battle.board(Some(h)).number(k))
+            })
+            .unwrap_or(-1.0);
+        let [px, py, _] = battle.shot(proj).position;
+        let (tx, ty) = battle.ability_position(target);
+        let dx = px - tx;
+        let dy = py - ty;
+        let dist = (dx * dx + dy * dy).sqrt();
+        self.cond.test(Fp::from_float(dist), Fp::from_float(limit))
+    }
+}
+
+/// CheckFaceLOrR (Execute 32DE054, allowedSource 32DDFEC).
+#[derive(Debug)]
+struct CheckFaceLOrR {
+    target: Target,
+    direction: i32,
+}
+
+pub(in crate::parts) fn check_face_l_or_r(node: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let target = target(node, "_target")?;
+    let direction = one_of(
+        node,
+        "_direction",
+        &[("UP", 0), ("RIGHT", 1), ("DOWN", 2), ("LEFT", 3)],
+        Data("require a cardinal direction"),
+    )?;
+    Ok(Box::new(CheckFaceLOrR { target, direction }))
+}
+
+impl ActionNode for CheckFaceLOrR {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        battle
+            .action_target(snapshot, self.target)
+            .is_some_and(|id| {
+                // CharacterAnimator::get_faceLOrR (26A4C0C) / UnitAnimator::get_faceLOrR (26F13C0).
+                let face = if battle.unit(id).left { 3 } else { 1 };
+                face == self.direction
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{BuffTable, Field, Log, Templates, User};
@@ -463,6 +702,80 @@ mod tests {
         // Counterexample: non-token character has no host -> false.
         assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
         // Missing board -> false.
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    }
+
+    #[test]
+    fn a1_check_character_is_manually_spawned_reads_manual_flag() {
+        let list = load(&[row(
+            "[g]character_extra_cost",
+            "CheckCharacterIsMannuallySpawned",
+        )]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        b.character_mut(id).manual = true;
+        assert!(b.run_actions(&list, None, BUFF, &mut s));
+        // Counterexample: manual = false -> false.
+        b.character_mut(id).manual = false;
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    }
+
+    #[test]
+    fn a1_finish_token_buffs_by_id_checks_character_owner() {
+        let list = load(&[row("mlyss_s_3[buff]", "FinishTokenBuffsById")]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        // Counterexample: missing buff owner -> false.
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+        // Character owner with 0 tokens -> true.
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        assert!(b.run_actions(&list, None, BUFF, &mut s));
+    }
+
+    #[test]
+    fn a1_check_character_skill_type_matches_skill_kind() {
+        let list = load(&[row(
+            "atk_up_on_manual_skill_start[listener]",
+            "CheckCharacterSkillType",
+        )]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        // Counterexample: no buff owner -> false.
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        let expected = b.has_skill(id) && b.skill(id).kind as i32 == 1;
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), expected);
+    }
+
+    #[test]
+    fn a1_check_distance_to_projectile_center_requires_projectile() {
+        let list = load(&[row("lemuen_s3_attack", "CheckDistanceToProjectileCenter")]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        s.target = Some(id);
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        let board = b.boards.insert(Blackboard::default());
+        b.write(Some(&board), "dist_1", V::Number(5.0));
+        // Counterexample: buff has no sourceProjectile -> false.
+        assert!(!b.run_actions(
+            &list,
+            Some(&board),
+            crate::engine::action::FROM_PROJECTILE,
+            &mut s
+        ));
+    }
+
+    #[test]
+    fn a1_check_face_l_or_r_reads_logical_left() {
+        let list = load(&[row("aglna2_s_3[mode]", "CheckFaceLOrR")]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        b.unit_mut(id).left = false;
+        assert!(b.run_actions(&list, None, BUFF, &mut s));
+        // Counterexample: facing left does not match RIGHT -> false.
+        b.unit_mut(id).left = true;
         assert!(!b.run_actions(&list, None, BUFF, &mut s));
     }
 }
