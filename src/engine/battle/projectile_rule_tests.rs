@@ -625,6 +625,33 @@ fn whoever_leaves_loses_the_record_or_only_the_buffs_of_a_hit_that_failed() {
     }
 }
 
+/// 2A9AB60: the box of 3 by 1 lies along the flight, and the search takes its bounds in the world.
+#[test]
+fn a_selector_below_the_body_searches_as_the_flight_turns_it() {
+    let shipped = crate::stage::prefab::shipped::Shipped::open();
+    let shot = shipped.projectile("projectile_trap_bonore").unwrap();
+    let (mut b, a, _) = field(shot.clone());
+    let mut found = |(dx, dy): (f32, f32)| {
+        let [x, y, _] = b.root_position(b.ability_owner(&a));
+        let id = b
+            .launch(Launch {
+                data: &shot,
+                from: Origin::Ability(a.clone()),
+                start: Aim::Directed([x, y, 0.], (dx, dy)),
+                target: Aim::Directed([x + 4. * dx, y + 4. * dy, 0.], (dx, dy)),
+            })
+            .unwrap();
+        b.enter_contacts();
+        run_for(&mut b, 1);
+        let range = crate::parts::projectile::selector::range_of(&b, id, 1);
+        let range = b.grid_range(&range).clone();
+        let shapes = b.searched(&range);
+        let reaches = |at: (f32, f32)| shapes.iter().any(|s| s.touches(at, 0.));
+        [(1.2, 0.), (0., 1.2)].map(reaches)
+    };
+    assert_eq!(found((1., 0.)), found((0., 1.)).map(|on| !on));
+}
+
 #[test]
 fn a_loaded_circle_touches_the_border_at_its_offset_not_its_query_center() {
     let shipped = crate::stage::prefab::shipped::Shipped::open();
