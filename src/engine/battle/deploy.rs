@@ -530,12 +530,15 @@ impl BattleController {
         if !self.stage().rules.preprocess_placed() && !self.mode.need_preprocess_predefined() {
             return;
         }
+        let price = self.running_game().run.squad[data]
+            .panel
+            .int(Attribute::Cost);
         let id = self.build_at(Build {
             data,
             side,
             tile: Grid { row: 0, col: 0 },
             direction: 3,
-            price: 0,
+            price,
             dummy: true,
             preset: true,
         });

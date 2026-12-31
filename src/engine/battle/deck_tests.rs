@@ -882,6 +882,10 @@ fn wiring_visible_preset_numbers_are_live_after_none() {
             true
         }
         fn preprocess_character_card(&self, b: &mut BattleController, id: InstanceId) {
+            assert_eq!(
+                b.unit(id).attributes.raw.int(Attribute::Cost),
+                b.character_data(id).panel.int(Attribute::Cost)
+            );
             // Deck probes run in NONE, the placement probe after 26D1C48.
             assert_eq!(
                 b.units().any(|(unit, _)| unit == id),
