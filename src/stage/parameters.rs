@@ -580,6 +580,32 @@ impl MemberTables {
         })
     }
 
+    /// 2BDA630–72C: `tokenSkinId` of the first entry for this token in the skin of its operator.
+    pub(super) fn token_skin(
+        &self,
+        log: &Log,
+        host: &Member,
+        token: &str,
+    ) -> Result<Option<String>> {
+        let Some(id) = &host.skin else {
+            return Ok(None);
+        };
+        let table = Field::root(log, &self.skins.file, self.skins.get(log)?);
+        let row = table.object()?.get("charSkins")?.object()?.get(id)?;
+        let map = row.object()?.get("tokenSkinMap")?;
+        if map.value.is_null() {
+            return Ok(None);
+        }
+        for entry in map.items()? {
+            let mut entry = entry.object()?;
+            if entry.string("tokenId")? == token {
+                let own = entry.get("tokenSkinId")?.nullable_string()?;
+                return Ok(own.filter(|id| !id.is_empty()).map(Into::into));
+            }
+        }
+        Ok(None)
+    }
+
     // 2BD8DC8–E70, 414A464: an explicit ID is a charSkins key, not a prefab name.
     fn skin(&self, log: &Log, m: &Member) -> Result<Option<String>> {
         let Some(id) = &m.skin else { return Ok(None) };

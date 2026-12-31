@@ -632,7 +632,11 @@ pub(super) fn fighters(
             .and_then(|r| r.token_key.clone());
         let paired = if let Some(key) = key {
             let mut token = m.clone();
-            token.skin = None;
+            // 2BDBDD4: the token of an operator that the level has placed never has one.
+            token.skin = match slot.placed {
+                None => data.members.token_skin(log, &m, &key)?,
+                Some(_) => None,
+            };
             token.character = key;
             let inst = slot
                 .player_inst
@@ -1559,6 +1563,56 @@ mod tests {
         assert_eq!(rows[0].token.as_ref().unwrap().initial, 2);
     }
 
+    /// 2BDA630–72C: the skin of the operator names that of its token, with its own prefab and bake.
+    #[test]
+    fn a_token_wears_the_skin_that_its_operator_names() {
+        let data = GameData::open(Path::new("data")).unwrap();
+        let prefabs = &*super::super::prefab::shipped::LEVEL_INPUTS;
+        let load = |skin: Option<&str>| {
+            let member = Member {
+                character: "char_484_robrta".into(),
+                card: 1,
+                phase: 2,
+                level: 1,
+                favor: 0,
+                potential: 0,
+                skill: 0,
+                skill_level: 7,
+                skin: skin.map(Into::into),
+                module: None,
+            };
+            let slot = Slot {
+                predefined: None,
+                npc: false,
+                member: &member,
+                player_inst: Some(3),
+                side: PlayerSide::Default,
+                assignment: None,
+                conversion: Default::default(),
+                assist: false,
+                placed: None,
+                initial: None,
+            };
+            let input = DeckInput {
+                members: vec![slot],
+                ..Default::default()
+            };
+            let rows = Log::load(|log| {
+                let file = Path::new("member");
+                every(
+                    fighters(log, &data, prefabs, input, &mut vec![], file)?
+                        .squad
+                        .into_iter(),
+                )
+            });
+            let token = rows.unwrap().pop().unwrap();
+            assert_eq!(token.member.character, "token_10018_robrta_mach");
+            token.member.skin
+        };
+        assert_eq!(load(None), None);
+        let worn = "token_10018_robrta_mach_summer#10".to_owned();
+        assert_eq!(load(Some("char_484_robrta@summer#10")), Some(worn));
+    }
     #[test]
     fn player_uid_flags_and_preset_indices() {
         use PlayerSide::{Default as D, SideA as A};
