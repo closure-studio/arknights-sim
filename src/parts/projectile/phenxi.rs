@@ -37,6 +37,8 @@ impl ProjectilePart for Phenxi {
 
     // 2EB0BCC, 3018578. No shipped skin hooks the parent projectile.
     fn init(&self, b: &mut BattleController, me: PartRef, start: &Aim, target: &Aim) {
+        // A pooled part still has the bombs of its last flight.
+        *b.shot_part_mut(me) = Bombs::default();
         let point = |aim| b.aim_point(aim).ok().flatten().map(|[x, y, _]| (x, y));
         let (Some(start), Some(end)) = (point(start), point(target)) else {
             return;
@@ -134,4 +136,40 @@ fn b4_phenxi_emits_at_the_threshold_not_the_current_position() {
         .find(|&id| b.shot(id).data.key.as_ref() == "projectile_chr_phenxi_s2_2")
         .unwrap();
     assert_eq!(&b.shot(child).position[..2], &[2., 1.]);
+}
+
+#[test]
+fn b4_phenxi_forgets_the_last_flight_when_the_next_is_too_short() {
+    use crate::stage::prefab::shipped::Shipped;
+    let data = Shipped::open()
+        .projectile("projectile_chr_phenxi_s2")
+        .unwrap();
+    let (mut b, owner, _) = crate::engine::edited_neighbours(|_| {});
+    let a = b.unit(owner).modes[0].attack.clone().unwrap();
+    let mut parts = data.parts.iter();
+    let index = parts
+        .position(|(name, _)| *name == "PhenxiS2Behaviour")
+        .unwrap();
+    let bombs = |b: &BattleController| {
+        let shots = b.shots().into_iter().filter_map(|p| p.lock(b));
+        shots
+            .filter(|&id| b.shot(id).data.key.as_ref() == "projectile_chr_phenxi_s2_2")
+            .count()
+    };
+    for (start, end, more) in [(1., 5., 1), (7., 7., 0)] {
+        let projectile = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(a.clone()),
+                start: Aim::Fixed([start, 1., 0.]),
+                target: Aim::Fixed([end, 1., 0.]),
+            })
+            .unwrap();
+        let before = bombs(&b);
+        b.shot_mut(projectile).position[0] = start + 1.4;
+        let me = PartRef { projectile, index };
+        data.parts[index].1.tick(&mut b, me, Fp::default());
+        assert_eq!(bombs(&b) - before, more);
+        b.stop_shot(projectile);
+    }
 }
