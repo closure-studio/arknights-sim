@@ -73,14 +73,20 @@ impl Count {
             self.ready_to_reset = true;
         }
     }
+    fn recovery_left(&self) -> i32 {
+        self.recover_limit.unwrap_or(self.maximum + self.addition) - self.recovered
+    }
+    /// 3120304.
+    pub(in crate::parts) fn can_recover(&self) -> bool {
+        self.used >= 1 && self.recovery_left() >= 1 && !self.ready_to_reset
+    }
     pub fn recover(&mut self, amount: i32, skip_limit: bool) -> i32 {
         if self.ready_to_reset {
             return 0;
         }
         let mut amount = amount.min(self.used).max(0);
         if !skip_limit {
-            let limit = self.recover_limit.unwrap_or(self.maximum + self.addition);
-            amount = amount.min((limit - self.recovered).max(0));
+            amount = amount.min(self.recovery_left().max(0));
             self.recovered += amount;
         }
         self.used -= amount;

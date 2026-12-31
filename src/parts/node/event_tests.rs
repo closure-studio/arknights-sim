@@ -37,6 +37,7 @@ mod b4;
 mod b5;
 mod b5_nodes;
 mod b6;
+mod b6_nodes;
 mod durcar;
 mod grants;
 mod impact;
@@ -64,12 +65,22 @@ fn load_with_plan(
     nodes: Value,
     plan: &mut Option<crate::stage::prefab::AnimationPlan>,
 ) -> Result<ActionList, LoadError> {
+    load_among(&BTreeMap::new(), nodes, plan).0
+}
+/// Reads the nodes with the templates `raw` at hand, and gives those that they brought.
+fn load_among(
+    raw: &BTreeMap<String, Value>,
+    nodes: Value,
+    plan: &mut Option<crate::stage::prefab::AnimationPlan>,
+) -> (
+    Result<ActionList, LoadError>,
+    BTreeMap<String, super::BuffTemplate>,
+) {
     let root = Path::new("data");
     let file = Path::new(FILE);
     let buffs = BuffTable::new(root);
-    let raw = BTreeMap::new();
     let breaks = BTreeMap::new();
-    let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+    let mut t = Templates::new(NODES, raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
     t.animation = plan.take();
     let list = Log::load(|log| {
         t.ability_actions(
@@ -83,7 +94,7 @@ fn load_with_plan(
         )
     });
     *plan = t.animation;
-    list
+    (list, t.read)
 }
 pub(super) fn node(key: &str, name: &str, bad_field: &str) -> ActionList {
     checked_node(row(key, name), bad_field)
