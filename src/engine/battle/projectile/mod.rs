@@ -34,10 +34,6 @@ impl BattleController {
         self.shot_mut(id).callbacks[event as usize].push(callback);
     }
     /// 29E6370: Trigger is synchronous, not a queued contact.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "29E6370: the stone manager belongs to P6")
-    )]
     pub(crate) fn trigger_shot(&mut self, id: InstanceId) {
         self.run_shot_actions(id, crate::entity::ProjectileEvent::Trigger, None);
         self.each_part(id, |b, part, me| part.triggered(b, me));

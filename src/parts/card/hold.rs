@@ -122,6 +122,8 @@ struct Available {
     mark: String,
 }
 pub(in crate::parts) fn available(f: &mut dyn Fields) -> Result<Class> {
+    // 2A864D0 only draws on the card.
+    f.ignore(Unused::Battle, &["_cardEffectPluginName"]);
     Ok(Arc::new(Available {
         key: f.word("_cardBuffKey")?.unwrap_or_default(),
         mark: f.word("_hostAllowMark")?.unwrap_or_default(),
