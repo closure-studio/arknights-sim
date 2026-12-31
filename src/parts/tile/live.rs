@@ -313,6 +313,29 @@ impl TileClass for CoopStart {
         }
     }
 }
+#[derive(Debug)]
+struct DirectionTile;
+#[derive(Clone, Copy)]
+struct TileDirection(u8);
+impl TileClass for DirectionTile {
+    // DirectionTile.Init 298C398; get_tileDirection 298C330.
+    fn init(&self, b: &mut B, g: Grid) {
+        let dir = b
+            .tile(g)
+            .board
+            .text("direction")
+            .and_then(|s| {
+                ["up", "right", "down", "left"]
+                    .iter()
+                    .position(|d| s.eq_ignore_ascii_case(d))
+            })
+            .map_or(3, |i| i as u8);
+        b.cell_state(g).add(TileDirection(dir));
+    }
+}
+pub(crate) fn tile_direction(b: &B, g: Grid) -> Option<u8> {
+    b.cell(g).find::<TileDirection>().map(|d| d.0)
+}
 pub(crate) type New = fn(&mut dyn Fields) -> Result<Arc<dyn TileClass>>;
 #[derive(Debug)]
 struct Season(Vec<(Vec<i32>, crate::engine::Blackboard)>);
@@ -386,6 +409,9 @@ pub(crate) const TILES: &[(&str, New)] = &[
         Ok(Arc::new(super::ice::Ice(None)))
     }),
     ("Torappu.Battle.Tile", |_| Ok(Arc::new(Plain))),
+    ("Torappu.Battle.DirectionTile", |_| {
+        Ok(Arc::new(DirectionTile))
+    }),
     ("Torappu.Battle.HoleTile", |_| Ok(Arc::new(Hole))),
     ("Torappu.Battle.BuffTile", |_| Ok(Arc::new(Plain))),
     ("Torappu.Battle.UpdateableBuffTile", |_| {
