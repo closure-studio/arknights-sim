@@ -1,6 +1,10 @@
 //! A group's movements are references to child components, not independent shot behaviours.
 use super::*;
-use crate::parts::projectile::movement::grouped::Group;
+use crate::parts::projectile::movement::{
+    Advanced, Aglna2, MoveType, Movement, SwitchAnimation, grouped::Group, oblvns::Seeking,
+};
+use crate::parts::projectile::read::plain;
+use crate::read::Fields;
 
 pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>> {
     // GroupedMovement.OnInit, OnInitPose and DealReached are empty (2EE1A84–2EE1BCC).
@@ -62,7 +66,7 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
     if moves.is_empty() {
         return Err(bad());
     }
-    let mut children = Vec::new();
+    let (mut children, mut plains) = (Vec::<Arc<dyn ProjectilePart>>::new(), Vec::new());
     for (i, child) in moves.iter().enumerate() {
         let c = child.ok_or_else(bad)?;
         if moves[..i].iter().flatten().any(|other| other.id == c.id) {
@@ -78,30 +82,84 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
             by: &mut reborrow(row.by),
             ..*row
         };
-        children.push(reader(&mut child)?);
+        children.push(if name == "AdvancedMovement" {
+            let read = plain(&mut child)?;
+            plains.push(read.clone());
+            read
+        } else {
+            reader(&mut child)?
+        });
         c.data.close(&path);
     }
-    let controller = row
-        .c
-        .data
-        .get("_controller")
-        .and_then(|slot| {
-            slot.component(h, "movement switch controller", |c| {
-                matches!(part(c), Some((_, ShotPart::TimeSwitch)))
-            })
-        })
-        .ok()
-        .flatten()
-        .ok_or_else(|| {
-            row.f.reject(
-                "_controller",
-                Projectiles("require a movement switch controller"),
+    let found = row.c.data.get("_controller").and_then(|slot| {
+        slot.component(h, "movement switch controller", |c| {
+            matches!(
+                part(c),
+                Some((
+                    _,
+                    ShotPart::TimeSwitch | ShotPart::TargetSwitch | ShotPart::TileSwitch
+                ))
             )
-        })?;
+        })
+    });
+    let controller = found.ok().flatten().ok_or_else(|| {
+        row.f.reject(
+            "_controller",
+            Projectiles("require a movement switch controller"),
+        )
+    })?;
     let path = row
         .f
         .below(&format!("{}[{}].", short(controller.name), controller.id));
+    // 2ED2768: each controller starts again only the functions that its shipped children have.
+    let tiles = matches!(part(controller), Some((_, ShotPart::TileSwitch)));
+    let stays = |way: &MoveType| match way {
+        MoveType::Angle(_) => tiles,
+        MoveType::Along(_) | MoveType::ToTarget(_) => !tiles,
+        _ => false,
+    };
+    if plains.iter().any(|child| stays(&child.kind.way)) {
+        let rule = Projectiles("require no movement by a function for this controller");
+        return Err(row.f.reject("_movements", rule));
+    }
+    if let Some((_, ShotPart::TargetSwitch)) = part(controller) {
+        let mut own = Row {
+            c: controller,
+            f: &path,
+            by: &mut reborrow(row.by),
+            ..*row
+        };
+        let read = seeking(&mut own, children)?;
+        controller.data.close(&path);
+        return Ok(Arc::new(read));
+    }
     let mut raw = Raw(&path, &controller.data);
+    let read: Arc<dyn ProjectilePart> = if tiles {
+        if plains.len() != children.len() {
+            let rule = Projectiles("require AdvancedMovement children for this controller");
+            return Err(row.f.reject("_movements", rule));
+        }
+        let own = tile_switch(&mut raw, children, plains)?;
+        let plan = row.by.templates.as_deref_mut();
+        if let Some(plan) = plan.and_then(|t| t.animation.as_mut()) {
+            for key in own.animations.iter().map(|change| Arc::from(&*change.to)) {
+                plan.mounts.entry(Arc::clone(&key)).or_default();
+                plan.emitted.insert(key);
+            }
+        }
+        Arc::new(own)
+    } else {
+        Arc::new(timed(&path, &mut raw, children)?)
+    };
+    controller.data.close(&path);
+    Ok(read)
+}
+
+fn timed(
+    path: &Faults<'_>,
+    raw: &mut Raw<'_>,
+    children: Vec<Arc<dyn ProjectilePart>>,
+) -> Checked<Group> {
     let keys = raw.words("_periodTimeBBKeys")?;
     let periods = if keys.is_empty() {
         let values = raw.take("_periodTimeSlots", |list| {
@@ -125,14 +183,95 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
         raw.ignore(Unused::Native, &["_nearTargetDistance"]);
         None
     };
-    let group = Group {
+    Ok(Group {
         children,
         periods,
         keys,
         near,
         inherit: raw.truth("_inheritDirectionWhenSwitch")?,
         abilities: raw.words("_abilityNames")?,
+    })
+}
+
+fn tile_switch(
+    raw: &mut Raw<'_>,
+    children: Vec<Arc<dyn ProjectilePart>>,
+    moves: Vec<Arc<Movement<Advanced>>>,
+) -> Checked<Aglna2> {
+    // UpdateTarget 2EE3E24, the only reader of the names, is not called by this class.
+    raw.ignore(Unused::Native, &["_abilityNames"]);
+    let mut animations = Vec::new();
+    raw.each("_onSwitchAnimations", &mut |one| {
+        animations.push(SwitchAnimation {
+            index: one.whole("toIndex")?,
+            from: one.words("validSourceAnimKeys")?,
+            to: one.word("targetAnimKey")?.unwrap_or_default(),
+        });
+        Ok(())
+    })?;
+    let mut key = |name| Ok(raw.word(name)?.unwrap_or_default());
+    let ability = key("_selectorAbilityName")?;
+    let (enable, row, col) = (key("_enableBBKey")?, key("_rowBBKey")?, key("_colBBKey")?);
+    let (target_row, target_col) = (
+        key("_respawnTargetRowBBKey")?,
+        key("_respawnTargetColBBKey")?,
+    );
+    let interval = raw.real("_selectorRefreshInterval")?;
+    if interval.abs() >= 2147483648. {
+        let rule = Data("require FP-representable seconds");
+        return Err(raw.reject("_selectorRefreshInterval", rule));
+    }
+    Ok(Aglna2 {
+        group: Group {
+            children,
+            periods: Vec::new(),
+            keys: Vec::new(),
+            abilities: Vec::new(),
+            near: None,
+            inherit: false,
+        },
+        moves,
+        ability,
+        interval,
+        animations,
+        enable,
+        row,
+        col,
+        target_row,
+        target_col,
+    })
+}
+
+fn seeking(row: &mut Row<'_, '_, '_>, children: Vec<Arc<dyn ProjectilePart>>) -> Checked<Seeking> {
+    use crate::parts::projectile::read::ShotRow;
+    // UpdateTarget 2EE3E24, the only reader of the names, is not called by this class.
+    row.ignore(Unused::Native, &["_abilityNames"]);
+    let seconds = |row: &mut Row<'_, '_, '_>, name| {
+        let value = row.real(name)?;
+        let rule = Data("require FP-representable seconds");
+        row.f.check(value.abs() < 2147483648., name, rule);
+        Ok(value)
     };
-    controller.data.close(&path);
-    Ok(Arc::new(group))
+    let straight = if row.truth("_useSwitchToTracingTime")? {
+        Some(seconds(row, "_switchToTracingTime")?)
+    } else {
+        row.ignore(Unused::Native, &["_switchToTracingTime"]);
+        None
+    };
+    Ok(Seeking {
+        group: Group {
+            children,
+            periods: Vec::new(),
+            keys: Vec::new(),
+            abilities: Vec::new(),
+            near: None,
+            inherit: false,
+        },
+        search: row.search("_selector", false)?,
+        through: row.truth("_traceThoughAndHitPassby")?,
+        pass_key: row.word("_hitPassbyTimeKey")?.unwrap_or_default(),
+        pass: seconds(row, "_hitPassbyTime")?,
+        straight,
+        period: seconds(row, "_tickTime")?,
+    })
 }

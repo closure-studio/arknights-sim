@@ -465,4 +465,97 @@ mod tests {
             assert_eq!(shared(&b, id, key), Some(want), "{key}");
         }
     }
+
+    const DEMETR: &str = "char_4037_demetr";
+    /// Without an enemy, to which she would fly and leave her token on the first place.
+    fn alone(b: &mut Battle, count: u32) {
+        for _ in 0..count {
+            let enemies: Vec<_> = b.enemies().map(|(id, _)| id).collect();
+            for id in enemies {
+                b.suicide(id, true, true);
+            }
+            frames(b, 1);
+        }
+    }
+    /// She has moved like a respawn, with half of the skill gone, and her token holds the first place or does not.
+    fn demetr(held: bool) -> (Battle, Id) {
+        let (mut b, card, _) = battle(DEMETR);
+        let id = place(&mut b, card, FIRST);
+        assert_eq!(shared(&b, id, "demetr_located_col"), Some(5.));
+        assert!(!b.skill_affecting(id));
+        put(&mut b, id, "demetr_respawn", 1.);
+        put(&mut b, id, "demetr_s3_progress", 0.5);
+        let done = b.move_like_respawn(id, SECOND, 1, false, false);
+        let SpawnResult::Succeeded(Some(id)) = done else {
+            panic!("no respawn")
+        };
+        assert_eq!(b.bottom(FIRST), None);
+        if held {
+            let token = b.token_card(id).expect("her token");
+            place(&mut b, token, FIRST);
+        } else {
+            alone(&mut b, 60);
+        }
+        (b, id)
+    }
+
+    /// 2A6A7A4 to 2A6AD2C: the rest of the skill is what is left of the timer, and its end brings her back.
+    #[test]
+    fn demetr_returns_only_where_her_token_is_and_not_while_she_is_locked() {
+        for (held, locked) in [(true, false), (false, false), (true, true)] {
+            let (mut b, id) = demetr(held);
+            assert!(b.skill_affecting(id));
+            assert_eq!(shared(&b, id, "demetr_respawn"), Some(0.));
+            assert_eq!(shared(&b, id, "demetr_located_col"), Some(5.));
+            let left = (b.skill_progress(id) * b.cooldown(&b.main_skill(id))).as_float();
+            assert!((12.0..15.0).contains(&left), "{left}");
+            put(
+                &mut b,
+                id,
+                "demetr_interrupt_lock",
+                f32::from(u8::from(locked)),
+            );
+            alone(&mut b, (left * 30.) as u32 - 2);
+            assert!(b.alive(id) && b.skill_affecting(id));
+            assert_eq!(shared(&b, id, "demetr_restore"), Some(0.));
+            alone(&mut b, 4);
+            assert_eq!(b.alive(id), held);
+            if locked {
+                // 2A6ADFC: the timer is over for good, she stays as she is.
+                assert!(b.skill_affecting(id));
+                assert_eq!(shared(&b, id, "demetr_restore"), Some(0.));
+            } else if held {
+                assert_eq!(shared(&b, id, "demetr_restore"), Some(1.));
+                let a = super::super::extra_ability(&b, id, 2660647247979046267).unwrap();
+                assert_eq!(b.ability(&a).meta.name.as_ref(), "RespawnEnd");
+                assert!(b.ability(&a).cast.active);
+            }
+        }
+    }
+
+    /// 2A6AE50: her token goes with her, and the next deployment starts with nothing of this one.
+    #[test]
+    fn demetr_forgets_the_place_when_the_deployment_ends() {
+        let (mut b, id) = demetr(true);
+        let token = b.bottom(FIRST).unwrap();
+        // The patch of the skill has put 1 there.
+        assert_eq!(shared(&b, id, "demetr_respawn_in_place"), Some(1.));
+        put(&mut b, id, "demetr_respawn_in_place", 0.);
+        put(&mut b, id, "demetr_restore", 1.);
+        leaving(&mut b, id, Reason::MoveLikeRespawnSelf);
+        assert_eq!(shared(&b, id, "respawn_keep_tile_option"), Some(0.));
+        put(&mut b, id, "demetr_respawn_in_place", 1.);
+        leaving(&mut b, id, Reason::MoveLikeRespawnSelf);
+        assert_eq!(shared(&b, id, "respawn_keep_tile_option"), Some(1.));
+        assert!(b.alive(token));
+        leaving(&mut b, id, Reason::Withdraw);
+        assert!(!b.alive(token));
+        for (key, want) in [
+            ("demetr_located_col", -1.),
+            ("demetr_restore", 0.),
+            ("respawn_keep_tile_option", 0.),
+        ] {
+            assert_eq!(shared(&b, id, key), Some(want), "{key}");
+        }
+    }
 }

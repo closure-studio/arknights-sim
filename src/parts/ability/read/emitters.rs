@@ -31,6 +31,21 @@ fn event(r: &mut dyn Fields, key: &'static str) -> Result<Event> {
         .ok_or_else(|| r.reject(key, Data("require an AbilityStandard event from 0 to 8")))
 }
 
+/// ScreenEffectEmitter 312E6D4, 312EBC4: one effect on the camera or in the middle of the map, which goes with its event.
+pub(in crate::parts) fn screen(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.event("_startEv")?;
+    r.event("_endEv")?;
+    if r.truth("_isCameraEffect")? {
+        // CreateCameraEffect makes no Effect of the battle.
+        r.ignore(Unused::Battle, &["_effect"]);
+    } else {
+        super::visual_marker(r, "_effect")?;
+    }
+    Ok(Arc::new(crate::parts::behaviour::effect::Shown {
+        random: 0,
+    }))
+}
+
 #[derive(Debug)]
 struct Channel {
     start: Event,

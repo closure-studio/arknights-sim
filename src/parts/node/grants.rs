@@ -598,7 +598,10 @@ struct InRange {
 #[derive(Debug)]
 enum Search {
     Area(Area),
-    Attack,
+    /// As `Mode`: whose attack names the range.
+    Attack {
+        target: bool,
+    },
     /// The unit whose current mode names the range: the target if set, else the source.
     Mode {
         target: bool,
@@ -611,9 +614,6 @@ enum Search {
 }
 
 pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if site.names.is_empty() {
-        return Err(n.reject("$type", Abilities("require a parent buff")));
-    }
     let source = target(n, "_sourceType")?;
     require(
         n,
@@ -686,13 +686,9 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             );
             if n.bool("_useAttackRange")? {
                 n.ignore(Unused::Native, &["_useCurrentModeRange", "_rangeId"]);
-                // The target variant has a separate Character check (31B66F8).
-                require(
-                    n,
-                    Abilities,
-                    wants! { "_useTargetRangeInsteadOfSource": "false" },
-                );
-                Search::Attack
+                Search::Attack {
+                    target: n.bool("_useTargetRangeInsteadOfSource")?,
+                }
             } else if n.bool("_useCurrentModeRange")? {
                 n.ignore(Unused::Native, &["_rangeId"]);
                 Search::Mode {
@@ -709,7 +705,12 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     if !matches!(area, Search::Display { .. }) {
         n.ignore(Unused::Native, &["_rangeModeIndex", "_rangeTargetSideType"]);
     }
-    let grants = grants(n, site)?;
+    let ends = derived(n)?;
+    // 31B8E38 adds the buff without a parent, but 31B8EC0 derives it from one.
+    if site.names.is_empty() && ends.is_some() {
+        return Err(n.reject("_isDerivedBuff", Abilities("require a parent buff")));
+    }
+    let grants = read_grants(n, site, ends)?;
     Ok(Box::new(InRange {
         source,
         anchor: target(n, "_targetType")?,
@@ -982,7 +983,7 @@ impl ActionNode for InRange {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let (Some(parent), Some(anchor)) = (s.buff, b.action_target(s, self.anchor)) else {
+        let Some(anchor) = b.action_target(s, self.anchor) else {
             return false;
         };
         let source = b.action_target(s, self.source);
@@ -1054,12 +1055,18 @@ impl ActionNode for InRange {
                 };
                 b.find_on_tiles(&id, b.grid(anchor), b.unit(anchor).direction, &options)
             }
-            Search::Attack => {
-                let Some(source) = source else {
+            // 31B66E0-31B7520: a target must be a character here too.
+            Search::Attack { target } => {
+                let owner = if *target {
+                    Some(anchor).filter(|&id| b.is_character(id))
+                } else {
+                    source
+                };
+                let Some(owner) = owner else {
                     return false;
                 };
                 // 31B7600–7818: only the range ID comes from the attack, not the origin or facing.
-                let Some(attack) = b.channel(source, Channel::Attack) else {
+                let Some(attack) = b.channel(owner, Channel::Attack) else {
                     return false;
                 };
                 let Some(id) = b
@@ -1101,7 +1108,8 @@ impl ActionNode for InRange {
             }
             for grant in &self.grants {
                 let copy = grant.data.join(b.board(board));
-                let ability = b.buff_ability(parent);
+                // 31B8E48: without a parent not even the ability that acts.
+                let ability = s.buff.and_then(|parent| b.buff_ability(parent));
                 grant.give(b, id, source, copy, ability.as_ref(), s.buff);
             }
         }

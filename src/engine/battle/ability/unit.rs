@@ -33,6 +33,11 @@ impl BattleController {
         self.link_talents(id);
         // The data of an enemy come before those of its base (2B865EC, 2B86694).
         let enemy = self.is_enemy(id);
+        // Until then its abilities see what the last unit of this object has left.
+        let own = enemy.then(|| {
+            let unit = self.unit_mut(id);
+            unit.attributes.exchange(unit.last_attributes)
+        });
         self.assign_beside(id, &combat);
         if enemy {
             self.places.assign_skills(id, &combat.enemy_skills);
@@ -44,6 +49,10 @@ impl BattleController {
             if dummy {
                 self.places.mode(id, combat.default_mode, true);
             }
+        }
+        // Unit.OnInit 2BCA488 follows Attributes.Reset 27BCBF4.
+        if let Some(own) = own {
+            self.unit_mut(id).attributes.exchange(own);
         }
         for (i, spec) in combat.modes.iter().enumerate() {
             self.assign_mode(id, i, &spec.data, spec.signals.clone());

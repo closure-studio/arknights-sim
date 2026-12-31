@@ -77,7 +77,7 @@ pub(in crate::parts) fn read(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
 }
 
 /// TryParseGridPosition 2BF95A0 searches for the first (row,col) match, not the whole string (99DD3F8).
-pub(in crate::parts::node) fn location(text: &str) -> Option<GridPosition> {
+pub(in crate::parts) fn location(text: &str) -> Option<GridPosition> {
     let (row, col) = text.split('(').skip(1).find_map(|s| {
         let (row, col) = s.split_once(')')?.0.split_once(',')?;
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());

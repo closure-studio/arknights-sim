@@ -452,6 +452,16 @@ fn shipped_component_readers() {
             1714448674687758424,
         ),
         (
+            "SharedBlackboardGridRangeBehaviour",
+            "char_1015_aglna2",
+            -7166977784919950501,
+        ),
+        (
+            "FilterBuffCountFitToggleChecker",
+            "shu_equip_2_2_p2",
+            -5595931477404371834,
+        ),
+        (
             "SharedCharacterRangeBehaviour",
             "char_4228_closur",
             -7728196263897149934,
@@ -613,6 +623,16 @@ fn shipped_component_readers() {
             -8920277957281313321,
         ),
         (
+            "SummonEnemyToTargetAbility",
+            "enemy_1574_xdagt",
+            2962151062295676483,
+        ),
+        (
+            "ScreenEffectEmitter",
+            "enemy_1575_xdmon",
+            -8124825205455715790,
+        ),
+        (
             "SummonEnemyToTileAbility",
             "enemy_1141_merbow",
             -974275331335665197,
@@ -628,6 +648,21 @@ fn shipped_component_readers() {
             -8915949423972979539,
         ),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
+        (
+            "MultiRangedAttackWithSalvo",
+            "char_1048_orchd2",
+            1437592870916631876,
+        ),
+        (
+            "Leizi2Talent1Ability",
+            "char_1043_leizi2",
+            -2886547592984864754,
+        ),
+        (
+            "CycleThreePartAnimation",
+            "char_1048_orchd2",
+            -3624085658370134716,
+        ),
         (
             "NoTargetRangedAttack",
             "enemy_10211_murad",
@@ -833,8 +868,6 @@ fn shipped_component_readers() {
             "TimedTileLeaseAbility" => record[72][2][68] = json!(""),
             // The effect of its template is no matter of the component.
             "CachedBuffToCastTargetsBehaviour" => record[62][2][5][0][11] = json!("empty"),
-            // The template of its second buff asks for the range of the target, which is no matter of the component.
-            "ListenAmmoConsumeAbility" => record[198][2][13][0][11] = json!("empty"),
             // One of its buffs replaces animations, which only the loader of a unit prepares.
             "UlpiaS3Ability" => record[134][2][11] = json!([]),
             // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.

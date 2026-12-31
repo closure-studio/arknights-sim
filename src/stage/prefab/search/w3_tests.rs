@@ -4,6 +4,7 @@ use crate::engine::{
     TargetOptions, Validator, edited_neighbours,
 };
 use crate::entity::{Searches, Targeting};
+use crate::stage::map::MotionMode;
 use serde_json::{Value, json};
 
 fn selector(
@@ -1080,4 +1081,104 @@ fn b2_ulpia_throws_at_the_nearest_tile_with_a_target() {
     b.unit_mut(owner).block.list.clear();
     let other = selector(&mut b, foe, key, 3286683950489400794, &[]);
     assert!(ask(&mut b, &other).is_empty());
+}
+
+fn filtered(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &[crate::stage::GridPosition],
+) -> Vec<crate::stage::GridPosition> {
+    let mut found = tiles.to_vec();
+    let class = b.selector(s).class.clone();
+    class.post_filter_tiles(b, s, &mut found);
+    found
+}
+
+/// 2B318B4: the third skill of siege2 takes the first tile without a character, in the order that it finds them.
+#[test]
+fn a3_empty_tiles_stay_in_their_order_unless_the_nearest_is_wanted() {
+    let (mut b, id, _) = edited_neighbours(|_| {});
+    let own = b.grid(id);
+    let mut free: Vec<_> = b.all_tiles().filter(|&g| b.bottom(g).is_none()).collect();
+    let steps =
+        |g: &crate::stage::GridPosition| (g.row - own.row).pow(2) + (g.col - own.col).pow(2);
+    free.sort_by_key(steps);
+    let (near, far) = (free[0], *free.last().unwrap());
+    assert!(steps(&near) < steps(&far));
+    let user = ("skill/skchr_siege2_3", -2101696823433779005);
+    for (sort, taken) in [(0, far), (2, near)] {
+        let s = selector(
+            &mut b,
+            id,
+            user.0,
+            user.1,
+            &[
+                ("_tileSortType", json!(sort)),
+                ("_limitTargetNum", json!(1)),
+            ],
+        );
+        assert_eq!(filtered(&mut b, &s, &[own, far, near]), [taken]);
+    }
+    // 2B32F94: an enemy leaves them as they are.
+    let enemy = enemy(&b);
+    let s = selector(&mut b, enemy, user.0, user.1, &[]);
+    assert_eq!(filtered(&mut b, &s, &[own, far, near]), [own, far, near]);
+}
+
+/// 2B34B94: skchr_aglna2_3 goes where its operator could respawn, on any kind of buildable tile.
+#[test]
+fn a3_tiles_for_the_owner_to_respawn_on() {
+    let (mut b, id, _) = edited_neighbours(|_| {});
+    let user = ("skill/skchr_aglna2_3", -4035520441748146549);
+    let mask = b.character(id).build_condition.buildable;
+    let free: Vec<_> = b.all_tiles().filter(|&g| b.bottom(g).is_none()).collect();
+    let [same, other, none] = [free[0], free[1], free[2]];
+    // The other kind of ground, and none.
+    for (at, kind) in [(same, mask), (other, !mask & 3), (none, 0)] {
+        let tile = b.tile_mut(at);
+        (tile.buildable, tile.conditions) = (kind, 0);
+    }
+    let own = b.grid(id);
+    let all = [own, none, other, same];
+    let s = selector(&mut b, id, user.0, user.1, &[]);
+    assert_eq!(filtered(&mut b, &s, &all), [other, same]);
+    // Another condition of the tile is not ignored.
+    b.tile_mut(other).conditions = 1 << 20;
+    assert_eq!(filtered(&mut b, &s, &all), [same]);
+    b.tile_mut(other).conditions = 0;
+    let strict = [("_ownerRespawnSelfBuildCheckParams", json!([0]))];
+    let s = selector(&mut b, id, user.0, user.1, &strict);
+    assert_eq!(filtered(&mut b, &s, &all), [same]);
+    let enemy = enemy(&b);
+    let s = selector(&mut b, enemy, user.0, user.1, &[]);
+    assert_eq!(filtered(&mut b, &s, &all), []);
+}
+
+/// 2ABB014: skchr_aglna2_3 takes the flying enemies that its operator could block now, wherever they are.
+#[test]
+fn a3_enemies_that_the_owner_could_block() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let user = ("skill/skchr_aglna2_3", 6376155882545362571);
+    let id = enemy(&b);
+    b.release_from_blocker(id);
+    b.enemy_mut(id).motion = MotionMode::Fly;
+    b.enemy_mut(id).volume = 1;
+    b.unit_mut(owner).block.mode = MotionMode::Fly;
+    b.overwrite_raw(owner, Attribute::BlockCnt, Fp::from(1), true);
+    let s = selector(&mut b, owner, user.0, user.1, &[]);
+    assert_eq!(pick(&mut b, &s, &[id]), [id]);
+    // 2BB248C: no room for it.
+    b.enemy_mut(id).volume = 2;
+    assert_eq!(pick(&mut b, &s, &[id]), []);
+    b.enemy_mut(id).volume = 1;
+    // 2B80320: its operator blocks on the ground.
+    b.unit_mut(owner).block.mode = MotionMode::Walk;
+    assert_eq!(pick(&mut b, &s, &[id]), []);
+    let any = [("_checkOwnerCanBlockEnemy", json!(0))];
+    let s = selector(&mut b, owner, user.0, user.1, &any);
+    assert_eq!(pick(&mut b, &s, &[id]), [id]);
+    b.unit_mut(owner).block.mode = MotionMode::Fly;
+    // 2ABB12C: an enemy blocks nobody.
+    let s = selector(&mut b, id, user.0, user.1, &[]);
+    assert_eq!(pick(&mut b, &s, &[id]), []);
 }

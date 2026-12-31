@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::action::ActionList;
+use crate::engine::{By, action::ActionList};
 
 /// 31B8CD8 to 31B8D78: the target leaves before the limit counts, so it takes no place.
 #[test]
@@ -61,4 +61,44 @@ fn a_limit_takes_the_first_and_none_without_a_number() {
     }
     // The target is the first of the list and keeps its place there.
     assert_eq!(hits(&counted, Some(2.)), 1);
+}
+
+/// 31B66E0 to 31B7520: the attack of the target names the range, and only a character has one here.
+#[test]
+fn the_attack_of_the_target_names_the_range() {
+    let (key, event) = ("angel2_t_1[target]", Event::BuffStart);
+    let field = "_useTargetRangeInsteadOfSource";
+    let [by_target, by_source] = [true, false].map(|target| {
+        let loaded = read(key, event, &["empty"], |l| {
+            let mut node = l[4].take();
+            assert_eq!(node[field], json!(true));
+            node[field] = json!(target);
+            *l = json!([node]);
+        });
+        loaded.unwrap()
+    });
+    let lists = [&by_target, &by_source].map(|loaded| loaded[key].lists[&event].clone());
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(by_target));
+    let [by_target, by_source] = lists;
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let at = b.ability_position(id);
+    b.enemy_mut(enemy).place(at);
+    b.on_tick(|_, _| {});
+    let run = |list: &ActionList, target, source| {
+        let mut b = b.clone();
+        let buff = attach(&mut b, target, source, "empty", Blackboard::default());
+        let mut s = b.snapshot();
+        s.buff = Some(buff);
+        let h = b.boards.insert(Blackboard::default());
+        let done = b.run_actions(list, Some(&h), BUFF, &mut s);
+        let mark = "angel2_t_1[target][mark]";
+        let by = By::Only(Some(source));
+        // Whoever is an enemy of the source.
+        let marked = if source == id { enemy } else { id };
+        (done, b.enabled_buffs(marked, mark, by).count())
+    };
+    assert_eq!(run(&by_target, id, enemy), (true, 1));
+    assert_eq!(run(&by_source, id, enemy), (false, 0));
+    assert_eq!(run(&by_target, enemy, id), (false, 0));
+    assert_eq!(run(&by_source, enemy, id), (true, 1));
 }

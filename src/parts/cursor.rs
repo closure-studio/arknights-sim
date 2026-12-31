@@ -3,7 +3,7 @@ use crate::engine::BattleController;
 use crate::entity::cursor::At;
 use crate::math::{Vec2, norm, within};
 use crate::parts::checkpoint::cell;
-use crate::stage::RouteMap;
+use crate::stage::{GridPosition, RouteMap};
 use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
@@ -35,6 +35,21 @@ pub(crate) trait CursorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         route_reached(battle, at)
     }
 
+    /// Where it goes before it looks at its points, for its direction or for its next target.
+    fn first(
+        &self,
+        battle: &mut BattleController,
+        at: At,
+        grid: GridPosition,
+        _turning: bool,
+    ) -> Option<Vec2> {
+        battle.center_first(at, grid)
+    }
+    /// The direction from `from` to the tile whose centre is `to`.
+    fn heads(&self, from: Vec2, to: Vec2) -> Vec2 {
+        norm((to.0 - from.0, to.1 - from.1))
+    }
+
     /// PredictReached 297A2B0. It looks past the points that nobody moves to and leaves the cursor where
     /// it is.
     fn predict(&self, battle: &mut BattleController, at: At, step: f32) -> Predicted {
@@ -54,8 +69,8 @@ pub(crate) trait CursorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         let Some(grid) = cell(battle.map(), from) else {
             return battle.go_back(from);
         };
-        if let Some((x, y)) = battle.center_first(at, grid) {
-            return norm((x - from.0, y - from.1));
+        if let Some(center) = self.first(battle, at, grid, true) {
+            return self.heads(from, center);
         }
         while battle.cursor(at).index < battle.cursor(at).points.len() {
             let index = battle.cursor(at).index;
@@ -76,8 +91,7 @@ pub(crate) trait CursorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
         let Some(node) = node.filter(|node| node.valid()) else {
             return (0., 0.);
         };
-        let (x, y) = node.next_grid(grid).center();
-        norm((x - from.0, y - from.1))
+        self.heads(from, node.next_grid(grid).center())
     }
 
     /// Reset 297A108.
@@ -91,6 +105,30 @@ pub(crate) trait CursorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
 pub(crate) struct DirectionCursor;
 
 impl CursorClass for DirectionCursor {}
+
+/// MarblesCursor 297E5A0: from node to node, to the nearest point of the next tile and not to its centre.
+#[derive(Debug)]
+pub(crate) struct MarblesCursor;
+
+impl CursorClass for MarblesCursor {
+    /// 297E114 and 297DC98: a target is passed earlier than a direction turns.
+    fn first(
+        &self,
+        battle: &mut BattleController,
+        at: At,
+        grid: GridPosition,
+        turning: bool,
+    ) -> Option<Vec2> {
+        battle.node_first(at, grid, if turning { 0.25 } else { 0.65 })
+    }
+    /// _GetProperPointInRect 297E3B8.
+    fn heads(&self, from: Vec2, to: Vec2) -> Vec2 {
+        let near = |own: f32, center: f32| own.min(center + 0.5).max(center - 0.5);
+        let point = (near(from.0, to.0), near(from.1, to.1));
+        let to = if point == from { to } else { point };
+        norm((to.0 - from.0, to.1 - from.1))
+    }
+}
 
 /// TracePositionCursor 297CBC4: straight to the end of its route, which follows whom it traces.
 #[derive(Debug)]

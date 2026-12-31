@@ -1,5 +1,5 @@
 //! Package b1 action nodes.
-use super::{ABILITY, Preprocess, Site, optional_key, target};
+use super::{ABILITY, Site, optional_key, target};
 use crate::engine::{
     BattleController, BlackboardValue, Fp, InstanceId, Modifier, ObjectPtr,
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
@@ -204,7 +204,7 @@ struct ApplyHeal {
 }
 
 pub(in crate::parts) fn heal(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if site.preprocess != Preprocess::None {
+    if site.preprocess.binds() {
         return Err(n.reject(
             "_isHpRatio",
             Data("require a heal without an attack cached for a projectile"),
