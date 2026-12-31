@@ -623,6 +623,8 @@ impl Call<'_> {
         if self.own(b).reached {
             return;
         }
+        // 29DD998: before it is moved and before Reached.
+        b.clear_when_reached(self.me.projectile);
         let target = self.target(b);
         let at =
             if self.flight.reset_always || (target.is_none() && self.flight.reset_without_target) {

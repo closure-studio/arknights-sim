@@ -756,6 +756,20 @@ fn a_skin_launches_the_logic_then_an_independent_graphic() {
     assert!(b.shot(logic).shared_board.is_none());
 }
 
+/// Like a harpoon (29D84C4): notes at the end of the base stop whether the graphic half is gone.
+#[derive(Debug)]
+struct Releases(Simple, Arc<std::sync::Mutex<Vec<bool>>>);
+impl crate::engine::projectile::ProjectileClass for Releases {
+    fn base(&self) -> Option<&dyn crate::engine::projectile::ProjectileClass> {
+        Some(&self.0)
+    }
+    fn stopped(&self, b: &mut BattleController, me: InstanceId) {
+        self.0.stopped(b, me);
+        let gone = b.shot(me).graphic.lock(b).is_none();
+        self.1.lock().unwrap().push(gone);
+    }
+}
+
 /// OnProjectileReached 29EB7E8 and OnProjectileStop 29EB570 clear the main effect; only
 /// `_stopGraphicProjectileWhenClearMainEffect` makes that stop the graphic half (29EBD00).
 #[test]
@@ -774,7 +788,9 @@ fn a_logic_projectile_stops_its_graphic_only_with_the_flags_of_its_prefab() {
             forces_at_end: false,
             ..simple(9.)
         };
-        let mut data = made("logic", flies(), vec![moves(0.01)]);
+        let released = Arc::default();
+        let class = Releases(flies(), Arc::clone(&released));
+        let mut data = made("logic", class, vec![moves(9.)]);
         (data.base.stops_graphic, data.base.clears_on_reach) =
             (own.stops_graphic, own.clears_on_reach);
         let (mut b, owner, buff, _) = carrier();
@@ -795,11 +811,27 @@ fn a_logic_projectile_stops_its_graphic_only_with_the_flags_of_its_prefab() {
         let act = emit(json!({"_emitOnRootTile":true}));
         assert!(run(&mut b, owner, buff, &[act]), "{key}");
         let (logic, graphic) = (flying(&b, "logic")[0], flying(&b, "graphic")[0]);
-        b.reach(logic);
-        assert_eq!(b.shot(graphic).stopped, reached, "{key} reached");
-        assert!(!b.shot(logic).stopped);
-        b.stop_shot(logic);
-        assert_eq!(b.shot(graphic).stopped, ended, "{key} ended");
+        let [own, visual] = [logic, graphic].map(|id| b.instance_uid(id));
+        for _ in 0..90 {
+            // Its movement ends it as soon as it is there.
+            if !b.shot(logic).stopped {
+                b.common_tick_shot(logic, crate::engine::FIXED_DELTA_TIME_FP);
+            }
+        }
+        // 29DD998 is before Reached 29DD9FC, 29EB570 in the base stop.
+        let rows = b.trace().unwrap().iter().filter_map(|r| match r.event {
+            crate::trace::Event::ProjStop { uid, .. } if uid == visual => Some("graphic"),
+            crate::trace::Event::ProjStop { uid, .. } if uid == own => Some("logic"),
+            crate::trace::Event::ProjReached { uid } if uid == own => Some("reached"),
+            _ => None,
+        });
+        let expected: &[_] = match (reached, ended) {
+            (true, _) => &["graphic", "reached", "logic"],
+            (_, true) => &["reached", "logic", "graphic"],
+            _ => &["reached", "logic"],
+        };
+        assert_eq!(rows.collect::<Vec<_>>(), expected, "{key}");
+        assert_eq!(*released.lock().unwrap(), [ended], "{key} released");
     }
 }
 
