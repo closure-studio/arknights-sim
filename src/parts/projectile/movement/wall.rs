@@ -70,7 +70,9 @@ impl Moving for WallBottom {
         self.base.set_up(b, c, start, &Aim::Fixed(to))
     }
     fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
-        self.base.tick(b, c, dt);
+        if Paracurve::advance(b, c, dt) {
+            self.check(b, c);
+        }
     }
     fn check(&self, b: &mut BattleController, c: Call<'_>) {
         self.base.check(b, c, self.clone());
