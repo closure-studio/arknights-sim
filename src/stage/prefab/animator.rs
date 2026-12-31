@@ -128,8 +128,7 @@ fn placed_with(
     pivot: Option<(usize, [f32; 4])>,
 ) -> Option<[f32; 3]> {
     if animator != 0 && !super::combat::root_enemy(h) {
-        // 29D32A8 → Unity 2D388C: follow the whole transform chain of a local graphic.
-        h.chain(node).find(|&n| n == animator)?;
+        // 29D32A8 → Unity 2D388C: follow the whole transform chain, also of a mount beside the graphic.
         return within_with(h, 0, node, pivot);
     }
     let own = joint_at(h, animator, pivot);

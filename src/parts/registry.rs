@@ -65,6 +65,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act35SideBattleManager", env::gems::gems),
     ("Act42SideBattleManager", env::sleep),
     ("Act55SideManager", env::trench::read),
+    ("Act43SideBattleManager", env::shooting::read),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -84,6 +85,7 @@ pub(crate) const VISUAL_ENV: &[&str] = &[
     "EnvAudioSignalToTile",
     "EnvLineCoverTiles", // 280596C / 2805A90: only RangeLineEffectHandler.
     "EnvEffectToTile",
+    "EnvEffectToGridPosition", // 27FE734: one effect for each cell of the extended map.
     // 2805E10
     "EnvPolluteTileExecutor",
 ];
@@ -482,6 +484,12 @@ nodes! {
     ("Act35SideSummonGemsInFourDirections", super::node::envs::plant_cross),
     ("Act35SideSummonGemsInRange", super::node::envs::plant_range),
     ("Act35SideSummonLinkGem", super::node::envs::plant_link),
+    ("Act43SideCheckIsCharacterShooting", super::node::envs::shooting::faces),
+    ("Act43SideFaceToLOrRViaShootingArea", super::node::envs::shooting::turn),
+    ("Act43SideIsInShootingArea", super::node::envs::shooting::inside),
+    ("Act43SideOnBlockChanged", super::node::envs::shooting::block),
+    ("Act43SideOnEnemyInteractWithShootingArea", super::node::envs::shooting::interact),
+    ("Act43SideUpdateShootingArea", super::node::envs::shooting::update),
     ("RaiseDialogue",super::node::level::signal),
     ("Act44SideGainGrade",super::node::level::grade),
     ("AlwaysExecuteNodeList", super::node::flow::always_execute),
@@ -568,6 +576,12 @@ nodes! {
     ("CheckSkillIndex",super::node::condition::skill_index),
     ("CheckHasSp",super::node::condition::has_sp),
     ("CheckUnitInAttackState",super::node::condition::attack_state),
+    ("CheckUnitInCombatState", super::node::condition::combat_state),
+    ("CheckCharacterOnTile", super::node::condition::character_on_tile),
+    ("AutoChessFilterChess", super::node::condition::chess),
+    ("AssignEnemyLastMoveDirectionToBB", super::node::enemy_facing::assign),
+    ("CheckEnemyFaceAndMoveDir", super::node::enemy_facing::check),
+    ("DisableEnemySwitchFaceByMove", super::node::enemy_facing::keep),
     ("HpRatioTrigger",super::node::condition::hp_trigger),
     ("CheckEnemyCountWhenAttackDoCast", super::node::condition::attack_count),
     ("CheckEnemyDirection",super::node::spatial::enemy_direction),
@@ -816,6 +830,8 @@ nodes! {
     ("AssignRandomValueToBB", super::node::values::random_value),
     ("RandomSetter", super::node::values::random),
     ("EnsureBlackboardDefaultValue", super::node::values::defaults),
+    ("AssignAttributeDefaultValueToBlackboard", super::node::values::attribute_defaults),
+    ("AssignEntityCreateTimeToBB", super::node::values::created),
     ("AddExcludeCharacterToDynamicBuffTile", super::node::a1::add_exclude_character_to_dynamic_buff_tile),
     ("AssignBuffStackCntToBlackboard", super::node::a1::assign_buff_stack_cnt_to_blackboard),
     ("AssignCharacterSharedBBToBlackboard", super::node::a1::assign_character_shared_bb_to_blackboard),
@@ -1751,6 +1767,10 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     (
         "ScaleAtkScaleViaTimeRatioBehaviour",
         Acts(super::projectile::time_scale::read),
+    ),
+    (
+        "Act43sideMoveScaleBehaviour",
+        Acts(super::projectile::shooting_scale::read),
     ),
     ("ProjectileActionBehaviour", Acts(projectile::adds)),
     ("PullHitTargetBehaviour", Acts(projectile::pulls)),

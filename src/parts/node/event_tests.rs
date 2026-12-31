@@ -39,6 +39,7 @@ mod b5_nodes;
 mod b6;
 mod b6_nodes;
 mod durcar;
+mod enemy_facing;
 mod grants;
 mod impact;
 mod next;
