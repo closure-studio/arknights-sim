@@ -305,6 +305,7 @@ fn read_selector(
             | "ChainedSelectorWithFilter"
             | "BlockedRandomSelector"
             | "RandomSelector"
+            | "EmpgrdTalentSelector"
     );
     let ranged = !sequence
         && !d.declares("_rangeSelectorsList")

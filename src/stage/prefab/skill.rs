@@ -204,6 +204,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             name,
             "Torappu.Battle.Abilities.AbilityEventCounter"
                 | "Torappu.Battle.Abilities.BuffTriggerEventCounter"
+                | "Torappu.Battle.Abilities.MultiChargeAbilityEventCounter"
         )
     };
     if let Some(c) = counter {

@@ -2,10 +2,11 @@
 use super::group::children;
 use super::hit::original_scale;
 use super::ranged::{Ranged, RangedKind, Shooting, track};
-use crate::engine::ability::AbilityClass;
-use crate::engine::projectile::{Launch, Origin};
+use crate::engine::ability::{AbilityClass, BuffList};
+use crate::engine::action::ActionList;
+use crate::engine::projectile::{Launch, Origin, Scaling};
 use crate::engine::{
-    BattleController as Battle, Fp, InstanceId, ObjectPtr, Routine, Validator,
+    BattleController as Battle, BlackboardValue, Fp, InstanceId, ObjectPtr, Routine, Validator,
     wait_for_fixed_seconds,
 };
 use crate::entity::{
@@ -128,6 +129,13 @@ fn set_times(b: &mut Battle, a: &AbilityRef, times: i32) {
     }
 }
 
+// 305E920
+fn tell_group(b: &mut Battle, a: &AbilityRef, target: Option<InstanceId>) {
+    if let Some(group) = counter(b, a).group.clone() {
+        b.behaviours(&group, |b, c, i| c.cast_on_target(b, &group, i, target));
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Group {
     pub max: i32,
@@ -225,6 +233,21 @@ impl ExtraShot {
 pub(super) struct Stored {
     pub points: Vec<MountKind>,
     pub extra: Option<ExtraShot>,
+    /// `_mergeProjectileKey` of a MergeableChargeRangeAttack that fires by itself.
+    pub merged: Option<Arc<ProjectileData>>,
+}
+fn fire(b: &mut Battle, a: &AbilityRef, target: Aim, mount: MountKind, data: &Arc<ProjectileData>) {
+    if let Some(id) = b.launch(Launch {
+        data,
+        from: Origin::Ability(a.clone()),
+        start: b.aim_at(b.ability_owner(a), mount),
+        target,
+    }) {
+        track(b, a, id);
+        if let Some(graphic) = b.shot(id).graphic.lock(b) {
+            track(b, a, graphic);
+        }
+    }
 }
 // 3022300 / 302603C: both volleys append to the ranged list, including fake projectiles.
 fn volley(
@@ -242,17 +265,7 @@ fn volley(
         if i as i32 >= count(counter(b, a)) {
             break;
         }
-        if let Some(id) = b.launch(Launch {
-            data,
-            from: Origin::Ability(a.clone()),
-            start: b.aim_at(b.ability_owner(a), mount),
-            target,
-        }) {
-            track(b, a, id);
-            if let Some(graphic) = b.shot(id).graphic.lock(b) {
-                track(b, a, graphic);
-            }
-        }
+        fire(b, a, target, mount, data);
     }
     true
 }
@@ -264,6 +277,21 @@ impl RangedKind for Stored {
         own: &Shooting,
         target: Aim,
     ) -> Option<InstanceId> {
+        // 302A7B4: more shots than mounts fire nothing and keep the reserve.
+        if let Some(shot) = &self.merged {
+            let (times, size) = (counter(b, a).times, b.ability(a).own.get::<Merging>().size);
+            let merged = times / size;
+            let count = usize::try_from(times % size + merged).unwrap_or_default();
+            if let Some(points) = self.points.get(..count) {
+                for (i, &mount) in (0..).zip(points) {
+                    let whole = i < merged;
+                    b.ability_mut(a).own.get_mut::<Merging>().whole = whole;
+                    fire(b, a, target, mount, if whole { shot } else { &own.shot });
+                }
+                set_times(b, a, 0);
+            }
+            return None;
+        }
         if volley(b, a, target, &self.points, &own.shot, |c| c.times) {
             set_times(b, a, 0);
         }
@@ -367,7 +395,7 @@ impl AbilityClass for Reactor {
                     .is_some_and(|ex| target.is_some_and(|id| ex.valid(b, a, id)));
         fire && self.base.cast_on(b, a, target, None, first)
     }
-    // 3023330, 305E920
+    // 3023330
     fn cast_on_target(
         &self,
         b: &mut Battle,
@@ -381,9 +409,7 @@ impl AbilityClass for Reactor {
                 target.map(|id| ObjectPtr::new(b, id));
         }
         self.base.cast_on_target(b, a, target, effects);
-        if let Some(group) = counter(b, a).group.clone() {
-            b.behaviours(&group, |b, c, i| c.cast_on_target(b, &group, i, target));
-        }
+        tell_group(b, a, target);
     }
     // 30235DC
     fn wait_postdelay(&self, _: &mut Battle, _: &AbilityRef) -> Routine {
@@ -392,7 +418,120 @@ impl AbilityClass for Reactor {
 }
 
 #[derive(Clone, Default)]
-struct Charging(bool);
+struct Merging {
+    size: i32,
+    hits: i32,
+    /// m_isMergedSpell, of the shot that is made now.
+    whole: bool,
+}
+/// MergeableChargeRangeAttack: every full `size` of the reserve flies as one merged shot, before the rest.
+#[derive(Debug)]
+pub(super) struct Mergeable {
+    pub base: Reactor,
+    pub size: i32,
+    pub hits: i32,
+    pub hits_key: String,
+    pub buffs: BuffList,
+    /// `_baseAbility` with `_onlyAssignChargeCntToBaseAbility`: only this one learns the reserve, nothing flies.
+    pub assigns: Option<i64>,
+}
+impl AbilityClass for Mergeable {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Merging::default());
+    }
+    // 302A054
+    fn set_data(&self, b: &mut Battle, a: &AbilityRef, id: InstanceId, data: &Assignment) {
+        self.base.set_data(b, a, id, data);
+        let board = b.board(Some(&b.ability(a).board));
+        let state = Merging {
+            size: board.int("merge_cnt").unwrap_or(self.size).max(1),
+            hits: board.int(&self.hits_key).unwrap_or(self.hits),
+            whole: false,
+        };
+        *b.ability_mut(a).own.get_mut() = state;
+    }
+    // 302A18C
+    fn cast_start(&self, b: &mut Battle, a: &AbilityRef) {
+        b.ability_mut(a).own.get_mut::<Merging>().whole = false;
+        self.base.cast_start(b, a);
+    }
+    // 302A200, 302A2F0: before the base asks whether there is anything to fire.
+    fn cast_on(
+        &self,
+        b: &mut Battle,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        once: Option<Finished>,
+        first: bool,
+    ) -> bool {
+        if let Some(path) = self.assigns {
+            let times = counter(b, a).times;
+            let own = b.ability(a).own.get::<Merging>();
+            let hits = times % own.size + times / own.size * own.hits + 1;
+            let parts = &b.unit(b.ability_owner(a)).parts;
+            let main = parts.iter().find(|p| b.ability(p).path == path);
+            let board = b.ability(main.expect("checked on load")).board.clone();
+            b.write(
+                Some(&board),
+                "hit_times",
+                BlackboardValue::Number(hits as f32),
+            );
+        }
+        self.base.cast_on(b, a, target, once, first)
+    }
+    // 302A3E4
+    fn cast_on_target(
+        &self,
+        b: &mut Battle,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        effects: &Effects,
+    ) {
+        if self.assigns.is_none() {
+            return self.base.cast_on_target(b, a, target, effects);
+        }
+        tell_group(b, a, target);
+        set_times(b, a, 0);
+    }
+    // 302A638
+    fn shot_actions(&self, b: &mut Battle, a: &AbilityRef, event: u8) -> Option<ActionList> {
+        if event == 0 {
+            let own = b.ability(a).own.get::<Merging>();
+            let (scale, overwrite) = if own.whole {
+                (Some(Fp::from(own.size)), false)
+            } else {
+                (original_scale(b, a), true)
+            };
+            if let Some(scale) = scale {
+                let how = Scaling {
+                    overwrite,
+                    ..Scaling::default()
+                };
+                b.scale_shot(a, scale, how);
+            }
+        }
+        self.base.shot_actions(b, a, event)
+    }
+    // 302A730
+    fn active_buffs(&self, b: &Battle, a: &AbilityRef) -> BuffList {
+        if b.ability(a).own.get::<Merging>().whole {
+            self.buffs.clone()
+        } else {
+            self.base.active_buffs(b, a)
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Charging {
+    now: bool,
+    /// The place of the reactor in the group of the trait.
+    slot: Option<usize>,
+}
 #[derive(Debug)]
 pub(super) struct MainShot;
 impl RangedKind for MainShot {
@@ -404,7 +543,7 @@ impl RangedKind for MainShot {
         own: &Shooting,
         target: Aim,
     ) -> Option<InstanceId> {
-        if b.ability(a).own.get::<Charging>().0 {
+        if b.ability(a).own.get::<Charging>().now {
             return None;
         }
         own.create(b, a, &own.shot, target)
@@ -419,7 +558,7 @@ pub(super) struct Multi {
 }
 // 302C340, 305EEC0, 3026774 (the separate ex bit only drives visuals).
 fn charging(b: &mut Battle, a: &AbilityRef, root: &AbilityRef, value: bool) {
-    b.ability_mut(a).own.get_mut::<Charging>().0 = value;
+    b.ability_mut(a).own.get_mut::<Charging>().now = value;
     counter_mut(b, root).charging = value;
     if let Some(child) = counter(b, root).active.clone() {
         counter_mut(b, &child).charging = value;
@@ -439,21 +578,25 @@ fn select(b: &mut Battle, root: &AbilityRef, next: Option<AbilityRef>) {
     }
     counter_mut(b, root).active = next;
 }
-impl Multi {
-    // 302C288 / 302C4DC: a sync group is not _chargeableGroup. Address its child directly.
-    fn links(&self, b: &Battle, a: &AbilityRef) -> (AbilityRef, AbilityRef) {
-        let root = b
-            .own_trait_ability(b.ability_owner(a))
-            .expect("validated charge trait");
-        let child = self
-            .slot
-            .map_or_else(|| root.clone(), |i| b.ability(&root).children[i].0.clone());
-        if b.ability(&root).own.find::<Saved>().is_some() {
-            (child.clone(), child)
-        } else {
-            (root, child)
-        }
+// 302C288 / 302C4DC: a sync group is not _chargeableGroup. Address its child directly.
+fn links(b: &Battle, a: &AbilityRef) -> (AbilityRef, AbilityRef) {
+    let root = b
+        .own_trait_ability(b.ability_owner(a))
+        .expect("validated charge trait");
+    let slot = b.ability(a).own.get::<Charging>().slot;
+    let child = slot.map_or_else(|| root.clone(), |i| b.ability(&root).children[i].0.clone());
+    if b.ability(&root).own.find::<Saved>().is_some() {
+        (child.clone(), child)
+    } else {
+        (root, child)
     }
+}
+/// Of the reactor of a MultiChargeRangedAttack: GetIsChargeAction 3022DE4 and GetCounterChargeTime 3022BEC.
+pub(crate) fn reserve(b: &Battle, a: &AbilityRef) -> Option<(bool, i32)> {
+    b.ability(a).own.find::<Charging>()?;
+    let own = counter(b, &links(b, a).1);
+    let store = own.group.as_ref().map_or(own, |group| counter(b, group));
+    Some((own.charging, store.times))
 }
 impl AbilityClass for Multi {
     fn base(&self) -> Option<&dyn AbilityClass> {
@@ -461,12 +604,15 @@ impl AbilityClass for Multi {
     }
     fn init_state(&self, own: &mut States) {
         self.base.init_state(own);
-        own.add(Charging::default());
+        own.add(Charging {
+            now: false,
+            slot: self.slot,
+        });
     }
     // 302BF84, 302C05C
     fn attached(&self, b: &mut Battle, a: &AbilityRef) {
         self.base.attached(b, a);
-        let (root, child) = self.links(b, a);
+        let (root, child) = links(b, a);
         if self.attach {
             b.attach_ability(&child, b.ability_owner(a), false);
         }
@@ -477,7 +623,7 @@ impl AbilityClass for Multi {
     }
     fn detached(&self, b: &mut Battle, a: &AbilityRef) {
         self.base.detached(b, a);
-        let (root, child) = self.links(b, a);
+        let (root, child) = links(b, a);
         b.interrupt_ability(&child);
         b.charge_scale(&child, None);
         if self.attach {
@@ -490,7 +636,7 @@ impl AbilityClass for Multi {
     // 302D654, 302C420, 305ECFC, 3022960
     fn always_trigger(&self, b: &Battle, a: &AbilityRef) -> bool {
         // 3026828
-        let state = counter(b, &self.links(b, a).0);
+        let state = counter(b, &links(b, a).0);
         state.times < state.max || state.extra.as_ref().is_some_and(|e| e.times < e.max)
     }
     // 302C150
@@ -502,7 +648,7 @@ impl AbilityClass for Multi {
         once: Option<Finished>,
         first: bool,
     ) -> bool {
-        let (root, _) = self.links(b, a);
+        let (root, _) = links(b, a);
         charging(b, a, &root, false);
         if target.is_none() && b.ready(a) {
             if !self.always_trigger(b, a) {
@@ -524,8 +670,8 @@ impl AbilityClass for Multi {
         target: Option<InstanceId>,
         effects: &Effects,
     ) {
-        if b.ability(a).own.get::<Charging>().0 {
-            let (root, _) = self.links(b, a);
+        if b.ability(a).own.get::<Charging>().now {
+            let (root, _) = links(b, a);
             event(b, &root, AbilityEvent::SpellOn);
             // 30266CC: fill ordinary shots first.
             let state = counter_mut(b, &root);
@@ -540,8 +686,8 @@ impl AbilityClass for Multi {
     // 302CE6C, 305E78C, 3022ADC
     fn cast_end(&self, b: &mut Battle, a: &AbilityRef, reason: FinishReason) {
         self.base.cast_end(b, a, reason);
-        let (root, _) = self.links(b, a);
-        if b.ability(a).own.get::<Charging>().0 {
+        let (root, _) = links(b, a);
+        if b.ability(a).own.get::<Charging>().now {
             charging(b, a, &root, false);
         } else {
             b.finish_cast(&root, reason, false);
@@ -552,7 +698,7 @@ impl AbilityClass for Multi {
     }
     // 302D478: same directional tests as Animated, only the keys change.
     fn anim_key(&self, b: &Battle, a: &AbilityRef) -> Option<Arc<str>> {
-        if !b.ability(a).own.get::<Charging>().0 {
+        if !b.ability(a).own.get::<Charging>().now {
             return self.base.anim_key(b, a);
         }
         let mut anim = self.base.base.base.clone();

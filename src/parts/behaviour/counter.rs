@@ -2,6 +2,7 @@
 use crate::engine::ability::{BehaviourClass, BuffList};
 use crate::engine::{Arg, BattleController, BattleEvent, BuffId, Fp};
 use crate::entity::{AbilityEvent, AbilityRef, PartState};
+use crate::parts::ability::charge;
 
 /// BehaviourLink 313F828 and TriggerExtraBehaviours 314DDE0 forward only OnEvent.
 #[derive(Debug)]
@@ -47,6 +48,9 @@ pub(crate) struct Count {
     pub ignore_until_cast: bool,
     triggered: bool,
     granted: Vec<BuffId>,
+    /// m_nextEmitCount and m_nextConsumedCount of a MultiChargeAbilityEventCounter.
+    emit: i32,
+    consumed: i32,
 }
 impl Count {
     fn clear_buffs(b: &mut BattleController, a: &AbilityRef, i: usize) {
@@ -148,6 +152,106 @@ impl BehaviourClass for BuffCounter {
     }
 }
 
+impl EventCounter {
+    /// DealCountEvent 3120B18: the event carries GetConsumedCount even when GetExpendCount returned zero.
+    fn deal(b: &mut BattleController, a: &AbilityRef, i: usize, expend: i32, consumed: i32) {
+        let c = b.behaviour_mut::<Count>(a, i);
+        c.triggered = true;
+        c.used += expend;
+        b.emit(
+            BattleEvent::AmmoConsume,
+            b.ability_owner(a),
+            Arg::Ammo(consumed),
+        );
+    }
+    /// 31208A8 around the virtual DealCountEvent.
+    fn handle(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        event: AbilityEvent,
+        deal: impl FnOnce(&mut BattleController),
+    ) {
+        let c = b.behaviour::<Count>(a, i);
+        if event == self.event && !c.ignore_until_cast && (!c.triggered || self.repeat) {
+            deal(b);
+        }
+        let c = b.behaviour_mut::<Count>(a, i);
+        if matches!(event, AbilityEvent::Detached | AbilityEvent::CastEnd) {
+            c.skip_next = false;
+            c.triggered = false;
+            if self.after_end && c.exhausted(self.cost) {
+                c.ready_to_reset = true;
+                if self.wait_period {
+                    b.reset_cooldown(a, true);
+                }
+            }
+        } else if event == AbilityEvent::AttackFinish && self.attack_finish {
+            c.skip_next = false;
+            c.triggered = false;
+            if c.exhausted(self.cost) {
+                c.ready_to_reset = true;
+            }
+        }
+    }
+}
+/// MultiChargeAbilityEventCounter: a charge only reserves its shots, and the attack that fires them pays for all.
+#[derive(Debug)]
+pub(crate) struct ChargeCounter(pub EventCounter);
+impl ChargeCounter {
+    /// Max(0, Min(remainingCount - reserved, wanted)).
+    fn room(b: &BattleController, a: &AbilityRef, i: usize, reserved: i32, wanted: i32) -> i32 {
+        let c = b.behaviour::<Count>(a, i);
+        (c.max_count() - c.used - reserved).min(wanted).max(0)
+    }
+}
+impl BehaviourClass for ChargeCounter {
+    fn state(&self) -> Box<dyn PartState> {
+        self.0.state()
+    }
+    /// 31228E8 leaves m_nextConsumedCount as it is.
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let consumed = b.behaviour::<Count>(a, i).consumed;
+        self.0.set_data(b, a, i);
+        b.behaviour_mut::<Count>(a, i).consumed = consumed;
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        self.0.cast_start(b, a, i);
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, dt: Fp) {
+        self.0.tick(b, a, i, dt);
+    }
+    /// 3122724
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        // 3122508: only a MultiChargeRangedAttack has a reserve, and nothing counts without one.
+        let reserve = charge::reserve(b, a);
+        self.0.handle(b, a, i, event, |b| match reserve {
+            // 3122970
+            Some((true, _)) => {
+                let c = b.behaviour::<Count>(a, i);
+                let (emit, skip) = (c.emit, c.skip_next);
+                let n = Self::room(b, a, i, emit, self.0.cost);
+                let c = b.behaviour_mut::<Count>(a, i);
+                c.emit += if skip { 0 } else { n };
+                c.consumed += n;
+            }
+            Some((false, _)) => {
+                let c = b.behaviour::<Count>(a, i);
+                EventCounter::deal(b, a, i, c.emit, c.consumed);
+                b.behaviour_mut::<Count>(a, i).emit = 0;
+            }
+            None => {}
+        });
+        // 31227C0
+        if let (AbilityEvent::Attached, Some((_, times))) = (event, reserve) {
+            let n = Self::room(b, a, i, 0, self.0.cost * times);
+            let c = b.behaviour_mut::<Count>(a, i);
+            (c.emit, c.consumed) = (n, n);
+        }
+    }
+}
+
 impl BehaviourClass for EventCounter {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Count {
@@ -177,36 +281,10 @@ impl BehaviourClass for EventCounter {
         b.behaviour_mut::<Count>(a, i).ignore_until_cast = false;
     }
     fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
-        let c = b.behaviour_mut::<Count>(a, i);
-        if event == self.event && !c.ignore_until_cast && (!c.triggered || self.repeat) {
-            c.triggered = true;
-            if !c.skip_next {
-                c.used += self.cost;
-            }
-            // 3120B18: the event carries GetConsumedCount even when GetExpendCount returned zero.
-            b.emit(
-                BattleEvent::AmmoConsume,
-                b.ability_owner(a),
-                Arg::Ammo(self.cost),
-            );
-        }
-        let c = b.behaviour_mut::<Count>(a, i);
-        if matches!(event, AbilityEvent::Detached | AbilityEvent::CastEnd) {
-            c.skip_next = false;
-            c.triggered = false;
-            if self.after_end && c.exhausted(self.cost) {
-                c.ready_to_reset = true;
-                if self.wait_period {
-                    b.reset_cooldown(a, true);
-                }
-            }
-        } else if event == AbilityEvent::AttackFinish && self.attack_finish {
-            c.skip_next = false;
-            c.triggered = false;
-            if c.exhausted(self.cost) {
-                c.ready_to_reset = true;
-            }
-        }
+        self.handle(b, a, i, event, |b| {
+            let skip = b.behaviour::<Count>(a, i).skip_next;
+            Self::deal(b, a, i, if skip { 0 } else { self.cost }, self.cost);
+        });
     }
     fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: Fp) {
         let c = b.behaviour_mut::<Count>(a, i);

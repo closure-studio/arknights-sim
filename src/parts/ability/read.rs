@@ -115,6 +115,8 @@ pub(crate) trait AbilityRow: Fields {
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
     /// Host paths of the referenced counters, in event delivery order.
     fn linked_counters(&self) -> Result<Vec<i64>>;
+    /// Host path of the ability that `name` refers to.
+    fn ability_path(&self, name: &'static str) -> Result<Option<i64>>;
     /// The charge reactor's slot in the trait group; None for a direct charge trait.
     fn charge_slot(&mut self) -> Result<Option<usize>>;
     fn children(&self) -> usize;
@@ -844,17 +846,49 @@ pub(in crate::parts) fn ex_charge_reactor(r: &mut Row<'_>) -> Result<Class> {
         force: r.truth("_forceExCharge")?,
         refresh: r.truth("_refreshBlackboardOnAttached")?,
     };
-    reactor(r, Some(extra))
+    Ok(Arc::new(reactor(r, Some(extra), None)?))
 }
 pub(in crate::parts) fn charge_reactor(r: &mut Row<'_>) -> Result<Class> {
-    reactor(r, None)
+    Ok(Arc::new(reactor(r, None, None)?))
 }
-fn reactor(r: &mut Row<'_>, extra: Option<charge::ExtraShot>) -> Result<Class> {
-    let points = r.mounts("_mountPointForProjectiles")?;
-    Ok(Arc::new(charge::Reactor {
-        base: shooter(r, Ok(charge::Stored { points, extra }))?,
-        max: r.whole("_maxChargeTimes")?,
+pub(in crate::parts) fn mergeable_charge(r: &mut Row<'_>) -> Result<Class> {
+    let only = r.truth("_onlyAssignChargeCntToBaseAbility")?;
+    let assigns = r.ability_path("_baseAbility")?.filter(|_| only);
+    // 302A4AC: without a shot of its own, neither the merged shot nor its buffs are asked for.
+    let (merged, buffs) = if assigns.is_some() {
+        r.ignore(
+            Unused::Native,
+            &["_mergeProjectileKey", "_mergedActiveBuffs"],
+        );
+        (None, BuffList::default())
+    } else {
+        let key = r.text("_mergeProjectileKey")?;
+        let merged = r.projectile("_mergeProjectileKey", &key)?;
+        (Some(merged), r.buffs("_mergedActiveBuffs")?)
+    };
+    Ok(Arc::new(charge::Mergeable {
+        base: reactor(r, None, merged)?,
+        size: r.whole("_mergeSize")?,
+        hits: r.whole("_mergedSpellHitTime")?,
+        hits_key: r.text("_mergedSpellHitTimeBBKey")?,
+        buffs,
+        assigns,
     }))
+}
+fn reactor(
+    r: &mut Row<'_>,
+    extra: Option<charge::ExtraShot>,
+    merged: Option<Arc<ProjectileData>>,
+) -> Result<charge::Reactor> {
+    let kind = charge::Stored {
+        points: r.mounts("_mountPointForProjectiles")?,
+        extra,
+        merged,
+    };
+    Ok(charge::Reactor {
+        base: shooter(r, Ok(kind))?,
+        max: r.whole("_maxChargeTimes")?,
+    })
 }
 pub(in crate::parts) fn multi_charge(r: &mut Row<'_>) -> Result<Class> {
     let base = shooter(r, Ok(charge::MainShot))?;
@@ -1583,6 +1617,17 @@ pub(in crate::parts) fn buff_counter(r: &mut Row<'_>) -> Result<Behaviour> {
         base: event_counter(r)?,
         buffs: r.buffs("_buffs")?,
         only_counted: r.truth("_notTriggerWhenNotCount")?,
+    }))
+}
+pub(in crate::parts) fn charge_counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(counter::ChargeCounter(event_counter(r)?)))
+}
+pub(in crate::parts) fn charge_listener(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(hook::ChargeTimes {
+        compare: crate::parts::target::Comparison::read(r, "_condType")?,
+        key: r.text("_chargeTimeBlackboardKey")?,
+        least: r.whole("_chargeTimeThreshold")?,
+        buffs: r.buffs("_chargedBuffs")?,
     }))
 }
 fn event_counter(r: &mut Row<'_>) -> Result<counter::EventCounter> {

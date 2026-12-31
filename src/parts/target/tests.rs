@@ -47,6 +47,85 @@ fn b4_empgrd_prefers_damage_unless_marked() {
             mark(&mut b, a, "empgrd_blackfog");
         }
     }
+    // Through its own GlobalRange: with the other one marked too, the damage decides again.
+    mark(&mut b, c, "empgrd_blackfog");
+    let attack = b.unit(enemy).modes[0].combat.clone().unwrap();
+    let targeting = b.targeting(&attack);
+    b.reset_selector(&s, &targeting, None);
+    let (x, y) = b.enemy(enemy).map_position();
+    assert_eq!(b.find_targets_at(&s, (x, y), None), Some(vec![a]));
+}
+
+/// skchr_clemnt_3 wants the mark of the break, refuses the mark of the hurt, and leaves a tile with a rocket alone.
+#[test]
+fn b4_clemnt_leaves_out_marked_ones_and_tiles_with_a_rocket() {
+    use crate::engine::ObjectPtr;
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::entity::Aim;
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "skill/skchr_clemnt_3", -2408131212478566707);
+    b.selector_mut(&s).given.most = 9;
+    let class = b.selector(&s).class.clone();
+    let chosen = |b: &BattleController| {
+        let mut found = vec![a, c];
+        class.post_filter(&mut b.clone(), &s, &mut found);
+        found
+    };
+    let give = |b: &mut BattleController, id, source, key: &str| {
+        let buff = Buff {
+            key: key.into(),
+            flags: vec![],
+            modifiers: vec![],
+            lifetime: None,
+        };
+        b.add_buff(id, Some(source), buff).unwrap().unwrap();
+    };
+    assert!(chosen(&b).is_empty());
+    let need = "clemnt_s3[ep_break_mark]";
+    give(&mut b, a, a, need);
+    let mut other = b.clone();
+    give(&mut other, c, c, need);
+    assert_eq!(chosen(&other), [a], "the mark of another source");
+    give(&mut b, c, a, need);
+    assert_eq!(chosen(&b).len(), 2);
+    let hurt = "clemnt_s3[hurt_mark]";
+    let mut other = b.clone();
+    give(&mut other, c, c, hurt);
+    assert_eq!(chosen(&other).len(), 2);
+    let mut other = b.clone();
+    give(&mut other, c, a, hurt);
+    assert_eq!(chosen(&other), [a]);
+    let attack = b.unit(a).modes[b.unit(a).mode].attack.clone().unwrap();
+    for (key, left) in [
+        ("projectile_chr_clemnt_s3", vec![a]),
+        ("projectile_chr_clemnt_s2_lr", vec![a, c]),
+    ] {
+        let data = Shipped::open().projectile(key).unwrap();
+        let mut b = b.clone();
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Unit(a, attack.clone()),
+                start: Aim::Tile(b.grid(c)),
+                target: Aim::Tile(b.grid(a)),
+            })
+            .unwrap();
+        // The rocket itself starts above its tile.
+        let (x, y) = b.grid(c).center();
+        b.shot_mut(shot).position = [x, y, 0.];
+        assert_eq!(chosen(&b).len(), 2, "not managed");
+        let ptr = ObjectPtr::new(&b, shot);
+        b.managed_shots(a).push(ptr);
+        let found = chosen(&b);
+        assert_eq!(
+            found.len(),
+            left.len(),
+            "{key} {:?} {:?}",
+            b.shot(shot).position,
+            b.grid(c)
+        );
+        assert!(left.iter().all(|id| found.contains(id)), "{key}");
+    }
 }
 
 #[test]
