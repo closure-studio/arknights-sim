@@ -3,7 +3,7 @@ use super::super::BattleController;
 use super::{SelectorRef, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Fp, InstanceId, ObjectPtr};
-use crate::entity::{Attribute, Frame, PartPath};
+use crate::entity::{Attribute, Frame, PartPath, Toucher};
 use crate::math::{EPS, Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
@@ -424,8 +424,31 @@ impl BattleController {
         range
             .shapes
             .extend_from_slice(&RangeRow::new(offsets).boxes);
+        self.install_boxes(r);
         self.range_changed(id);
         self.retire_after_physics(r, id);
+    }
+    /// _CollectColliders 3149A24: AddComponent on a live object, so the boxes take their numbers now and not with
+    /// the next step.
+    fn install_boxes(&mut self, r: &RangeRef) {
+        let range = self.ranges.get(r);
+        let loaded = range.origin.as_ref().unwrap().len();
+        let first = loaded + range.pending.len();
+        let slots = first..first + range.shapes.len() - loaded;
+        for watch in self.contacts.iter().filter(|w| w.range() == Some(r)) {
+            let (active, serial) = match &watch.owner {
+                Toucher::Aura(a, _) => {
+                    let owner = self.ability(a).owner.lock(self);
+                    let active = owner.is_some_and(|id| self.unit_object_active(id));
+                    (active, watch.index)
+                }
+                Toucher::Part(me) => (true, self.instance_uid(me.projectile)),
+            };
+            if active {
+                let slots = slots.clone();
+                self.places.install_boxes(&watch.owner, serial, slots);
+            }
+        }
     }
     /// 314D53C, 2EB9D48 → 314A270: one yield, not a whole frame from now.
     pub(crate) fn retire_after_physics(&mut self, r: &RangeRef, id: InstanceId) {
@@ -521,6 +544,7 @@ impl BattleController {
                 });
             }
         }
+        self.install_boxes(r);
     }
     pub(crate) fn range_shapes(&self, range: &RangeRef) -> Vec<Shape> {
         self.ranges.get(range).mounted(0).collect()
