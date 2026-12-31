@@ -162,6 +162,12 @@ def inspect(bundle, path, key):
             if not all(isinstance(k, str) for k in faces) or not any(faces):
                 raise ValueError(f'{key}: require named direction effects')
             children.extend(k for k in faces if k)
+        elif root and name == 'Torappu.Battle.Effects.SwitchableThreeFaceEffect':
+            # 33AF41C selects by the face of the owner, without a draw. 33AF870 gathers these in order, and needs both.
+            faces = [tree[f] for f in ('_upEffect', '_downEffect')]
+            if not all(isinstance(k, str) and k for k in faces):
+                raise ValueError(f'{key}: require both named face effects')
+            children.extend(faces)
         elif root and name == 'Torappu.Battle.Effects.Act38sideSwitchableEffect':
             # 338678C/679C select by type and level, not RNG. Gather every candidate (3386584).
             if not tree['_effectSettings']:
