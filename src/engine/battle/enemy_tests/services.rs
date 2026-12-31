@@ -639,6 +639,36 @@ fn hatred_order_changes_with_the_aircraft() {
     b.mode = Arc::new(Aircraft([0., 0., 100.]));
     assert_eq!(rank(&mut b), [first, second]);
 }
+/// 2B04B0C and 2B0625C: the least wanted first, and the one with the most water left to fill, then the most wanted.
+#[test]
+fn b1_least_hatred_and_water_order() {
+    use crate::entity::Element;
+    let (mut b, [first, second]) = pair("enemy_5010_catrdg");
+    let rank = |b: &mut BattleController, number| {
+        let mut candidates = vec![first, second];
+        let reference = super::super::target::Reference {
+            id: None,
+            at: (0., 0.),
+            side: b.unit(first).side,
+        };
+        let sort = crate::parts::sorts(number).unwrap();
+        b.rank(&mut candidates, sort, &reference, 2);
+        candidates
+    };
+    for (number, order) in [(46, [second, first]), (60, [first, second])] {
+        b.set_hatred_offset(first, Fp::from(1000));
+        assert_eq!(rank(&mut b, number), order);
+    }
+    b.set_hatred_offset(first, Fp::from(-1000));
+    assert_eq!(rank(&mut b, 46), [first, second]);
+    assert_eq!(rank(&mut b, 60), [second, first]);
+    // Water decides before the hatred does, and no other element.
+    let full = b.unit(first).ep.left(Element::Water);
+    b.unit_mut(second)
+        .ep
+        .set(Element::Water, full - Fp::from(5));
+    assert_eq!(rank(&mut b, 60), [first, second]);
+}
 fn class(name: &str) -> Arc<dyn UnitClass> {
     let (.., read) = UNITS.iter().find(|(key, ..)| *key == name).unwrap();
     super::super::search_tests::part(&json!({}), read)
@@ -760,4 +790,284 @@ fn a_pooled_enemy_does_not_inherit_the_last_spawns_dynamic_rows() {
         .unwrap();
     assert!(b.unit(next).dynamics.is_empty());
     assert_eq!(names(&fork, car), ["talent", "item"]);
+}
+
+/// Two of enemy_10111_ymgpck in the place of the slimes of main_00-01, with their own body, controller and clips.
+fn marbles() -> (BattleController, [InstanceId; 2]) {
+    use crate::stage::prefab::shipped::Shipped;
+    let (mut b, ids) = slimes(|run, own| {
+        turn_into(run, own, "enemy_10111_ymgpck");
+        run.enemies[own].combat.clips = (*Shipped::clips("enemy_10111_ymgpck")).clone();
+    });
+    for id in ids {
+        advance_until(&mut b, |b| state(b, id) == EnemyState::Move);
+    }
+    (b, ids)
+}
+
+#[test]
+fn a_marble_gets_faster_until_it_meets_something() {
+    use crate::parts::unit::bounce::lose_speed;
+    let (mut b, [id, _]) = marbles();
+    let raw = |b: &BattleController| b.unit(id).attributes.raw.get(Attribute::MoveSpeed);
+    let class = b.enemy(id).steering.class.clone();
+    let own = class.marbles().unwrap();
+    // 2BB5F30: by the acceleration on each step, up to the most.
+    b.unit_mut(id)
+        .attributes
+        .raw
+        .set(Attribute::MoveSpeed, Fp::from(1));
+    run_for(&mut b, 1);
+    let step = crate::engine::FIXED_DELTA_TIME_FP * own.acceleration;
+    assert_eq!(raw(&b), Fp::from(1) + step);
+    b.unit_mut(id).attributes.raw.set(
+        Attribute::MoveSpeed,
+        own.max_speed - step * Fp::from_float(0.5),
+    );
+    run_for(&mut b, 1);
+    assert_eq!(raw(&b), own.max_speed);
+    // 2BB660C, 2BB6884 and 2BB681C: a weak push takes a part of both, a strong one all of the velocity.
+    let (x, y) = b.enemy(id).steering.velocity;
+    assert!(x * x + y * y > 0.);
+    lose_speed(&mut b, id, own.clear_force - 1);
+    assert_eq!(raw(&b), own.max_speed * (Fp::from(1) - own.speed_loss));
+    let left = 1. - own.velocity_loss.as_float();
+    assert_eq!(b.enemy(id).steering.velocity, (x * left, y * left));
+    lose_speed(&mut b, id, own.clear_force);
+    assert_eq!(b.enemy(id).steering.velocity, (0., 0.));
+    // A slime has no such controller.
+    let (mut b, [id, _]) = slimes(|_, _| {});
+    let before = b.unit(id).attributes.raw.get(Attribute::MoveSpeed);
+    lose_speed(&mut b, id, 9);
+    run_for(&mut b, 1);
+    assert_eq!(b.unit(id).attributes.raw.get(Attribute::MoveSpeed), before);
+}
+
+#[test]
+fn a_marble_steers_by_its_speed_and_mass_and_no_obstacle() {
+    let (mut b, [id, _]) = marbles();
+    let class = b.enemy(id).steering.class.clone();
+    b.enemy_mut(id).steering.velocity = (0., 0.);
+    let speed = b.enemy(id).speed(b.stage());
+    let mass = b.unit(id).mass_level() as f32;
+    // 269B94C with the values of the export; at rest nothing else is in the force.
+    let bits = f32::from_bits;
+    let factor = bits(0x40c6_6666) - (speed + bits(0x3e4c_cccd) * mass) / bits(0x4000_0000);
+    let factor = Fp::from_float(bits(0x3fd9_999a))
+        .max(Fp::from_float(factor))
+        .as_float();
+    assert_eq!(
+        class.steer(&mut b, id, (0., 0.), RIGHT),
+        (speed * factor, 0.)
+    );
+    // 269B738: never more than 100, though its base has a limit of 10.
+    let (x, y) = class.steer(&mut b, id, (300., 400.), (0., 0.));
+    assert!((x - 60.).abs() < 1e-4 && (y - 80.).abs() < 1e-4);
+    // 269B5EC: 3 for any other.
+    let mut due = class.obstacle_ticker();
+    assert!((0..9).all(|_| !due.due()));
+}
+
+#[test]
+fn a_marble_follows_its_own_cursor_to_the_nearest_point_of_the_next_tile() {
+    let (mut b, [id, other]) = marbles();
+    let [own, main] = [b.main_cursor(id), main_of(id)];
+    assert_eq!(b.move_cursor(id).slot, own.slot);
+    assert!(b.has_cursor(own) && b.has_cursor(main));
+    assert_eq!((b.cursor(own).offset, b.cursor(own).index), ((0., 0.), 0));
+    let class = b.cursor(own).class.clone();
+    // 297E458-E490: from beside the tile straight to it, from within to its centre.
+    let to = (3., 2.);
+    assert_eq!(class.heads((1.5, 2.3), to), (1., 0.));
+    assert_eq!(class.heads((3., 1.75), to), (0., 1.));
+    assert_eq!(class.heads(to, to), (0., 0.));
+    assert_eq!(b.cursor(main).class.heads((3., 1.), to), (0., 1.));
+    // ReassignRoute 2B7E330 writes m_cursor alone.
+    let route = b.cursor(main_of(other)).route.clone();
+    b.reassign_route(id, route, 1);
+    assert_eq!((b.cursor(own).index, b.cursor(main).index), (0, 1));
+}
+
+#[test]
+fn a_marble_rolls_as_fast_as_it_moves_and_is_not_pushed_faster_than_its_limit() {
+    let (mut b, [id, _]) = marbles();
+    run_for(&mut b, 1);
+    let speed = |(x, y): Vec2| (x * x + y * y).sqrt();
+    let v = b.enemy(id).steering.velocity;
+    // The slime of main_00-01 walks to the left: 2BB6074 takes `_moveLeftAnimKey` then.
+    assert!(v.0 < 0. && plays(&b, id, "Move_2"));
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().speed, speed(v));
+    assert_eq!(b.velocity(id), v);
+    b.enemy_mut(id).forced.velocity = (90., 0.);
+    b.protect_unbalance(id);
+    b.request_state(id, EnemyState::Unbalance as i32);
+    run_for(&mut b, 1);
+    let most = b.enemy(id).steering.class.marbles().unwrap().max_pushed;
+    assert_eq!(speed(b.enemy(id).forced.velocity), most);
+    // 2BB5C74: that of the body, as for any other enemy.
+    assert_eq!(b.velocity(id), b.enemy(id).forced.velocity);
+}
+
+/// enemy_7047_xbdit in the place of the slimes of main_00-01, with each of its skeletons.
+fn many_spines() -> (BattleController, InstanceId) {
+    use crate::entity::Clips;
+    use crate::stage::prefab::shipped::Shipped;
+    let key = "enemy_7047_xbdit";
+    let (mut b, [id, _]) = slimes(|run, own| {
+        turn_into(run, own, key);
+        let (spines, combat) = (Shipped::spines(key), &mut run.enemies[own].combat);
+        let (clips, body) = &spines[0];
+        (combat.clips, combat.body) = (Clips::clone(clips), body.clone());
+        combat.spines = Some(spines);
+    });
+    advance_until(&mut b, |b| state(b, id) == EnemyState::Move);
+    (b, id)
+}
+
+/// _SyncAnimationState 26B1000: the skeleton that shows next goes on where the last one was.
+#[test]
+fn a_unit_with_many_skeletons_goes_on_in_the_one_it_switches_to() {
+    let (mut b, id) = many_spines();
+    run_for(&mut b, 5);
+    let spines = b.unit(id).combat.spines.clone().unwrap();
+    assert_eq!((spines.len(), b.unit(id).spine), (12, 0));
+    let shows = |b: &BattleController, i: usize| {
+        let unit = b.unit(id);
+        unit.spine == i && Arc::ptr_eq(&unit.clips, &spines[i].0)
+    };
+    // 26B1258: the same share of the length, and at most one second.
+    for (share, at) in [(0.4, 0.4), (3., 1.)] {
+        b.switch_spine(id, 0);
+        let p = b.unit_mut(id).playback.as_mut().unwrap();
+        assert_eq!(p.face.duration, 2.);
+        p.spine.track().time = share * p.face.duration;
+        b.switch_spine(id, 9);
+        assert!(plays(&b, id, "Move") && shows(&b, 9));
+        let p = b.unit_mut(id).playback.as_mut().unwrap();
+        let own = spines[9].0.0["Move"].faces[0].as_ref();
+        assert!(Arc::ptr_eq(&p.face, own.unwrap()));
+        assert_eq!(p.face.duration, 1.);
+        let time = p.spine.track().time;
+        assert!((time - at).abs() < 1e-5, "{time} {at}");
+        run_for(&mut b, 1);
+        let p = b.unit_mut(id).playback.as_mut().unwrap();
+        assert!(p.spine.track().time > at);
+    }
+    // 26AE72C-74C: no such one, or the same one.
+    for same in [9, 12, -2] {
+        b.switch_spine(id, same);
+        assert!(shows(&b, 9));
+    }
+    // 26AE708: -1 is the next one, and after the last one the first.
+    for next in [10, 11, 0] {
+        b.switch_spine(id, -1);
+        assert!(shows(&b, next));
+    }
+    // 2B7BF40 asks the skeleton that shows for the foot.
+    let soles = b.enemy(id).prefab.soles.clone();
+    let other = soles.iter().position(|own| *own != soles[0]).unwrap();
+    let feet = [0, other].map(|i| {
+        b.switch_spine(id, i as i32);
+        b.start_enemy_movement(id);
+        b.enemy(id).foot_offset()
+    });
+    assert_ne!(feet[0], feet[1]);
+    b.switch_spine(id, 0);
+    // 26B10CC: skeleton 1 has no Die.
+    assert!(b.has_clip(id, "Die"));
+    b.switch_spine(id, 1);
+    assert!(shows(&b, 1) && !b.has_clip(id, "Die"));
+    // 26B0268: skeleton 5 has a row for Attack and no such animation.
+    let attacks = |i: usize| spines[i].0.0.contains_key("Attack");
+    assert_eq!([4, 5, 6].map(attacks), [true, false, false]);
+}
+
+/// 3354FCC and 3350CCC, as the shipped template asks for them.
+#[test]
+fn a_node_draws_a_skeleton_and_another_one_writes_its_number() {
+    use super::super::live_tests::action;
+    let nodes = [2, 4].map(|i| action("enemy_xbdit[fake]", &format!("/ON_BUFF_START/{i}")));
+    let run = |b: &mut BattleController, id| {
+        let board = b.boards.insert(Blackboard::default());
+        let answers = nodes.each_ref().map(|node| {
+            let mut snapshot = Snapshot {
+                buff: Some(crate::engine::BuffId { target: id, uid: 0 }),
+                ..b.snapshot()
+            };
+            b.run_actions(node, Some(&board), BUFF, &mut snapshot)
+        });
+        (answers, b.board(Some(&board)).number("spine"))
+    };
+    let (mut b, id) = many_spines();
+    let drawn = b.random_imp().clone().range_int(1, 12);
+    assert_eq!(run(&mut b, id), ([true; 2], Some(drawn as f32)));
+    assert_eq!(b.unit(id).spine, drawn as usize);
+    // Another animator: neither a draw nor an entry.
+    let (mut b, [slime, _]) = slimes(|_, _| {});
+    let mut before = b.random_imp().clone();
+    assert_eq!(run(&mut b, slime), ([false; 2], None));
+    assert_eq!(b.random_imp().next(), before.next());
+}
+
+/// 269AE34 with the table 269B364. The first one runs at the second one: 3 x 0.6 x sqrt(4) + 3 - 1 = 5.6, or 56 of
+/// a hit, is level 2. The second one stands: 1 - 3 is below zero, and level 0 is not enough against its mass.
+#[test]
+fn b1_two_marbles_that_meet_push_each_other_by_speed_and_mass() {
+    // Their body is that of a marble, and their key still that of the slime.
+    let key = SLIME;
+    let shipped = || shipped_act("ymgpck_t[push_enemy]", "MarblesApplyForceWithTarget");
+    let meet = |node| {
+        let (mut b, [id, other]) = marbles();
+        for (unit, x, mass, velocity) in [(id, 3., 1, (2., 0.)), (other, 4., 3, (0., 0.))] {
+            b.set_position(unit, (x, 3.));
+            b.overwrite_raw(unit, Attribute::MassLevel, Fp::from(mass), true);
+            b.overwrite_raw(unit, Attribute::MoveSpeed, Fp::from(4), true);
+            let enemy = b.enemy_mut(unit);
+            enemy.steering.velocity = velocity;
+            enemy.forced.velocity = (0., 0.);
+        }
+        let own = b.put(other, Some(id), alone("hit"));
+        assert!(run(&mut b, other, own, &[node]));
+        let pushed = [id, other].map(|unit| b.enemy(unit).forced.velocity);
+        let speeds = [id, other].map(|unit| b.unit(unit).attributes.raw.get(Attribute::MoveSpeed));
+        (pushed, speeds[0] < Fp::from(4), speeds[1] < Fp::from(4))
+    };
+    let ([(x, y), still], first, second) = meet(shipped());
+    assert!(x < 0. && y.abs() < 1e-6 && still == (0., 0.));
+    assert!(first && !second);
+    // A quarter turn to the left of the way back.
+    let ([(turned, down), _], ..) = meet(shipped().with("angle", 90.));
+    assert!(turned.abs() < 1e-5 && (down - x).abs() < 1e-5);
+    let extra = |from: &str| {
+        let node = shipped().says("source", from).says("target", key);
+        meet(node.says("delta_force", "3")).0
+    };
+    let [_, (away, _)] = extra(key);
+    assert!(away > 0.);
+    assert_eq!(extra("enemy_10111_ymgpck"), [(x, y), still]);
+}
+
+/// 316B2F4: a push of level 2 - 1 to the left, and only a marble loses speed by it.
+#[test]
+fn b1_a_box_pushes_a_marble_one_way_and_slows_it() {
+    let push = |rolls: bool, force: f32| {
+        let (mut b, [id, by]) = if rolls { marbles() } else { slimes(|_, _| {}) };
+        b.overwrite_raw(id, Attribute::MassLevel, Fp::from(1), true);
+        b.overwrite_raw(by, Attribute::BaseForceLevel, Fp::from(0), true);
+        b.overwrite_raw(id, Attribute::MoveSpeed, Fp::from(1), true);
+        b.enemy_mut(id).forced.velocity = (0., 0.);
+        let own = b.put(id, Some(by), alone("box"));
+        let node = shipped_act("trap_boxnma_t[push]", "YmgpckKnockBackWithDirection");
+        let node = node.but("_direction", "LEFT".into()).with("force", force);
+        let done = run(&mut b, id, own, &[node]);
+        let speed = b.unit(id).attributes.raw.get(Attribute::MoveSpeed);
+        (
+            done,
+            b.enemy(id).forced.velocity.0 < 0.,
+            speed < Fp::from(1),
+        )
+    };
+    assert_eq!(push(true, 2.), (true, true, true));
+    assert_eq!(push(false, 2.), (true, true, false));
+    assert_eq!(push(true, -2.), (false, false, false));
 }

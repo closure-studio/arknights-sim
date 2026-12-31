@@ -468,6 +468,12 @@ impl ProjectilePart for AuraHit {
             return;
         }
         let entered = what == Touch::Enter(id);
+        if !entered {
+            // 2E98CE4: at once, whoever it still meets with another collider. The handler behind it drops a unit
+            // that has been recycled.
+            let own = b.shot_part_mut::<Waiting>(me);
+            own.valid.retain(|&target| target != id);
+        }
         b.handle_contact(&Toucher::Part(me), id, entered, |b, id| {
             if !entered {
                 Self::leave(b, me, id);

@@ -189,7 +189,7 @@ fn read(
         // A movement controller is a FriendComponent, not a Projectile.Behaviour, and the curves are neither.
         if matches!(
             part,
-            ShotPart::TimeSwitch | ShotPart::TileSwitch | ShotPart::Curves
+            ShotPart::TimeSwitch | ShotPart::TargetSwitch | ShotPart::TileSwitch | ShotPart::Curves
         ) {
             continue;
         }
@@ -306,7 +306,10 @@ fn read(
             c.owner
         });
         let result = match part {
-            ShotPart::TimeSwitch | ShotPart::TileSwitch | ShotPart::Curves => unreachable!(),
+            ShotPart::TimeSwitch
+            | ShotPart::TargetSwitch
+            | ShotPart::TileSwitch
+            | ShotPart::Curves => unreachable!(),
             ShotPart::Group => grouped::read(&mut row),
             ShotPart::Shown => {
                 parts.push((short(part_name), Arc::new(Shown)));
@@ -611,9 +614,9 @@ impl ShotRow for Row<'_, '_, '_> {
         let read = read.ok().filter(|all| all.iter().all(|v| v.is_finite()));
         read.ok_or_else(|| self.f.reject(name, Data("require a vector")))
     }
-    fn turned(&self) -> Checked<Option<bool>> {
+    fn turned(&self) -> Checked<bool> {
         let h = self.h;
-        let (mut turns, mut stays) = (None, false);
+        let (mut turns, mut stays) = (false, false);
         for object in self.shapes() {
             let object = object?;
             let of = |c: &&Component<'_>| h.chain(c.owner).any(|n| n == object);
@@ -631,30 +634,20 @@ impl ShotRow for Row<'_, '_, '_> {
                 }
                 own.shapes
             });
-            let place = |shape: &Shape| match *shape {
-                Shape::Circle { center, .. } => center,
-                Shape::Box { .. } => (1., 0.),
+            let off = |shape: &Shape| match *shape {
+                Shape::Circle { center, .. } => center.0.abs() > EPS || center.1.abs() > EPS,
+                Shape::Box { .. } => true,
             };
-            let off = |place: &(f32, f32)| place.0.abs() > EPS || place.1.abs() > EPS;
-            let beside = |place: (f32, f32)| place.0.abs() > EPS;
-            let own: Vec<_> = own.iter().map(place).filter(off).collect();
-            let laser = h.components.values().any(|c| {
-                c.owner == object && c.name == "Torappu.Battle.Projectiles.LaserHitBehaviour"
-            });
-            let wide = below.any(tiles) || !laser && own.iter().copied().any(beside);
-            if own.is_empty() && !wide {
+            if !below.any(tiles) && !own.iter().any(off) {
                 continue;
             }
             let shapes = |c: &&Component<'_>| c.name.ends_with("Collider2D") || tiles(c);
             let mut below = h.components.values().filter(of).filter(shapes);
             stays |= !h.chain(object).any(|n| n == self.body);
-            if below.any(|c| self.on_body(c)) {
-                turns = Some(turns.unwrap_or(false) || wide);
-            }
+            turns |= below.any(|c| self.on_body(c));
         }
         let rule = Projectiles("require all colliders of a projectile to turn, or none");
-        self.f
-            .check(turns.is_none() || !stays, "_bodyTransform", rule);
+        self.f.check(!turns || !stays, "_bodyTransform", rule);
         Ok(turns)
     }
     fn searches_on_body(&self) -> bool {

@@ -1,6 +1,8 @@
 //! CastSkillWithLimitTimes keeps the original counter even when another mode supplies the next shot.
 use super::*;
-use crate::engine::{BattleEvent, BuffId};
+use crate::engine::{BattleEvent, BlackboardValue, BuffId};
+mod stone;
+pub(in crate::parts) use stone::stones;
 #[derive(Clone, Default)]
 pub(crate) struct Ammunition {
     config: Ammo,
@@ -30,11 +32,14 @@ pub(in crate::parts) fn ammo(d: &mut dyn Fields) -> Result<Class> {
     read(d, None)
 }
 fn read(d: &mut dyn Fields, burst_on_overload: Option<bool>) -> Result<Class> {
+    Ok(Arc::new(fields(d, burst_on_overload)?))
+}
+fn fields(d: &mut dyn Fields, burst_on_overload: Option<bool>) -> Result<Ammo> {
     d.ignore(
         Unused::Battle,
         &["_hideProgressOnAffect", "_checkBulletProgressValid"],
     );
-    Ok(Arc::new(Ammo {
+    Ok(Ammo {
         burst_on_overload,
         finish: d.truth("_finishSkillWithProgress")?,
         discard: d.truth("_canDiscardRemainingCount")?,
@@ -42,10 +47,10 @@ fn read(d: &mut dyn Fields, burst_on_overload: Option<bool>) -> Result<Class> {
         raw: d.truth("_fromMainRawAttack")?,
         mode: d.whole("_modeIndex")?,
         extra: d.truth("_useExtraModeProgress")?,
-    }))
+    })
 }
-
-fn counter(b: &Battle, a: &AbilityRef) -> Option<(AbilityRef, usize)> {
+/// GetComponentInChildren of the counters.
+pub(in crate::parts) fn counter(b: &Battle, a: &AbilityRef) -> Option<(AbilityRef, usize)> {
     if let Some(i) = b.behaviour_index::<Count>(a) {
         return Some((a.clone(), i));
     }
@@ -204,11 +209,38 @@ impl Ammo {
         let source = attack
             .as_ref()
             .map(|a| crate::entity::AbilityPtr::new(b, a));
-        for data in b.skill(id).discard.clone() {
-            let board = b.skill(id).board.clone();
-            b.new_buff(id, Some(id), &AbilityBuff { data, board }, source.as_ref());
-        }
+        discard_buffs(b, id, source.as_ref());
         None
+    }
+    /// DiscardRemainingCountInternal 2A67EA0, with what OnDiscard does.
+    fn discard_rest(&self, b: &mut Battle, id: Id, told: impl FnOnce(&mut Battle)) -> bool {
+        let limit = b
+            .skill(id)
+            .board
+            .int("ammo_discard_limit_count")
+            .unwrap_or(-1);
+        let ammo = b.skill_mut(id).state.own.get_mut::<Ammunition>();
+        if ammo.sources.is_empty() || limit > 0 && ammo.discards >= limit {
+            return false;
+        }
+        ammo.discards += 1;
+        if let Some(result) = self
+            .burst_on_overload
+            .and_then(|overload| self.burst(b, id, overload))
+        {
+            return result;
+        }
+        told(b);
+        if !b.alive(id) {
+            return true;
+        }
+        for (_, a, i) in b.skill(id).state.own.get::<Ammunition>().sources.clone() {
+            let count = b.behaviour_mut::<Count>(&a, i);
+            count.ignore_until_cast = true;
+            count.discard(false);
+            Count::sync(b, &a, i);
+        }
+        true
     }
     fn fetch(&self, b: &mut Battle, id: Id) {
         let fields = &b.skill(id).fields;
@@ -260,6 +292,13 @@ impl Ammo {
         update_max(b, id);
     }
 }
+/// `_buffWhenDiscardWithBullet`
+fn discard_buffs(b: &mut Battle, id: Id, source: Option<&crate::entity::AbilityPtr>) {
+    for data in b.skill(id).discard.clone() {
+        let board = b.skill(id).board.clone();
+        b.new_buff(id, Some(id), &AbilityBuff { data, board }, source);
+    }
+}
 fn update_max(b: &mut Battle, id: Id) {
     let ammo = b.skill(id).state.own.get::<Ammunition>();
     let Some((_, a, i)) = ammo.sources.first().cloned() else {
@@ -272,6 +311,7 @@ fn update_max(b: &mut Battle, id: Id) {
         .fold((0, 0.), |(n, p), (_, x, y)| (n + x, p + y));
     b.behaviour_mut::<Count>(&a, i).addition =
         fixed + Fp::from_float(base as f32 * ratio).round().as_int();
+    Count::sync(b, &a, i);
 }
 impl SkillClass for Ammo {
     fn init(&self, b: &mut Battle, id: Id) {
@@ -320,28 +360,7 @@ impl SkillClass for Ammo {
             b.skill_mut(id).state.own.get_mut::<Ammunition>().discards = 0;
             return b.begin_skill(id);
         }
-        let limit = b
-            .skill(id)
-            .board
-            .int("ammo_discard_limit_count")
-            .unwrap_or(-1);
-        let ammo = b.skill_mut(id).state.own.get_mut::<Ammunition>();
-        if ammo.sources.is_empty() || limit > 0 && ammo.discards >= limit {
-            return false;
-        }
-        ammo.discards += 1;
-        if let Some(result) = self
-            .burst_on_overload
-            .and_then(|overload| self.burst(b, id, overload))
-        {
-            return result;
-        }
-        for (_, a, i) in b.skill(id).state.own.get::<Ammunition>().sources.clone() {
-            let count = b.behaviour_mut::<Count>(&a, i);
-            count.ignore_until_cast = true;
-            count.discard(false);
-        }
-        true
+        self.discard_rest(b, id, |_| {})
     }
     fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
         b.cast_main(id, state, None)
@@ -358,6 +377,7 @@ impl SkillClass for Ammo {
         if self.extra {
             for (_, a, i) in &sources {
                 b.behaviour_mut::<Count>(a, *i).discard(true);
+                Count::sync(b, a, *i);
             }
         }
         if !sources
@@ -368,6 +388,7 @@ impl SkillClass for Ammo {
         }
         for (_, a, i) in sources {
             Count::reset_on(b, &a, i);
+            Count::sync(b, &a, i);
         }
         let a = b.main_skill(id);
         b.stop_affect(&a);
@@ -438,6 +459,11 @@ impl AmmoChange {
                 };
                 count.recover(n, *skip) > 0
             });
+        let locked = count.ready_to_reset;
+        if self.recover.is_some() && !locked {
+            Count::sync(b, &a, i);
+        }
+        let count = b.behaviour_mut::<Count>(&a, i);
         if let Some((key, base)) = &self.consume {
             let before = count.used;
             let max = count.maximum + count.addition;
@@ -450,6 +476,7 @@ impl AmmoChange {
             if count.used == max {
                 count.ready_to_reset = true;
             }
+            Count::sync(b, &a, i);
         }
         if let Some((soft, notify)) = self.discard {
             if notify {
@@ -461,6 +488,7 @@ impl AmmoChange {
                 );
             }
             b.behaviour_mut::<Count>(&a, i).discard(soft);
+            Count::sync(b, &a, i);
         }
         ok || !self.use_result
     }

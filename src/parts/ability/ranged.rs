@@ -4,7 +4,7 @@ use crate::engine::ability::AbilityClass;
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{
-    Arg, BattleController, Fp, InstanceId, ObjectPtr, Routine, Step, UnitEvent,
+    Arg, BattleController, BlackboardValue, Fp, InstanceId, ObjectPtr, Routine, Step, UnitEvent,
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
@@ -96,6 +96,10 @@ pub(crate) trait RangedKind:
     ) -> Option<InstanceId> {
         own.create(b, a, &self.shot(b, a, own), target)
     }
+    /// How many more go to each target after its own, before the rest of AfterCastOnTarget (3032388).
+    fn salvo(&self, _: &BattleController, _: &AbilityRef) -> i32 {
+        0
+    }
     /// Whether the spells after the first fly to where the targets of the first were as it was cast.
     fn first_places(&self) -> bool {
         false
@@ -129,6 +133,50 @@ impl RangedKind for Waiting {
     }
 }
 
+/// MultiRangedAttackWithSalvo: several for each target, each beside it by an offset of its own.
+#[derive(Debug)]
+pub(crate) struct Salvo {
+    pub base: super::attack::Several,
+    /// `_salvoCount` of `_useSalvo`, by the spell.
+    pub counts: Vec<i32>,
+    /// `_targetPosOffsets` of `_useTargetPosOffset`, by the projectile of the cast.
+    pub offsets: Option<Vec<f32>>,
+}
+impl RangedKind for Salvo {
+    /// 3032448, 3032470: a spell beyond the list, or a count below two, adds nothing.
+    fn salvo(&self, b: &BattleController, a: &AbilityRef) -> i32 {
+        let count = self.counts.get(b.ability(a).cast.spells as usize);
+        count.map_or(0, |count| (count - 1).max(0))
+    }
+    fn first_places(&self) -> bool {
+        self.base.first_places()
+    }
+    fn shot(&self, b: &BattleController, a: &AbilityRef, own: &Shooting) -> Arc<ProjectileData> {
+        self.base.shot(b, a, own)
+    }
+    /// 30328FC: the board of the ability has the offset before the projectile copies it. Beyond the list it is 0.
+    fn create(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        own: &Shooting,
+        target: Aim,
+    ) -> Option<InstanceId> {
+        if let Some(offsets) = &self.offsets {
+            let index = flying(b, a).launched;
+            let offset = offsets.get(index).copied().unwrap_or(0.);
+            let board = b.ability(a).board.clone();
+            b.write(
+                Some(&board),
+                "projectile_target_pos_offset",
+                BlackboardValue::Number(offset),
+            );
+        }
+        flying(b, a).launched += 1;
+        self.base.create(b, a, own, target)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Ranged<K, D = crate::entity::DamageType> {
     pub base: BasicAttack<D>,
@@ -146,11 +194,17 @@ struct Flying {
     turn: usize,
     /// m_locationsFirstSpellCastTo.
     first: Vec<Vec2>,
+    /// m_projectileCount of a MultiRangedAttackWithSalvo.
+    launched: usize,
 }
 fn flying<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Flying {
     b.ability_mut(a).own.get_mut()
 }
 
+/// m_projectiles.
+pub(super) fn tracked<'a>(b: &'a mut BattleController, a: &AbilityRef) -> &'a mut Vec<ObjectPtr> {
+    &mut flying(b, a).shots
+}
 pub(super) fn track(b: &mut BattleController, a: &AbilityRef, id: InstanceId) {
     let shot = ObjectPtr::new(b, id);
     flying(b, a).shots.push(shot);
@@ -493,11 +547,15 @@ impl<K: RangedKind, D: DamageKind> Ranged<K, D> {
     pub(super) fn forget_shots(&self, b: &mut BattleController, a: &AbilityRef) {
         flying(b, a).shots.clear();
     }
-    pub(super) fn shoot(&self, b: &mut BattleController, a: &AbilityRef, target: Aim) {
-        let Some(id) = self.kind.create(b, a, &self.own, target) else {
-            return;
-        };
+    pub(super) fn shoot(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Aim,
+    ) -> Option<InstanceId> {
+        let id = self.kind.create(b, a, &self.own, target)?;
         track(b, a, id);
+        Some(id)
     }
     fn to_first_places(&self, b: &BattleController, a: &AbilityRef) -> bool {
         self.kind.first_places() && b.ability(a).cast.spells >= 1
@@ -552,6 +610,8 @@ impl<K: RangedKind, D: DamageKind> AbilityClass for Ranged<K, D> {
         own.shots.clear();
         // 3030DB8.
         own.first.clear();
+        // 303288C.
+        own.launched = 0;
     }
     /// 3030BF4, 3030B3C.
     fn update_targets(&self, b: &mut BattleController, a: &AbilityRef, refresh: bool) -> bool {
@@ -600,6 +660,9 @@ impl<K: RangedKind, D: DamageKind> AbilityClass for Ranged<K, D> {
         if let Some(target) = target {
             let aim = self.own.aim(b, a, target);
             self.shoot(b, a, aim);
+            for _ in 0..self.kind.salvo(b, a) {
+                self.shoot(b, a, aim);
+            }
             // 30305DC.
             if self.kind.first_places() && b.ability(a).cast.spells == 0 {
                 let place = b.ability_position(target);

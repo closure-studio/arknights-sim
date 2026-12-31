@@ -1,6 +1,7 @@
 //! SelectorHitBehaviour (cs 1004966) and those of its classes that keep its clock: a projectile that looks for its
 //! targets itself. A bounce is in `bounce`.
 pub(crate) mod shpkg;
+pub(crate) mod stone;
 pub(in crate::parts) mod yato;
 
 use crate::engine::action::ActionList;
@@ -52,6 +53,15 @@ impl Selecting {
     fn used_up(&self) -> bool {
         self.most > 0 && self.count >= self.most
     }
+}
+/// The selector of another part of the projectile, if it is the component that this one names too.
+pub(super) fn shared(b: &BattleController, id: InstanceId, search: &Search) -> Option<SelectorRef> {
+    let range = search.range.as_ref()?.path;
+    b.shot(id).parts.iter().find_map(|part| {
+        let selector = part.own.find::<Selecting>()?.selector.as_ref()?;
+        let own = b.selector(selector).range.as_ref()?;
+        (b.grid_range(own).path() == range).then(|| selector.clone())
+    })
 }
 #[cfg(test)]
 pub(crate) fn range_of(
@@ -114,6 +124,34 @@ impl Selects {
         let found = found.unwrap_or_default();
         b.shot_selects(me.projectile, found.len());
         found
+    }
+    /// Whether its timer has run out in this tick.
+    fn due(&self, b: &mut BattleController, me: PartRef, dt: Fp) -> bool {
+        let Some((_, left)) = &mut b.shot_part_mut::<Selecting>(me).timer else {
+            return false;
+        };
+        let zero = Fp::from(0);
+        *left = *left - dt;
+        let due = match self.tolerant {
+            true => left.at_most(zero),
+            false => *left <= zero,
+        };
+        if due {
+            *left = zero;
+        }
+        due
+    }
+    /// What 2EBE74C does after the search.
+    fn next(&self, b: &mut BattleController, me: PartRef) {
+        let state = b.shot_part_mut::<Selecting>(me);
+        if state.used_up() {
+            state.timer = None;
+            if self.stops_when_used {
+                b.stop_shot(me.projectile);
+            }
+        } else if let Some((period, left)) = &mut state.timer {
+            *left = *period;
+        }
     }
     /// 2EBED34.
     pub(crate) fn deal(
@@ -410,32 +448,14 @@ impl<K: Choosing> ProjectilePart for Selected<K> {
         if own.on_reach || own.on_stop || !own.passing && !b.shot(me.projectile).reached {
             return;
         }
-        let Some((_, left)) = &mut b.shot_part_mut::<Selecting>(me).timer else {
-            return;
-        };
-        let zero = Fp::from(0);
-        *left = *left - dt;
-        let due = match own.tolerant {
-            true => left.at_most(zero),
-            false => *left <= zero,
-        };
-        if !due {
+        if !own.due(b, me, dt) {
             return;
         }
-        *left = zero;
         if !b.shot_part::<Selecting>(me).used_up() {
             self.choose(b, me);
             b.shot_part_mut::<Selecting>(me).count += 1;
         }
-        let state = b.shot_part_mut::<Selecting>(me);
-        if state.used_up() {
-            state.timer = None;
-            if own.stops_when_used {
-                b.stop_shot(me.projectile);
-            }
-        } else if let Some((period, left)) = &mut state.timer {
-            *left = *period;
-        }
+        own.next(b, me);
     }
     fn reached(&self, b: &mut BattleController, me: PartRef) {
         if self.own.on_reach {
@@ -447,6 +467,67 @@ impl<K: Choosing> ProjectilePart for Selected<K> {
         if self.own.on_stop && !b.shot(me.projectile).eliminated {
             self.choose(b, me);
         }
+    }
+}
+
+/// DistanceSelectorHitBehaviour: one search per tick for each further interval that it has come from its source.
+#[derive(Debug)]
+pub(crate) struct ByDistance {
+    pub base: Selected<Plain>,
+    /// `_distanceInterval` and `_distanceMax`.
+    pub interval: Fp,
+    pub most: Fp,
+}
+/// Init writes the board into the serialized fields, so the next flight without a value has that of the last one.
+#[derive(Clone, Default)]
+struct Travelled {
+    interval: Fp,
+    most: Fp,
+    /// m_selectCount.
+    count: i32,
+}
+impl ProjectilePart for ByDistance {
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Travelled {
+            interval: self.interval,
+            most: self.most,
+            count: 0,
+        });
+    }
+    /// 2EA4624.
+    fn init(&self, b: &mut BattleController, me: PartRef, start: &Aim, target: &Aim) {
+        self.base.init(b, me, start, target);
+        let board = b.shot(me.projectile).payload.board.clone();
+        let board = b.board(Some(&board));
+        let (interval, most) = (board.number("dist_interval"), board.number("max_dist"));
+        let own = b.shot_part_mut::<Travelled>(me);
+        own.interval = interval.map_or(own.interval, Fp::from_float);
+        own.most = most.map_or(own.most, Fp::from_float);
+        own.count = 0;
+    }
+    /// 2EA47D0, instead of the clock of its base. Both comparisons are exact.
+    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+        let shot = b.shot(me.projectile);
+        let [x, y, _] = shot.position;
+        let (dx, dy) = (x - shot.source_at.0, y - shot.source_at.1);
+        let distance = Fp::from_float((dx * dx + dy * dy).sqrt());
+        let own = b.shot_part::<Travelled>(me);
+        if distance >= own.most {
+            b.stop_shot(me.projectile);
+            return;
+        }
+        if distance < own.interval * Fp::from(own.count + 1) {
+            return;
+        }
+        self.base.choose(b, me);
+        b.shot_part_mut::<Travelled>(me).count += 1;
+    }
+    fn reached(&self, b: &mut BattleController, me: PartRef) {
+        self.base.reached(b, me);
+    }
+    fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        self.base.stopped(b, me);
     }
 }
 

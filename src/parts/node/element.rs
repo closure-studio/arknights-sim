@@ -376,7 +376,7 @@ pub(in crate::parts) fn apply_element_damage(
             &["_fixedEpDamageKey", "_fixedEpDamage", "_fixedEpDamageScale"],
         );
         let force = node.bool("_forceUseProjectileCachedAtk")?;
-        if force && site.preprocess == super::Preprocess::None {
+        if force && !site.preprocess.binds() {
             return Err(node.reject(
                 "_forceUseProjectileCachedAtk",
                 Data("require a projectile attack cache"),

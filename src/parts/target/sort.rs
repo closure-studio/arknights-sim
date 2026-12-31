@@ -216,6 +216,22 @@ pub(in crate::parts) fn not_recovering(
     by_hatred(b, id, Fp::from(i32::from(b.unit(id).ep.recovering)))
 }
 
+/// HATRED_DES_COLD_FIRST_THEN_NOT_FROZEN 2B08DD4: a frozen one comes last even while it is also cold.
+pub(in crate::parts) fn frozen_last(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    use crate::entity::Flag;
+    let unit = b.unit(id);
+    let prior = if unit.has(Flag::Frozen) {
+        2
+    } else {
+        i32::from(!unit.has(Flag::Cold))
+    };
+    by_hatred(b, id, Fp::from(prior))
+}
+
 fn by_hatred(battle: &BattleController, id: InstanceId, prior: Fp) -> Own {
     let weight = -battle.hatred(id);
     Some(Weights { prior, weight })
@@ -237,6 +253,14 @@ pub(in crate::parts) fn max_hp_asc(b: &mut BattleController, id: InstanceId, _: 
 /// 2B06114, 2B061D8: epArray[1], even during recovery.
 pub(in crate::parts) fn sanity_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(b, id, -b.unit(id).ep.left(crate::entity::Element::Sanity))
+}
+/// 2B0625C: epArray[2].
+pub(in crate::parts) fn water_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).ep.left(crate::entity::Element::Water))
+}
+/// 2B04B0C: the one that enemies want least.
+pub(in crate::parts) fn hatred_asc(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    plain(b.hatred(id))
 }
 pub(in crate::parts) fn hp_ratio_des(
     b: &mut BattleController,
@@ -377,6 +401,11 @@ pub(in crate::parts) fn def_des(
     _: &Reference,
 ) -> Own {
     by_hatred(battle, id, -battle.unit(id).get(Attribute::Def))
+}
+
+/// MAGIC_RESIST_DES 2B0AEF4, then the hatred.
+pub(in crate::parts) fn res_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).get(Attribute::Res))
 }
 
 /// DEF_ASC 2B04F2C: only the defence reverses relative to DEF_DES.

@@ -16,8 +16,8 @@ pub(crate) struct EnemyPrefab {
     pub controller: Arc<dyn MoveControllerClass>,
     /// Where its animator is from its root.
     pub holder: (f32, f32),
-    /// Skeleton foot for the two facings. Other animators use GetMountPoint at OnStart.
-    pub soles: Option<[Vec2; 2]>,
+    /// Foot of each skeleton for the two facings. Other animators use GetMountPoint at OnStart.
+    pub soles: Vec<[Vec2; 2]>,
     pub body: BodySpec,
     /// `_delayToBorn` and `_onlyDelayToBornOnTileStart`.
     pub delay: f32,
@@ -88,6 +88,7 @@ const SHOWN: &[&str] = &[
     // 26A030C / 26A31F0: reads buff alpha for a separate Spine track only.
     "BuffBlackboardExtraLayer",
     "CharacterAudioHooker",
+    "ConstMuzzle", // 2A75F9C: moves itself below the direction of a Character (2A760A8), never of an enemy.
     "EffectImportData", // 265DE34–9C: import, resource and sorting layer only.
     "EffectWhenPlayAnimation",
     "EmptyAnimator",
@@ -98,6 +99,7 @@ const SHOWN: &[&str] = &[
     "ShadowController",
     "SimpleUnitAnimatorHooker",
     "SingleSpineAnimator",
+    "MultiSpineAnimator",
     "SpineEffectEmitter",
     "SpineMixExtraLayer", // 26A2D04 / 26A30E8
     "SpineSkinAudioHooker",
@@ -215,35 +217,42 @@ fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
 
 /// Where its animator is from its root, and where its foot is from there: that of the skeleton while its graphic looks
 /// right, and left, or the foot of an animator without one as far as the prefab tells.
-fn stand(
-    f: &Faults<'_>,
-    h: &Hierarchy<'_>,
-    unit: &Component<'_>,
-) -> Checked<(Vec2, Option<[Vec2; 2]>)> {
+fn stand(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(Vec2, Vec<[Vec2; 2]>)> {
     let shape = || f.reject("_animator", Enemies("no reader of this animator"));
-    let animator = unit.data.get("_animator").and_then(|a| a.target(&h.ids));
-    let animator = animator.ok().flatten().and_then(|a| h.components.get(&a));
-    let animator = animator.ok_or_else(shape)?;
+    let animator = super::combat::own_animator(h).ok_or_else(shape)?;
     let [x, y, _] = animator::holder(f, h, animator.owner)?;
     if animator::is_still(animator) {
-        return Ok(((x, y), None));
+        return Ok(((x, y), vec![]));
     }
-    let Kind::SingleSpineAnimator = animator.kind else {
-        return Err(shape());
+    let count = match short(animator.name) {
+        "SingleSpineAnimator" => 1,
+        "MultiSpineAnimator" => {
+            // What the others play is read with each of them.
+            let faces = animator.data.get("_faces").map_err(|_| shape())?;
+            let rows = faces.elements().map_err(|_| shape())?;
+            let others = rows.skip(1);
+            1 + others
+                .map(|row| row.ignore(Unused::Battle, &["animations"]))
+                .count()
+        }
+        _ => return Err(shape()),
     };
     let own = &f.below(&format!("{}.", short(animator.name)));
-    let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]), 0)?.graphic;
-    let soles = [false, true].map(|left| {
-        let pose = Pose {
-            holder: None,
-            left,
-            back: false,
-            turn: None,
-        };
-        let [u, v, _] = graphic.point([0.; 3], pose);
-        (u, v)
-    });
-    Ok(((x, y), Some(soles)))
+    let foot = |face| {
+        let graphic = animator::spine(own, h, animator, ([0.; 3], [0., 1.]), face)?.graphic;
+        Ok([false, true].map(|left| {
+            let pose = Pose {
+                holder: None,
+                left,
+                back: false,
+                turn: None,
+            };
+            let [u, v, _] = graphic.point([0.; 3], pose);
+            (u, v)
+        }))
+    };
+    let soles = (0..count).map(foot).collect::<Checked<_>>()?;
+    Ok(((x, y), soles))
 }
 
 fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {
@@ -294,9 +303,14 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         let below = &f.below(&format!("{class}."));
         let read = read(&mut Raw(below, &c.data));
         c.data.close(below);
-        read
+        let read = read?;
+        // 2BB61B0 and 269B530: each asks for the other.
+        let marbles = short(unit.name) == "MarblesLikeEnemy";
+        let rule = Enemies("require a MarblesLikeEnemy and its controller together");
+        f.check(marbles == read.marbles().is_some(), class, rule);
+        Ok(read)
     });
-    let (stand, body) = (stand(f, h, unit), body(f, h));
+    let (stand, body) = (stand(f, h), body(f, h));
     let block = block(f, &unit.data);
     // No export has another. The mode that a blocker is asked for is its own with it (2B800C8).
     unit.data.flags(f, Enemies, &[("_ignoreBlockMode", 0)]);

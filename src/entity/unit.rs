@@ -92,6 +92,9 @@ impl Body {
         other.map(|(_, frame)| frame).or(self.graphic.as_ref())
     }
 }
+/// What each skeleton of a unit plays and shows.
+pub(crate) type Spines = Arc<[(Arc<Clips>, Body)]>;
+
 /// What the prefab configures for combat.
 #[derive(Clone)]
 pub(crate) struct Combat {
@@ -115,6 +118,9 @@ pub(crate) struct Combat {
     pub actions: ActionList,
     pub trait_board: Option<Arc<Blackboard>>,
     pub clips: Clips,
+    /// What each skeleton of a MultiSpineAnimator plays and shows, the first that of `clips` and `body`. Empty
+    /// for a token, whose preset selects one for good.
+    pub spines: Option<Spines>,
     /// FaceSwitcher._defaultLOrR, absent without a switcher.
     pub left: Option<bool>,
     /// `_clearProjectileWhenDead`: what it has launched ends when it leaves.
@@ -226,6 +232,9 @@ pub(crate) struct Kept {
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
     pub skins: Vec<Arc<str>>,
     pub parts: Vec<AbilityRef>,
+    /// Its raw data, which only the next Init replaces (27BCBF4): the constructor leaves zeros (26FBD38), and no
+    /// OnRecycle resets them (27C090C, 2B8D364, 2BCFB74).
+    pub attributes: Panel,
     /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
     pub object: u32,
     /// Its side and where it stood.
@@ -238,6 +247,7 @@ pub(crate) struct Unit {
     pub class: Arc<dyn UnitClass>,
     /// As in [`Kept`].
     pub object: u32,
+    pub last_attributes: Panel,
     pub attributes: Attributes,
     /// Entity.inited: Entity.Init has written its HP.
     pub inited: bool,
@@ -305,6 +315,9 @@ pub(crate) struct Unit {
     pub frozen_animation: Option<(Arc<str>, f32)>,
     pub stopped_bake: Option<Arc<super::Timeline>>,
     pub stopped_spine: Option<Box<super::animation::SpineState>>,
+    /// MultiSpineAnimator.m_activeSpineIndex, 0 after each Init (26AEC10), and what the others last played.
+    pub spine: usize,
+    pub resting: BTreeMap<usize, super::animation::SpineState>,
     /// The last local pose sampled by BakeMuzzleController, even after OnAnimatorStop (2705910).
     pub mount_sample: Option<MountSample>,
     /// First Unity animation to touch each mount's transform chain.
@@ -413,6 +426,7 @@ impl Unit {
             animation_pairs: self.animation_pairs.clone(),
             skins,
             parts: self.parts.clone(),
+            attributes: self.attributes.raw,
             object: self.object,
             last: Some((self.side, at)),
             root_layer: Some(self.root_layer),
@@ -623,6 +637,7 @@ impl Unit {
         Self {
             class,
             object: kept.object,
+            last_attributes: kept.attributes,
             inited: false,
             hp: kept.hp,
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
@@ -675,6 +690,8 @@ impl Unit {
             frozen_animation: None,
             stopped_bake: None,
             stopped_spine: None,
+            spine: 0,
+            resting: BTreeMap::new(),
             // On first use Reset precedes TryInitialize (2BCBCEC, 273BCC4 → 26BADBC).
             mount_sample: kept
                 .last
@@ -1080,6 +1097,7 @@ mod tests {
             enemy_skills: Vec::new(),
             trait_board: None,
             clips: Clips::default(),
+            spines: None,
             default_mode: 0,
             strike: None,
             common_radius: -1.,

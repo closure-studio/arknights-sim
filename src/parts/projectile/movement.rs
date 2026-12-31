@@ -12,6 +12,7 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 mod aglna2;
+pub(super) mod angle;
 pub(crate) mod course;
 mod curves;
 pub(crate) use aglna2::{Aglna2, SwitchAnimation};
@@ -23,7 +24,10 @@ pub(super) mod farthest;
 pub(super) mod grid;
 pub(crate) mod grouped;
 pub(in crate::parts) mod narant;
+pub(crate) mod oblvns;
+pub(super) mod offset;
 pub(in crate::parts) mod orbit;
+pub(super) mod rebound;
 pub(super) mod sector;
 mod start;
 pub(super) mod wall;
@@ -65,6 +69,9 @@ pub(crate) enum Turn {
     Rising,
     /// Neither, FaceToWithCameraForward 2BFEA1C: where its x axis is only a camera knows.
     Camera,
+    /// `_exactMatchCameraForward`, FaceTo3dForwardMajor 2BFE994: its z axis is that of the camera, and its y axis what
+    /// is left of the direction across that.
+    Exact,
 }
 /// The fields of BasicMovement.
 #[derive(Clone, Debug)]
@@ -587,25 +594,40 @@ impl Call<'_> {
         let Some(turn) = self.flight.turns.filter(|_| long > EPS) else {
             return;
         };
+        let (s, c) = crate::entity::Graphic::CAMERA_X;
+        let (fy, fz) = (-2. * s * c, 1. - 2. * s * s);
+        let ([x, y, z], long) = match turn {
+            Turn::Exact => {
+                let along = y * fy + z * fz;
+                let own = [x, y - along * fy, z - along * fz];
+                let long = length(own);
+                // LookRotation takes another axis then.
+                if long <= EPS {
+                    return;
+                }
+                (own, long)
+            }
+            _ => ([x, y, z], long),
+        };
         let flat = length([x, y, 0.]);
         let ((x, y), tilt) = match turn {
             Turn::Flat if flat > 0. => ((x / flat, y / flat), 1.),
             // The angle of (0, 0) is zero.
             Turn::Flat => ((1., 0.), 1.),
-            Turn::Rising | Turn::Camera if flat > 0. => ((x / flat, y / flat), flat / long),
+            Turn::Rising | Turn::Camera | Turn::Exact if flat > 0. => {
+                ((x / flat, y / flat), flat / long)
+            }
             // LookRotation of nothing turns nothing.
             Turn::Rising => ((0., 1.), 1.),
-            Turn::Camera => ((0., 1.), 0.),
+            Turn::Camera | Turn::Exact => ((0., 1.), 0.),
         };
         // 2BFEB20 / 2BFE978: local X is the normalized cross of flight and camera forward.
-        let across = if turn == Turn::Camera {
-            let (s, c) = crate::entity::Graphic::CAMERA_X;
-            let (fy, fz) = (-2. * s * c, 1. - 2. * s * s);
+        let across = if matches!(turn, Turn::Camera | Turn::Exact) {
             let [u, v, _] =
                 normalized([y * tilt * fz - z / long * fy, -x * tilt * fz, x * tilt * fy]).0;
-            (u * u + v * v).sqrt()
+            (u * y - v * x, u * x + v * y)
         } else {
-            1.
+            (1., 0.)
         };
         let shot = b.shot_mut(self.me.projectile);
         (shot.facing, shot.tilt, shot.across) = ((y, -x), tilt, across);
@@ -821,6 +843,8 @@ pub(crate) enum MoveType {
     Line,
     Direction,
     Distance,
+    /// FUNC_ANGLE_AND_TIME.
+    Angle(angle::Wave),
     /// FUNC_CURVE_AND_X_LENGTH.
     Along(Arc<Curves>),
     /// FUNC_TURN_AND_WAVE_TO_TARGET.
@@ -858,6 +882,8 @@ struct Moved {
     back: bool,
     waited: bool,
     ending: Option<CoroutineId>,
+    /// movementCalculator, of a way by a function.
+    wave: Option<angle::Own>,
     course: Course,
 }
 impl Advanced {
@@ -923,7 +949,8 @@ impl Advanced {
     }
 
     /// The next position of OnTick 2ED036C.
-    fn next(&self, b: &mut BattleController, c: Call<'_>, dt: f32) -> Option<Vec3> {
+    fn next(&self, b: &mut BattleController, c: Call<'_>, tick: Fp) -> Option<Vec3> {
+        let dt = tick.as_float();
         let position = c.position(b);
         let direction = c.own(b).direction;
         Some(match &self.way {
@@ -948,6 +975,17 @@ impl Advanced {
                 let ratio = b.shot(c.me.projectile).time_ratio();
                 let own = c.own(b);
                 [0, 1, 2].map(|i| own.origin[i] + (own.target[i] - own.origin[i]) * ratio)
+            }
+            MoveType::Angle(wave) => {
+                let own = Self::own(b, c.me);
+                let (next, direction) = wave.next(own.wave.as_mut()?, tick);
+                own.speed = if dt <= 0. {
+                    0.
+                } else {
+                    length(difference(next, position)) / dt
+                };
+                c.own_mut(b).direction = direction;
+                next
             }
             MoveType::Direction => {
                 self.hurry(b, c.me, dt);
@@ -1074,11 +1112,14 @@ impl Moving for Advanced {
         own.turn = turn;
         own.aims = !matches!(
             self.way,
-            MoveType::None | MoveType::Direction | MoveType::Along(_)
+            MoveType::None | MoveType::Direction | MoveType::Angle(_) | MoveType::Along(_)
         );
         match self.way {
+            // 2ED19E0: the point of the class itself, which can lie beside the target.
             MoveType::Trace | MoveType::TraceInLifetime => {
+                let point = c.top.trace_point(b, c).ok_or(())?;
                 let own = c.own_mut(b);
+                own.target = point;
                 if !c.flight.keeps_heading {
                     own.direction = normalized(difference(own.target, own.origin)).0;
                 }
@@ -1086,6 +1127,14 @@ impl Moving for Advanced {
             MoveType::Distance => {
                 let own = c.own_mut(b);
                 own.target = [0, 1, 2].map(|i| own.origin[i] + own.direction[i] * self.distance);
+            }
+            MoveType::Angle(_) => {
+                let motion = c.own(b);
+                let (origin, direction) = (motion.origin, motion.direction);
+                let drawn = b.random_imp().next();
+                let own = Self::own(b, c.me);
+                let speed = Fp::from_float(own.speed);
+                own.wave = Some(angle::Own::start(speed, origin, direction, drawn));
             }
             MoveType::Along(_) | MoveType::ToTarget(_) => {
                 let from = c.own(b).origin;
@@ -1104,7 +1153,7 @@ impl Moving for Advanced {
             return;
         }
         let before = c.own(b).direction;
-        let Some(next) = self.next(b, c, step) else {
+        let Some(next) = self.next(b, c, dt) else {
             return;
         };
         // 2ED0C68: a failed commit skips smoothing, turning and the arrival check.

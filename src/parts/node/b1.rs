@@ -204,7 +204,7 @@ struct ApplyHeal {
 }
 
 pub(in crate::parts) fn heal(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if site.preprocess != Preprocess::None {
+    if site.preprocess.binds() {
         return Err(n.reject(
             "_isHpRatio",
             Data("require a heal without an attack cached for a projectile"),

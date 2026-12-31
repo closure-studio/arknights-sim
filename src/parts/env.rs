@@ -17,14 +17,17 @@ mod actions;
 pub(crate) mod avalanche;
 pub(crate) mod carnival;
 pub(crate) mod gems;
+pub(super) mod kingdom;
 pub(super) mod mainline17;
 pub(crate) mod music;
 pub(crate) mod paint;
 pub(crate) mod pollute;
 pub(super) mod rope;
+pub(super) mod rush;
 pub(crate) mod shadow;
 pub(crate) mod shooting;
 mod sight;
+pub(crate) mod stone;
 #[cfg(test)]
 mod tests;
 pub(super) mod trench;

@@ -7,6 +7,8 @@ use crate::entity::{AbilityRef, FinishReason, RebornData, Registrant, Replaced, 
 use crate::read::{Fields, Result, Rule::Skills, Unused};
 use std::sync::Arc;
 
+pub(super) mod composed;
+
 type Class = Arc<dyn TalentClass>;
 type Grants = Vec<Vec<super::buff::Request>>;
 pub(crate) type Reader = fn(&mut dyn Fields, &mut Grants) -> Result<Class>;

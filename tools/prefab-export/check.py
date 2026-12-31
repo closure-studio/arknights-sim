@@ -47,7 +47,8 @@ ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'Simp
 EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect',
             'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableRightEffect', 'SwitchableEffectByFaceDirection',
             'SwitchableEffectByBuffStackCnt',
-            'SwitchableMultiEffectByBuffStackCnt', 'SwitchableWhenContainsBuff'}
+            'SwitchableMultiEffectByBuffStackCnt', 'SwitchableWhenContainsBuff', 'YuS3EffectBehaviour',
+            'YuS3EffectWithEdgeBehaviour'}
 
 
 def fnv1a64(data):

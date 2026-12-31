@@ -2,6 +2,8 @@
 //! line for each.
 #[cfg(test)]
 mod a3_tests;
+#[cfg(test)]
+mod a5_tests;
 pub(crate) mod action;
 pub(crate) mod aura;
 #[cfg(test)]
@@ -17,7 +19,11 @@ pub(super) mod face_target;
 pub(crate) mod funnel;
 pub(crate) mod hit;
 mod keyframes;
+#[cfg(test)]
+mod leizi2_tests;
 pub(crate) mod movement;
+#[cfg(test)]
+mod oblvns_tests;
 pub(super) mod phenxi;
 pub(crate) mod polygon;
 pub(crate) mod pull;

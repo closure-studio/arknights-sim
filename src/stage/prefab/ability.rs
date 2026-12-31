@@ -29,8 +29,8 @@ impl PrefabData {
         user: User<'_>,
         board: &Blackboard,
         o: &mut read::Object<'_>,
+        field: &'static str,
     ) -> Checked<(usize, AbilitySpec)> {
-        let field = "_projectileAbility";
         let mut reference = o.get(field)?.object()?;
         let local = reference.int("m_FileID")? == 0;
         let path = reference.get("m_PathID")?.i64()?;
@@ -59,7 +59,7 @@ impl PrefabData {
                 skill: None,
             };
             let mut graph = Components::default();
-            o.judge(|f| graph.read(&f.below("_projectileAbility."), &mut sources, index))?;
+            o.judge(|f| graph.read(&f.below(&format!("{field}.")), &mut sources, index))?;
             let spec = graph.specs.pop().ok_or_else(missing)?;
             if !graph.specs.is_empty() || spec.selector.is_some() || spec.range.is_some() {
                 return Err(missing());
@@ -776,6 +776,12 @@ impl AbilityRow for Row<'_, '_, '_> {
                 .map(Fp::from_raw)
         })
     }
+    fn reals(&self, name: &'static str) -> Checked<Vec<f32>> {
+        self.raw().take(name, |slot| {
+            let bits = slot.elements()?.map(|item| item.typed("float")?.bits());
+            bits.map(|bits| bits.map(f32::from_bits)).collect()
+        })
+    }
     fn seconds(&self, name: &'static str) -> Checked<Fp> {
         self.c.data.seconds(self.f, name)
     }
@@ -935,6 +941,8 @@ impl AbilityRow for Row<'_, '_, '_> {
             || matches!(
                 name,
                 "_passiveBuffs"
+                    | "_passiveBuffsToOwner"
+                    | "_buffsToOwnerOnCast"
                     | "_unmanagedBuffsWhenToggleOn"
                     | "_buffsWhenCarryPassenger"
                     | "_buffsWhenToggleOff"
@@ -948,6 +956,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                     Some(
                         "AuraAbility"
                             | "GlobalAuraAbility"
+                            | "CharacterNonPhysicsAuraAbility"
                             | "AuraAbilityRealCheck"
                             | "RandomAuraAbility"
                             | "AuraWithHostAsSourceAbility"
@@ -998,7 +1007,9 @@ impl AbilityRow for Row<'_, '_, '_> {
                 Some("RangedAttackWithExtraActions" | "ProjectileToTileWithExtraActionsAbility"),
                 _,
             )
+            | (Some("WangVisualStoneMarkAbility"), "_extraActions")
             | (_, "_projectileActions") => Preprocess::Shared,
+            (Some("AnimatedActionToTargetAbility"), "_actions") => Preprocess::Aimed,
             _ => Preprocess::None,
         };
         component_actions(
@@ -1119,6 +1130,13 @@ impl AbilityRow for Row<'_, '_, '_> {
                     .reject(&format!("{name}.{key}"), Data("require effect_index.json"))
             })
     }
+    fn environment(&mut self, name: &'static str) -> Checked<String> {
+        let key = self.word(name)?.unwrap_or_default();
+        if let Some(t) = &mut self.sources.templates {
+            t.environments.insert(key.clone());
+        }
+        Ok(key)
+    }
     fn checker(&mut self, name: &'static str) -> Checked<Arc<dyn Checker>> {
         let h = self.sources.hierarchy;
         let c = reference(self.f, h, &self.c.data, name)?
@@ -1200,7 +1218,10 @@ impl AbilityRow for Row<'_, '_, '_> {
             .data
             .get(name)
             .map_err(|_| self.f.reject(name, Data("require an array of abilities")))?;
-        let entries = if matches!(name, "_burstAttack" | "_funnelAction") {
+        let entries = if matches!(
+            name,
+            "_burstAttack" | "_funnelAction" | "_buildStoneAbility"
+        ) {
             vec![array]
         } else {
             array

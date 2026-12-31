@@ -277,6 +277,22 @@ impl TileClass for Reed {
         }
     }
 }
+/// SwitchToOriginalIgniteMode 25BFD58 on every ReedTile, column by column (2AADAF8).
+pub(crate) fn ignite_reeds(b: &mut B) {
+    let mut tiles: Vec<Grid> = b.all_tiles().collect();
+    tiles.sort_by_key(|at| at.col);
+    for at in tiles {
+        if b.cell(at).find::<Fire>().is_none() {
+            continue;
+        }
+        // 25BFDEC: one that burns already only starts the time of its character again.
+        if b.tile_mode(at) == Some(1) {
+            b.cell_state(at).get_mut::<Fire>().0[1] = Fp::default();
+        } else {
+            b.switch_tile(at, 1);
+        }
+    }
+}
 #[derive(Debug)]
 struct CoopStart(String);
 #[derive(Clone)]

@@ -10,8 +10,14 @@ use std::sync::Arc;
 
 mod cross_tile_range;
 pub(in crate::parts) use cross_tile_range::{cross, cross_distance};
+mod composed;
+pub(in crate::parts) use composed::{composed, is_composed, link};
+mod continuous;
+pub(in crate::parts) use continuous::continuous;
 mod foam;
 pub(in crate::parts) use foam::foam;
+mod line;
+pub(in crate::parts) use line::line;
 mod polygon;
 pub(in crate::parts) use polygon::{enclose, polygon};
 
@@ -635,6 +641,57 @@ impl RangeClass for Demetr {
     }
 }
 
+/// m_dirChangeTimes and m_extendTimes of each AphrisRange of a unit: a pair for each tile of its path.
+#[derive(Clone, Default)]
+struct Paths(Vec<(crate::engine::RangeRef, Vec<(i32, i32)>)>);
+/// The AphrisRange of the selector of an ability: _GetAphrisRange 30B8DAC, 325CD5C.
+pub(in crate::parts) fn aphris_path(
+    b: &BattleController,
+    a: &crate::entity::AbilityRef,
+) -> Option<crate::engine::RangeRef> {
+    let range = b.selector(&b.ability_selector(a)?).range.clone()?;
+    counts(b, &range).is_some().then_some(range)
+}
+fn counts<'a>(b: &'a BattleController, r: &crate::engine::RangeRef) -> Option<&'a [(i32, i32)]> {
+    let id = b.grid_range(r).owner.lock(b)?;
+    let paths = b.unit(id).own.find::<Paths>()?;
+    let (_, path) = paths.0.iter().find(|(range, _)| range == r)?;
+    Some(path)
+}
+/// The most turns on the path (30B8CA0).
+pub(in crate::parts) fn aphris_turns(b: &BattleController, r: &crate::engine::RangeRef) -> i32 {
+    let turns = counts(b, r).unwrap_or_default().iter().map(|n| n.0);
+    turns.max().unwrap_or(0)
+}
+/// TryGetGridIndex 2A9799C, and how often the path has turned and grown before that tile. Of several tiles the last
+/// one counts.
+pub(in crate::parts) fn aphris_place(
+    b: &BattleController,
+    r: &crate::engine::RangeRef,
+    target: InstanceId,
+) -> Option<(usize, (i32, i32))> {
+    let tiles = tiles_of(b, target);
+    let index = b
+        .grid_range(r)
+        .grids
+        .iter()
+        .rposition(|g| tiles.contains(g))?;
+    Some((index, *counts(b, r)?.get(index)?))
+}
+/// Where CheckTargetIn 2A9588C and TryGetGridIndex look for a target.
+fn tiles_of(b: &BattleController, target: InstanceId) -> Vec<GridPosition> {
+    if b.is_enemy(target) {
+        // 2A95A88, 2A97C10: gridPosition, which one that has just died still has.
+        std::iter::once(b.grid(target))
+            .chain(b.enemy(target).sub_tiles.iter().copied())
+            .collect()
+    } else if b.character(target).build_condition.extra_range.is_some() {
+        b.character(target).occupied.to_vec()
+    } else {
+        vec![b.character(target).tile]
+    }
+}
+
 #[derive(Debug)]
 struct Aphris {
     infinite: bool,
@@ -687,8 +744,10 @@ impl RangeClass for Aphris {
         };
         let mut dir = b.unit(id).direction;
         let mut tiles = Vec::new();
+        let (mut path, mut turned, mut extended) = (Vec::new(), 0, 0);
         while (self.infinite || left > 0) && b.on_map(grid) && !tiles.contains(&grid) {
             tiles.push(grid);
+            path.push((turned, extended));
             let (x, y) = crate::engine::turned_up((0., 1.), (4 - dir) % 4);
             grid.row += y as i32;
             grid.col += x as i32;
@@ -707,13 +766,26 @@ impl RangeClass for Aphris {
             if self.validators[1]
                 .as_ref()
                 .is_some_and(|v| b.checks_take(v, &mut checks, &bind, Some(id), next, false))
-                && !self.infinite
             {
-                left += extra;
+                // 2A96EF8: an endless path counts it too.
+                extended += 1;
+                if !self.infinite {
+                    left += extra;
+                }
             }
-            dir = b.unit(next).direction;
+            let turn = b.unit(next).direction;
+            // 2A96F5C: turning back is no turn.
+            turned += i32::from(turn != dir && turn != (dir + 2) % 4);
+            dir = turn;
         }
         b.update_grids(r, id, tiles);
+        let own = &mut b.unit_mut(id).own;
+        if own.find::<Paths>().is_none() {
+            own.add(Paths::default());
+        }
+        let paths = &mut own.get_mut::<Paths>().0;
+        paths.retain(|(range, _)| range != r);
+        paths.push((r.clone(), path));
     }
     fn holds(&self, _: &BattleController, r: &Range, _: Vec2, at: Vec2) -> bool {
         r.grids
@@ -725,18 +797,8 @@ impl RangeClass for Aphris {
         r: &crate::engine::RangeRef,
         target: InstanceId,
     ) -> bool {
-        let tiles = &b.grid_range(r).grids;
-        if b.is_enemy(target) {
-            b.root_tile(target).is_some_and(|g| tiles.contains(&g))
-                || b.enemy(target).sub_tiles.iter().any(|g| tiles.contains(g))
-        } else if b.character(target).build_condition.extra_range.is_some() {
-            b.character(target)
-                .occupied
-                .iter()
-                .any(|g| tiles.contains(g))
-        } else {
-            tiles.contains(&b.character(target).tile)
-        }
+        let path = &b.grid_range(r).grids;
+        tiles_of(b, target).iter().any(|g| path.contains(g))
     }
     fn find_tiles(&self, b: &BattleController, r: &Range, at: Vec2) -> Vec<GridPosition> {
         let start = GridPosition::from_vector_position(at.0, at.1);

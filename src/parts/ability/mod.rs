@@ -1,4 +1,5 @@
 pub(crate) mod action;
+pub(crate) mod aphris;
 pub(crate) mod attack;
 pub(crate) mod aura;
 pub(crate) mod boomberang;
@@ -20,6 +21,7 @@ pub(crate) mod read;
 pub(crate) mod reload;
 pub(crate) mod stack;
 pub(crate) mod steal;
+pub(crate) mod stone;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tile;

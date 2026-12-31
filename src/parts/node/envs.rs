@@ -20,6 +20,8 @@ use std::sync::Arc;
 
 pub(in crate::parts) mod avalanche;
 pub(in crate::parts) mod carnival;
+pub(in crate::parts) mod kingdom;
+pub(in crate::parts) mod rush;
 pub(in crate::parts) mod shadow;
 pub(in crate::parts) mod shooting;
 
@@ -425,7 +427,7 @@ impl ActionNode for SummonToTiles {
 }
 
 /// FindTilesInBox 2AACC48
-pub(super) fn box_of(b: &B, (at, direction): (Grid, u8), range: &str) -> Vec<Grid> {
+pub(in crate::parts) fn box_of(b: &B, (at, direction): (Grid, u8), range: &str) -> Vec<Grid> {
     if !b.game().unwrap().run.ranges.contains_key(range) {
         return Vec::new();
     }

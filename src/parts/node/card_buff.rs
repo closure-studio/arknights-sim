@@ -57,6 +57,12 @@ enum Filter {
         deck: Option<Gift>,
         cards: bool,
     },
+    /// Whoever has the ability of this name, with the id or the unique id of the cards as keys of its board.
+    Marked {
+        who: Target,
+        ability: Option<String>,
+        unique: bool,
+    },
 }
 #[derive(Debug)]
 struct Add {
@@ -241,11 +247,21 @@ pub(in crate::parts) fn by_select_order_list(v: &mut Object<'_>, site: &mut Site
     };
     read(v, None, Some(filter))
 }
+/// CreateCardBuffMarkInAbilityBlackboard 31CCD94.
+pub(in crate::parts) fn marked(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let filter = Filter::Marked {
+        who: target(v, "_sourceType")?,
+        ability: optional_key(v, "_abilityName")?,
+        unique: super::character_info::unique(v)?,
+    };
+    read(v, None, Some(filter))
+}
 impl ActionNode for Add {
     fn allowed_source(&self) -> SourceType {
         match self.filter {
             // 31CB42C.
             Some(Filter::List { .. }) => ALL,
+            Some(Filter::Marked { .. }) => ALL, // 31CCD2C
             _ => BUFF,
         }
     }
@@ -352,6 +368,27 @@ impl ActionNode for Add {
                     }
                     return !found.is_empty();
                 }
+                Filter::Marked {
+                    who,
+                    ability,
+                    unique,
+                } => {
+                    use super::character_info::{info, named};
+                    let Some(a) = named(b, s, *who, ability.as_ref()) else {
+                        return false;
+                    };
+                    let marks = b.ability(&a).board.clone();
+                    for c in b.hand(PlayerSide::Default).collect::<Vec<_>>() {
+                        let data = b.card_data(c);
+                        // 31CD028, 31CD044: TOKEN and TRAP.
+                        if !matches!(data.profession, 128 | 256)
+                            && b.board(Some(&marks)).has(&info(&data.member, *unique))
+                        {
+                            self.add(b, c, given, source, None);
+                        }
+                    }
+                    return true;
+                }
                 _ => {}
             }
             if matches!(filter, Filter::Deck(key) if key.is_empty() || !b.is_character(source.target))
@@ -401,7 +438,8 @@ impl ActionNode for Add {
                         Filter::Selector(..)
                         | Filter::SequenceOrder { .. }
                         | Filter::SelectOrder { .. }
-                        | Filter::List { .. } => unreachable!(),
+                        | Filter::List { .. }
+                        | Filter::Marked { .. } => unreachable!(),
                     }
                 })
                 .collect();
@@ -866,6 +904,65 @@ impl ActionNode for Finish {
                 b.recompute_card(c);
             }
         }
+        true
+    }
+}
+
+/// HideCardByTokenOrHostUid 31D33A4: the card of the token of a character, or of the host of a token.
+#[derive(Debug)]
+struct Hide {
+    target: Target,
+    reason: String,
+    force: bool,
+    show: bool,
+}
+pub(in crate::parts) fn hide_linked(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let show = v.bool("_isShow")?;
+    let force = !show && v.bool("_force")?;
+    if show {
+        v.ignore(Unused::Native, &["_force"]);
+    }
+    Ok(Box::new(Hide {
+        target: target(v, "_targetType")?,
+        reason: v.string("_hiddenReason")?.into(),
+        force,
+        show,
+    }))
+}
+impl ActionNode for Hide {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let card = b.action_target(s, self.target);
+        let Some(c) = card.and_then(|id| b.related_card(id, true)) else {
+            return false;
+        };
+        let reasons = &mut b.card_mut(c).reasons;
+        if self.show {
+            // 2788FFC: one that is not hidden fails. Another reason keeps it hidden (27890F8).
+            if reasons.is_empty() {
+                return false;
+            }
+            reasons.remove(&self.reason);
+            if reasons.is_empty() {
+                b.notify_deck(c.side);
+            }
+            return true;
+        }
+        // 27892F8.
+        if !reasons.is_empty() && !self.force {
+            return false;
+        }
+        reasons.insert(self.reason.clone());
+        b.notify_deck(c.side);
         true
     }
 }

@@ -4,14 +4,16 @@ use super::hit::{self, Around, Hit, Hits, Multi, Scaled};
 use super::keyframes::Keyframes;
 use super::movement::{
     Advanced, AttachTo, Bounced, Flight, Heading, MoveType, Movement, Moving, Paracurve, Reset,
-    Spread, Turn, course::Curves, grid,
+    Spread, Turn, angle::Wave, course::Curves, grid,
 };
 use super::pull::{Net, Part, PullsTarget};
 use super::selector::{self, Scattered, Selected, Selects, Tiles};
 use super::{action::Adds, aura::AuraHit, bounce};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
-use crate::engine::{Forces, Fp, OptionsData, RangeData, Search, Shape, Validator};
+use crate::engine::{
+    Blackboard, BlackboardValue, Forces, Fp, OptionsData, RangeData, Search, Shape, Validator,
+};
 use crate::entity::{MountKind, ProjectileData, ProjectileEvent};
 use crate::parts::COMPARE;
 use crate::parts::target::options::target_options;
@@ -29,9 +31,8 @@ pub(crate) trait ShotRow: Fields {
     fn unset(&self, topic: Topic, names: &[&'static str]);
     /// As many numbers as there are `axes`.
     fn vector(&self, name: &'static str, axes: &[&'static str]) -> Result<Vec<f32>>;
-    /// Of the colliders that turn with the body: whether one of them reaches beside its y axis, or None if no turn
-    /// changes any of them.
-    fn turned(&self) -> Result<Option<bool>>;
+    /// Whether a turn of the body changes what one of its colliders covers.
+    fn turned(&self) -> Result<bool>;
     /// Whether a part searches with colliders that turn with the body.
     fn searches_on_body(&self) -> bool;
     /// Whether its body is an object of its own that has colliders.
@@ -69,6 +70,7 @@ pub(crate) enum ShotPart {
     /// A group reads its child components and controller through their prefab references.
     Group,
     TimeSwitch,
+    TargetSwitch,
     TileSwitch,
     /// Its numbers go to the movement on the same object.
     Curves,
@@ -185,22 +187,33 @@ impl Row<'_> {
         );
         let exact = self.truth("_exactMatchCameraForward")?;
         let rotates = self.truth("_rotateToTarget")?;
-        let turned = match rotates {
-            true => self.turned()?,
-            false => None,
-        };
         let turn = match (flat, upright) {
             (true, _) => Turn::Flat,
             (_, true) => Turn::Rising,
+            _ if exact => Turn::Exact,
             _ => Turn::Camera,
         };
-        // Such a body also turns about its flight, to a camera that is no part of a battle here.
-        let known = turn != Turn::Camera || turned.is_none_or(|beside| !beside && !exact);
-        let rule =
-            Projectiles("require 1, or circles in the line of flight: no camera is modelled");
-        self.check(known, "_freezeRotationXY", rule);
-        let searches = rotates && turn != Turn::Camera && self.searches_on_body();
-        Ok((turned.is_some() || searches).then_some(turn))
+        let turns = rotates && (self.turned()? || self.searches_on_body());
+        Ok(turns.then_some(turn))
+    }
+    fn wave(&mut self) -> Result<Wave> {
+        let mut board = Blackboard::default();
+        self.below("_moveTypeData", &mut |d| {
+            d.each("data", &mut |row| {
+                let key = row.word("key")?.unwrap_or_default();
+                board.put(&key, BlackboardValue::Number(row.real("value")?));
+                if row.word("valueStr")?.is_some_and(|text| !text.is_empty()) {
+                    return Err(row.reject("valueStr", Data("require a number")));
+                }
+                Ok(())
+            })
+        })?;
+        let number = |key| Fp::from_float(board.number(key).unwrap_or(1.));
+        Ok(Wave {
+            interval: number("interval"),
+            most: board.int("cnt").unwrap_or(3),
+            scale: number("speed_scale"),
+        })
     }
     fn advanced(&mut self) -> Result<Advanced> {
         let way = match self.whole("_moveType")? {
@@ -210,6 +223,7 @@ impl Row<'_> {
             3 => MoveType::Line,
             4 => MoveType::Direction,
             5 => MoveType::Distance,
+            6 => MoveType::Angle(self.wave()?),
             8 => MoveType::Along(Arc::new(self.curves()?)),
             9 => MoveType::ToTarget(Arc::new(self.curves()?)),
             _ => {
@@ -515,6 +529,13 @@ pub(in crate::parts) fn random_body(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     advanced(r)
 }
 
+pub(in crate::parts) fn with_offset(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // The deferred return of AdvancedMovement would forget the offset.
+    r.flags(Projectiles, &[("_comeBack", 0)]);
+    let kind = super::movement::offset::WithOffset(r.advanced()?);
+    r.movement(kind)
+}
+
 pub(in crate::parts) fn amiya(r: &mut Row<'_>, s2: bool) -> Result<Arc<dyn ProjectilePart>> {
     if s2 {
         // 2ED64F8: the prefab reader requires a visual-only body.
@@ -562,7 +583,7 @@ pub(in crate::parts) fn orbit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
         Projectiles("require world position for a moving orbit"),
     );
     r.check(
-        r.turned()?.is_none(),
+        !r.turned()?,
         "_bodyTransform",
         Projectiles("require centered circles: orbit rotates the transform"),
     );
@@ -665,6 +686,18 @@ pub(in crate::parts) fn on_new_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Projecti
     Ok(Arc::new(selector::OnNewTiles(shot)))
 }
 pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = farthest_kind(r)?;
+    r.movement(kind)
+}
+pub(in crate::parts) fn rebound(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::rebound::Rebound {
+        base: farthest_kind(r)?,
+        at_source: r.truth("_reboundWithCharSourceRoot")?,
+        at_clone: r.truth("_reboundWithCharSourceClone")?,
+    };
+    r.movement(kind)
+}
+fn farthest_kind(r: &mut Row<'_>) -> Result<super::movement::farthest::Farthest> {
     r.flags(Projectiles, &[("_useEightWaysDirection", 0)]);
     let height = if r.truth("_withinAbilityRange")? {
         let height = r.whole("_targetHeightType")?;
@@ -678,7 +711,7 @@ pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
         r.ignore(Unused::Native, &["_targetHeightType"]);
         None
     };
-    let kind = super::movement::farthest::Farthest {
+    Ok(super::movement::farthest::Farthest {
         base: r.advanced()?,
         direction: constant_direction(r)?,
         start_face: r.truth("_useStartDirection")?,
@@ -689,15 +722,14 @@ pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
         trace: r.truth("_useTraceTargetDirection")?,
         remove: r.truth("_removeTraceTargetAtStart")?,
         height,
-    };
-    r.movement(kind)
+    })
 }
 
 pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     // All shipped sectors fly in a direction without consulting RangeDB (2EF27D8, 2EF2EAC).
     r.flags(Projectiles, &[("_moveType", 4), ("_withinAbilityRange", 0)]);
     r.check(
-        r.turned()?.is_none(),
+        !r.turned()?,
         "_bodyTransform",
         Projectiles("require centered circles: the sector rotates the root"),
     );
@@ -1087,6 +1119,39 @@ pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
 }
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
+}
+/// WangStoneHitBehaviour, whose effect only shows.
+pub(in crate::parts) fn stone(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.ignore(Unused::Battle, &["_triggeredEffect"]);
+    let own = r.choice(false)?;
+    // 2ECCD34 asks its base, which no stone tells to wait for the end of its flight.
+    let rule = Projectiles("require a stone that checks on its clock");
+    r.check(!own.on_reach, "_onlyCheckHitWhenReachTarget", rule);
+    let rule = Projectiles("require a stone that checks on its clock");
+    r.check(!own.on_stop, "_onlyCheckHitWhenStop", rule);
+    Ok(Arc::new(selector::stone::StoneHit {
+        own,
+        bursts: [
+            r.search("_explodeSelector", false)?,
+            r.search("_extraExplodeSelector", false)?,
+            r.search("_combineExplodeSelector", false)?,
+        ],
+        on_root: r.truth("_checkTargetRootTile")?,
+    }))
+}
+pub(in crate::parts) fn distance_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let interval = crate::parts::card::fixed(r, "_distanceInterval")?;
+    let most = crate::parts::card::fixed(r, "_distanceMax")?;
+    // 2EA47D0 never asks the timer of its base.
+    let base = Selected {
+        own: r.choice(false)?,
+        kind: selector::Plain,
+    };
+    Ok(Arc::new(selector::ByDistance {
+        base,
+        interval,
+        most,
+    }))
 }
 fn allied(r: &mut Row<'_>) -> Result<super::polygon::Allied> {
     let allies = r.search("_allySelector", false)?;

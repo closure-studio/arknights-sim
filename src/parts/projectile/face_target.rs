@@ -39,7 +39,7 @@ impl ProjectilePart for FaceTarget {
     fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
         let (x, y) = b.shot_part_mut::<Direction>(me).0;
         let shot = b.shot_mut(me.projectile);
-        (shot.facing, shot.tilt, shot.across) = ((y, -x), 1., 1.);
+        (shot.facing, shot.tilt, shot.across) = ((y, -x), 1., (1., 0.));
         b.moved_colliders(me.projectile);
     }
 }

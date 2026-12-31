@@ -823,6 +823,42 @@ fn stack_filter_resets_per_selector_not_on_board_assignment() {
     fork.reset_selector(&select, &opts, None);
     assert_eq!(count(&fork, &select), 0);
 }
+/// CheckBuffs 2B42C3C, first with the trigger of the second skill of enemy_1603_hlystp.
+#[test]
+fn b1_buff_trigger_asks_for_none_any_or_all_of_its_buffs() {
+    let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
+    let mark = |b: &mut BattleController, key: &str| {
+        let buff = crate::engine::Buff {
+            key: key.into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        };
+        b.add_buff(id, None, buff).unwrap().unwrap()
+    };
+    let (path, key) = (5963825689503270465, "enemy_hlystp[s2_can_trigger]");
+    let shipped = triggers(&mut b, id, |data| {
+        crate::stage::prefab::shipped::shipped_trigger("enemy/enemy_1603_hlystp", path, data)
+    });
+    assert!(!b.search_trigger(&shipped, true));
+    mark(&mut b, key);
+    assert!(b.search_trigger(&shipped, false));
+    assert!(b.trigger_contains(&shipped, (99., 99.)) && b.trigger_target(&shipped).is_none());
+    let mut says = |check: &str, keys: &[&str]| {
+        let raw = json!({"_checkType": check, "_buffKeys": keys});
+        let own = triggers(&mut b, id, |data| {
+            trigger(data, "BuffTrigger", raw, None, vec![])
+        });
+        b.search_trigger(&own, false)
+    };
+    let answers = |says: &mut dyn FnMut(&str, &[&str]) -> bool, keys: &[&str]| {
+        ["No", "Any", "All"].map(|check| says(check, keys))
+    };
+    assert_eq!(answers(&mut says, &[]), [true, false, true]);
+    assert_eq!(answers(&mut says, &[key]), [false, true, true]);
+    assert_eq!(answers(&mut says, &[key, "absent"]), [false, true, false]);
+    assert_eq!(answers(&mut says, &["absent"]), [true, false, false]);
+}
 #[test]
 fn hp_ratio_locks_on_its_second_comparison_until_reset() {
     let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
@@ -1109,6 +1145,49 @@ fn frozen_and_turning_ranges_keep_their_own_origins() {
     assert!(!b.selector_holds(&s, e));
     b.enemy_mut(e).sub_tiles.push(here);
     assert!(b.selector_holds(&s, e));
+}
+
+#[test]
+fn a_path_range_is_built_again_for_a_character_that_stands_on_it() {
+    use crate::engine::{Arg, BattleEvent};
+    let (mut b, owner, [enemy, _]) = field([(0., 0.); 2]);
+    let s = Finder::all(
+        "AphrisRange",
+        json!({"_infinite":true,"_extendLengthEveryValidateChar":0,"_extendLengthBbKey":""}),
+    )
+    .give(&mut b, owner);
+    let r = b.selector(&s).range.clone().unwrap();
+    let path = b.grid_range(&r).grids.clone();
+    let off = b.all_tiles().find(|tile| !path.contains(tile)).unwrap();
+    let other = b.operators().map(|(id, _)| id).find(|&id| id != owner);
+    let other = other.unwrap();
+    b.character_mut(other).tile = path[1];
+    let told = Arc::new(Mutex::new(0));
+    let count = told.clone();
+    let listen: crate::engine::Listener = Arc::new(move |_, (who, _)| {
+        *count.lock().unwrap() += i32::from(who == Some(owner));
+    });
+    b.events.listen(BattleEvent::RangeChanged, false, &listen);
+    let changes = |b: &mut BattleController, event, who| {
+        *told.lock().unwrap() = 0;
+        b.update_grids(&r, owner, path[..2].to_vec());
+        b.emit(event, who, Arg::Nothing);
+        let built = b.grid_range(&r).grids == path;
+        let told = *told.lock().unwrap();
+        assert_eq!(built, told > 0);
+        told
+    };
+    use BattleEvent::*;
+    for event in [UnitBorn, UnitFinish, UnitReborn, CharacterDirectionChanged] {
+        assert_eq!(changes(&mut b, event, other), 1);
+    }
+    assert_eq!(changes(&mut b, RallypointReborn, other), 0);
+    assert_eq!(changes(&mut b, UnitBorn, enemy), 0);
+    b.unit_mut(other).dummy = true;
+    assert_eq!(changes(&mut b, UnitBorn, other), 0);
+    b.unit_mut(other).dummy = false;
+    b.character_mut(other).tile = off;
+    assert_eq!(changes(&mut b, UnitBorn, other), 0);
 }
 
 #[test]

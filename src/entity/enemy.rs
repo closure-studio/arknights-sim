@@ -151,7 +151,7 @@ pub struct Enemy {
     /// m_traceTargetAbility.
     pub(crate) tracer: Option<AbilityRef>,
     /// By [`Slot`].
-    pub(crate) cursors: [Option<Cursor>; 5],
+    pub(crate) cursors: [Option<Cursor>; 6],
     pub(crate) original_end: GridPosition,
     pub(crate) cached_route: Option<crate::stage::route::RouteRef>,
     pub(crate) cached_index: Option<usize>,
@@ -469,6 +469,18 @@ impl Enemy {
                 && near(col, tile.col, solid.offset.0 + x, reach.0)
                 && near(row, tile.row, solid.offset.1 + y, reach.1)
         })
+    }
+
+    /// Enemy.States.Blackboard.OnReset 2B9066C, which leaves m_blinkPosDirectly and its tile.
+    pub(crate) fn reset_states(&mut self) {
+        self.forced.until = Fp::from(0);
+        self.hanging = false;
+        self.blink = Blink {
+            direct: self.blink.direct,
+            tile: self.blink.tile,
+            running: self.blink.running,
+            ..Default::default()
+        };
     }
 
     pub(crate) fn foot_offset(&self) -> (f32, f32) {

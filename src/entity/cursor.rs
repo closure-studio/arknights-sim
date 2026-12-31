@@ -18,6 +18,8 @@ pub(crate) enum Slot {
     Attract,
     /// m_traceTargetCursor.
     Trace,
+    /// The one that its class has beside m_cursor.
+    Own,
     /// One whose constructor still runs.
     New,
 }

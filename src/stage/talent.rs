@@ -82,7 +82,7 @@ impl Talents {
             }
             let data = Assignment {
                 board: board.clone(),
-                family: Family::Skill,
+                family: part.family,
                 signal: Some("".into()),
                 range: reach(
                     plan.skill_range.as_deref().filter(|s| !s.is_empty()),
@@ -380,6 +380,9 @@ pub(super) fn talent(
         .trigger
         .as_ref()
         .map(|t| t.set_up(Arc::make_mut(&mut combat.searches)));
+    if let Some(range) = &prefab.range {
+        Arc::make_mut(&mut combat.searches).range(range.clone());
+    }
     let grants = every(prefab.grants.iter().map(|requests| {
         every(requests.iter().map(|request| {
             let buff = templates.buffs.resolve(user, request)?;

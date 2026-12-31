@@ -1391,6 +1391,123 @@ fn b3_fthlgj_filters_tiles_by_their_character() {
     assert!(tiles.is_empty());
 }
 
+/// 2B0AEF4: the most resistance first, and among equals the hatred.
+#[test]
+fn oblvns_seeks_the_highest_resistance_first() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let key = "projectile/projectile_chr_oblvns_s3_phy";
+    let s = selector(&mut b, a, key, 624954705620235638);
+    let class = b.selector(&s).class.clone();
+    let mut first = |res: [i32; 2]| {
+        for (id, res) in [a, c].into_iter().zip(res) {
+            b.overwrite_raw(id, Attribute::Res, Fp::from(res), true);
+        }
+        [vec![a, c], vec![c, a]].map(|mut found| {
+            class.post_filter(&mut b, &s, &mut found);
+            found[0]
+        })
+    };
+    assert_eq!(first([30, 20]), [a, a]);
+    assert_eq!(first([20, 30]), [c, c]);
+    let [one, other] = first([30, 30]);
+    assert_eq!(one, other);
+}
+
+/// 2A9D5C0 on main_01-01: three steps over lowland, from a tile that need not be one. 2A9D290: only an update sees
+/// that a tile has changed, and the boxes stay where they are on the map when she turns.
+#[test]
+fn leizi2_range_runs_along_the_lowland() {
+    let key = "character/char_1043_leizi2";
+    let (b, on_road, above) = edited_neighbours(|_| {});
+    let sorted = |mut tiles: Vec<crate::stage::GridPosition>| {
+        tiles.sort_unstable_by_key(|at| (at.row, at.col));
+        tiles
+            .into_iter()
+            .map(|at| (at.row, at.col))
+            .collect::<Vec<_>>()
+    };
+    let road = |cols: std::ops::RangeInclusive<i32>| cols.map(|col| (3, col)).collect::<Vec<_>>();
+    let joined = |parts: [&[(i32, i32)]; 3]| parts.concat();
+    let options = RangeOptions {
+        id: None,
+        radius: -1.,
+    };
+    // (3, 5) is on the road, (4, 5) on the wall above it.
+    for (id, all, cut) in [
+        (
+            on_road,
+            joined([&[(0, 5), (1, 5), (2, 5)], &road(2..=8), &[(4, 4), (5, 4)]]),
+            joined([&[(0, 5), (1, 5), (2, 5)], &road(5..=8), &[]]),
+        ),
+        (
+            above,
+            joined([
+                &[(1, 5), (2, 5)],
+                &road(3..=7),
+                &[(4, 4), (4, 5), (5, 4), (6, 4)],
+            ]),
+            joined([
+                &[(1, 5), (2, 5)],
+                &road(5..=7),
+                &[(4, 4), (4, 5), (5, 4), (6, 4)],
+            ]),
+        ),
+    ] {
+        let mut b = b.clone();
+        let s = selector(&mut b, id, key, -5467049662254557170);
+        let range = b.selector(&s).range.clone().unwrap();
+        b.reset_range(&range, &options, &Default::default());
+        let at = b.grid(id).center();
+        let reached = |b: &BattleController| sorted(b.grid_range(&range).tiles(b, at));
+        assert_eq!(reached(&b), all);
+        let gap = crate::stage::GridPosition { row: 3, col: 4 };
+        b.tile_mut(gap).highland = true;
+        assert_eq!(reached(&b), all);
+        b.unit_mut(id).direction = 0;
+        b.update_range_options(&range, &options);
+        assert_eq!(reached(&b), cut);
+    }
+}
+
+/// InfiniteLineRange 2AAA0BC on main_01-01, whose longer side has 9 tiles: that of skchr_yu_3 lies across the way
+/// its unit faces, and that of fartth runs from its tile to the front.
+#[test]
+fn a_line_range_crosses_the_map_as_its_unit_faces() {
+    let options = RangeOptions {
+        id: None,
+        radius: -1.,
+    };
+    let column = |rows: std::ops::RangeInclusive<i32>| rows.map(|row| (row, 5)).collect::<Vec<_>>();
+    let road = |cols: std::ops::RangeInclusive<i32>| cols.map(|col| (3, col)).collect::<Vec<_>>();
+    for (key, path, up, right) in [
+        (
+            "skill/skchr_yu_3",
+            -6397724126329353932,
+            road(0..=8),
+            column(0..=6),
+        ),
+        (
+            "character/char_430_fartth",
+            174497351656964755,
+            column(3..=6),
+            road(5..=8),
+        ),
+    ] {
+        for (direction, expected) in [(0, up), (1, right)] {
+            let (mut b, id, _) = edited_neighbours(|_| {});
+            b.unit_mut(id).direction = direction;
+            let s = selector(&mut b, id, key, path);
+            let range = b.selector(&s).range.clone().unwrap();
+            b.reset_range(&range, &options, &Default::default());
+            let at = b.grid(id).center();
+            let mut tiles = b.grid_range(&range).tiles(&b, at);
+            tiles.sort_unstable_by_key(|at| (at.row, at.col));
+            let tiles: Vec<_> = tiles.into_iter().map(|at| (at.row, at.col)).collect();
+            assert_eq!(tiles, expected, "{key} {direction}");
+        }
+    }
+}
+
 /// 2B0E870: whom nobody can heal is no target, although the options take them. Only Mon3tr is spared.
 #[test]
 fn kalts2_leaves_out_the_heal_free_except_mon3tr() {
@@ -1536,4 +1653,79 @@ fn a_character_is_asked_for_its_blocking_and_its_shared_value() {
     let board = b.ability(&a).board.clone();
     b.write(Some(&board), "value", Number(1.));
     assert!(takes(&mut b, &shared, owner));
+}
+
+/// 2B08DD4: cold, then neither, then frozen, and among equals the hatred.
+#[test]
+fn gnosis_heals_the_cold_first_and_the_frozen_last() {
+    use crate::entity::Flag;
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let s = selector(&mut b, a, "character/char_206_gnosis", 6808116061324404478);
+    let class = b.selector(&s).class.clone();
+    let first = |flags: [&[Flag]; 2]| {
+        let mut b = b.clone();
+        for (id, flags) in [a, c].into_iter().zip(flags) {
+            let buff = crate::engine::Buff {
+                key: "own".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: flags.to_vec(),
+            };
+            b.add_buff(id, None, buff).unwrap();
+        }
+        [vec![a, c], vec![c, a]].map(|mut found| {
+            class.post_filter(&mut b, &s, &mut found);
+            found[0]
+        })
+    };
+    let (cold, frozen) = (&[Flag::Cold][..], &[Flag::Frozen][..]);
+    assert_eq!(first([cold, &[]]), [a, a]);
+    assert_eq!(first([&[], cold]), [c, c]);
+    assert_eq!(first([frozen, &[]]), [c, c]);
+    assert_eq!(first([&[], frozen]), [a, a]);
+    assert_eq!(first([&[Flag::Cold, Flag::Frozen], &[]]), [c, c]);
+    let [one, other] = first([&[], &[]]);
+    assert_eq!(one, other);
+}
+
+/// 2B2F2F8: nothing but the tile of the owner goes, in the order found and without a draw.
+#[test]
+fn a_tile_filter_leaves_out_only_the_root_of_its_owner() {
+    let (mut b, id, other) = edited_neighbours(|_| {});
+    let s = selector(&mut b, id, "enemy/enemy_6029_solzac", -5338379210563737465);
+    let class = b.selector(&s).class.clone();
+    class.bound(&mut b, &s);
+    let targeting = b.targeting(b.unit(id).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    let free = crate::stage::GridPosition { row: 1, col: 1 };
+    let (own, next) = (b.grid(id), b.grid(other));
+    let drawn = b.random_imp().drawn;
+    let mut tiles = vec![next, own, free];
+    (crate::parts::tile_filters(34).unwrap().shorten)(&mut b, &s, &mut tiles);
+    assert_eq!(tiles, [next, free]);
+    assert_eq!(b.random_imp().drawn, drawn);
+}
+
+/// 2ABAD94-2ABADF4: whoever could not walk to the doll is not drawn to it.
+#[test]
+fn an_enemy_that_cannot_come_to_the_owner_is_not_found() {
+    use crate::stage::map::MotionMode;
+    let (mut b, id, other) = edited_neighbours(|_| {});
+    let key = "projectile/projectile_token_phatm2_encdool";
+    let s = selector(&mut b, id, key, -7319848684153398234);
+    let class = b.selector(&s).class.clone();
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let mut found = |motion, at: crate::stage::GridPosition| {
+        b.enemy_mut(enemy).motion = motion;
+        b.set_position(enemy, at.center());
+        let mut found = vec![enemy];
+        class.post_filter(&mut b, &s, &mut found);
+        !found.is_empty()
+    };
+    let road = crate::stage::GridPosition { row: 3, col: 6 };
+    let wall = crate::stage::GridPosition { row: 4, col: 5 };
+    assert!(found(MotionMode::Walk, road));
+    assert!(!found(MotionMode::Walk, wall));
+    assert!(found(MotionMode::Fly, wall));
+    assert_eq!(b.grid(other), wall);
 }
