@@ -1930,6 +1930,9 @@ pub(in crate::parts) fn contacts(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn real_check(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(contact(r, true)?))
 }
+pub(in crate::parts) fn hosted_aura(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(aura::Hosted(contact(r, false)?)))
+}
 fn shown_effects(r: &mut Row<'_>, fields: &[&'static str]) -> Result<()> {
     for &field in fields {
         if let Some(key) = r.word(field)? {
@@ -1969,9 +1972,6 @@ pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
         ],
     )?;
     Ok(Arc::new(aura::tiles::Foam(contact(r, true)?)))
-}
-pub(in crate::parts) fn hosted_aura(r: &mut Row<'_>) -> Result<Class> {
-    Ok(Arc::new(aura::Hosted(contact(r, false)?)))
 }
 pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(aura::Random {
