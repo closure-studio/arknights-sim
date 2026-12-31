@@ -24,5 +24,6 @@ mod tests;
 pub(crate) mod tile;
 pub(crate) mod toggle;
 pub(crate) mod trace;
+pub(in crate::parts) mod ulpia;
 pub(crate) mod unique;
 pub(crate) mod wrapper;

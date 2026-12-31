@@ -54,25 +54,27 @@ struct Override {
     owner: Target,
     grant: Grant,
     key: Option<String>,
+    /// `_skinIdBlackboardKey` with `_hookEffectBySkinId`.
+    skin: Option<String>,
     fallback: String,
     index: Arc<crate::parts::effect::Index>,
 }
 impl Override {
+    fn named<'a>(key: Option<&'a str>, bb: &'a Blackboard) -> Option<&'a str> {
+        key.or_else(|| bb.text("effect")).filter(|k| !k.is_empty())
+    }
     fn effect<'a>(key: Option<&'a str>, bb: &'a Blackboard, fallback: &'a str) -> &'a str {
-        key.or_else(|| bb.text("effect"))
-            .filter(|k| !k.is_empty())
-            .unwrap_or(fallback)
+        Self::named(key, bb).unwrap_or(fallback)
     }
 }
 
 pub(in crate::parts) fn override_effect(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if n.bool("_hookEffectBySkinId")? {
-        return Err(n.reject(
-            "_hookEffectBySkinId",
-            Abilities("require an effect without a skin-id replacement"),
-        ));
-    }
-    n.ignore(Unused::Native, &["_skinIdBlackboardKey"]);
+    let skin = if n.bool("_hookEffectBySkinId")? {
+        Some(optional_key(n, "_skinIdBlackboardKey")?.unwrap_or_default())
+    } else {
+        n.ignore(Unused::Native, &["_skinIdBlackboardKey"]);
+        None
+    };
     let owner = target(n, "_buffOwner")?;
     let buff = n.get("_buff")?.object()?;
     let grant = Grant {
@@ -99,6 +101,7 @@ pub(in crate::parts) fn override_effect(n: &mut Object<'_>, site: &mut Site<'_, 
         owner,
         grant,
         key,
+        skin,
         fallback: fallback.into(),
         index,
     }))
@@ -120,7 +123,19 @@ impl ActionNode for Override {
         };
         let bb = b.board(board);
         // 31B224C / 2BEE450: resolve the override before joining the child's board.
-        let key = Self::effect(self.key.as_deref(), bb, &self.fallback);
+        let mut key = Self::effect(self.key.as_deref(), bb, &self.fallback);
+        // 31B2184, 31B21F8: only a key of its own, not the effect of the template.
+        let named = Self::named(self.key.as_deref(), bb);
+        if let (Some(field), Some(named)) = (&self.skin, named) {
+            let skin = bb.text(field).unwrap_or_default();
+            // 279F5DC, 27A8720: a skin without registered pairs keeps the key.
+            let Some(hooked) = self.index.hooked(skin, named) else {
+                let key = named.to_owned();
+                b.refuse_effect(key);
+                return false;
+            };
+            key = hooked;
+        }
         let effect = (!key.is_empty()).then(|| (Arc::from(key), self.index.clone()));
         let copy = self.grant.data.join(bb);
         let source = b.action_target(s, Target::BuffSource);

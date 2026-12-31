@@ -457,6 +457,19 @@ fn decode_part<'a>(p: &'a mut PrefabData, kind: AssetKind, key: &str) -> &'a mut
     &mut loaded.part
 }
 
+/// The prefabs after `change`, decoded for the loader.
+pub(crate) fn changed_part(
+    kind: AssetKind,
+    key: &str,
+    field: (&str, &str),
+    value: Value,
+) -> PrefabData {
+    let mut own = Shipped::open();
+    own.set(kind, key, field, value);
+    decode_part(&mut own.prefabs, kind, key);
+    own.prefabs
+}
+
 fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
     let kind = p.unit_kind(key).unwrap();
     let Part::Unit(unit) = decode_part(p, kind, key) else {
@@ -1082,6 +1095,11 @@ pub(super) const CARD_QUERIES: &[(&str, &str, &str)] = &[
         "InTokenAttackRangeValidator",
         "skill/skchr_closur_2",
         "InToken",
+    ),
+    (
+        "BlockedByTargetWithBuffValidator",
+        "character/char_4228_closur",
+        "BlockerBuff {",
     ),
     (
         "DemetrGridPositionRange",

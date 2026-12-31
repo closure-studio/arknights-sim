@@ -358,3 +358,92 @@ impl BehaviourClass for ToCastTargets {
         }
     }
 }
+/// CachedBuffToCastTargetsBehaviour
+#[derive(Debug)]
+pub(crate) struct Cached {
+    pub event: AbilityEvent,
+    pub buffs: BuffList,
+    /// `_maxCacheTime`; None with `_notCacheTime`.
+    pub time: Option<f32>,
+}
+#[derive(Clone, Default)]
+struct Kept {
+    targets: Vec<(ObjectPtr, Vec<BuffId>)>,
+    timing: bool,
+    elapsed: Fp,
+}
+impl Cached {
+    /// 311BFD4: the buffs of a target that is gone went with it.
+    fn take(b: &mut BattleController, (target, buffs): (ObjectPtr, Vec<BuffId>)) {
+        if target.lock(b).is_some() {
+            for buff in buffs {
+                b.remove_buff(buff);
+            }
+        }
+    }
+    /// 311BDBC
+    fn clear(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        for kept in std::mem::take(&mut b.behaviour_mut::<Kept>(a, i).targets) {
+            Self::take(b, kept);
+        }
+    }
+    /// 311B818
+    fn update(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let state = b.behaviour_mut::<Kept>(a, i);
+        (state.timing, state.elapsed) = (self.time.is_some(), Fp::default());
+        let targets = b.ability(a).cast.targets.iter().copied();
+        let current: Vec<_> = targets
+            .filter(|target| target.lock(b).is_some_and(|id| b.alive(id)))
+            .collect();
+        for at in (0..b.behaviour::<Kept>(a, i).targets.len()).rev() {
+            let target = b.behaviour::<Kept>(a, i).targets[at].0;
+            if target.lock(b).is_none() || !current.contains(&target) {
+                let kept = b.behaviour_mut::<Kept>(a, i).targets.remove(at);
+                Self::take(b, kept);
+            }
+        }
+        for target in current {
+            // 311BC18: what an earlier target set off can have killed this one.
+            let Some(id) = target.lock(b).filter(|&id| b.alive(id)) else {
+                continue;
+            };
+            let known = &b.behaviour::<Kept>(a, i).targets;
+            if known.iter().any(|(kept, _)| *kept == target) {
+                continue;
+            }
+            // 311C10C
+            let mut given = Vec::new();
+            for data in self.buffs.iter() {
+                given.extend(b.give_ability_buff(a, id, data));
+            }
+            let state = b.behaviour_mut::<Kept>(a, i);
+            state.targets.push((target, given));
+        }
+    }
+}
+impl BehaviourClass for Cached {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Kept::default())
+    }
+    /// 311BD14
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if event == self.event {
+            self.update(b, a, i);
+        }
+        if event == AbilityEvent::Detached {
+            Self::clear(b, a, i);
+        }
+    }
+    /// 311BEDC
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, dt: Fp) {
+        let state = b.behaviour_mut::<Kept>(a, i);
+        let Some(time) = self.time.filter(|_| state.timing) else {
+            return;
+        };
+        state.elapsed = state.elapsed + dt;
+        if state.elapsed >= Fp::from_float(time) {
+            Self::clear(b, a, i);
+            b.behaviour_mut::<Kept>(a, i).timing = false;
+        }
+    }
+}

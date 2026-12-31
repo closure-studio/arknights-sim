@@ -50,6 +50,7 @@ pub(crate) fn talent_part(
 fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
     let expected = match name {
         "CastSkill" => "Cast",
+        "UlpiaS3CastSkill" => "Respawning(",
         "CastSkillWithCost" => "Cost(None)",
         "RetriggerableCastSkillWithCost" => "Cost(Some(",
         "ReplacementSkill" | "ReplacementSkillFixed" => "Next ",
@@ -376,6 +377,7 @@ fn shipped_skill_components_and_nodes() {
                 "skill/skchr_shwaz_1",
                 "skill/skchr_swire2_1",
                 "skill/skchr_threye_1",
+                "skill/skchr_ulpia_3",
                 "skill/sktok_bqmleea",
                 "skill/sktok_mhlbmb",
                 "skill/sktok_spawnp",

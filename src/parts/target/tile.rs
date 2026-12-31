@@ -367,6 +367,58 @@ pub(in crate::parts) fn vacant(
     tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
 }
 
+/// 2B3C8E4 / 2B3F564: stable descending squared float distance to owner.
+fn farthest_first(b: &BattleController, owner: InstanceId, tiles: &mut [GridPosition]) {
+    let (ox, oy) = b.ability_position(owner);
+    let dist = |at: GridPosition| {
+        let (x, y) = at.center();
+        let (dx, dy) = (x - ox, y - oy);
+        dx * dx + dy * dy
+    };
+    const EPS: f32 = 1e-5;
+    tiles.sort_by(|&a, &c| {
+        let (da, dc) = (dist(a), dist(c));
+        if da < dc - EPS {
+            std::cmp::Ordering::Greater
+        } else if dc < da - EPS {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+}
+
+/// TileSelector._DoFilter #28 (2B2EFF8 / 2B33A2C).
+pub(in crate::parts) fn nearest_with_target(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let owner = selector.owner.lock(b).filter(|&id| b.is_character(id));
+    let Some(owner) = owner.filter(|_| !tiles.is_empty()) else {
+        tiles.clear();
+        return;
+    };
+    if b.in_combat(owner) {
+        // 2B33ACC: its own tile replaces the first one, wherever that one is.
+        tiles[0] = b
+            .root_tile(owner)
+            .expect("a character in combat has a tile");
+    } else {
+        farthest_first(b, owner, tiles);
+        // 2B3C6CC asks everybody on the tile, not only enemies. Without any the farthest stays.
+        let holds = |&tile: &GridPosition| {
+            let mut there = b.units_on(tile).into_iter();
+            there.any(|id| admits(b, selector, id))
+        };
+        if let Some(at) = tiles.iter().rposition(holds) {
+            tiles.swap(0, at);
+        }
+    }
+    tiles.truncate(selector.given.most);
+}
+
 /// TileSelector._DoFilter #46 MCGRAF_SKILL_3 (2B31178 / 2B3418C–2B343EC).
 pub(in crate::parts) fn mcgraf_skill_3(
     b: &mut BattleController,
@@ -388,24 +440,7 @@ pub(in crate::parts) fn mcgraf_skill_3(
         3 => (0, -1),
         _ => (0, 0),
     };
-    // 2B3C8E4 / 2B3F564: stable descending squared float distance to owner.
-    let (ox, oy) = b.ability_position(owner);
-    let dist = |at: GridPosition| {
-        let (x, y) = at.center();
-        let (dx, dy) = (x - ox, y - oy);
-        dx * dx + dy * dy
-    };
-    const EPS: f32 = 1e-5;
-    tiles.sort_by(|&a, &c| {
-        let (da, dc) = (dist(a), dist(c));
-        if da < dc - EPS {
-            std::cmp::Ordering::Greater
-        } else if dc < da - EPS {
-            std::cmp::Ordering::Less
-        } else {
-            std::cmp::Ordering::Equal
-        }
-    });
+    farthest_first(b, owner, tiles);
     let mut chosen = tiles[0];
     for &tile in tiles.iter().rev() {
         let next = GridPosition {

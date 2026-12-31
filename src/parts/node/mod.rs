@@ -6,6 +6,7 @@ pub(super) mod a2;
 pub(super) mod a3;
 pub(super) mod a5;
 pub(super) mod ability_board;
+pub(super) mod b2;
 pub(super) mod buff;
 pub(super) mod calculation;
 pub(super) mod card;

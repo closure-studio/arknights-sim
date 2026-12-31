@@ -1108,6 +1108,16 @@ pub(in crate::parts) fn boomberang_trait(r: &mut Row<'_>) -> Result<Class> {
         buffs: r.buffs("_activeBuffsWhenProjectileComeback")?, // 30BE13C
     }))
 }
+pub(in crate::parts) fn ulpia(r: &mut Row<'_>) -> Result<Class> {
+    passive(r)?;
+    Ok(Arc::new(super::ulpia::UlpiaS3(Arc::new(
+        super::ulpia::Landing {
+            progress: r.text("_skillProgressBBKey")?,
+            col: r.text("_colBBKey")?,
+            row: r.text("_rowBBKey")?,
+        },
+    ))))
+}
 pub(in crate::parts) fn boomberang_behaviour(_: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(super::boomberang::OnCast))
 }
@@ -1627,8 +1637,8 @@ pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
 pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
     let [default, down, up] = ["_default", "_down", "_up"].map(|key| bundle(r, key, "loopAnim"));
     let (default, down, up) = (default?, down?, up?);
-    r.flags(Abilities, &[("_earlyFinishEndIdleAnimation", 0)]);
-    Ok(Arc::new(animation::Channeling {
+    let early = r.truth("_earlyFinishEndIdleAnimation")?;
+    let class = animation::Channeling {
         default,
         down: r.truth("_overrideDownAnimation")?.then_some(down),
         up: r.truth("_overrideUpAnimation")?.then_some(up),
@@ -1646,7 +1656,12 @@ pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
             .truth("_delayToAnimateEndAnimation")?
             .then_some(r.real("_delayToAnimateEndAnimationTime")?),
         idle: r.truth("_playIdleAnimInTheEnd")?,
-    }))
+    };
+    Ok(if early {
+        Arc::new(animation::EarlyIdle(class))
+    } else {
+        Arc::new(class)
+    })
 }
 
 pub(in crate::parts) fn collider_controller(r: &mut Row<'_>) -> Result<Class> {
@@ -2036,6 +2051,31 @@ pub(in crate::parts) fn owner_actions(r: &mut Row<'_>) -> Result<Behaviour> {
         event: r.event("_runActionOnEvent")?,
         actions: r.actions("_actions")?,
         once: r.truth("_onlyRunOnce")?,
+    }))
+}
+/// CastFinishReasonActionBehaviour
+pub(in crate::parts) fn finish_actions(r: &mut Row<'_>) -> Result<Behaviour> {
+    use crate::entity::FinishReason::*;
+    let reason = usize::try_from(r.whole("_reason")?).ok();
+    let reason = reason.and_then(|i| {
+        [Normal, Interrupted, OwnerDead, TargetDead, Palsy]
+            .get(i)
+            .copied()
+    });
+    Ok(Arc::new(run::FinishActions {
+        reason: reason
+            .ok_or_else(|| r.reject("_reason", Data("require an Ability.FinishReason")))?,
+        matching: r.truth("_isReasonMatch")?,
+        actions: r.actions("_actions")?,
+    }))
+}
+/// CachedBuffToCastTargetsBehaviour
+pub(in crate::parts) fn cached_targets(r: &mut Row<'_>) -> Result<Behaviour> {
+    let time = r.real("_maxCacheTime")?;
+    Ok(Arc::new(hook::Cached {
+        event: r.event("_updateEvent")?,
+        buffs: r.buffs("_buffs")?,
+        time: (!r.truth("_notCacheTime")?).then_some(time),
     }))
 }
 pub(in crate::parts) fn trait_scale(r: &mut Row<'_>) -> Result<Behaviour> {
