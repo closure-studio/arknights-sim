@@ -10,7 +10,7 @@ use super::selector::{self, Scattered, Selected, Selects, Tiles};
 use super::{action::Adds, aura::AuraHit, bounce};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
-use crate::engine::{Forces, OptionsData, RangeData, Search, Shape, Validator};
+use crate::engine::{Forces, Fp, OptionsData, RangeData, Search, Shape, Validator};
 use crate::entity::{MountKind, ProjectileData, ProjectileEvent};
 use crate::parts::COMPARE;
 use crate::parts::target::options::target_options;
@@ -419,6 +419,23 @@ pub(in crate::parts) fn net(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>>
 pub(in crate::parts) fn change_force(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(super::pull::ChangeForce(r.text("_tag")?)))
 }
+pub(in crate::parts) fn vortex(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let own = r.choice(false)?;
+    // 2ECBFBC: `_castEffect` only shows.
+    r.ignore(Unused::Battle, &["_castEffect"]);
+    let kind = super::pull::Swirl {
+        duration: r.time("_pullDuration")?,
+        forces: r.pull_forces()?,
+    };
+    let base = Selected { own, kind };
+    Ok(Arc::new(super::pull::Vortex { base }))
+}
+pub(in crate::parts) fn change_force_on_hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::pull::ChangeForceOnHit {
+        radius: r.real("_radius")?,
+        delta: r.whole("_deltaForceLevel")?,
+    }))
+}
 pub(in crate::parts) fn pulls(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(PullsTarget {
         offset: r.real("_pullSourceOffset")?,
@@ -605,6 +622,13 @@ fn constant_direction(r: &mut Row<'_>) -> Result<Option<u8>> {
     Ok(Some(d as u8))
 }
 
+pub(in crate::parts) fn wall_bottom(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::wall::WallBottom {
+        base: curve(r)?,
+        own_grid: r.truth("_includeSourceGrid")?,
+    };
+    r.movement(kind)
+}
 pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.flags(Projectiles, &[("_useEightWaysDirection", 0)]);
     let height = if r.truth("_withinAbilityRange")? {
@@ -683,6 +707,16 @@ pub(in crate::parts) fn token_relay(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     };
     r.movement(kind)
 }
+pub(in crate::parts) fn thorn2_s2(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let mut base = r.advanced()?;
+    // get_comeBack 2EF3B2C is always false.
+    base.comes_back = false;
+    let kind = super::movement::Thorn2S2 {
+        base,
+        speed: r.real("_extraMoveSpeed")?,
+    };
+    r.movement(kind)
+}
 fn curve(r: &mut Row<'_>) -> Result<Paracurve> {
     let (waits, delay) = (r.truth("_delayAfterReached")?, r.time("_delayTime")?);
     let raise = r.truth("_useRandomHeight")?;
@@ -711,6 +745,74 @@ pub(in crate::parts) fn brigid(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
         options: r.options()?,
     };
     r.movement(kind)
+}
+/// The height and the offset of its body are only seen, as nothing that meets others lies on it.
+pub(in crate::parts) fn narant_s3(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let loose = r.has_loose_body()?;
+    let rule = Projectiles("require no collider on its body: P6");
+    r.check(!loose, "_curveHeight", rule);
+    let shown = [
+        "_curveHeight",
+        "_pitchOffsetBound",
+        "_timeWhenReachMaxHeight",
+        "_noCurveHeightThreshold",
+        "_clockwiseOffset",
+    ];
+    r.ignore(Unused::Battle, &shown);
+    let (waits, delay) = (r.truth("_delayAfterReached")?, r.time("_delayTime")?);
+    let kind = super::movement::narant::Boomerang(Paracurve {
+        speed: r.real("_speed")?,
+        delay: waits.then_some(delay),
+        once: r.truth("_updateDelayTimeOnlyOnce")?,
+        comes_back: r.truth("_comeBack")?,
+        back_scale: r.real("_comeBackSpeedScale")?,
+        raise: 0.,
+        threshold: 0.,
+        inverse: false,
+        random_inverse: false,
+        random_raise: None,
+    });
+    r.movement(kind)
+}
+pub(in crate::parts) fn narant_s2(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::narant::Overshoot {
+        base: r.advanced()?,
+        time: r.time("_moveAheadTime")?,
+        time_key: r.text("_moveAheadTimeKey")?,
+        speed: r.real("_moveAheadSpeed")?,
+    };
+    r.movement(kind)
+}
+pub(in crate::parts) fn narant_hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let scale_key = r.text("m_comebackAtkScaleKey")?;
+    r.hits(super::movement::narant::Returning { scale_key })
+}
+pub(in crate::parts) fn clemnt(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::movement::clemnt::EdgeStop {
+        stops: r.truth("_stopProjectileIfNextGridNotPassable")?,
+        highland: r.truth("_stopProjectileIfNextGridHighland")?,
+        edges: r.truth("_stopProjectileIfBlockedEdge")?,
+        distance: r.real("_hitDistance")?,
+        eps: r.real("_hitEps")?,
+    }))
+}
+pub(in crate::parts) fn yato(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let own = r.choice(false)?;
+    let mut fixed = |name| {
+        let mut raw = 0;
+        r.below(name, &mut |f| {
+            raw = f.wide("_serializedValue")?;
+            Ok(())
+        })?;
+        Ok(Fp::from_raw(raw))
+    };
+    let reach = selector::yato::Reach {
+        least: fixed("_minDistance")?,
+        most: fixed("_maxDistance")?,
+        interval: fixed("_intervalDistance")?,
+        unit: fixed("_extandUnit")?,
+    };
+    Ok(Arc::new(selector::yato::Extending { own, reach }))
 }
 pub(in crate::parts) fn attach(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let (attached, mount) = (r.truth("_attachToMountPoint")?, r.whole("_mountPointType")?);
@@ -1123,6 +1225,26 @@ impl ProjectilePart for Summon {
 
 pub(in crate::parts) fn forcer(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(super::aura::Forcer(plain_aura(r)?)))
+}
+pub(in crate::parts) fn growing(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // OnTick 2EBAE64 grows a CircleRange alone.
+    let circle = |radius| Shape::Circle {
+        center: (0., 0.),
+        radius,
+    };
+    let grows = r.range("_rangeToLoad")?.is_some_and(|range| {
+        range.class.extended(&[circle(1.)], Fp::from(1)) == Some(vec![circle(2.)])
+    });
+    r.check(
+        grows,
+        "_rangeToLoad",
+        Projectiles("require an extendable CircleRange"),
+    );
+    Ok(Arc::new(super::aura::Growing {
+        base: plain_aura(r)?,
+        per_second: r.real("_scalePerSecond")?,
+        shown: r.word("_effectKey")?.is_some(),
+    }))
 }
 pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(plain_aura(r)?))

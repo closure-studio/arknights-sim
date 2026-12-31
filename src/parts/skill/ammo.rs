@@ -65,6 +65,19 @@ impl Ammunition {
         Some((a.clone(), *i))
     }
 
+    /// 2B0B3B8-2B0B478: an affecting ammunition skill whose current counter can recover.
+    pub(in crate::parts) fn recoverable(b: &Battle, id: Id) -> bool {
+        b.is_character(id)
+            && b.has_skill(id)
+            && b.skill_affecting(id)
+            && b.skill(id)
+                .state
+                .own
+                .find::<Self>()
+                .and_then(|ammo| ammo.current(b.unit(id).mode))
+                .is_some_and(|(a, i)| b.behaviour::<Count>(&a, i).can_recover())
+    }
+
     // 2A66354 / 2A664F8: both read m_progressSource, never currentProgressSource.
     pub(in crate::parts) fn maximum(&self, b: &Battle, original: bool) -> i32 {
         self.sources.first().map_or(0, |(_, a, i)| {

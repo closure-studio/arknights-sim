@@ -86,6 +86,21 @@ pub(in crate::parts) fn push(
     true
 }
 
+/// 2B11D90: NecromancerUpgradeTokenSelector takes no queue but that of this class.
+pub(in crate::parts) fn has_queue(b: &BattleController, a: &AbilityRef) -> bool {
+    b.ability_selector(a)
+        .is_some_and(|s| b.selector(&s).own.find::<Queue>().is_some())
+}
+
+/// 2B12134.
+pub(in crate::parts) fn next_tile(
+    b: &mut BattleController,
+    a: &AbilityRef,
+) -> Option<GridPosition> {
+    let s = b.ability_selector(a)?;
+    queue(b, &s)?.pop_front().map(|(tile, _)| tile)
+}
+
 impl Config {
     pub(super) fn reset(&self, state: &mut States) {
         match state.find_mut::<Queue>() {

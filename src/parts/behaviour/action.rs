@@ -3,7 +3,9 @@ use crate::engine::ability::BehaviourClass;
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin};
 use crate::engine::{BattleController, ObjectPtr};
-use crate::entity::{AbilityEvent, AbilityRef, Aim, MountKind, PartState, ProjectileData};
+use crate::entity::{
+    AbilityEvent, AbilityRef, Aim, FinishReason, MountKind, PartState, ProjectileData,
+};
 use crate::parts::ability::action::run_on_owner;
 use std::sync::Arc;
 
@@ -33,6 +35,30 @@ impl BehaviourClass for ActionToOwner {
             run_on_owner(b, a, &self.actions);
         }
         b.behaviour_mut::<Ran>(a, i).0 = true;
+    }
+}
+
+/// CastFinishReasonActionBehaviour
+#[derive(Debug)]
+pub(crate) struct FinishActions {
+    pub reason: FinishReason,
+    pub matching: bool,
+    pub actions: ActionList,
+}
+impl BehaviourClass for FinishActions {
+    /// 31400D4: unlike ActionToOwner it leaves the target of the context alone.
+    fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, _: usize, why: FinishReason) {
+        if (why == self.reason) != self.matching {
+            return;
+        }
+        let owner = b.ability(a).owner;
+        b.within(
+            |top| {
+                top.source = Some(owner);
+                top.ability = Some(a.clone());
+            },
+            |b| b.run_ability_actions(a, &self.actions),
+        );
     }
 }
 

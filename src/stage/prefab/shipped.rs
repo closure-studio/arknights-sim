@@ -457,6 +457,19 @@ fn decode_part<'a>(p: &'a mut PrefabData, kind: AssetKind, key: &str) -> &'a mut
     &mut loaded.part
 }
 
+/// The prefabs after `change`, decoded for the loader.
+pub(crate) fn changed_part(
+    kind: AssetKind,
+    key: &str,
+    field: (&str, &str),
+    value: Value,
+) -> PrefabData {
+    let mut own = Shipped::open();
+    own.set(kind, key, field, value);
+    decode_part(&mut own.prefabs, kind, key);
+    own.prefabs
+}
+
 fn decode_unit<'a>(p: &'a mut PrefabData, key: &str) -> &'a mut FighterData {
     let kind = p.unit_kind(key).unwrap();
     let Part::Unit(unit) = decode_part(p, kind, key) else {
@@ -1082,6 +1095,11 @@ pub(super) const CARD_QUERIES: &[(&str, &str, &str)] = &[
         "InToken",
     ),
     (
+        "BlockedByTargetWithBuffValidator",
+        "character/char_4228_closur",
+        "BlockerBuff {",
+    ),
+    (
         "DemetrGridPositionRange",
         "skill/skchr_demetr_3",
         "Demetr {",
@@ -1131,6 +1149,7 @@ const BUILT: &[(&str, &str)] = &[
     ("AdvancedMovement", "Movement/Advanced"),
     ("GroupedMovement", "Group"),
     ("FarthestPointMovement", "Movement/Farthest"),
+    ("NearestHighlandWallBottomMovement", "Movement/WallBottom"),
     ("SectorFarthestPointMovement", "Movement/Sector"),
     ("ConditionalGridStopMovement", "Movement/Conditional"),
     ("ProjectileBBIncreaseByGridBehaviour", "Increase"),
@@ -1144,6 +1163,8 @@ const BUILT: &[(&str, &str)] = &[
     ("HarpoonMovement", "Movement/Harpoon"),
     ("NetCatcherMovement", "Movement/NetCatcher"),
     ("SnsantChangeForceBehaviour", "ChangeForce"),
+    ("ChangeForceWhenHitTgtBehaviour", "ChangeForceOnHit"),
+    ("VortexMultiHitBehaviour", "Vortex"),
     ("SnsantSkill2ProjectileEffectBehaviour", "Shown"),
     ("ChangeStateWithHighlandBehaviour", "Highland"),
     ("ChainLightningHitBehaviour", "Selected/Chain"),
@@ -1161,6 +1182,7 @@ const BUILT: &[(&str, &str)] = &[
     ("HarpoonRenderer", "Shown"),
     ("HitBehaviour", "Hits/Plain"),
     ("ForcerSkill2HitBehaviour", "Forcer"),
+    ("ScalableAuraHitBehaviour", "Growing"),
     ("FunnelHitbehaviour", "FunnelHit"),
     ("MultiFunnelHitBehaviour", "FunnelHit"),
     ("LaserHitBehaviour", "Laser"),
@@ -1169,6 +1191,13 @@ const BUILT: &[(&str, &str)] = &[
     ("PositionBasedLineRenderer", "Shown"),
     ("ProjectileActionBehaviour", "Adds"),
     ("ScaleableHitBehaviour", "Hits/Scaled"),
+    ("PhenxiS2Behaviour", "Phenxi"),
+    ("Yato2S2Behaviour", "Extending"),
+    ("NarantS2Movement", "Movement/Overshoot"),
+    ("NarantS2HitBehaviour", "Hits/Returning"),
+    ("NarantS3Movement", "Movement/Boomerang"),
+    ("ClemntS2Behaviour", "EdgeStop"),
+    ("PeriodicAudioSignalBehaviour", "Shown"),
     ("ScatteredProjectileHitBehaviour", "Selected/Scattered"),
     ("SelectorForceHitBehaviour", "Selected/Force"),
     ("RayS2Behaviour", "Ray"),
@@ -1177,6 +1206,7 @@ const BUILT: &[(&str, &str)] = &[
     ("ShpkgRayHitBehaviour", "Selected/Ray"),
     ("SequenceEffectBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
+    ("Thorn2S2AdvancedMovement", "Movement/Thorn2S2"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
     ("TokenRelayAudioBehaviour", "Shown"),
     ("TokenRelayEffectBehaviour", "Shown"),
@@ -1389,11 +1419,21 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_lumen_s1",
         "projectile_chr_melnte_s2",
         "projectile_chr_aigis_s2_1_logic",
+        "projectile_chr_ash_s3_logic",
+        "projectile_chr_glady_s1_logic",
+        "projectile_chr_glady_s3_2",
         "projectile_chr_brigid_s1_logic",
         "projectile_chr_brigid_s2_logic",
         "projectile_chr_ray_s2_logic",
+        "projectile_chr_phenxi_s2",
+        "projectile_chr_yato2_s3_logic",
+        "projectile_chr_narant_s2_logic",
+        "projectile_chr_narant_s3_logic",
+        "projectile_chr_clemnt_s2_lr",
+        "projectile_chr_clemnt_s3",
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",
+        "projectile_chr_thorn2_s2_logic",
         "projectile_chr_thorn2_s3",
         "projectile_chr_yukari_s1",
         "projectile_chr_forcer_s2",
@@ -1614,6 +1654,55 @@ fn a0_only_an_unshared_selector_lender_can_omit_its_projectile() {
             "{why}"
         );
     }
+}
+
+#[test]
+fn a0_only_an_attack_that_never_starts_can_omit_its_projectile() {
+    let key = "enemy_1285_sgwlf";
+    let why = |p: &PrefabData| {
+        let log = Log::default();
+        let graph = p.graph(&log, key).unwrap();
+        let mut modes = p.check_modes(key, graph, None);
+        modes.remove(0).map(|why| why.to_string())
+    };
+    assert_eq!(why(&LEVEL_INPUTS), None);
+
+    // Any other trigger can start it.
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |_, rows| {
+        let mut rows = rows.iter_mut();
+        let trigger = rows.find(|r| r[1] == "Torappu.Battle.NeverTrigger");
+        trigger.unwrap()[1] = json!("Torappu.Battle.AlwaysTrigger");
+    });
+    decode_unit(&mut own.prefabs, key);
+    let text = why(&own.prefabs).unwrap();
+    assert!(text.contains("_attack._projectileKey"), "{text}");
+
+    // The combat slot starts it without the trigger.
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |own, rows| {
+        let class = "Torappu.Battle.Abilities.RangedAttack";
+        let attack = rows.iter().find(|r| r[1] == class).unwrap()[0].clone();
+        let to = json!([0, attack]);
+        set_field(&own.prefabs.schema, rows, Some("UnitMode"), "_combat", to);
+    });
+    decode_unit(&mut own.prefabs, key);
+    let text = why(&own.prefabs).unwrap();
+    assert!(text.contains("_projectileKey"), "{text}");
+}
+
+#[test]
+fn a0_only_a_casting_node_makes_a_named_attack_fire() {
+    let own = Shipped::open();
+    let casts = |kind, key| {
+        let record = own.prefabs.value(&Log::default(), kind, key).unwrap();
+        own.reads(&[record.unwrap()], &Blackboard::default(), |_, _, t| {
+            Ok(t.casts("Attack"))
+        })
+        .unwrap()
+    };
+    assert!(casts(AssetKind::Skill, "sktok_bqmlee"));
+    assert!(!casts(AssetKind::Enemy, "enemy_1285_sgwlf"));
 }
 
 #[test]

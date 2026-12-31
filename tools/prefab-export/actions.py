@@ -2,9 +2,11 @@
 
     actions.py APK PULLED PREFAB_DATA KEY [KEY ...]
     actions.py APK PULLED PREFAB_DATA --all DATA
+    actions.py APK PULLED PREFAB_DATA --skins
 
-With --all: every effect that the prefabs or the tables and levels in DATA name. What cannot be verified is left out, as
-without this export, and listed with its reason, the most frequent first.
+With --all: every effect that the prefabs or the tables and levels in DATA name. With --skins: every effect that an
+alternate skin puts in the place of another. What cannot be verified is left out, as without this export, and listed
+with its reason, the most frequent first.
 """
 import gc
 import json
@@ -35,12 +37,12 @@ def referenced(root, data, holder):
 
 
 def routing(root, manifest):
-    """The effect whitelists, and the effects that a skin replaces."""
+    """The effect whitelists, the effects that a default skin replaces, and what the alternate skins put for others."""
     data = (root / 'schema.json').read_bytes()
     if fnv1a64(data) != manifest['schema']:
         raise ValueError('schema digest differs from the manifest')
     fields = {s['type']: [f[1] for f in s['tree'][3]] for s in json.loads(data)}
-    whitelist, replaced = {}, set()
+    whitelist, replaced, skins = {}, set(), set()
     for row in manifest['prefabs']:
         kind, key = row['kind'], row['key']
         if kind not in ('skin', 'enemy', 'token', 'character'):
@@ -50,16 +52,19 @@ def routing(root, manifest):
             raise ValueError(f'{key}: prefab digest differs from the manifest')
         for _, name, values in json.loads(data):
             # The index verifies literal keys. An alternate skin may redirect the same key only when equipped.
-            if name == 'Torappu.Battle.CharacterSkinHooker' and not (kind == 'skin' and '#' in key):
+            if name == 'Torappu.Battle.CharacterSkinHooker':
                 pairs = values[fields[name].index('_replaceEffectPairs')]
-                replaced.update(old for old, new in pairs if old != new)
+                if kind == 'skin' and '#' in key:
+                    skins.update(new for _, new in pairs if new)
+                else:
+                    replaced.update(old for old, new in pairs if old != new)
             elif name == 'Torappu.Battle.EmptyAnimator':
                 allowed = values[fields[name].index('_effectWhiteList')]
                 if allowed:
                     if kind not in ('enemy', 'token') or key in whitelist or not all(allowed):
                         raise ValueError(f'{key}: ambiguous effect whitelist')
                     whitelist[key] = allowed
-    return whitelist, replaced
+    return whitelist, replaced, skins
 
 
 def inspect(bundle, path, key):
@@ -112,7 +117,8 @@ def inspect(bundle, path, key):
             # OnFinish 33981B4/824C/82D8/8310 only varies placement, not selection or battle RNG.
             # GatherEffects 33983BC takes every child; closure rejects children with battle steps.
             delayed = scripts[-1] == 'OnPlayEmitter' and tree['_preDelay'] != 0
-            if delayed or not isinstance(tree['_effects'], list) or not tree['_effects']:
+            # An empty list creates nothing on any path (3398D10; 3398264, 26E2BC0, 26E2FF4, 26E3220).
+            if delayed or not isinstance(tree['_effects'], list):
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
         elif root and name == 'Torappu.Battle.Effects.SwitchableWhenContainsBuff':
@@ -127,6 +133,18 @@ def inspect(bundle, path, key):
             if not isinstance(back, str) or not back:
                 raise ValueError(f'{key}: require a named back effect')
             children.append(back)
+        elif root and name == 'Torappu.Battle.Effects.SwitchableRightEffect':
+            # 33AE8B0: every frame of Unity the side of the owner pauses it or makes the single child (33AEB44).
+            right = tree['_rightEffect']
+            if not isinstance(right, str) or not right:
+                raise ValueError(f'{key}: require a named right effect')
+            children.append(right)
+        elif root and name == 'Torappu.Battle.Effects.SwitchableEffectByFaceDirection':
+            # 33ABF30 selects by the direction of the owner, without a draw. Gathered in this order (33AC570).
+            faces = [tree[f] for f in ('_upEffect', '_downEffect', '_leftEffect')]
+            if not all(isinstance(k, str) for k in faces) or not any(faces):
+                raise ValueError(f'{key}: require named direction effects')
+            children.extend(k for k in faces if k)
         elif root and name == 'Torappu.Battle.Effects.Act38sideSwitchableEffect':
             # 338678C/679C select by type and level, not RNG. Gather every candidate (3386584).
             if not tree['_effectSettings']:
@@ -241,7 +259,7 @@ def render(resource, pins, rows, whitelist):
     return (json.dumps(sources, indent=2) + '\n').encode(), (dumps(index) + '\n').encode()
 
 
-def export(apk, pulled, root, keys, data=None):
+def export(apk, pulled, root, keys, data=None, skins=False):
     check_environment()
     bundles = Bundles(apk, pulled)
     manifest = json.loads((root / 'manifest.json').read_bytes())
@@ -261,10 +279,12 @@ def export(apk, pulled, root, keys, data=None):
         for name, (size, _) in pins.items():
             if bundles.listed[name]['abSize'] != size:
                 raise ValueError(f'{name}: recorded size differs from the listing')
-    whitelist, replaced = routing(root, manifest)
+    whitelist, replaced, redirected = routing(root, manifest)
     refused = None
     if data is not None:
         keys, refused = referenced(root, data, bundles.index.holder), {}
+    elif skins:
+        keys, refused = redirected, {}
     rows = closure(bundles, set(keys) | {'common_empty'}, old, replaced, refused)  # whitelist fallback, 26E24E8
     for name, pin in bundles.pins.items():
         if name in pins and list(pin) != pins[name]:
@@ -296,4 +316,4 @@ if __name__ == '__main__':
     if len(sys.argv) < 5:
         raise SystemExit(__doc__)
     everything = Path(sys.argv[5]) if sys.argv[4] == '--all' and len(sys.argv) == 6 else None
-    export(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:], everything)
+    export(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:], everything, sys.argv[4:] == ['--skins'])

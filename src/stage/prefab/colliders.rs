@@ -281,9 +281,12 @@ impl Tree {
                     }
                     tree.paths.insert(c.id, c.owner);
                     match name {
-                        "AutoLoadBoxRange" | "ConstBoxRange" | "Act38sideCustomBoxRange" => {
-                            tree.boxes.push(c.id)
-                        }
+                        // Those that add boxes of their own, 2AA81BC and 3078F70 among them.
+                        "AutoLoadBoxRange"
+                        | "ConstBoxRange"
+                        | "Act38sideCustomBoxRange"
+                        | "FoamSpreadRange"
+                        | "CharacterSharedTileAuraAbility" => tree.boxes.push(c.id),
                         "LiteCircleRange" => tree.lite.push(c.id),
                         _ => {}
                     }

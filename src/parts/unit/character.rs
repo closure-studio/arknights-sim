@@ -392,6 +392,7 @@ impl UnitClass for CharacterClass {
     /// 2B6A2D0. Its skill leaves before its buffs do (2A511D4).
     fn on_finish(&self, battle: &mut BattleController, id: InstanceId, reason: Reason) {
         battle.character_finished(id, reason);
+        crate::parts::skill::leaving(battle, id, reason);
         battle.finish_skill(id);
         battle.leave(id, reason);
         battle.leave_character_tiles(id);

@@ -14,6 +14,42 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn b4_empgrd_prefers_damage_unless_marked() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        enemy,
+        "enemy/enemy_1520_empgrd",
+        8817523360950911275,
+    );
+    let class = b.selector(&s).class.clone();
+    let mut found = Vec::new();
+    class.post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [enemy]);
+    let key = "empgrd_damage_buffer";
+    mark(&mut b, enemy, key);
+    let buff = b
+        .enabled_buffs(enemy, key, crate::engine::By::Anyone)
+        .next()
+        .unwrap();
+    let board = b.unit(enemy).buffs.board(buff.uid).cloned();
+    b.write(
+        board.as_ref(),
+        &b.instance_uid(a).to_string(),
+        crate::engine::BlackboardValue::Number(20.),
+    );
+    for expected in [a, c] {
+        let mut found = vec![c, a];
+        class.post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+        if expected == a {
+            mark(&mut b, a, "empgrd_blackfog");
+        }
+    }
+}
+
+#[test]
 fn a4_martyr_orders_columns_before_descending_rows() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let s = selector(
@@ -989,4 +1025,177 @@ fn target_root_tile_selector_drives_unit_selector_trigger_with_tile_post_filter(
         .clone()
         .post_filter(&mut b, &s, &mut found);
     assert_eq!(found, [second, first]);
+}
+
+/// 2B06D18: who is in combat comes first, which 22 puts last.
+#[test]
+fn b3_glady_prefers_an_enemy_that_another_blocks_before_hatred() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(first)).route.clone();
+    let second = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_474_glady",
+        -2335327976636501261,
+    );
+    let targeting = b.targeting(b.unit(owner).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    b.selector_mut(&s).given.most = 1;
+    b.release_from_blocker(first);
+    let at = b.grid(owner).center();
+    b.set_position(first, at);
+    b.set_position(second, at);
+    b.unit_mut(second)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(b.find_targets(&s).unwrap(), [second]);
+    let other = crate::engine::ObjectPtr::new(&b, other);
+    b.enemy_mut(first).blocker = other;
+    assert_eq!(b.find_targets(&s).unwrap(), [first]);
+}
+
+/// Gives `id` an immunity to `flag`.
+fn immune(b: &mut BattleController, id: InstanceId, flag: crate::engine::Flag) {
+    let plain = Buff {
+        key: format!("immune to {flag:?}"),
+        flags: vec![],
+        modifiers: vec![],
+        lifetime: None,
+    };
+    let mut data: crate::entity::BuffData = plain.into();
+    data.masks.immunes = flag.bit();
+    let given = crate::entity::AbilityBuff {
+        data: std::sync::Arc::new(data),
+        board: Default::default(),
+    };
+    b.new_buff(id, Some(id), &given, None).unwrap();
+}
+
+/// The first enemy and one more like it.
+fn two_enemies(b: &mut BattleController) -> (InstanceId, InstanceId) {
+    let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(first)).route.clone();
+    let main = crate::engine::scheduler::MAIN;
+    let second = b.spawn_with_route(main, "enemy_1000_gopro_2", route, &Default::default());
+    (first, second.unwrap())
+}
+
+#[test]
+fn titi_prefers_the_lower_hp_ratio_and_then_the_greater_hatred() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, "skill/skchr_titi_2", 2932801813659700579);
+    b.selector_mut(&s).given.most = 1;
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![c, a];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found
+    };
+    for id in [a, c] {
+        b.unit_mut(id).hp = b.unit(id).max_hp();
+    }
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    // Both at full HP are candidates still.
+    assert_eq!(pick(&mut b), [c]);
+    b.unit_mut(a).hp = b.unit(a).max_hp() - Fp::from(1);
+    assert_eq!(pick(&mut b), [a]);
+}
+
+#[test]
+fn sbell2_leaves_out_the_enemies_immune_to_the_attraction() {
+    use crate::engine::Flag;
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let (first, second) = two_enemies(&mut b);
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_1046_sbell2",
+        -8237745030788314295,
+    );
+    b.selector_mut(&s).given.most = 9;
+    let pick = |b: &mut BattleController| {
+        let mut found = vec![first, second];
+        b.selector(&s).class.clone().post_filter(b, &s, &mut found);
+        found.sort_by_key(|&id| id != first);
+        found
+    };
+    immune(&mut b, first, Flag::Stunned);
+    assert_eq!(pick(&mut b), [first, second]);
+    immune(&mut b, first, Flag::Attracted);
+    assert_eq!(pick(&mut b), [second]);
+}
+
+#[test]
+fn sleach_ranks_occupied_tiles_by_hatred_and_fills_up_from_the_nearest() {
+    use crate::stage::GridPosition;
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let (first, second) = two_enemies(&mut b);
+    let s = selector(&mut b, owner, "skill/skchr_sleach_3", -772980811383170329);
+    let everywhere = Targeting {
+        ability: None,
+        board: Default::default(),
+        purpose: 0,
+        range: RangeOptions {
+            id: Some("x-3".into()),
+            radius: -1.,
+        },
+    };
+    b.reset_selector(&s, &everywhere, None);
+    // Until each stands on a tile of its own in range.
+    let apart = |b: &mut BattleController| {
+        let [x, y] = [first, second].map(|id| b.grid(id));
+        let found = b.search_range(&s, b.ability_position(owner)).unwrap();
+        x != y && [first, second].iter().all(|id| found.contains(id))
+    };
+    while !apart(&mut b) {
+        assert!(b.fixed_frame_cnt() < 3000);
+        b.on_tick(|_, _| {});
+    }
+    let [one, two] = [first, second].map(|id| b.grid(id));
+    let pick = |b: &mut BattleController, most, tiles: &[GridPosition]| {
+        b.selector_mut(&s).given.most = most;
+        let before = b.random_imp().drawn;
+        let mut found = tiles.to_vec();
+        let class = b.selector(&s).class.clone();
+        class.post_filter_tiles(b, &s, &mut found);
+        // The shuffle at the end draws for more than one tile only.
+        assert!(most > 1 || b.random_imp().drawn == before);
+        found
+    };
+    let away = |b: &BattleController, at: GridPosition| {
+        let (x, y) = b.ability_position(first);
+        let (u, v) = at.center();
+        (x - u).hypot(y - v)
+    };
+    let free = |b: &BattleController, at| b.bottom(at).is_none() && b.enemies_on(at).is_empty();
+    let all: Vec<_> = b.all_tiles().filter(|&at| free(&b, at)).collect();
+    let far = *all
+        .iter()
+        .max_by(|&&p, &&q| away(&b, p).total_cmp(&away(&b, q)))
+        .unwrap();
+    for (chief, tile) in [(first, one), (second, two)] {
+        let mut b = b.clone();
+        b.unit_mut(chief)
+            .overwrite(Attribute::TauntLevel, Fp::from(1));
+        assert_eq!(pick(&mut b, 1, &[far, one, two]), [tile]);
+    }
+    // Nobody stands on a candidate: the closest one to an enemy, but not that of the operator.
+    let held = b.grid(other);
+    let beside = *all
+        .iter()
+        .find(|at| (at.row - held.row).abs() + (at.col - held.col).abs() == 1)
+        .unwrap();
+    assert!(away(&b, held) < away(&b, far) && away(&b, beside) < away(&b, far));
+    assert_eq!(pick(&mut b, 1, &[held, far]), [far]);
+    assert_eq!(pick(&mut b, 1, &[far, beside]), [beside]);
+    // The occupied tile stays a candidate, unlike with the filter 7.
+    assert_eq!(pick(&mut b, 2, &[held, far]).len(), 2);
 }

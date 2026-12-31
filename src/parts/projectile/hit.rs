@@ -77,7 +77,7 @@ impl Hit {
         }
     }
     /// 2EABCD0.
-    fn deal(&self, b: &mut BattleController, me: PartRef, target: InstanceId) {
+    pub(super) fn deal(&self, b: &mut BattleController, me: PartRef, target: InstanceId) {
         let id = me.projectile;
         let trace = b.shot_target(id) == Some(target);
         let flies = || b.is_character(target) && b.block_mode(target) == MotionMode::Fly;
@@ -397,8 +397,9 @@ impl Around {
         let board = b.shot(me.projectile).payload.board.clone();
         let board = b.board(Some(&board)).clone();
         let range = b.shot_range(me.projectile, data, made);
+        // 2EAB110 and 2E9A1B0: `projectile_range` as a text names the range.
         let options = RangeOptions {
-            id: None,
+            id: board.text("projectile_range").map(Arc::from),
             radius: size(&board, ignores_scale),
         };
         b.reset_range(&range, &options, &board);

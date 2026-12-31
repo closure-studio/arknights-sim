@@ -113,9 +113,31 @@ fn override_effect_uses_the_parent_board_and_releases_the_child_effect() {
         err.contains("_effectKey") && err.contains("effect_index.json"),
         "{err}"
     );
-    reject(key, e, "_hookEffectBySkinId", |l| {
-        l[0]["_hookEffectBySkinId"] = json!(true)
-    });
+    // 31B21F8, 27A8720: a built-in skin has no pairs and keeps the key, the prefab of another is not read.
+    let (key, e) = ("monstr_t_2[atk_spd_up][effect]", Event::BuffTrigger);
+    let effect = "token_monstr_prosts_buff_01_2";
+    let loaded = read(key, e, &["empty"], |l| {
+        let node = crate::stage::prefab::shipped::pick(l, "CreateBuffWithOverrideEffect");
+        let node = node.unwrap().clone();
+        assert_eq!(node["_effectKey"], json!(effect));
+        *l = json!([node]);
+    })
+    .unwrap();
+    let list = loaded[key].lists[&e].clone();
+    for (skin, kept) in [
+        ("char_4179_monstr#2", true),
+        ("char_4179_monstr@test#1", false),
+    ] {
+        let mut b = base.clone();
+        let mut s = b.snapshot();
+        s.buff = Some(attach(&mut b, owner, from, "empty", Blackboard::default()));
+        let mut bb = Blackboard::default();
+        bb.put("skin_id", V::String(skin.into()));
+        let board = b.boards.insert(bb);
+        assert_eq!(b.run_actions(&list, Some(&board), BUFF, &mut s), kept);
+        assert_eq!(b.unit(owner).buffs.effects.contains_key(effect), kept);
+        assert_eq!(b.game().unwrap().checked_result().is_ok(), kept);
+    }
 }
 
 #[test]
