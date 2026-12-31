@@ -32,6 +32,13 @@ enum Filter {
         count: i32,
         use_token: bool,
     },
+    SelectOrder {
+        selector: Selector,
+        order: i32,
+        count: i32,
+        use_token: bool,
+        who: Target,
+    },
 }
 #[derive(Debug)]
 struct Add {
@@ -173,6 +180,41 @@ pub(in crate::parts) fn by_sequence_order(v: &mut Object<'_>, _: &mut Site<'_, '
         }),
     )
 }
+/// CreateCardBuffWithSelectOrder 31D09A8 (allowedSource 31D0940).
+pub(in crate::parts) fn by_select_order(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    const ORDERS: &[(&str, i32)] = &[
+        ("NONE", 0),
+        ("FROM_LEFT", 2),
+        ("MIDDLE", 4),
+        ("FROM_RIGHT", 8),
+        ("FROM_LEFT_OR_RIGHT", 10),
+        ("NEXT_TO_RIGHT", 16),
+        ("NEXT_TO_LEFT", 32),
+        ("NEXT_TO", 48),
+    ];
+    let order = v.mask("_selectOrder", ORDERS)?;
+    let use_token = v.bool("_useTokenAsSouurceCard")?;
+    let selector = Selector::read(v, "_deckSelector")?;
+    let who = target(v, "_sourceType")?;
+    let count = v.int("_count")?;
+    if v.bool("_emitPredefinedLocationReached")? {
+        return Err(v.reject(
+            "_emitPredefinedLocationReached",
+            Data("OnPredefinedLocationReached is not supported"),
+        ));
+    }
+    read(
+        v,
+        None,
+        Some(Filter::SelectOrder {
+            selector,
+            order,
+            count,
+            use_token,
+            who,
+        }),
+    )
+}
 impl ActionNode for Add {
     fn allowed_source(&self) -> SourceType {
         BUFF
@@ -220,6 +262,31 @@ impl ActionNode for Add {
                     }
                     return true;
                 }
+                // CreateCardBuffWithSelectOrder 31D09A8 / CollectBySelectOrder 2783C5C.
+                Filter::SelectOrder {
+                    selector,
+                    order,
+                    count,
+                    use_token,
+                    who,
+                } => {
+                    let Some(id) = b.operator(s, *who) else {
+                        return false;
+                    };
+                    let Some(card) = b.related_card(id, *use_token) else {
+                        return false;
+                    };
+                    let cards = super::deck::collect_by_order(b, card, selector, *order, *count);
+                    let from = self
+                        .key
+                        .as_deref()
+                        .filter(|k| !k.is_empty())
+                        .and_then(|_| b.card_of(id));
+                    for &c in &cards {
+                        self.add(b, c, given, source, from);
+                    }
+                    return !cards.is_empty();
+                }
                 _ => {}
             }
             if matches!(filter, Filter::Deck(key) if key.is_empty() || !b.is_character(source.target))
@@ -266,7 +333,9 @@ impl ActionNode for Add {
                         }
                         Filter::Tag(tag) => data.tags.contains(tag),
                         Filter::Deck(key) => super::deck::has(b, c, key),
-                        Filter::Selector(..) | Filter::SequenceOrder { .. } => unreachable!(),
+                        Filter::Selector(..)
+                        | Filter::SequenceOrder { .. }
+                        | Filter::SelectOrder { .. } => unreachable!(),
                     }
                 })
                 .collect();
@@ -298,7 +367,7 @@ impl Add {
         from: Option<crate::engine::CardRef>,
     ) -> bool {
         // 31D031C vs 31D0390, 279A778–7F4: a card has no link to the originating buff.
-        if self.hand && !b.in_hand(c) {
+        if from.is_none() && self.hand && !b.in_hand(c) {
             return true;
         }
         let (fallback, stack_key, owner, uid): (&str, &str, _, _) = if let Some(from) = from {
