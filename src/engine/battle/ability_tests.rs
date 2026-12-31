@@ -974,3 +974,30 @@ fn an_ability_has_the_signal_of_its_mode_skill_or_talent() {
     ];
     assert_eq!(signals.split_last(), Some((&None, &expected.map(Some)[..])));
 }
+
+/// Enemy.Init assigns the abilities (2B865EC) before it resets the attributes (2B86694). A parallel group takes
+/// its period then (3063984): zero in a new object, and in one of the pool what its last unit has left.
+#[test]
+fn the_group_of_an_enemy_takes_the_attributes_of_the_last_unit() {
+    let mut b = start(load("act37side_ex08", &[]));
+    let periods = |b: &BattleController, id| {
+        let parts = b.unit(id).parts.iter();
+        let mut groups = parts.filter(|a| b.ability(a).name == "AbilityParallelGroup");
+        let group = groups.next().unwrap();
+        (b.cooldown(group), b.unit(id).attack_time())
+    };
+    let find = |b: &BattleController| find(b, "enemy_10027_vtsk");
+    advance_until(&mut b, |b| find(b).is_some());
+    let first = find(&b).unwrap();
+    let (period, attack) = periods(&b, first);
+    assert!(period == Fp::from(0) && attack > Fp::from(0));
+    let mut spare = 0;
+    while let Some(id) = find(&b) {
+        b.recycle_unit(id);
+        spare += 1;
+    }
+    assert!(spare > 0);
+    advance_until(&mut b, |b| find(b).is_some());
+    let (period, attack) = periods(&b, find(&b).unwrap());
+    assert_eq!(period, attack);
+}

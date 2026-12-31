@@ -226,6 +226,9 @@ pub(crate) struct Kept {
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
     pub skins: Vec<Arc<str>>,
     pub parts: Vec<AbilityRef>,
+    /// Its raw data, which only the next Init replaces (27BCBF4): the constructor leaves zeros (26FBD38), and no
+    /// OnRecycle resets them (27C090C, 2B8D364, 2BCFB74).
+    pub attributes: Panel,
     /// Which object it is, for whoever still refers to that itself: the UID of the first unit that it was.
     pub object: u32,
     /// Its side and where it stood.
@@ -238,6 +241,7 @@ pub(crate) struct Unit {
     pub class: Arc<dyn UnitClass>,
     /// As in [`Kept`].
     pub object: u32,
+    pub last_attributes: Panel,
     pub attributes: Attributes,
     /// Entity.inited: Entity.Init has written its HP.
     pub inited: bool,
@@ -413,6 +417,7 @@ impl Unit {
             animation_pairs: self.animation_pairs.clone(),
             skins,
             parts: self.parts.clone(),
+            attributes: self.attributes.raw,
             object: self.object,
             last: Some((self.side, at)),
             root_layer: Some(self.root_layer),
@@ -623,6 +628,7 @@ impl Unit {
         Self {
             class,
             object: kept.object,
+            last_attributes: kept.attributes,
             inited: false,
             hp: kept.hp,
             recovery: PrecisePeriodicTimer::new(hp_period(get)),
