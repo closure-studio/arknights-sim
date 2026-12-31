@@ -2,7 +2,7 @@
 use super::{BuffKey, Site, one_of, optional_key, target};
 use crate::engine::{
     BattleController as Battle, BlackboardValue as Value, By, Fp,
-    action::{ALL, ActionNode, BoardRef, FROM_PROJECTILE, NodeRef, SourceType},
+    action::{ALL, ActionNode, BUFF, BoardRef, FROM_PROJECTILE, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
 use crate::parts::target::Comparison;
@@ -564,11 +564,184 @@ impl ActionNode for CheckFaceLOrR {
     }
 }
 
+/// DamageScaleAccordingToHpRatio (Execute 322BA68, CalculateFinalValue 322BCA0, allowedSource 322BA00).
+#[derive(Debug)]
+struct DamageScaleAccordingToHpRatio {
+    mask: Option<u32>,
+    ways: u8,
+    min_hp_ratio: f32,
+    max_hp_ratio: f32,
+    min_addon_key: Option<String>,
+    max_addon_key: Option<String>,
+    hp_ratio_source: Target,
+}
+
+pub(in crate::parts) fn damage_scale_according_to_hp_ratio(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Node {
+    let mask = super::modifier::damage_mask(node)?;
+    let ways = super::modifier::way_mask(node)?;
+    let min_hp_ratio = node.float("_minHpRatio")?;
+    let max_hp_ratio = node.float("_maxHpRatio")?;
+    let min_addon_key = optional_key(node, "_minAddOnScaleKey")?;
+    let max_addon_key = optional_key(node, "_maxAddOnScaleKey")?;
+    let hp_ratio_source = target(node, "_hpRatioSource")?;
+    Ok(Box::new(DamageScaleAccordingToHpRatio {
+        mask,
+        ways,
+        min_hp_ratio,
+        max_hp_ratio,
+        min_addon_key,
+        max_addon_key,
+        hp_ratio_source,
+    }))
+}
+
+impl ActionNode for DamageScaleAccordingToHpRatio {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let m = &snapshot.modifier;
+        if (m.is_cancelled() && m.is_damage())
+            || self
+                .mask
+                .is_some_and(|mask| !super::modifier::within(mask, m.damage))
+            || m.apply_way & !self.ways != 0
+        {
+            return false;
+        }
+        let Some(hp_ratio) = super::condition::hp_ratio(battle, snapshot, self.hp_ratio_source)
+        else {
+            return false;
+        };
+        let min_hp = battle.fp(board, "min_hp_ratio", self.min_hp_ratio);
+        let max_hp = battle.fp(board, "max_hp_ratio", self.max_hp_ratio);
+        let min_addon = self
+            .min_addon_key
+            .as_deref()
+            .map_or(Fp::from(0), |k| battle.fp(board, k, 0.));
+        let max_addon = self
+            .max_addon_key
+            .as_deref()
+            .map_or(Fp::from(0), |k| battle.fp(board, k, 0.));
+        // MathUtil.InverseLerp (99E9AE0), Clamp01, TSMath.Lerp (99F1AD8).
+        let t = if min_hp == max_hp {
+            Fp::from(0)
+        } else {
+            ((hp_ratio - min_hp) / (max_hp - min_hp)).clamp(Fp::from(0), Fp::from(1))
+        };
+        let scale = Fp::from(1) + min_addon + (max_addon - min_addon) * t;
+        snapshot
+            .modifier
+            .set_value(snapshot.modifier.value() * scale);
+        true
+    }
+}
+
+/// FilterChargeTimes (Execute 33578D8, allowedSource 3357870).
+#[derive(Debug)]
+struct FilterChargeTimes {
+    target: Target,
+    times: i32,
+    is_ex: bool,
+    compare: Comparison,
+}
+
+pub(in crate::parts) fn filter_charge_times(node: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let target = target(node, "_targetType")?;
+    let times = node.int("_times")?;
+    let is_ex = node.bool("_isExCharge")?;
+    let compare = Comparison::read(node, "_compareType")?;
+    Ok(Box::new(FilterChargeTimes {
+        target,
+        times,
+        is_ex,
+        compare,
+    }))
+}
+
+impl ActionNode for FilterChargeTimes {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle
+            .action_target(snapshot, self.target)
+            .filter(|&id| battle.is_character(id))
+        else {
+            return false;
+        };
+        let Some(trait_ab) = battle.own_trait_ability(id) else {
+            return false;
+        };
+        let times = battle.board(board).int("times").unwrap_or(self.times);
+        let Some(count) =
+            crate::parts::ability::charge::charge_times(battle, &trait_ab, self.is_ex)
+        else {
+            return false;
+        };
+        self.compare.test(Fp::from(count), Fp::from(times))
+    }
+}
+
+/// CharSkillManualTriggerCountEvent (Execute 3365F80, allowedSource 3365F18).
+#[derive(Debug)]
+struct CharSkillManualTriggerCountEvent(Target);
+
+pub(in crate::parts) fn char_skill_manual_trigger_count_event(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Node {
+    Ok(Box::new(CharSkillManualTriggerCountEvent(target(
+        node,
+        "_targetType",
+    )?)))
+}
+
+impl ActionNode for CharSkillManualTriggerCountEvent {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        battle: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = battle
+            .action_target(snapshot, self.0)
+            .filter(|&id| battle.is_character(id) && battle.has_skill(id))
+        else {
+            return false;
+        };
+        crate::parts::skill::Ammunition::manual_trigger_count_event(battle, id);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{BuffTable, Field, Log, Templates, User};
     use crate::engine::{
-        Blackboard, BlackboardValue as V, Buff, By,
+        Blackboard, BlackboardValue as V, Buff, By, Fp, ObjectPtr,
         action::{ActionList, BUFF},
         edited_neighbours,
     };
@@ -777,5 +950,59 @@ mod tests {
         // Counterexample: facing left does not match RIGHT -> false.
         b.unit_mut(id).left = true;
         assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    }
+
+    #[test]
+    fn a1_damage_scale_according_to_hp_ratio_scales_modifier() {
+        let list = load(&[row("demetr_t1[dmg_inc]", "DamageScaleAccordingToHpRatio")]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        s.modifier.set_value(Fp::from(100));
+        let board = b.boards.insert(Blackboard::default());
+        b.write(Some(&board), "min_add_on_scale", V::Number(0.25));
+        b.write(Some(&board), "max_add_on_scale", V::Number(0.5));
+        // Counterexample: missing modifier target -> false.
+        assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+        let max_hp = b.unit(id).max_hp();
+        b.unit_mut(id).hp = max_hp;
+        s.modifier.target = Some(ObjectPtr::new(&b, id));
+        // Full HP (hpRatio = 1.0) -> 1 + 0.5 = 1.5x -> 150.
+        assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+        assert_eq!(s.modifier.value(), Fp::from(150));
+    }
+
+    #[test]
+    fn a1_filter_charge_times_rejects_non_charge_trait() {
+        let list = load(&[row("ebnhlz_e_003_trait", "FilterChargeTimes")]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        // Counterexample: no buff owner -> false.
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+        // Operator without chargeable trait -> false.
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    }
+
+    #[test]
+    fn a1_create_card_buff_with_select_order_loads_and_applies() {
+        let list = load(&[row("makiri_e_002[tr]", "CreateCardBuffWithSelectOrder")]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        // Counterexample: missing snapshot.buff -> false.
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        let _ = b.run_actions(&list, None, BUFF, &mut s);
+    }
+
+    #[test]
+    fn a1_char_skill_manual_trigger_count_event_checks_skill() {
+        let list = load(&[row("mcnist_s_2_shield", "CharSkillManualTriggerCountEvent")]);
+        let (mut b, id, _) = edited_neighbours(|_| {});
+        let mut s = b.snapshot();
+        // Counterexample: no buff source -> false.
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+        s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
+        // Character with skill -> true (even when skill is not CastSkillWithLimitTimes).
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), b.has_skill(id));
     }
 }
