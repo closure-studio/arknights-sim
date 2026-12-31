@@ -5,7 +5,10 @@ use crate::parts::ability::listener;
 use crate::stage::{AssetKind::Character, GridPosition};
 
 /// The token of an operator on (3, 5) and herself above it, as its host or not.
-fn hosted((key, skill): (&str, i32), linked: bool) -> (Battle, InstanceId, InstanceId, Snapshot) {
+pub(super) fn hosted(
+    (key, skill): (&str, i32),
+    linked: bool,
+) -> (Battle, InstanceId, InstanceId, Snapshot) {
     let (mut b, host, how) = token_projectile::deploy(key, skill);
     let card = b.token_card(host).unwrap();
     let crate::engine::SpawnResult::Succeeded(Some(token)) = b.spawn_card(card, at(3, 5), 1, how)
@@ -22,7 +25,7 @@ fn hosted((key, skill): (&str, i32), linked: bool) -> (Battle, InstanceId, Insta
     s.buff = Some(attach(&mut b, host, host));
     (b, token, host, s)
 }
-fn advance(b: &mut Battle, frames: u32) {
+pub(super) fn advance(b: &mut Battle, frames: u32) {
     for _ in 0..frames {
         b.on_tick(|_, _| {});
     }
@@ -229,7 +232,7 @@ fn listening(key: &str, skill: i32, row: i32, name: &str) -> (Battle, InstanceId
     let a = listener::named(&b, id, name).unwrap();
     (b, id, a)
 }
-fn at(row: i32, col: i32) -> GridPosition {
+pub(super) fn at(row: i32, col: i32) -> GridPosition {
     GridPosition { row, col }
 }
 fn lay(b: &mut Battle, a: &AbilityRef, tiles: &[(GridPosition, i32)]) {
@@ -484,6 +487,15 @@ fn shu_listens_for_enemies_on_the_tiles_of_her_field() {
     assert_eq!(snow(&b, &a), snow(&b, &farm));
     assert_eq!(snow(&b, &a), [(3, 5, 2), (3, 6, 1)]);
     assert!(b.run_actions(&asks, None, BUFF, &mut s));
+    let stun = crate::engine::Buff {
+        key: "stun".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![crate::engine::Flag::Stunned],
+    };
+    b.add_buff(id, None, stun).unwrap().unwrap();
+    assert!(!b.run_actions(&asks, None, BUFF, &mut s));
+    assert!(b.run_actions(&alone, None, BUFF, &mut s));
     b.unit_mut(id).hp = Fp::from(0);
     assert!(!b.run_actions(&alone, None, BUFF, &mut s));
 }

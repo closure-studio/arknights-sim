@@ -907,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn a1_check_character_skill_type_matches_skill_kind() {
+    fn a1_check_character_skill_type_needs_a_skill() {
         let list = load(&[row(
             "atk_up_on_manual_skill_start[listener]",
             "CheckCharacterSkillType",
@@ -917,8 +917,9 @@ mod tests {
         // Counterexample: no buff owner -> false.
         assert!(!b.run_actions(&list, None, BUFF, &mut s));
         s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
-        let expected = b.has_skill(id) && b.skill(id).kind as i32 == 1;
-        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), expected);
+        // Nor without a skill.
+        assert!(!b.has_skill(id));
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
     }
 
     #[test]
@@ -984,14 +985,15 @@ mod tests {
     }
 
     #[test]
-    fn a1_create_card_buff_with_select_order_loads_and_applies() {
+    fn a1_create_card_buff_with_select_order_needs_a_buff_and_a_card() {
         let list = load(&[row("makiri_e_002[tr]", "CreateCardBuffWithSelectOrder")]);
         let (mut b, id, _) = edited_neighbours(|_| {});
         let mut s = b.snapshot();
         // Counterexample: missing snapshot.buff -> false.
         assert!(!b.run_actions(&list, None, BUFF, &mut s));
         s.buff = b.enabled_buffs(id, "moeshd_t_1[self]", By::Anyone).next();
-        let _ = b.run_actions(&list, None, BUFF, &mut s);
+        // Both operators are deployed, so no card is shown.
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
     }
 
     #[test]
