@@ -258,14 +258,11 @@ impl SkillClass for Respawning {
 mod tests {
     use super::*;
     use crate::engine::{CardRef, PlayerSide, Spawn, SpawnResult};
-    use crate::stage::prefab::AssetKind;
-    use crate::stage::prefab::shipped::changed_part;
+    use crate::stage::prefab::shipped::LEVEL_INPUTS;
     use crate::stage::{GameData, Input, Member, Run};
-    use serde_json::json;
 
-    // The first with the slot of a player, which her token takes over.
+    /// With the slot of a player, from which her token has its own.
     const ULPIA: u32 = 0x8000_0001;
-    const TOKEN: u32 = 0x4000_0001;
     const OTHER: u32 = 3;
     const FIRST: GridPosition = GridPosition { row: 3, col: 5 };
     const SECOND: GridPosition = GridPosition { row: 3, col: 3 };
@@ -289,10 +286,7 @@ mod tests {
             squad: squad.collect(),
             ..Default::default()
         };
-        // What the throw does on its tile is not loaded yet; `throw` stands for it.
-        let field = ("ProjectileToTileWithExtraActionsAbility", "_extraActions");
-        let prefabs = changed_part(AssetKind::Skill, "skchr_ulpia_3", field, json!(["[]", []]));
-        let run = Run::load(&data, "main_01-01", &prefabs, &input).unwrap();
+        let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
         let mut b = Battle::new(0);
         b.start_game(run.into());
         let [one, two] = [ULPIA, OTHER].map(|n| b.find_card(PlayerSide::Default, n).unwrap());
@@ -303,7 +297,7 @@ mod tests {
             free: true,
             ..Default::default()
         };
-        let SpawnResult::Succeeded(Some(id)) = b.spawn_card(card, at, 1, spawn) else {
+        let SpawnResult::Succeeded(Some(id)) = b.spawn_card(card, at, 3, spawn) else {
             panic!("{at:?}")
         };
         frames(b, 60);
@@ -334,7 +328,8 @@ mod tests {
         id
     }
 
-    /// 2A74404 remembers the first place, 2A74130 the progress, and the timer brings the owner back.
+    /// 2A74404 remembers the first place, 2A74130 the progress, and the timer brings the owner back to the token
+    /// that the throw has left there (3371C44).
     #[test]
     fn ulpia_returns_to_the_first_place_when_the_rest_of_the_skill_is_over() {
         let (mut b, card, _) = battle();
@@ -342,27 +337,38 @@ mod tests {
         assert_eq!(shared(&b, id, "ulpia_located_row"), Some(3.));
         assert_eq!(shared(&b, id, "ulpia_located_col"), Some(5.));
         assert!(!b.skill_affecting(id));
-        let id = throw(&mut b, id);
+        let full = b.unit(id).sp.max;
+        b.unit_mut(id).sp.set(Fp::from(full));
+        let class = b.skill(id).class.clone();
+        assert!(class.use_skill(&mut b, id));
+        let mut thrown = id;
+        for _ in 0..300 {
+            frames(&mut b, 1);
+            thrown = ulpia(&b).unwrap();
+            if b.root_tile(thrown) != Some(FIRST) {
+                break;
+            }
+        }
+        let id = thrown;
+        let there = b.root_tile(id).unwrap();
+        assert_ne!(there, FIRST);
+        let token = b.bottom(FIRST).expect("her token");
+        assert_eq!(b.character_data(token).linked, b.character(id).card_uid);
         assert_eq!(shared(&b, id, "ulpia_keep_tile_option"), Some(1.));
         assert!(b.skill_affecting(id));
-        assert_eq!(b.skill_progress(id), Fp::from_float(0.5));
-        let period = b.cooldown(&b.main_skill(id));
-        assert!(period.above(Fp::from(1)));
-        // Her token keeps the place, which her talent or the throw has put there.
-        let token = b.find_card(PlayerSide::Default, TOKEN).unwrap();
-        place(&mut b, token, FIRST);
+        frames(&mut b, 60);
         // 2A743B4: only the respawn itself is over, not the place that it left.
         assert_eq!(shared(&b, id, "ulpia_respawn"), Some(0.));
         assert_eq!(shared(&b, id, "ulpia_located_col"), Some(5.));
-        assert_eq!(b.root_tile(id), Some(SECOND));
-        let left = b.skill_progress(id) * period;
+        let left = b.skill_progress(id) * b.cooldown(&b.main_skill(id));
+        assert!(left.above(Fp::from(20)) && Fp::from(25).above(left));
         frames(&mut b, (left.as_float() * 30.) as u32 - 2);
         assert_eq!(ulpia(&b), Some(id));
         assert!(b.skill_affecting(id));
         frames(&mut b, 90);
         let back = ulpia(&b).expect("back on the first tile");
         assert_eq!(b.root_tile(back), Some(FIRST));
-        assert!(!b.skill_affecting(back));
+        assert!(!b.skill_affecting(back) && !b.alive(token));
     }
 
     /// 2A74798 and 2A747F0: somebody else on the first tile, without the buff of a token, takes the place.

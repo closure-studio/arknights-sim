@@ -5,7 +5,7 @@ use crate::engine::{
     Arg, BattleController as Battle, BlackboardValue as Value, CardRef, Fp, InstanceId, Listener,
     Spawn, UnitEvent,
 };
-use crate::entity::AbilityRef;
+use crate::entity::{AbilityRef, States};
 use crate::stage::GridPosition;
 use std::sync::Arc;
 
@@ -82,19 +82,34 @@ impl Landing {
         self.assign(b, id, Some(to));
     }
 }
+const REACHED: UnitEvent = UnitEvent::ProjectileReached;
+/// The end of a cast forgets the subscriptions of the ability, but not this one.
+#[derive(Clone, Default)]
+struct Hears(Option<Listener>);
 #[derive(Debug)]
 pub(super) struct UlpiaS3(pub Arc<Landing>);
 impl AbilityClass for UlpiaS3 {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&Passive)
     }
-    // 3106AD0 / 3106BE4: standard_detached forgets the passive's subscriptions.
+    fn init_state(&self, own: &mut States) {
+        Passive.init_state(own);
+        own.add(Hears::default());
+    }
+    // 3106AD0
     fn attach(&self, b: &mut Battle, a: &AbilityRef, owner: InstanceId, dummy: bool) {
         Passive.attach(b, a, owner, dummy);
         let class = self.0.clone();
         let listener: Listener = Arc::new(move |b, (_, arg)| class.reached(b, owner, arg));
-        let event = UnitEvent::ProjectileReached;
-        b.unit_mut(owner).events.listen(event, false, &listener);
-        b.ability_mut(a).subscriptions.push((event, listener));
+        b.unit_mut(owner).events.listen(REACHED, false, &listener);
+        b.ability_mut(a).own.get_mut::<Hears>().0 = Some(listener);
+    }
+    // 3106BE4
+    fn detach(&self, b: &mut Battle, a: &AbilityRef) {
+        Passive.detach(b, a);
+        let listener = b.ability_mut(a).own.get_mut::<Hears>().0.take();
+        if let Some((id, listener)) = b.ability(a).owner.lock(b).zip(listener) {
+            b.unit_mut(id).events.forget(REACHED, &listener);
+        }
     }
 }
