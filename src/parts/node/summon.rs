@@ -26,6 +26,13 @@ pub(in crate::parts) use spawn_token_on_tile_by_blackboard::read as spawn_by_boa
 pub(in crate::parts) use summon_enemies_on_attack_range::read as attack_range;
 
 type Part = Result<Box<dyn ActionNode>>;
+/// The name under which this `_tokenToSpawn` has its trust: exports differ.
+fn favor(o: &Object<'_>) -> &'static str {
+    match o.field.value["_tokenToSpawn"]["inst"].get("favorPoint") {
+        Some(_) => "favorPoint",
+        None => "favorBattlePhase",
+    }
+}
 #[derive(Debug)]
 struct Follow {
     source: ActionTargetType,

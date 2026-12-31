@@ -327,6 +327,7 @@ fn shipped_component_readers() {
             -5678682346714250562,
         ),
         ("RangedAttack", "char_126_shotst", 2408647912278258540),
+        ("PullCastTargets", "skchr_acspec_3", -3639162395655999683),
         ("MeleeAttack", "char_143_ghost", -4191513391056215697),
         (
             "TargetCenteredAreaMeleeAttack",

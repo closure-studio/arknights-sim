@@ -1533,6 +1533,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("ChargeTimeListener", ability::charge_listener),
     ("ActionToOwner", ability::owner_actions),
     ("CastFinishReasonActionBehaviour", ability::finish_actions),
+    ("PullCastTargets", ability::pulls_cast),
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),
     ("ExtraPassiveBuff", ability::extra_passive),
