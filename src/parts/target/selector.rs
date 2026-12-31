@@ -391,6 +391,7 @@ struct Plain(Advanced, Filter);
 enum Filter {
     Basic,
     ElementBreak(bool),
+    LastFirst,
     CreatedTag(super::Comparison, bool, String),
     Sandbox(sandbox::Filter),
     OwnerTile(Option<(super::Comparison, i32)>),
@@ -580,6 +581,16 @@ pub(in crate::parts) fn created_tag(f: &mut dyn Fields) -> Result<Arc<dyn Select
     )))
 }
 
+pub(in crate::parts) fn secondary_ex(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    if f.whole("_secondaryFilterEx")? != 0 {
+        return Err(f.reject(
+            "_secondaryFilterEx",
+            Scope("require INSERT_THE_LAST_AT_FRONT"),
+        ));
+    }
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::LastFirst)))
+}
+
 pub(in crate::parts) fn element_break(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(
         Advanced::read(f)?,
@@ -741,6 +752,27 @@ impl SelectorClass for Plain {
         own: &SelectorRef,
         found: &mut Vec<InstanceId>,
     ) {
+        // 2B1A038, 2B1A2E8: duplicate the last ranked candidate before the final limit.
+        if matches!(self.1, Filter::LastFirst) {
+            let selector = battle.selector(own);
+            let Some(owner) = battle.selector_owner(selector) else {
+                found.clear();
+                return;
+            };
+            let most = selector.given.most;
+            if self.0.excludes_owner && self.0.options.side == ALLY {
+                found.retain(|&id| Some(id) != owner.id);
+            }
+            battle.rank(found, self.0.sort, &owner, MOST as usize);
+            if self.0.taunt_last {
+                found.sort_by_key(|&id| -battle.unit(id).taunt());
+            }
+            if let Some(&last) = found.last() {
+                found.insert(0, last);
+            }
+            found.truncate(most);
+            return;
+        }
         // 2B209F0: the global additions pass TargetOptions, not the physical range.
         if let Filter::GlobalBuff(key) = &self.1 {
             let selector = battle.selector(own);

@@ -14,6 +14,21 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn a4_xi_duplicates_the_last_before_truncation() {
+    let (mut b, owner, id) = edited_neighbours(|_| {});
+    let s = selector(&mut b, owner, "enemy/enemy_1517_xi", 1690917297072151237);
+    for cap in [1, 2] {
+        b.selector_mut(&s).given.most = cap;
+        let mut found = vec![id];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, vec![id; cap]);
+    }
+}
+
+#[test]
 fn a4_cello_excludes_recovering_targets_before_ranking() {
     let (mut b, owner, id) = edited_neighbours(|_| {});
     let s = selector(&mut b, owner, "skill/skchr_cello_1", -5649663231431694221);

@@ -1048,6 +1048,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
         selector::linked::transport,
     ),
     ("BuffKeyInGlobalRangeOrAdvancedSelector", selector::global_buff),
+    ("SecondaryFilterExAdvancedSelector", selector::secondary_ex),
     ("AdvancedSelectorWithElementBreak", selector::element_break),
     ("AdvancedSelectorWithTagFilteredWithCreatedTime", selector::created_tag),
     ("AdvancedSelectorWithTagAndBuffKey", selector::tagged),
@@ -1119,7 +1120,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "EmpgrdTalentSelector", "EnemyOnlyBlockedSelector", "Kalts2Selector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector",
     "NecromancerUpgradeTokenSelector", "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
-    "SecondaryFilterExAdvancedSelector", "SequenceGroupSelector",
+    "SequenceGroupSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
     "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector", "WangTileSelector",
 ]}
