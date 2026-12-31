@@ -300,6 +300,23 @@ pub(in crate::parts) fn cross_hatred(
     hatred_des(b, id, source)
 }
 
+/// DIST_TO_EXIT_DES 2B0B508: only enemies, the farthest from the exit first (distToExit 2B794D8).
+pub(in crate::parts) fn exit_farthest(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    if !b.is_enemy(id) {
+        return None;
+    }
+    let at = b.move_cursor(id);
+    let distance = match b.has_cursor(at) {
+        true => b.cursor(at).estimate(b.stage(), b.enemy(id).map_position()),
+        false => 0.,
+    };
+    plain(Fp::from_float(-distance))
+}
+
 /// HATRED_DES 2B04A04.
 pub(in crate::parts) fn hatred_des(
     battle: &mut BattleController,

@@ -807,6 +807,7 @@ fn shipped_component_readers() {
             "skchr_bryota_2",
             -6953814720423788158,
         ),
+        ("LockTargetAbility", "char_1047_halo2", 95532209140534968),
         (
             "GloballUniqueBuffAbility",
             "enemy_5054_dqxi",

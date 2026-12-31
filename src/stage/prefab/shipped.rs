@@ -876,10 +876,27 @@ fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
 fn a_queued_loop_that_opens_with_a_marker_needs_an_attack_without_it() {
     let key = "char_1042_phatm2";
     let refused = |p: &PrefabData| {
-        let graph = p.graph(&Log::default(), key).unwrap();
-        let modes = p.check_modes(key, graph, None).into_iter();
+        let member = crate::stage::Member {
+            card: 0x8000_0003,
+            character: key.into(),
+            phase: 2,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill: 2,
+            skill_level: 7,
+            skin: None,
+            module: None,
+        };
+        let input = crate::stage::Input {
+            squad: vec![member],
+            ..Default::default()
+        };
+        let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+        let run = crate::stage::Run::load(&data, "main_01-01", p, &input).unwrap();
+        let modes = run.squad[0].combat.modes.iter();
         modes
-            .map(|why| why.map(|why| why.to_string()))
+            .map(|mode| mode.refusal.as_ref().map(|why| why.0.to_string()))
             .collect::<Vec<_>>()
     };
     assert_eq!(refused(&LEVEL_INPUTS), [None, None, None]);
@@ -1206,6 +1223,8 @@ const BUILT: &[(&str, &str)] = &[
     ("ProjectileBBIncreaseByTimeBehaviour", "Increase"),
     ("Thorn2S3Renderer", "Shown"),
     ("ScanMovement", "Movement/Scan"),
+    ("Svash2ProjectileEffectBehaviour", "Shown"),
+    ("FaceProjectileRotationToTargetDirection", "FaceTarget"),
     ("SelectorForScanHitBehaviour", "Scan"),
     ("AdvancedMovement", "Movement/Advanced"),
     ("AdvancedMovementWithOffset", "Movement/WithOffset"),
@@ -1477,6 +1496,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_acdrop_s2",
         "projectile_chr_veen_s3",
         "projectile_dmage",
+        "projectile_chr_svash2_s3",
         "projectile_leizi",
         "projectile_chr_lemuen_s2",
         "projectile_portlexi",

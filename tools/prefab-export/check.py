@@ -40,7 +40,9 @@ COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'Fx
             # 3E6E610, Start alone: the colors of its own mesh.
             'MeshColorizer',
             # 33B4360 only sets a trigger of its own Animator (33B4504), whose hashes 33B450C and 33B4654 make.
-            'TriggerAnimatorWhenFinish'}
+            'TriggerAnimatorWhenFinish',
+            # 33A8008 tweens itself to a card (33A86C8); its end 33A84B0 only tells the interface (33A85DC, event 21).
+            'Svash2FlyToPredefinedTokenCard'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
 # ProjectileEffect 33B7FD8 draws from UnityEngine.Random (9A1EA44); its play delay uses WaitForSeconds (33807E0, 784F1B4).
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.

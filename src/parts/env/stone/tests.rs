@@ -145,8 +145,8 @@ fn a_token_brings_a_stone_and_takes_the_cell_of_a_mark() {
     let [_, other] = cells[..] else {
         panic!("{cells:?}");
     };
-    // Every cell but the road is a wall for ranged operators.
-    assert!(!b.tile(other).highland && other != at(3, 5));
+    // 望 stands above the token, so the cell to its right comes first.
+    assert_eq!(other, at(3, 6));
     assert!(!stands(&b, 1, other).unwrap().0);
     b.common_finish_me(token, Reason::Withdraw);
     advance(&mut b, 1);
