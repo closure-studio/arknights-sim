@@ -302,14 +302,15 @@ impl BattleController {
         self.unit_mut(target).buffs.add(next);
         let own = BuffId { target, uid };
         // 274D6F8. One that its unit gets before that starts in [`Self::tick_buff`].
-        if self.unit(target).inited {
+        let starts = self.unit(target).inited;
+        if starts {
             self.start_buff(own);
         }
         self.ward_off(target, masks.antis);
-        let buffs = &self.unit(target).buffs;
-        let finished = buffs.is_finished(uid);
-        // 274D738: without a start it is left to the next check.
-        if finished && !buffs.has_started(uid) {
+        let finished = self.unit(target).buffs.is_finished(uid);
+        // 274D738: without a start it is left to the next check. A start that recycles the unit takes the buff
+        // from here, but it has started all the same.
+        if finished && !starts {
             return Some(own);
         }
         if finished || !self.join_group(own) {

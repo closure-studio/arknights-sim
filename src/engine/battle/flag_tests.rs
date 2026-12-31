@@ -644,3 +644,40 @@ fn a_buff_has_no_flag_that_nothing_reads() {
         .unwrap();
     assert!(b.unit(rangers).has(Flag::SkillNotActivatable));
 }
+
+/// 31C3B34 and 275032C ask each buff for the bit of the combination (275055C): not the unit, which can be
+/// immune or count a nightmare as sleep, and not the flags that a combination brings.
+#[test]
+fn a_nightmare_that_ends_takes_the_sleep_with_it() {
+    use super::node_tests::{refused, shipped_act};
+    let end = || shipped_act("nightmare", "FinishAllBuffsWithCertainAbnormalCombo");
+    let left = |node, immunes| {
+        let (mut b, giver, id) = neighbours();
+        let combos = |combos| Masks {
+            combos,
+            ..Masks::default()
+        };
+        let own = [1, 8, 4, 5].map(|bits| b.put(id, Some(giver), masked("own", combos(bits))));
+        let hidden = b.put(
+            id,
+            None,
+            gives("hidden", &[Flag::BlockFree, Flag::Invincible]),
+        );
+        let ward = Masks {
+            combo_immunes: immunes,
+            ..Masks::default()
+        };
+        b.put(id, None, masked("ward", ward));
+        assert!(run(&mut b, id, own[1], &[node]));
+        let ends = |uid| b.unit(id).buffs.is_finished(uid);
+        assert!(!ends(hidden));
+        own.map(|uid| !ends(uid))
+    };
+    for immunes in [0, 1] {
+        assert_eq!(left(end(), immunes), [false, true, true, false]);
+        let other = end().but("_abnormalCombo", json!("ISOLATE"));
+        assert_eq!(left(other, immunes), [true, true, false, false]);
+    }
+    let (_, rule) = refused(end().but("_abnormalCombo", json!("E_NUM")));
+    assert_eq!(rule, "require an AbnormalCombo");
+}

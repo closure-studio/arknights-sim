@@ -1710,65 +1710,69 @@ fn loop_group_increments_before_picking_and_selectable_does_not_fall_through() {
     b.interrupt_ability(a);
     assert!(b.ability(&parts[1]).cast.active);
     b.detach_ability(a);
-    let slots = (0..2)
-        .map(|_| group::Selection {
-            input: false,
-            trigger_direct: false,
-        })
-        .collect();
-    let plan = group::Selectable {
-        burst: None,
-        slots,
-        index: 0,
-        sequential: true,
-        first_changed: false,
-        follow: true,
-        reset: false,
-        reset_cd: false,
-        extend: false,
-        check_always: false,
-        sub_precast: false,
-        current_only: true,
-        escape_index: None,
-    };
-    let mut choose = spec(group::Group {
-        plan: Arc::new(plan),
-        speed: false,
-        after_attach: false,
-        clear: true,
-        interrupt: true,
-        escape: false,
-    });
-    choose.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
-    let parts = b.make_abilities(id, &[spec(animated()), spec(animated()), choose]);
-    let a = &parts[2];
-    b.give_ability(a, id, &assignment());
-    b.attach_ability(a, id, false);
-    b.reset_cooldown(&parts[0], true);
-    assert!(!b.cast_direct(a, None, false));
-    assert!(b.ready(&parts[1]) && b.ready(a));
-    b.reset_cooldown(&parts[0], false);
-    b.assign_ability_board(a, "test", BlackboardValue::Number(7.));
-    for child in &parts[..2] {
-        assert_eq!(b.board(Some(&b.ability(child).board)).int("test"), Some(7));
+    for current_only in [false, true] {
+        let slots = (0..2)
+            .map(|_| group::Selection {
+                input: false,
+                trigger_direct: false,
+            })
+            .collect();
+        let plan = group::Selectable {
+            burst: None,
+            slots,
+            index: 0,
+            sequential: true,
+            first_changed: false,
+            follow: true,
+            reset: false,
+            reset_cd: false,
+            extend: false,
+            check_always: false,
+            sub_precast: false,
+            current_only,
+            escape_index: None,
+        };
+        let mut choose = spec(group::Group {
+            plan: Arc::new(plan),
+            speed: false,
+            after_attach: false,
+            clear: true,
+            interrupt: true,
+            escape: false,
+        });
+        choose.children = vec![(ComponentKey(0), None), (ComponentKey(1), None)];
+        let parts = b.make_abilities(id, &[spec(animated()), spec(animated()), choose]);
+        let a = &parts[2];
+        b.give_ability(a, id, &assignment());
+        b.attach_ability(a, id, false);
+        b.reset_cooldown(&parts[0], true);
+        assert!(!b.cast_direct(a, None, false));
+        assert!(b.ready(&parts[1]) && b.ready(a));
+        b.reset_cooldown(&parts[0], false);
+        b.assign_ability_board(a, "test", BlackboardValue::Number(7.));
+        for child in &parts[..2] {
+            assert_eq!(b.board(Some(&b.ability(child).board)).int("test"), Some(7));
+        }
+        let reset = Arc::new(Mutex::new(None));
+        let observed = reset.clone();
+        assert!(b.cast_direct(
+            a,
+            Some(Arc::new(
+                move |_, _, _, flag| *observed.lock().unwrap() = Some(flag)
+            )),
+            false
+        ));
+        assert!(b.ability(&parts[0]).cast.active);
+        assert!(b.at_precast(a));
+        b.attack_time_changed(a, Fp::from(10));
+        assert_eq!(b.cooldown(a), Fp::from(2));
+        b.finish_cast(&parts[0], FinishReason::TargetDead, true);
+        // 30AB6B4, 30AC658: in a row, the current one is already the next, and that is not the one that ended.
+        assert_eq!(*reset.lock().unwrap(), (!current_only).then_some(true));
+        assert_eq!(b.ability(a).cast.active, current_only);
+        assert!(!b.ready(a));
+        assert!(!b.ability(&parts[0]).cast.active);
     }
-    let reset = Arc::new(Mutex::new(None));
-    let observed = reset.clone();
-    assert!(b.cast_direct(
-        a,
-        Some(Arc::new(
-            move |_, _, _, flag| *observed.lock().unwrap() = Some(flag)
-        )),
-        false
-    ));
-    assert!(b.ability(&parts[0]).cast.active);
-    assert!(b.at_precast(a));
-    b.attack_time_changed(a, Fp::from(10));
-    assert_eq!(b.cooldown(a), Fp::from(2));
-    b.finish_cast(&parts[0], FinishReason::TargetDead, true);
-    assert_eq!(*reset.lock().unwrap(), Some(true));
-    assert!(!b.ready(a));
-    assert!(!b.ability(&parts[0]).cast.active);
 }
 
 #[test]
@@ -2219,4 +2223,38 @@ fn owner_death_during_settlement_reports_output_but_does_not_count_a_spell() {
     assert_eq!(costs(&mut b, |b| run_for(b, 1)), [1, 2]);
     assert_eq!(b.ability(&a).cast.reason, Some(FinishReason::OwnerDead));
     assert_eq!(b.ability(&a).cast.spells, 0);
+}
+
+/// 302C2F8 and 302C320 give one callback to the charge group of Veen, whose cast has no length, and to the
+/// attack; 30AC658 tells them apart.
+#[test]
+fn a_group_waits_for_the_attack_beside_a_charge_group() {
+    let mut party = super::ability_tests::input(&[("char_4226_veen", 1, (4, 5), 1)]);
+    let m = &mut party.squad[0];
+    (m.phase, m.level, m.skill, m.skill_level) = (2, 60, 0, 7);
+    let (data, prefabs) = &*super::side_tests::DATA;
+    let mut run = crate::stage::Run::load(data, "main_00-01", prefabs, &party).unwrap();
+    run.initial = run.cap;
+    let mut b = super::side_tests::start(run);
+    super::skill_tests::run_to(&mut b, 2);
+    let id = super::skill_tests::only(&b);
+    let store = b.own_trait_ability(id).unwrap();
+    let groups = b.unit(id).parts.iter().cloned();
+    let groups: Vec<_> = groups
+        .filter(|a| b.ability(a).name == "AbilitySelectableGroup")
+        .collect();
+    let (mut charged, mut waits) = (false, 0);
+    while b.fixed_frame_cnt() < 900 {
+        b.on_tick(|_, _| {});
+        let casts = |a| b.ability(a).cast.active;
+        charged = casts(&store) || charged && groups.iter().any(casts);
+        for a in &groups {
+            let mut children = b.ability(a).children.iter();
+            if children.any(|(own, _)| casts(own)) {
+                assert!(casts(a));
+                waits += u32::from(charged && !casts(&store));
+            }
+        }
+    }
+    assert!(waits > 0);
 }

@@ -64,7 +64,7 @@ impl Load<'_> {
     fn buff(&mut self, o: &mut Object<'_>, name: &'static str) -> Result<Arc<BuffData>> {
         let mut request = None;
         o.below(name, &mut |f| {
-            request = Some(buff::component_request(f)?);
+            request = Some(buff::request(f, |_, _| {})?);
             Ok(())
         })?;
         let request = request.expect("it has been read");
@@ -73,7 +73,7 @@ impl Load<'_> {
     fn buffs(&mut self, o: &mut Object<'_>, name: &'static str) -> Result<Vec<Arc<BuffData>>> {
         let mut requests = vec![];
         o.each(name, &mut |f| {
-            requests.push(buff::component_request(f)?);
+            requests.push(buff::request(f, |_, _| {})?);
             Ok(())
         })?;
         self.compile(o, &requests)
