@@ -1,4 +1,4 @@
-//! GroupedMovement 2EE1648, driven by MovementSwitchControllerBasedOnTime 2EE69B4.
+//! GroupedMovement 2EE1648, driven by MovementSwitchControllerBasedOnTime 2EE69B4 or by [`Aglna2`].
 use super::*;
 use crate::engine::PeriodicTimer;
 
@@ -19,6 +19,7 @@ struct Switch {
     periods: Vec<Fp>,
     timer: Option<PeriodicTimer>,
     jumped: bool,
+    control: aglna2::Control,
 }
 
 impl Switch {
@@ -35,8 +36,14 @@ impl Switch {
 }
 
 impl Group {
+    pub(super) fn control(b: &mut BattleController, me: PartRef) -> &mut aglna2::Control {
+        &mut b.shot_part_mut::<Switch>(me).control
+    }
+    pub(super) fn index(b: &BattleController, me: PartRef) -> usize {
+        b.shot_part::<Switch>(me).index
+    }
     // Only the active child occupies the part slot, so a nested stop sees that same child.
-    fn select(&self, b: &mut BattleController, me: PartRef, index: usize) {
+    pub(super) fn select(&self, b: &mut BattleController, me: PartRef, index: usize) {
         let own = &mut b.shot_mut(me.projectile).parts[me.index].own;
         let switch = own.get_mut::<Switch>();
         let last = self.children.len() - 1;
@@ -108,7 +115,7 @@ impl Group {
         if self.inherit {
             b.shot_part_mut::<Motion>(me).direction = direction;
         }
-        // 2ED2768: only function moves need reinitialization; the reader refuses those.
+        // 2ED2768: only function moves need reinitialization; the reader refuses those of this controller.
         b.shot_part_mut::<Switch>(me).restart();
         self.retarget(b, me, index);
     }
@@ -152,11 +159,12 @@ impl ProjectilePart for Group {
         state.restart();
     }
     fn born(&self, b: &mut BattleController, me: PartRef) {
+        let now = Self::index(b, me);
         for (i, child) in self.children.iter().enumerate() {
             self.select(b, me, i);
             child.born(b, me);
         }
-        self.select(b, me, 0);
+        self.select(b, me, now);
     }
     fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
         self.update(b, me, dt);

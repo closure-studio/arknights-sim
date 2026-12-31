@@ -960,14 +960,19 @@ impl TileCondition {
             && self.key.as_deref().is_none_or(|key| *tile.key == *key)
     }
 }
-/// FilterBuffToggleChecker (309FFB4)
 #[derive(Debug)]
-pub(crate) struct HasBuff {
-    pub key: String,
-    pub exclude: bool,
+pub(crate) enum HasBuff {
+    /// FilterBuffToggleChecker (309FFB4)
+    One { key: String, exclude: bool },
+    /// FilterBuffCountFitToggleChecker (309FAA8): how many of the keys the owner has, not how many buffs.
+    Count {
+        keys: Vec<String>,
+        min: i32,
+        max: i32,
+    },
 }
 impl HasBuff {
-    /// TOGGLE_CHECKER_TICK, which 30A0134 gives to its ticker.
+    /// TOGGLE_CHECKER_TICK, which 30A0134 and 309FEF4 give to their tickers.
     const PERIOD: i32 = 10;
 }
 impl Checker for HasBuff {
@@ -980,15 +985,21 @@ impl Checker for HasBuff {
         let Some(id) = b.ability(a).owner.lock(b) else {
             return false;
         };
-        let has = b.enabled_buffs(id, &self.key, By::Anyone).next().is_some();
-        has != (self.exclude && b.alive(id))
+        let has = |key: &String| b.enabled_buffs(id, key, By::Anyone).next().is_some();
+        match self {
+            Self::One { key, exclude } => has(key) != (*exclude && b.alive(id)),
+            Self::Count { keys, min, max } => {
+                let count = keys.iter().filter(|key| has(key)).count() as i32;
+                b.alive(id) && (*min..=*max).contains(&count)
+            }
+        }
     }
-    /// 30A0134
+    /// 30A0134, 309FDC8
     fn attached(&self, b: &mut BattleController, a: &AbilityRef) {
         *b.ability_mut(a).own.get_mut() = PeriodicTicker::new(Self::PERIOD);
     }
     fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
-    /// 30A01B4
+    /// 30A01B4, 309FE44
     fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
         let due = b.ability_mut(a).own.get_mut::<PeriodicTicker>().due();
         due.then(|| self.initial(b, a))

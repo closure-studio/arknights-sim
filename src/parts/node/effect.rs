@@ -40,29 +40,29 @@ pub(in crate::parts) fn replace_pairs(
         };
         Some(i)
     };
-    // 33530C0: all possible destinations must be checked against the receiving unit at load.
-    if !site.owns(who) {
-        return Err(o.reject(
-            "_target",
-            Data("require animation changes on the loaded unit"),
-        ));
-    }
     let change = AnimationChange {
         mode,
         pairs,
         overwrite,
     };
-    site.t
-        .animation
-        .as_mut()
-        .ok_or_else(|| {
+    // 33530C0: all possible destinations must be checked against the receiving unit at load.
+    let changes = if site.owns(who) {
+        let plan = site.t.animation.as_mut();
+        plan.map(|plan| &mut plan.changes).ok_or_else(|| {
             o.reject(
                 "_replaceAnimPairs",
                 Data("require unit animation preflight"),
             )
         })?
-        .changes
-        .push(change.clone());
+    } else if site.t.on_token && who == Target::BuffOwner {
+        &mut site.t.token_changes
+    } else {
+        return Err(o.reject(
+            "_target",
+            Data("require animation changes on the loaded unit"),
+        ));
+    };
+    changes.push(change.clone());
     Ok(Box::new(Animator::Replace(who, Some(change))))
 }
 

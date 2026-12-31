@@ -1467,3 +1467,73 @@ fn mirbst_throws_at_who_has_hurt_it_most() {
         assert_eq!(chosen(&mut b), [id]);
     }
 }
+
+/// The validators of skchr_aglna2_3: 2B5097C, 2B53578 and 2B4D058.
+#[test]
+fn a_character_is_asked_for_its_blocking_and_its_shared_value() {
+    use crate::engine::{BlackboardValue::Number, Validator};
+    use crate::read::{Field, Log};
+    use crate::stage::map::MotionMode;
+    use serde_json::{Value, json};
+    let read = |key: &str, mut fields: Value| -> Validator {
+        fields["_targetOptions"] = json!({
+            "targetSide": "ALL", "targetMotion": "ALL", "targetCategory": "DEFAULT",
+            "enableAdvancedOptions": false, "ignoreTargetFree": false,
+            "onlyIgnoreSomeOfTargetFreeCase": false, "abnormalFlag": "E_NUM",
+            "abnormalCombo": "E_NUM", "ignoreAllyTargetFree": false, "ignoreHealFree": false,
+            "ignoreMotionMode": false, "ignoreTargetSide": false,
+            "excludeSomeAbnormalFlags": false, "excludeAbnormalFlag": "E_NUM",
+            "containSomeAbnormalFlags": false, "containAbnormalFlag": "E_NUM",
+            "excludedBuffKeys": null, "purposeMask": "NONE", "professionMask": "NONE",
+            "checkUnitType": false, "unitTypeMask": "NONE",
+        });
+        let class = crate::parts::find(crate::parts::VALIDATORS, key).unwrap();
+        let path = std::path::Path::new("test");
+        Log::load(|log| class(&mut Field::root(log, path, &fields).object()?)).unwrap()
+    };
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    for _ in 0..1500 {
+        if !b.unit(owner).block.list.is_empty() {
+            break;
+        }
+        b.on_tick(|_, _| {});
+    }
+    let enemy = b.unit(owner).block.list[0].enemy;
+    let mode = b.unit(owner).mode;
+    let a = b.unit(owner).modes[mode].attack.clone().unwrap();
+    let takes = |b: &mut BattleController, v: &Validator, id| {
+        b.ability_mut(&a).validators = Default::default();
+        b.set_validator(&a, v);
+        b.validator_takes(v, &a, id, false)
+    };
+    let blocking = read("IsCharacterBlockingValidator", json!({}));
+    let ground = read("TargetBlockModeValidator", json!({"_blockMode": 0}));
+    let high = read("TargetBlockModeValidator", json!({"_blockMode": 1}));
+    assert!(takes(&mut b, &blocking, owner));
+    assert!(!takes(&mut b, &blocking, enemy));
+    for (mode, low) in [(MotionMode::Walk, true), (MotionMode::Fly, false)] {
+        b.unit_mut(owner).block.mode = mode;
+        assert_eq!(takes(&mut b, &ground, owner), low);
+        assert_eq!(takes(&mut b, &high, owner), !low);
+    }
+    assert!(!takes(&mut b, &ground, enemy) && !takes(&mut b, &high, enemy));
+    b.unit_mut(owner).block.list.clear();
+    assert!(!takes(&mut b, &blocking, owner));
+
+    let shared = read(
+        "CharacterSharedBlackboardValueValidator",
+        json!({
+            "_blackboardKey": "aglna2_respawn", "_valueToCompare": 0.0,
+            "_valueToCompareKey": "value", "_condType": 4,
+        }),
+    );
+    // A key that is not there is zero.
+    assert!(takes(&mut b, &shared, owner));
+    assert!(!takes(&mut b, &shared, enemy));
+    b.shared_data(owner).put("aglna2_respawn", Number(1.));
+    assert!(!takes(&mut b, &shared, owner));
+    // The board of the ability names what to compare with (2B4CF48).
+    let board = b.ability(&a).board.clone();
+    b.write(Some(&board), "value", Number(1.));
+    assert!(takes(&mut b, &shared, owner));
+}

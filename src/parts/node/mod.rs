@@ -299,6 +299,10 @@ pub(crate) struct Templates<'a> {
     pub modes: Vec<(String, usize)>,
     /// Per-unit requests, including those from its skills, talents and nested grants.
     pub animation: Option<crate::stage::prefab::AnimationPlan>,
+    /// Requests for the token of the squad member that was read last, which is read next.
+    pub token_changes: Vec<crate::entity::AnimationChange>,
+    /// Whether the buff that is being read goes to the tokens of the member.
+    on_token: bool,
     /// Character being assigned, including its dynamic abilities; not inherited by nested loads.
     pub instance_owner: Option<crate::stage::Member>,
     /// Non-card instances referenced by the abilities that were actually read.
@@ -331,6 +335,8 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
+            token_changes: Vec::new(),
+            on_token: false,
             instance_owner: None,
             instances: Vec::new(),
             read: BTreeMap::new(),
@@ -582,6 +588,8 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
+            token_changes: Vec::new(),
+            on_token: false,
             instance_owner: None,
             instances: Vec::new(),
             read: BTreeMap::new(),
@@ -639,6 +647,7 @@ impl<'a> Templates<'a> {
         }
         self.shots.extend(pending.shots);
         self.modes.extend(pending.modes);
+        self.token_changes.extend(pending.token_changes);
         self.environments.extend(pending.environments);
     }
 

@@ -909,6 +909,22 @@ fn an_instant_ability_runs_its_actions_on_its_owner() {
     }
 }
 
+/// 31B8E38: the actions of an ability mark who is in the range of its owner without a parent buff.
+#[test]
+fn an_ability_gives_buffs_in_range_without_a_buff() {
+    let skadi = (Module, "skadi2_equip_2_2_p5", "InstantActionToOwnerAbility");
+    let key = "skadi2_e_003_t_2[sp][mark]";
+    for (range, marks) in [("x-5", 1), ("0-1", 0)] {
+        let (mut b, id, near) = two();
+        let a = attach(&mut b, id, skadi, &[]);
+        let attack = b.unit(id).modes[0].attack.clone().unwrap();
+        b.ability_mut(&attack).range.id = Some(range.into());
+        assert!(b.cast_at(&a, (0., 0.), None, false));
+        frames(&mut b, 2);
+        assert_eq!((buffs(&b, near, key), buffs(&b, id, key)), (marks, 0));
+    }
+}
+
 const ONE_OF: &str = "PassiveOneOfBuffAbility";
 /// 3095F78: char_109_fmout draws one of three with randomImp.
 #[test]

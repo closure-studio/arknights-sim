@@ -327,6 +327,14 @@ pub(in crate::parts) fn enemy_key(o: &mut Object<'_>, op: EnemyKey) -> Node {
 pub(in crate::parts) fn has_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::HasKey(Entry::read(o)?)))
 }
+/// CheckBlackboardContainsKey.Execute 32D36C0.
+pub(in crate::parts) fn contains_key(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Op::HasKey(Entry {
+        shared: false,
+        key: o.word("_blackboardKey")?.unwrap_or_default(),
+        uid: None,
+    })))
+}
 pub(in crate::parts) fn assign(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Op::Assign {
         entry: Entry::read(o)?,

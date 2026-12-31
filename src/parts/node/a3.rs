@@ -1,12 +1,12 @@
-use super::{Site, target};
+use super::{Site, one_of, target};
 use crate::engine::{
     BattleController,
-    BlackboardValue::Number,
+    BlackboardValue::{self, Number},
     Reason,
-    action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
+    action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::read::{Object, Result, every};
+use crate::read::{Object, Result, Rule::Data, Unused, every};
 use crate::stage::{GridPosition as Grid, level::grid};
 
 type Node = Result<Box<dyn ActionNode>>;
@@ -21,6 +21,11 @@ enum Action {
     Replace(Target, Vec<i32>, crate::entity::DamageType),
     Profession(Target, Vec<String>),
     Direction(Target, Target, i32, bool),
+    /// The key, and whether the board of the main ability of the skill takes the range.
+    SkillRange(Target, String, bool),
+    DefaultRange(Target),
+    CacheMode(Target, Option<Vec<i32>>, String),
+    UpdateRange,
 }
 
 #[derive(Debug)]
@@ -147,9 +152,63 @@ pub(in crate::parts) fn direction(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
     )))
 }
 
+/// AssignCharacterSkillRangeToBlackboard.Execute 3365AC4.
+pub(in crate::parts) fn skill_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    // 3365CB4 has two more destinations, which no shipped node names.
+    let ability = one_of(
+        o,
+        "_assignTarget",
+        &[("BLACKBOARD", false), ("SKILL_ABILITY_BLACKBOARD", true)],
+        Data("require BLACKBOARD or SKILL_ABILITY_BLACKBOARD"),
+    )?;
+    o.ignore(Unused::Native, &["_abilityName"]);
+    Ok(Box::new(Action::SkillRange(
+        target(o, "_targetType")?,
+        o.string("_blackboardKey")?.into(),
+        ability,
+    )))
+}
+
+/// AssignDefaultRangeIdIntoBlackboard.Execute 319C37C.
+pub(in crate::parts) fn default_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::DefaultRange(target(o, "_targetType")?)))
+}
+
+/// CacheAndCheckUnitMode.Execute 32EF908.
+pub(in crate::parts) fn cache_mode(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let modes = o.get("_currentModes")?;
+    let modes = if modes.value.is_null() {
+        None
+    } else {
+        Some(every(modes.items()?.map(|mode| mode.int()))?)
+    };
+    Ok(Box::new(Action::CacheMode(
+        target(o, "_targetType")?,
+        modes,
+        o.string("_loadCurModeBbKey")?.into(),
+    )))
+}
+
+/// ForceUpdateRange.Execute 3357DD4.
+pub(in crate::parts) fn update_range(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::UpdateRange))
+}
+
+/// Blackboard.Assign 435129C sets the number of the entry to zero, and 4351CA0 reads one without text as that.
+fn text(value: Option<&str>) -> BlackboardValue {
+    match value {
+        Some(text) if !text.is_empty() => BlackboardValue::String(text.into()),
+        _ => Number(0.),
+    }
+}
+
 impl ActionNode for Action {
     fn allowed_source(&self) -> SourceType {
-        ALL
+        match self {
+            // 32EF904.
+            Self::CacheMode(..) => BUFF,
+            _ => ALL,
+        }
     }
     fn execute(
         &self,
@@ -160,6 +219,60 @@ impl ActionNode for Action {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            Self::SkillRange(who, key, ability) => {
+                // 3365BF8.
+                let Some(id) = b.operator(s, *who) else {
+                    return false;
+                };
+                // 3365C3C: without a skill nothing is written, which is no failure.
+                if !b.has_skill(id) {
+                    return true;
+                }
+                let own = if *ability {
+                    // 3365DE0.
+                    if b.unit(id).combat.strike.is_none() {
+                        return false;
+                    }
+                    Some(b.ability(&b.main_skill(id)).board.clone())
+                } else {
+                    None
+                };
+                let value = text(b.skill(id).ranges.skill.as_deref());
+                b.write(own.as_ref().or(board), key, value);
+            }
+            Self::DefaultRange(who) => {
+                // 319C4BC.
+                let Some(id) = b.operator(s, *who) else {
+                    return false;
+                };
+                let value = text(b.character_data(id).base_range.as_deref());
+                b.write(board, "range_id", value);
+            }
+            Self::CacheMode(who, modes, key) => {
+                // 32EFA48, 32EFA50: neither writes. What the board held is read and not used (32EFA6C).
+                let (Some(id), Some(modes)) = (b.action_target(s, *who), modes) else {
+                    return false;
+                };
+                let mode = b.unit(id).mode_index() as i32;
+                b.write(board, key, Number(mode as f32));
+                return modes.contains(&mode);
+            }
+            Self::UpdateRange => {
+                // 3357E78, 3357EB4, 3357F24, 335801C. A selector without a range or of another class has none here.
+                let range = super::unit::parent_ability(b, s)
+                    .and_then(|a| b.ability_selector(&a))
+                    .and_then(|selector| b.selector(&selector).range.clone());
+                let Some(range) = range else {
+                    return false;
+                };
+                b.update_range_options(
+                    &range,
+                    &crate::engine::RangeOptions {
+                        id: None,
+                        radius: 0.,
+                    },
+                );
+            }
             // 32E4CB4 / 32E4E3C / 32E4E88–32E4F50
             Self::Direction(from, to, default, swap) => {
                 let (Some(a), Some(c)) = (b.action_target(s, *from), b.action_target(s, *to))

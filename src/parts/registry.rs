@@ -560,6 +560,7 @@ nodes! {
     ("FilterByAbilityIgnorePalsyInterrupt", palsy::ignores_palsy),
     ("CheckAndBlockBuffByAbnormalFlags", palsy::block_flags),
     ("CheckMainBuffId", palsy::main_buff),
+    ("FilterBuffKeyInSnapshot", palsy::buff_key),
     ("CheckAbnormalResistance", palsy::resistance),
     ("CheckBuffAbnormalResistance", palsy::buff_resistance),
     ("DiceByBuffKeys", palsy::dice),
@@ -903,6 +904,11 @@ nodes! {
     ("CheckTargetEpIsFull", super::node::condition::ep_full),
     ("CheckEnemyIsStayStill", super::node::condition::stay_still),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
+    ("CheckBlackboardContainsKey",super::node::calculation::contains_key),
+    ("AssignCharacterSkillRangeToBlackboard", super::node::a3::skill_range),
+    ("AssignDefaultRangeIdIntoBlackboard", super::node::a3::default_range),
+    ("CacheAndCheckUnitMode", super::node::a3::cache_mode),
+    ("ForceUpdateRange", super::node::a3::update_range),
     ("ModifyBlackboardStr", super::node::calculation::modify_str),
     ("ModifyBlackboard", |o, _| super::node::calculation::modify(o, false)),
     ("ModifyBlackboardFromTrait", |o, _| super::node::calculation::modify(o, true)),
@@ -1328,6 +1334,12 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("AdvancedCharacterValidator", validator::character),
     ("AdvancedEnemyValidator", validator::enemy),
     ("IsEnemyBlockerValidator", validator::enemy_blocker),
+    ("IsCharacterBlockingValidator", validator::blocking),
+    ("TargetBlockModeValidator", validator::block_mode),
+    (
+        "CharacterSharedBlackboardValueValidator",
+        validator::shared_value,
+    ),
     ("FilterTagTargetValidator", validator::filter_tag),
     ("TargetRootTileValidator", validator::root_tile),
     ("FeverValidator", validator::fever),
@@ -1569,6 +1581,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
 pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("Svash2DeckAuraBehaviour", card::managed::aura),
     ("SharedCharacterRangeBehaviour", ability::shared_range),
+    ("SharedBlackboardGridRangeBehaviour", ability::grid_range),
     ("AbilityEventCounter", ability::counter),
     ("BehaviourLink", ability::behaviour_link),
     ("AbilityBehaviourEventLink", ability::event_link),
@@ -1688,6 +1701,7 @@ pub(crate) const CHECKERS: &[(&str, ability::CheckerReader)] = &[
     ("MapTagToggleChecker", |r| ability::map_tags(r)),
     ("AdjacentTileToggleChecker", ability::adjacent_tiles),
     ("FilterBuffToggleChecker", ability::filter_buff),
+    ("FilterBuffCountFitToggleChecker", ability::buff_count),
     ("AbnormalFlagsToggleChecker", ability::has_flag),
     ("RangeTileToggleChecker", ability::range_tiles),
     ("RootTileBuildableMaskToggleChecker", ability::root_tile),
@@ -1719,6 +1733,8 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("AdvancedMovement", Acts(projectile::advanced)),
     ("GroupedMovement", ShotPart::Group),
     ("MovementSwitchControllerBasedOnTime", ShotPart::TimeSwitch),
+    ("MovementSwitchControllerAglna2", ShotPart::TileSwitch),
+    ("FuncCurveMovementData", ShotPart::Curves),
     ("FarthestPointMovement", Acts(projectile::farthest)),
     ("TargetTileLRFarthestMovement", Acts(projectile::edges)),
     (
@@ -1775,6 +1791,18 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
         Shaped(projectile::respawn),
     ),
     ("SourceRangeSnapshotBehaviour", Acts(projectile::snapshot)),
+    (
+        "SourceGraphicFollowBehaviour",
+        Acts(projectile::graphic_follow),
+    ),
+    (
+        "ProjectileReachConditionBehaviour",
+        Acts(projectile::reach_condition),
+    ),
+    (
+        "StopOnSourceSkillInactiveBehaviour",
+        Acts(projectile::with_skill),
+    ),
     ("BounceHitBehaviour", Acts(projectile::bounces)),
     ("BouncedAdvancedMovement", Bounces(projectile::bounced)),
     (
@@ -1971,6 +1999,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 46,
         shorten: tile::mcgraf_skill_3,
+    },
+    TileFilter {
+        number: 47,
+        shorten: tile::own_respawn,
     },
 ];
 
