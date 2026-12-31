@@ -41,10 +41,12 @@ mod b6_nodes;
 mod durcar;
 mod grants;
 mod impact;
+mod kalts2;
 mod next;
 mod spatial;
 mod tiles_r4;
 pub(super) mod token_projectile;
+mod trace;
 mod values;
 mod w3_r3;
 

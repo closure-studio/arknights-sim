@@ -35,6 +35,7 @@ pub(super) mod give;
 pub(super) mod grants;
 pub(crate) mod hit;
 pub(super) mod impact;
+pub(super) mod kalts2;
 pub(super) mod lease;
 pub(crate) mod level;
 pub(super) mod live;
@@ -55,6 +56,7 @@ pub(super) mod spatial;
 pub(super) mod steal;
 pub(super) mod summon;
 pub(super) mod tile_range;
+pub(super) mod trace;
 pub(super) mod unit;
 pub(super) mod values;
 #[cfg(test)]

@@ -69,6 +69,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "SkillProgressHooker" => "Progress ",
         "SkillSubTalents" => "SubTalents",
         "ReadySkillEffect" => "Ready",
+        "Kalts2StatesRecorder" => "Recorder(",
         "ModifySpDataAfterSkillCast" => "ModifySp ",
         "MarblesPhysicalTalent" => "Physical",
         "BurstCastSkill" => "Ammo ",

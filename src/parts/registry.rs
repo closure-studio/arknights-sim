@@ -261,6 +261,7 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
     ),
     ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
     ("ReadySkillEffect", Plain(skill::ready)),
+    ("Kalts2StatesRecorder", Plain(skill::kalts2::read)),
 ];
 macro_rules! talents {
     ($(($name:literal, $read:path $(,)?),)*) => {
@@ -712,6 +713,27 @@ nodes! {
     ("ReplaceAbilityDamageType", super::node::a3::replace),
     ("AssignModifierRealDeltaToBB", super::node::modifier::assign_delta),
     ("AssignProjectileGridPosToBB", super::node::a3::projectile),
+    ("AssignProjectileGridPosToAbilityBB", super::node::kalts2::grid),
+    ("FilterCharacterEvolvePhase", super::node::kalts2::phase),
+    ("Kalts2CheckShouldTriggerDither", super::node::kalts2::dithers),
+    ("SetDitherIntensityOnAnimatorBehaviour", super::node::kalts2::dither),
+    ("Kalts2S3CheckAbleToLand", super::node::kalts2::lands),
+    ("Kalts2S3RecordSkillAffectedCardInfo", super::node::kalts2::affects),
+    ("Kalts2S3ApplyExtraBuildableChecker", super::node::kalts2::checks),
+    (
+        "Kalts2S3RecordCardInfoToSharedBlackboard",
+        super::node::kalts2::saves,
+    ),
+    ("Kalts2S3ApplyPunishBuff", super::node::kalts2::punishes),
+    ("Kalts2S3CancelExtraBuildableChecker", super::node::kalts2::cancels),
+    ("Kalts2S3ResetCardRecord", super::node::kalts2::resets),
+    (
+        "AssignSpecificPositionAmongPositionListToBlackboard",
+        super::node::trace::position,
+    ),
+    ("SandboxEnableTraceTarget", super::node::trace::enable),
+    ("SandboxMarkTraceReached", super::node::trace::reached),
+    ("SandboxSetEnemyTraceTarget", super::node::trace::lead),
     ("ForceSetToProjectilePosition", super::node::clemnt::follow),
     ("CheckEnemyRealReachableToTile", super::node::a3::reach),
     ("ClearOverlappedCharacterIfExist", super::node::a3::clear),
@@ -1125,6 +1147,8 @@ category! {SELECTORS, SelectorReader, is_selector, [
         "Kalts2S3TransportCharacterSelector",
         selector::linked::transport,
     ),
+    ("Kalts2Selector", selector::kalts2),
+    ("AdvancedSelectorSortWithCausedDamage", selector::caused_damage),
     ("BuffKeyInGlobalRangeOrAdvancedSelector", selector::global_buff),
     ("SecondaryFilterExAdvancedSelector", selector::secondary_ex),
     ("AdvancedSelectorWithElementBreak", selector::element_break),
@@ -1189,7 +1213,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
 ] unbound [
     "AdvancedSelectorForSandboxV3Gather",
     "AdvancedSelectorNightm",
-    "AdvancedSelectorSortWithCausedDamage", "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
+    "AdvancedSelectorUseOwnerPos", "AdvancedSelectorWithAllAllyBlocked",
     "AdvancedSelectorWithGroupTag", "AdvancedSelectorWithInstanceUid",
     "AdvancedSelectorWithNoObstacleToTarget",
     "AdvancedSelectorWithOffsetFromTileBind",
@@ -1199,7 +1223,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "BlockedOrRandomSelector",
     "CertainSideSelector",
     "ChainedSelectorWithSelectorGroup", "ChainedSelectorWithTargetFreeUnit", "EddSkillSelector",
-    "EnemyOnlyBlockedSelector", "Kalts2Selector",
+    "EnemyOnlyBlockedSelector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector",
     "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
@@ -1527,6 +1551,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("SharedCharacterRangeBehaviour", ability::shared_range),
     ("AbilityEventCounter", ability::counter),
     ("BehaviourLink", ability::behaviour_link),
+    ("AbilityBehaviourEventLink", ability::event_link),
     ("TriggerExtraBehaviours", ability::behaviour_link),
     ("BuffTriggerEventCounter", ability::buff_counter),
     ("MultiChargeAbilityEventCounter", ability::charge_counter),
@@ -1867,6 +1892,10 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::forward,
     },
     TileFilter {
+        number: 19,
+        shorten: |b, s, tiles| tile::nearest_to_trace_target(b, s, tiles),
+    },
+    TileFilter {
         number: 22,
         shorten: tile::cardinal_neighbours,
     },
@@ -1897,6 +1926,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 29,
         shorten: tile::front_first,
+    },
+    TileFilter {
+        number: 43,
+        shorten: tile::own_tokens,
     },
     TileFilter {
         number: 46,
