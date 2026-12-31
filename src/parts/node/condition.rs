@@ -61,7 +61,7 @@ enum Condition {
     Audio(Target, bool),
     Bgm(bool),
     ProjectileAudio(bool),
-    FaceFront,
+    FaceFront(bool),
     ValidToken(Target),
     Death(Target, Option<Reason>),
     PlayerSide {
@@ -234,8 +234,7 @@ pub(in crate::parts) fn projectile_audio(o: &mut Object<'_>, _: &mut Site<'_, '_
 }
 
 pub(in crate::parts) fn face_front(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    o.bool("_FroceFaceFront")?;
-    Ok(Box::new(Condition::FaceFront))
+    Ok(Box::new(Condition::FaceFront(o.bool("_FroceFaceFront")?)))
 }
 
 pub(in crate::parts) fn valid_token(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -1181,8 +1180,17 @@ impl ActionNode for Condition {
             }
             // 3333724: PlayAudioAtPos has no battle side effects.
             Self::ProjectileAudio(signal) => *signal && s.projectile.is_some(),
-            // 3254C38, 26A4140: only CharacterAnimator receives the visual flag.
-            Self::FaceFront => s.target.is_some_and(|id| b.is_character(id)),
+            // 3254E4C → 26A4140: the animator keeps the flag and does not turn at once.
+            Self::FaceFront(on) => {
+                let animated = |&id: &crate::engine::InstanceId| {
+                    b.is_character(id) && b.character(id).has_two_faces()
+                };
+                let Some(id) = s.target.filter(animated) else {
+                    return false;
+                };
+                b.unit_mut(id).front_only = *on;
+                true
+            }
             // 32CA334–32CA480: FetchTokenOrHost caps the list before checking alive.
             Self::ValidToken(who) => b
                 .action_target(s, *who)

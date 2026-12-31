@@ -215,6 +215,8 @@ pub(crate) struct Kept {
     pub direction: u8,
     /// UnitAnimator.m_faceSign starts at +1 (right, 26F4704) and survives Reset.
     pub shown_left: bool,
+    /// CharacterAnimator.m_forceFaceFront: OnReset 26A5918 does not touch it.
+    pub front_only: bool,
     pub holder_position: Option<[f32; 3]>,
     pub hit: Option<HitTransforms>,
     pub mount_sample: Option<MountSample>,
@@ -258,6 +260,8 @@ pub(crate) struct Unit {
     /// BObject.Init 273BC60 writes side but not GameObject.layer.
     pub root_layer: i32,
     pub body: Option<Body>,
+    /// CharacterAnimator.m_forceFaceFront.
+    pub front_only: bool,
     pub holder_position: Option<[f32; 3]>,
     pub holder_tween: Option<TweenId>,
     pub combat: Arc<Combat>,
@@ -400,6 +404,7 @@ impl Unit {
             direction: self.direction,
             // Reset completes a pending turn before resetting the logical side (26A83DC).
             shown_left: self.settled_left(),
+            front_only: self.front_only,
             holder_position: self.holder_position,
             hit: self.body.as_ref().and_then(|b| b.hit.clone()),
             mount_sample: self.mount_sample.clone(),
@@ -635,6 +640,7 @@ impl Unit {
                 hit: kept.hit.or_else(|| combat.body.hit.clone()),
                 ..combat.body.clone()
             }),
+            front_only: kept.front_only,
             holder_position: kept.holder_position,
             holder_tween: None,
             parts: kept.parts,
@@ -1005,11 +1011,15 @@ impl Character {
             _ => (x, y),
         }
     }
+    /// Whether its animator is a CharacterAnimator with a front and a back.
+    pub fn has_two_faces(&self) -> bool {
+        !self.unit.combat.body.single && self.unit.clips.mesh().is_none()
+    }
     /// CharacterAnimator.OnFaceChanged (26A5E8C, 26A60F0). A cast that looks sideways keeps the
     /// front or back (26A84B4); an idle or forced turn has the back only for up (26A8564-74,
     /// 26A6188-98).
     pub fn look(&mut self, to: Vec2, forced: bool, idle: bool, tweens: &mut UnitTweens) {
-        if self.unit.combat.body.single || self.unit.clips.mesh().is_some() {
+        if !self.has_two_faces() {
             return self.unit.look(to, forced, tweens);
         }
         let left = match parse_direction(to, 0.) {
@@ -1019,7 +1029,12 @@ impl Character {
             _ if to.0.abs() > 0.2 + EPS => to.0 < 0.,
             _ => self.unit.left,
         };
-        let direction = parse_direction(to, 0.25);
+        // 26A5EEC: the flag replaces the four-way direction by the side.
+        let direction = match self.unit.front_only {
+            true if left => 3,
+            true => 1,
+            false => parse_direction(to, 0.25),
+        };
         let back = match direction {
             0 => true,
             1 | 3 if !(forced || idle) => self.unit.back,

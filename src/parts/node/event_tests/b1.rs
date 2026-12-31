@@ -422,13 +422,27 @@ fn b1_marcil_copies_mana_only_if_present() {
 
 #[test]
 fn b1_zumama_face_front_needs_a_character_target() {
-    let list = node(
-        "zumama_s_3",
-        "ForceCharacterAnimatorFaceFront",
-        "_FroceFaceFront",
-    );
-    let (mut b, _, _, mut s) = owner();
+    let raw = template("zumama_s_3");
+    let [list, end] = ["ON_BUFF_START", "ON_BUFF_FINISH"].map(|event| {
+        let real = pick(
+            &raw["eventToActions"][event],
+            "ForceCharacterAnimatorFaceFront",
+        );
+        checked_node(real.unwrap().clone(), "_FroceFaceFront")
+    });
+    let (mut b, id, _, mut s) = owner();
+    let up = |b: &mut crate::engine::BattleController| {
+        b.face_to(id, (0., 1.), true, false);
+        b.unit(id).back
+    };
+    s.target = Some(id);
+    assert!(up(&mut b));
+    // 3254E4C → 26A4140 stores the flag without a turn; 26A5EEC reads it at the next one.
     assert!(b.run_actions(&list, None, BUFF, &mut s));
+    assert!(b.unit(id).back);
+    assert!(!up(&mut b));
+    assert!(b.run_actions(&end, None, BUFF, &mut s));
+    assert!(up(&mut b));
     s.target = Some(moving_enemy(&mut b));
     assert!(!b.run_actions(&list, None, BUFF, &mut s));
 }
