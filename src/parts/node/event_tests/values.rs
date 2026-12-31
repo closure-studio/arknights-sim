@@ -429,23 +429,72 @@ pub(super) fn with_skill() -> (Battle, InstanceId, Snapshot) {
     let mut s = b.snapshot();
     s.ability = Some(b.main_skill(id));
     let ptr = AbilityPtr::new(&b, s.ability.as_ref().unwrap());
+    s.buff = Some(charges(&mut b, id, &ptr));
+    (b, id, s)
+}
+
+fn charges(b: &mut Battle, id: InstanceId, ptr: &AbilityPtr) -> crate::engine::BuffId {
     let data = BuffData::from(Buff {
         key: "charges".into(),
         lifetime: None,
         modifiers: vec![],
         flags: vec![],
     });
-    s.buff = Some(
-        b.create_buff(
-            (id, Some(id)),
-            &data.into(),
-            Blackboard::default(),
-            Some(&ptr),
-            None,
-        )
-        .unwrap(),
+    b.create_buff(
+        (id, Some(id)),
+        &data.into(),
+        Blackboard::default(),
+        Some(ptr),
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn prtrop_retimes_the_named_ability_from_its_own_board() {
+    let list = node(
+        "prtrop_m0_s1[cooldown]",
+        "ModifyAbilityAttackTime",
+        "_value",
     );
-    (b, id, s)
+    let (mut b, id, _, mut s) = owner();
+    let a = b
+        .channel(id, crate::engine::ability::Channel::Attack)
+        .unwrap();
+    let event = b.boards.insert(Blackboard::default());
+    b.write(Some(&event), "skill_time", V::Number(9.));
+    assert!(!b.run_actions(&list, Some(&event), BUFF, &mut s));
+    std::sync::Arc::make_mut(&mut b.ability_mut(&a).meta).name = "Building".into();
+    b.assign_ability_board(&a, "skill_time", V::Number(6.));
+    b.change_cooldown(&a, Fp::from(4), true, false);
+    b.ability_mut(&a).cooldown.update(Fp::from(1));
+    assert!(b.run_actions(&list, Some(&event), BUFF, &mut s));
+    assert_eq!(b.ability(&a).cooldown.period, Fp::from(6));
+    assert_eq!(b.ability(&a).cooldown.remaining, Fp::from_float(4.5));
+}
+
+#[test]
+fn marcil_chant_uses_the_buff_ability_not_the_snapshot() {
+    let list = node("marcil_3_extra_chant", "ModifyAbilityAttackTime", "_bbKey");
+    let (mut b, id, mut s) = with_skill();
+    let skill = s.ability.clone().unwrap();
+    let period = b.ability(&skill).cooldown.period;
+    let board = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert_eq!(b.ability(&skill).cooldown.period, period);
+    let a = b
+        .channel(id, crate::engine::ability::Channel::Attack)
+        .unwrap();
+    let ptr = AbilityPtr::new(&b, &a);
+    b.remove_buff(s.buff.take().unwrap());
+    s.buff = Some(charges(&mut b, id, &ptr));
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert_eq!(b.ability(&a).cooldown.period, Fp::from(99));
+    s.buff = None;
+    s.ability = Some(a.clone());
+    b.change_cooldown(&a, Fp::from(1), true, false);
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert_eq!(b.ability(&a).cooldown.period, Fp::from(1));
 }
 
 #[test]

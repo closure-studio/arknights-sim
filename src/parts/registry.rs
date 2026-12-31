@@ -416,7 +416,10 @@ nodes! {
     ("RewriteDynamicBuffTileOptionsInRangeWhenSpecialMode",super::node::tile_range::dynamic),
     ("RewriteTileOptionsInRange",super::node::tile_range::rewrite),
     ("CheckDynamicBuffTileModeInEnum",live::tile_mode),
+    ("CheckDynamicBuffTileModeOneLine",super::node::a5::check_dynamic_buff_tile_mode_one_line),
     ("SwitchDynamicBuffTileMode",live::switch),
+    ("SwitchDynamicBuffTileModeOneLine",super::node::a5::switch_dynamic_buff_tile_mode_one_line),
+    ("RewriteDynamicBuffTileOptionsOneLine",super::node::a5::rewrite_dynamic_buff_tile_options_one_line),
     ("RefreshTileBuffsOnTarget",live::refresh_tile),
     ("TriggerTileInRange",live::trigger),
     ("AddGlobalBlackboard",super::node::level::add),
@@ -799,6 +802,7 @@ nodes! {
     ("FinishTokenBuffsById", super::node::a1::finish_token_buffs_by_id),
     ("AssignAbilityBlackboardFromOthers", super::node::ability_board::copy),
     ("AddAbilityBlackboard", super::node::ability_board::read),
+    ("ModifyAbilityAttackTime", super::node::values::attack_time),
     ("ModifyAbilityBlackboard", super::node::values::modify),
     ("ModifyAbilityBlackboardAndCast", super::node::values::modify_and_cast),
     ("ModifyFunnelMaxAtkScaleMultiplier", super::node::values::funnel),
@@ -1752,6 +1756,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 29,
         shorten: tile::front_first,
+    },
+    TileFilter {
+        number: 46,
+        shorten: tile::mcgraf_skill_3,
     },
 ];
 
