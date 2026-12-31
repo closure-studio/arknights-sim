@@ -120,6 +120,57 @@ impl AbilityClass for Unfired {
         RANGED
     }
 }
+/// 30300E8.
+fn shot_actions(b: &mut BattleController, a: &AbilityRef, event: u8) -> Option<ActionList> {
+    if event != 0 {
+        return None;
+    }
+    let actions = b.basic_actions(a)?;
+    b.prepare_shot(a, &actions);
+    Some(actions)
+}
+/// An attack without a projectile key: 29FD0A0 finds no prefab and 26DF718 starts nothing, but the attack is cast
+/// (302D0CC). Its buffs, attachments and hits would have gone with the projectile (302C61C). Another ability can still
+/// launch one in its name (3038C2C), which takes the hits along.
+#[derive(Debug)]
+pub(crate) struct Keyless(pub BasicAttack);
+impl AbilityClass for Keyless {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn apply_way(&self, _: &BattleController, _: &AbilityRef) -> u8 {
+        RANGED
+    }
+    fn event_actions(
+        &self,
+        _: &BattleController,
+        _: &AbilityRef,
+        _: AbilityEvent,
+    ) -> Option<ActionList> {
+        None
+    }
+    fn shot_actions(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        event: u8,
+    ) -> Option<ActionList> {
+        shot_actions(b, a, event)
+    }
+    fn cast_on_target(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        effects: &Effects,
+    ) {
+        let direct = Effects {
+            actions: effects.actions.clone(),
+            ..Effects::default()
+        };
+        self.0.cast_on_target(b, a, target, &direct);
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Plain;
@@ -582,12 +633,7 @@ impl<K: RangedKind, D: DamageKind> AbilityClass for Ranged<K, D> {
         a: &AbilityRef,
         event: u8,
     ) -> Option<ActionList> {
-        if event != 0 {
-            return None;
-        }
-        let actions = b.basic_actions(a)?;
-        b.prepare_shot(a, &actions);
-        Some(actions)
+        shot_actions(b, a, event)
     }
     /// 3031248.
     fn reset(&self, b: &mut BattleController, a: &AbilityRef) {

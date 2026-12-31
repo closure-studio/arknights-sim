@@ -253,8 +253,9 @@ impl ActionNode for FinishBuffsById {
                     .tables()
                     .of_type(matches!(self.scope, Scope::Enemies))
                     .to_vec();
+                // UnorderedArray.Enumerator.MoveNext 8DB7CC4 begins with the last one.
                 // 333974C / 3339B1C: a missing source stops or skips every unit and still succeeds.
-                for id in units {
+                for id in units.into_iter().rev() {
                     if !remove(battle, id) {
                         break;
                     }

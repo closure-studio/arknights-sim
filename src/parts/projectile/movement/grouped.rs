@@ -21,6 +21,7 @@ struct Switch {
     jumped: bool,
     seeking: oblvns::Control,
     control: aglna2::Control,
+    wolf: whitw2::Control,
 }
 
 impl Switch {
@@ -42,6 +43,12 @@ impl Group {
     }
     pub(super) fn control(b: &mut BattleController, me: PartRef) -> &mut aglna2::Control {
         &mut b.shot_part_mut::<Switch>(me).control
+    }
+    pub(super) fn wolf(b: &mut BattleController, me: PartRef) -> &mut whitw2::Control {
+        &mut b.shot_part_mut::<Switch>(me).wolf
+    }
+    pub(super) fn timer(b: &mut BattleController, me: PartRef) -> Option<&mut PeriodicTimer> {
+        b.shot_part_mut::<Switch>(me).timer.as_mut()
     }
     pub(super) fn index(b: &BattleController, me: PartRef) -> usize {
         b.shot_part::<Switch>(me).index

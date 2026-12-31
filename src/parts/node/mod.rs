@@ -78,6 +78,7 @@ mod w2_r2;
 mod w2_tests;
 #[cfg(test)]
 mod w3_tests;
+pub(super) mod whitw2;
 
 use super::registry::find;
 use crate::engine::action::{ActionList, ActionNode, BoardRef};

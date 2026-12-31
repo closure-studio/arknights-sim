@@ -1,7 +1,9 @@
 //! A group's movements are references to child components, not independent shot behaviours.
 use super::*;
+use crate::entity::BuffData;
 use crate::parts::projectile::movement::{
     Advanced, Aglna2, MoveType, Movement, SwitchAnimation, grouped::Group, oblvns::Seeking,
+    whitw2::Wolf,
 };
 use crate::parts::projectile::read::plain;
 use crate::read::Fields;
@@ -46,7 +48,13 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
                 .map(|slot| {
                     slot.component(h, "child movement", |c| {
                         c.owner != 0
-                            && matches!(short(c.name), "AdvancedMovement" | "RotateAroundMovement")
+                            && matches!(
+                                short(c.name),
+                                "AdvancedMovement"
+                                    | "RotateAroundMovement"
+                                    | "AttachToTarget"
+                                    | "HoveringInPlaceMovement"
+                            )
                     })
                 })
                 .collect::<Result<Vec<_>>>()
@@ -54,7 +62,7 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
         .map_err(|_| {
             row.f.reject(
                 "_movements",
-                Projectiles("require AdvancedMovement or RotateAroundMovement children"),
+                Projectiles("require movements that a controller can switch"),
             )
         })?;
     let bad = || {
@@ -97,7 +105,10 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
                 part(c),
                 Some((
                     _,
-                    ShotPart::TimeSwitch | ShotPart::TargetSwitch | ShotPart::TileSwitch
+                    ShotPart::TimeSwitch
+                        | ShotPart::TargetSwitch
+                        | ShotPart::TileSwitch
+                        | ShotPart::StageSwitch
                 ))
             )
         })
@@ -120,6 +131,34 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
     };
     if plains.iter().any(|child| stays(&child.kind.way)) {
         let rule = Projectiles("require no movement by a function for this controller");
+        return Err(row.f.reject("_movements", rule));
+    }
+    let names: Vec<_> = moves.iter().flatten().map(|c| short(c.name)).collect();
+    if let Some((_, ShotPart::StageSwitch)) = part(controller) {
+        // The movements of INIT_STRAIGHT_LINE, TRACE_TARGET_CURVE, ATTACH_TARGET and HOVERING_IN_PLACE.
+        let stages = [
+            "AdvancedMovement",
+            "AdvancedMovement",
+            "AttachToTarget",
+            "HoveringInPlaceMovement",
+        ];
+        if names != stages {
+            let rule = Projectiles("require one movement for each stage, in their order");
+            return Err(row.f.reject("_movements", rule));
+        }
+        let mut own = Row {
+            c: controller,
+            f: &path,
+            by: &mut reborrow(row.by),
+            ..*row
+        };
+        let read = staged(&mut own, children, plains[1].kind.speed)?;
+        controller.data.close(&path);
+        return Ok(Arc::new(read));
+    }
+    let known = |name: &&str| matches!(*name, "AdvancedMovement" | "RotateAroundMovement");
+    if !names.iter().all(known) {
+        let rule = Projectiles("require AdvancedMovement or RotateAroundMovement children");
         return Err(row.f.reject("_movements", rule));
     }
     if let Some((_, ShotPart::TargetSwitch)) = part(controller) {
@@ -239,6 +278,51 @@ fn tile_switch(
         col,
         target_row,
         target_col,
+    })
+}
+
+/// The one BuffData in the field `name`.
+fn mark(row: &mut Row<'_, '_, '_>, name: &'static str) -> Checked<Arc<BuffData>> {
+    let missing = |_| row.f.reject(name, Data("require BuffData"));
+    let data = row.c.data.get(name).map_err(missing)?;
+    let own = request(row.f, &data, talent::anywhere)?;
+    let by = &mut *row.by;
+    let templates = by.templates.as_deref_mut();
+    Ok(resolved(row.f, name, &[own], by.board, by.user, templates, false)?[0].clone())
+}
+fn staged(
+    row: &mut Row<'_, '_, '_>,
+    children: Vec<Arc<dyn ProjectilePart>>,
+    speed: f32,
+) -> Checked<Wolf> {
+    use crate::parts::projectile::read::{Row as Shot, ShotRow};
+    if row.numbers("_movementTypes")? != [0, 1, 2, 3] {
+        let rule = Projectiles("require one movement for each stage, in their order");
+        return Err(row.f.reject("_movementTypes", rule));
+    }
+    let corner = |name| {
+        Ok([0, 1].map({
+            let at = row.vector(name, &["x", "y", "z"])?;
+            move |i| at[i]
+        }))
+    };
+    let offset = (corner("_randomOffsetMin")?, corner("_randomOffsetMax")?);
+    Ok(Wolf {
+        group: Group {
+            children,
+            periods: Vec::new(),
+            keys: row.words("_periodTimeBBKeys")?,
+            abilities: row.words("_abilityNames")?,
+            near: None,
+            inherit: true,
+        },
+        options: (row as &mut Shot<'_>).options()?,
+        speed,
+        mark: mark(row, "_traceTargetBuff")?,
+        manager: row
+            .word("_traceTargetBuffManagerBuffKey")?
+            .unwrap_or_default(),
+        offset,
     })
 }
 

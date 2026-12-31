@@ -982,6 +982,39 @@ pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
         );
         return Ok(Arc::new(ranged::Unfired(base)));
     }
+    if r.word("_projectileKey")?.is_none() {
+        let base = r.basic()?;
+        r.flags(
+            Abilities,
+            &[
+                ("_useCachedAtkOnly", 0),
+                ("_waitForProjectileInvalid", 0),
+                ("_fireCreateProjectileEvent", 0),
+            ],
+        );
+        let group = r.mount_group()?;
+        r.check(
+            group.is_none(),
+            "_useMountGroup",
+            Abilities("require no mount group without a projectile"),
+        );
+        r.ignore(
+            Unused::Native,
+            &[
+                "_mountPointType",
+                "_transferSource",
+                "_notClearProjectileWhenCastEnd",
+                "_fireAttackFinishWhenProjectileInvalid",
+                "_minPostDelayWhenProjectileInvalid",
+                "_waitForAnimEndWhenProjectileInvalid",
+                "_projectileDestination",
+                "_emitToInputPosWhenTargetIsInvalid",
+                "_emitToInputRootTileWhenTargetIsInvalid",
+                "_extraProjectileKeys",
+            ],
+        );
+        return Ok(Arc::new(ranged::Keyless(base)));
+    }
     shooting(r, Ok(ranged::Plain))
 }
 pub(in crate::parts) fn multi_salvo(r: &mut Row<'_>) -> Result<Class> {
@@ -1019,6 +1052,16 @@ fn shooter_with<K, D>(
     kind: Result<K>,
     base: Result<BasicAttack<D>>,
 ) -> Result<Ranged<K, D>> {
+    // A missing projectile does not hide what else is refused.
+    let shot = r.shot();
+    shooter_of(r, kind, base, shot)
+}
+fn shooter_of<K, D>(
+    r: &mut Row<'_>,
+    kind: Result<K>,
+    base: Result<BasicAttack<D>>,
+    shot: Result<Arc<ProjectileData>>,
+) -> Result<Ranged<K, D>> {
     // Only the preloading asks for them (303185C).
     r.ignore(Unused::Battle, &["_extraProjectileKeys"]);
     let to = match r.whole("_projectileDestination")? {
@@ -1047,8 +1090,6 @@ fn shooter_with<K, D>(
         r.truth("_waitForAnimEndWhenProjectileInvalid")?,
         r.real("_minPostDelayWhenProjectileInvalid")?,
     );
-    // A missing projectile does not hide what else is refused.
-    let shot = r.shot();
     let own = Shooting {
         shot: shot?,
         mount: r.mount()?,
@@ -2960,23 +3001,57 @@ pub(in crate::parts) fn funnel(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(funnel::Funnel(shooter(r, Ok(ranged::Plain))?)))
 }
 pub(in crate::parts) fn funnels(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(read_funnels(r)?))
+}
+fn read_funnels(r: &mut Row<'_>) -> Result<funnel::Funnels> {
     r.add_children("_funnelActions")?;
-    // The counts of a MultiFunnelExtraActiveCntAbility come from AddFunnelAbilityActiveCnt 32FC82C alone,
-    // a node that no part is registered for.
-    r.ignore(Unused::Native, &["_useExtraActiveCntAbility"]);
-    Ok(Arc::new(funnel::Funnels(shooter(r, Ok(ranged::Plain))?)))
+    let extra = r.truth("_useExtraActiveCntAbility")?;
+    let base = shooter(r, Ok(ranged::Plain))?;
+    Ok(funnel::Funnels { base, extra })
 }
 pub(in crate::parts) fn remote(r: &mut Row<'_>) -> Result<Class> {
-    r.flags(
-        Abilities,
-        &[
-            ("_useExtraActiveCntAbility", 0),
-            ("_alwaysUseFunnelSelector", 0),
-        ],
-    );
-    r.add_children("_funnelActions")?;
     Ok(Arc::new(funnel::remote::Remote {
-        base: funnel::Funnels(shooter(r, Ok(ranged::Plain))?),
+        alone: r.truth("_alwaysUseFunnelSelector")?,
+        base: read_funnels(r)?,
+    }))
+}
+pub(in crate::parts) fn extra_funnels(r: &mut Row<'_>) -> Result<Class> {
+    passive(r)?;
+    Ok(Arc::new(funnel::extra::Extra))
+}
+pub(in crate::parts) fn wolves(r: &mut Row<'_>) -> Result<Class> {
+    r.add_children("_funnelActions")?;
+    let count = r.children();
+    let mut shots = |field| {
+        let keys = r.words(field)?;
+        let shots = every(keys.iter().map(|key| r.projectile(field, key)))?;
+        let rule = Data("require a projectile for each funnel");
+        r.check(shots.len() == count, field, rule);
+        Ok(shots)
+    };
+    let shots = funnel::whitw2::Shots {
+        cruise: shots("_cruiseProjectileKeys")?,
+        attached: shots("_funnelProjectileKeys")?,
+    };
+    // 3038B88 replaces the only method that launches it.
+    r.ignore(Unused::Native, &["_projectileKey"]);
+    let none = Data("require a projectile for each funnel");
+    let first = shots.cruise.first().cloned();
+    let first = first.ok_or_else(|| r.reject("_cruiseProjectileKeys", none))?;
+    let base = r.basic();
+    let base = shooter_of(r, Ok(ranged::Plain), base, Ok(first))?;
+    let rule = Abilities("require no projectile without a target");
+    r.check(
+        base.own.lost == Lost::Nowhere,
+        "_emitToInputPosWhenTargetIsInvalid",
+        rule,
+    );
+    Ok(Arc::new(funnel::whitw2::Wolves {
+        base,
+        shots: Arc::new(shots),
+        extra: r.truth("_useExtraActiveCntAbility")?,
+        radius: r.real("_projectileInitRadius")?,
+        clears: r.truth("_clearProjectilesWhenDetached")?,
     }))
 }
 /// 3126650 / 3127048: only create, pause and release effects; no random selection.

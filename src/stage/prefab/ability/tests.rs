@@ -570,6 +570,11 @@ fn shipped_component_readers() {
             1782122181183635773,
         ),
         (
+            "Whitw2Skill3FunnelRangedAttack",
+            "char_1038_whitw2",
+            -661545081116982979,
+        ),
+        (
             "MultiFunnelRemoteAttack",
             "char_4236_tmslot",
             3907710977921072333,

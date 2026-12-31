@@ -6,7 +6,9 @@ use crate::engine::ability::AbilityClass;
 use crate::engine::{BattleController, Fp, InstanceId, ObjectPtr};
 use crate::entity::{AbilityRef, Assignment, Effects, States};
 
+pub(in crate::parts) mod extra;
 pub(in crate::parts) mod remote;
+pub(in crate::parts) mod whitw2;
 
 /// CammouTrait and MultiFunnelTrait share the scale formula.
 #[derive(Debug)]
@@ -241,21 +243,58 @@ impl AbilityClass for Funnel {
 
 /// MultiFunnelsNormalAttack: an attack that sends its funnels at its input target.
 #[derive(Debug)]
-pub(crate) struct Funnels(pub Ranged<Plain>);
-/// m_activeCnt: how many of them take part.
-#[derive(Clone, Copy, Default)]
-struct Active(usize);
+pub(crate) struct Funnels {
+    pub base: Ranged<Plain>,
+    /// `_useExtraActiveCntAbility`
+    pub extra: bool,
+}
+#[derive(Clone, Default)]
+struct Active {
+    /// m_activeCnt: how many of them take part.
+    count: usize,
+    /// `cnt` + 1 of the assignment.
+    given: i32,
+    storage: Option<AbilityRef>,
+    /// Of a MultiFunnelRemoteAttack.
+    remote: bool,
+}
 fn active(b: &BattleController, a: &AbilityRef) -> Vec<AbilityRef> {
     let mut own = children(b, a);
-    own.truncate(b.ability(a).own.get::<Active>().0);
+    own.truncate(b.ability(a).own.get::<Active>().count);
     own
+}
+/// UpdateActiveCntIfAdded 302F484 and 302E878: only those that are new are attached.
+fn update(b: &mut BattleController, a: &AbilityRef) {
+    let (own, funnels) = (b.ability(a).own.get::<Active>(), children(b, a));
+    let (before, more) = (own.count, extra::count(b, own.storage.as_ref(), a));
+    let count = own.given.wrapping_add(more).max(0) as usize;
+    let count = count.min(funnels.len());
+    b.ability_mut(a).own.get_mut::<Active>().count = count;
+    let owner = b.ability_owner(a);
+    for funnel in funnels.get(before..count).unwrap_or_default() {
+        b.attach_ability(funnel, owner, b.unit(owner).dummy);
+    }
+}
+impl Funnels {
+    /// RuntimeAddActiveCnt 302F928.
+    fn join(b: &mut BattleController, a: &AbilityRef, more: i32) {
+        let owner = b.ability_owner(a);
+        for _ in 0..more {
+            let next = b.ability(a).own.get::<Active>().count;
+            let Some(funnel) = children(b, a).get(next).cloned() else {
+                return;
+            };
+            b.attach_ability(&funnel, owner, b.unit(owner).dummy);
+            b.ability_mut(a).own.get_mut::<Active>().count += 1;
+        }
+    }
 }
 impl AbilityClass for Funnels {
     fn base(&self) -> Option<&dyn AbilityClass> {
-        Some(&self.0)
+        Some(&self.base)
     }
     fn init_state(&self, own: &mut States) {
-        self.0.init_state(own);
+        self.base.init_state(own);
         own.add(Active::default());
     }
     /// 302F7AC asks the board of the assignment, not the one of the ability.
@@ -266,35 +305,45 @@ impl AbilityClass for Funnels {
         owner: InstanceId,
         data: &Assignment,
     ) {
-        self.0.set_data(b, a, owner, data);
-        let own = children(b, a);
-        let count = data.board.int("cnt").unwrap_or(0).saturating_add(1);
-        let count = (count.max(0) as usize).min(own.len());
-        *b.ability_mut(a).own.get_mut() = Active(count);
-        for funnel in &own {
+        self.base.set_data(b, a, owner, data);
+        let funnels = children(b, a);
+        let given = data.board.int("cnt").unwrap_or(0).saturating_add(1);
+        let own = b.ability_mut(a).own.get_mut::<Active>();
+        own.given = given;
+        own.count = (given.max(0) as usize).min(funnels.len());
+        for funnel in &funnels {
             b.give_ability(funnel, owner, data);
         }
     }
-    /// 302F108
+    /// 302F108 and 302E3D4
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
-        self.0.attach(b, a, owner, dummy);
+        self.base.attach(b, a, owner, dummy);
         for funnel in active(b, a) {
             b.attach_ability(&funnel, owner, dummy);
         }
+        if self.extra && b.is_character(owner) && !b.unit(owner).talents.is_empty() {
+            let storage = extra::storage(b, owner, true);
+            let own = b.ability_mut(a).own.get_mut::<Active>();
+            if own.storage.is_none() {
+                own.storage = storage;
+                update(b, a);
+            }
+        }
     }
-    /// 302F660
+    /// 302F660 and 302EA54
     fn detach(&self, b: &mut BattleController, a: &AbilityRef) {
-        self.0.detach(b, a);
+        self.base.detach(b, a);
         for funnel in active(b, a) {
             if b.ability(&funnel).cast.active {
                 b.interrupt_ability(&funnel);
             }
             b.detach_ability(&funnel);
         }
+        b.ability_mut(a).own.get_mut::<Active>().storage = None;
     }
     /// 302EF78
     fn cast_on_targets(&self, b: &mut BattleController, a: &AbilityRef, effects: &Effects) -> bool {
-        if !self.0.cast_on_targets(b, a, effects) {
+        if !self.base.cast_on_targets(b, a, effects) {
             return false;
         }
         for funnel in active(b, a) {

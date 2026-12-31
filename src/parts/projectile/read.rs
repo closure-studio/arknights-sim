@@ -73,6 +73,7 @@ pub(crate) enum ShotPart {
     TimeSwitch,
     TargetSwitch,
     TileSwitch,
+    StageSwitch,
     /// Its numbers go to the movement on the same object.
     Curves,
     /// It has colliders, which its body can turn.
@@ -292,7 +293,7 @@ impl Row<'_> {
         }
         Ok(own.shapes)
     }
-    fn options(&mut self) -> Result<Arc<OptionsData>> {
+    pub fn options(&mut self) -> Result<Arc<OptionsData>> {
         let mut options = None;
         self.below("_targetOptions", &mut |f| {
             options = Some(target_options(f)?);
@@ -956,14 +957,24 @@ pub(in crate::parts) fn single_funnel(r: &mut Row<'_>) -> Result<Arc<dyn Project
     Ok(Arc::new(super::funnel::FunnelHit {
         options: r.options()?,
         single: Some(r.truth("_waitFirstPeriod")?),
+        still: false,
     }))
 }
-pub(in crate::parts) fn funnel(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+pub(in crate::parts) fn funnel(r: &mut Row<'_>, still: bool) -> Result<Arc<dyn ProjectilePart>> {
     r.flags(Projectiles, &[("_waitFirstPeriod", 0)]);
     Ok(Arc::new(super::funnel::FunnelHit {
         options: r.options()?,
         single: None,
+        still,
     }))
+}
+pub(in crate::parts) fn hover(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::hover::Hover {
+        speed: r.real("_speed")?,
+        radius: r.real("_radius")?,
+        keeps: r.truth("_initKeepLastDirection")?,
+    };
+    r.movement(kind)
 }
 pub(in crate::parts) fn hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.hits(hit::Plain)

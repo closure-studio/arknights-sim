@@ -1241,6 +1241,7 @@ const BUILT: &[(&str, &str)] = &[
     ("ScalableAuraHitBehaviour", "Growing"),
     ("FunnelHitbehaviour", "FunnelHit"),
     ("MultiFunnelHitBehaviour", "FunnelHit"),
+    ("Whitw2S1HitBehaviour", "FunnelHit"),
     ("LaserHitBehaviour", "Laser"),
     ("MultiHitBehaviour", "Hits/Multi"),
     ("ParacurveMovement", "Movement/Paracurve"),
@@ -1271,13 +1272,7 @@ const BUILT: &[(&str, &str)] = &[
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 2] = [
-    (
-        "projectile_chr_whitw2_funnel_s1_1",
-        &["Whitw2S1HitBehaviour"],
-    ),
-    ("projectile_enemy_bdguad", &["BoomerHitBehaviour"]),
-];
+const LATER: [(&str, &[&str]); 1] = [("projectile_enemy_bdguad", &["BoomerHitBehaviour"])];
 
 /// No shipped projectile uses PullHitTargetBehaviour yet: see [`the_two_that_pull_are_read_with_the_fields_of_a_link`].
 const PULLS: [&str; 1] = ["PullHitTargetBehaviour"];
@@ -1437,9 +1432,14 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     // a behaviour.
     let parts = PROJECTILE_PARTS.iter().filter_map(|(name, part)| {
         use crate::parts::projectile::read::ShotPart::{
-            Curves, TargetSwitch, TileSwitch, TimeSwitch,
+            Curves, StageSwitch, TargetSwitch, TileSwitch, TimeSwitch,
         };
-        (!matches!(part, TimeSwitch | TargetSwitch | TileSwitch | Curves)).then_some(*name)
+        let beside = matches!(
+            part,
+            TimeSwitch | TargetSwitch | TileSwitch | StageSwitch | Curves
+        );
+        // It only is a child of the group of char_1038_whitw2: see parts::ability::tests::whitw2.
+        (!beside && *name != "HoveringInPlaceMovement").then_some(*name)
     });
     let mut own = Shipped::open();
     let known = |name: &&str| *name != NEW && !PULLS.contains(name);
@@ -1498,6 +1498,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_thorn2_s3",
         "projectile_chr_thorn2_s3_polygon",
         "projectile_chr_yukari_s1",
+        "projectile_chr_whitw2_funnel_s1_1",
         "projectile_chr_forcer_s2",
         "projectile_chr_cammou_funnel_s2",
         "projectile_chr_tmslot_funnel_s2_1_logic",
@@ -1671,7 +1672,7 @@ fn refused(why: std::result::Result<Arc<ProjectileData>, LoadError>) -> (String,
 }
 
 #[test]
-fn a0_only_an_unshared_selector_lender_can_omit_its_projectile() {
+fn a0_only_an_unshared_selector_lender_ignores_how_it_shoots() {
     let own = Shipped::open();
     let p = &own.prefabs;
     for (kind, key, name) in [
@@ -1713,8 +1714,22 @@ fn a0_only_an_unshared_selector_lender_can_omit_its_projectile() {
                 })
             })
         };
-        let id = read(record).unwrap();
-        let mut shared = record.clone();
+        let mut waits = record.clone();
+        let class = Some("RangedAttack");
+        for part in waits.as_array_mut().unwrap() {
+            if short(part[1].as_str().unwrap()) == "RangedAttack" {
+                let part = std::slice::from_mut(part);
+                set_field(
+                    &p.schema,
+                    part,
+                    class,
+                    "_waitForProjectileInvalid",
+                    json!(1),
+                );
+            }
+        }
+        let id = read(&waits).unwrap();
+        let mut shared = waits;
         set_field(
             &p.schema,
             shared.as_array_mut().unwrap(),
@@ -1723,15 +1738,12 @@ fn a0_only_an_unshared_selector_lender_can_omit_its_projectile() {
             json!([0, id]),
         );
         let why = read(&shared).unwrap_err().to_string();
-        assert!(
-            why.contains("_projectileKey") && why.contains("require the prefab"),
-            "{why}"
-        );
+        assert!(why.contains("_waitForProjectileInvalid"), "{why}");
     }
 }
 
 #[test]
-fn a0_only_an_attack_that_never_starts_can_omit_its_projectile() {
+fn a0_only_an_attack_that_never_starts_ignores_how_it_shoots() {
     let key = "enemy_1285_sgwlf";
     let why = |p: &PrefabData| {
         let log = Log::default();
@@ -1739,10 +1751,18 @@ fn a0_only_an_attack_that_never_starts_can_omit_its_projectile() {
         let mut modes = p.check_modes(key, graph, None);
         modes.remove(0).map(|why| why.to_string())
     };
-    assert_eq!(why(&LEVEL_INPUTS), None);
+    let waits = || {
+        let mut own = Shipped::open();
+        let field = ("RangedAttack", "_waitForProjectileInvalid");
+        own.set(AssetKind::Enemy, key, field, json!(1));
+        own
+    };
+    let mut own = waits();
+    decode_unit(&mut own.prefabs, key);
+    assert_eq!(why(&own.prefabs), None);
 
     // Any other trigger can start it.
-    let mut own = Shipped::open();
+    let mut own = waits();
     own.change(AssetKind::Enemy, key, |_, rows| {
         let mut rows = rows.iter_mut();
         let trigger = rows.find(|r| r[1] == "Torappu.Battle.NeverTrigger");
@@ -1750,10 +1770,11 @@ fn a0_only_an_attack_that_never_starts_can_omit_its_projectile() {
     });
     decode_unit(&mut own.prefabs, key);
     let text = why(&own.prefabs).unwrap();
-    assert!(text.contains("_attack._projectileKey"), "{text}");
+    let field = "_attack._waitForProjectileInvalid";
+    assert!(text.contains(field), "{text}");
 
     // The combat slot starts it without the trigger.
-    let mut own = Shipped::open();
+    let mut own = waits();
     own.change(AssetKind::Enemy, key, |own, rows| {
         let class = "Torappu.Battle.Abilities.RangedAttack";
         let attack = rows.iter().find(|r| r[1] == class).unwrap()[0].clone();
@@ -1762,7 +1783,7 @@ fn a0_only_an_attack_that_never_starts_can_omit_its_projectile() {
     });
     decode_unit(&mut own.prefabs, key);
     let text = why(&own.prefabs).unwrap();
-    assert!(text.contains("_projectileKey"), "{text}");
+    assert!(text.contains("_waitForProjectileInvalid"), "{text}");
 }
 
 #[test]

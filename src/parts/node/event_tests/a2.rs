@@ -267,8 +267,17 @@ fn a2_finish_buffs_of_every_enemy_by_id_respects_source_and_missing_source() {
     b.add_buff(e2, Some(other), make("blaze2_s_2[on_tile]"))
         .unwrap()
         .unwrap();
+    let from = b.trace().unwrap().len();
     assert!(b.run_actions(&all, None, BUFF, &mut s));
     assert!(!active(&b, e1, "blaze2_s_2[on_tile]") && !active(&b, e2, "blaze2_s_2[on_tile]"));
+    // 8DB7CC4 counts down: the enemy that came last loses its buff first.
+    let off = b.trace().unwrap()[from..].iter();
+    let off = off.filter_map(|row| match row.event {
+        crate::trace::Event::BuffOff { uid, .. } => Some(uid),
+        _ => None,
+    });
+    let newest_first = [e2, e1].map(|e| b.instance_uid(e));
+    assert_eq!(off.collect::<Vec<_>>(), newest_first);
 }
 
 #[test]
