@@ -85,8 +85,12 @@ impl Count {
         self.used -= amount;
         amount
     }
+    // 311FD00: the original count is not clamped.
+    pub(in crate::parts) fn max_count(&self) -> i32 {
+        (self.maximum + self.addition).max(1)
+    }
     fn limit(&self) -> Fp {
-        Fp::from((self.maximum + self.addition).max(1))
+        Fp::from(self.max_count())
     }
     pub fn progress(&self) -> Fp {
         let n = self.limit();

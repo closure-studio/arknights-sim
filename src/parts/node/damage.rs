@@ -342,6 +342,48 @@ struct Equalize {
     ratio: Option<f32>,
     skip: bool,
 }
+#[derive(Debug)]
+struct Exchange(Target, Target, u32);
+
+pub(in crate::parts) fn exchange(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Exchange(
+        target(n, "_sourceType")?,
+        target(n, "_targetType")?,
+        flag(n, "_isUndeadable", Modifier::DAMAGE_IS_UNDEADABLE_THIS_TIME)?
+            | flag(n, "_isSkipEvent", Modifier::SKIP_MODIFIER_EVENT)?,
+    )))
+}
+impl ActionNode for Exchange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    // 33317F0: prepare both changes before the first application can fire events.
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        use crate::parts::target::sort::hp_ratio;
+        let Some((a, c)) = b.action_target(s, self.0).zip(b.action_target(s, self.1)) else {
+            return false;
+        };
+        let change = |from, to| {
+            let delta = (hp_ratio(b, from) - hp_ratio(b, to)) * b.unit(to).max_hp();
+            let mut hp = Modifier::hp(delta, ObjectPtr::new(b, to));
+            hp.source = Some(ObjectPtr::new(b, from));
+            hp.flags |= self.2;
+            hp
+        };
+        let (mut first, mut second) = (change(c, a), change(a, c));
+        b.apply_modifier(a, &mut first, false);
+        b.apply_modifier(c, &mut second, false);
+        true
+    }
+}
+
 pub(in crate::parts) fn equalize(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let ratio = if n.bool("_useSourceHpRatio")? {
         n.ignore(Unused::Native, &["_hpRatio"]);

@@ -65,13 +65,25 @@ impl Ammunition {
         Some((a.clone(), *i))
     }
 
+    // 2A66354 / 2A664F8: both read m_progressSource, never currentProgressSource.
+    pub(in crate::parts) fn maximum(&self, b: &Battle, original: bool) -> i32 {
+        self.sources.first().map_or(0, |(_, a, i)| {
+            let counter = b.behaviour::<Count>(a, *i);
+            if original {
+                counter.maximum
+            } else {
+                counter.max_count()
+            }
+        })
+    }
+
     // 2A66414, 311FD00: only the sum across modes is capped.
     pub(in crate::parts) fn remaining(&self, b: &Battle) -> i32 {
         let Some((_, a, i)) = self.sources.first() else {
             return 0;
         };
         let main = b.behaviour::<Count>(a, *i);
-        let max = (main.maximum + main.addition).max(1);
+        let max = main.max_count();
         if !self.config.extra {
             return max - main.used;
         }
