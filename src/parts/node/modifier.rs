@@ -32,15 +32,16 @@ enum OnModifier {
     IsDamage,
     Resistance { mask: Option<u32>, fixed: f32 },
     Delta(TargetType, i32),
+    AssignDelta(TargetType, String),
 }
 
 pub(in crate::parts) fn is_damage(_: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(OnModifier::IsDamage))
 }
 
-pub(in crate::parts) fn real_delta(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+fn modifier_target(n: &mut Object<'_>) -> Result<TargetType> {
     use TargetType::*;
-    let target = one_of(
+    one_of(
         n,
         "_modifierTargetType",
         &[
@@ -51,7 +52,18 @@ pub(in crate::parts) fn real_delta(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
             ("LIFE_POINT", LifePoint),
         ],
         Data("require HP, SP, EP, COST or LIFE_POINT"),
-    )?;
+    )
+}
+
+pub(in crate::parts) fn assign_delta(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnModifier::AssignDelta(
+        modifier_target(n)?,
+        n.string("_blackboardKey")?.into(),
+    )))
+}
+
+pub(in crate::parts) fn real_delta(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let target = modifier_target(n)?;
     let op = crate::parts::target::tile::compare_type(n, "_condType")?;
     Ok(Box::new(OnModifier::Delta(target, op)))
 }
@@ -172,6 +184,13 @@ impl ActionNode for OnModifier {
                 }
                 let delta = b.fp(board, "damage_resistance", *fixed);
                 m.set_value((m.value() + delta).max(Fp::from(0)));
+            }
+            // 3279324
+            Self::AssignDelta(target, key) => {
+                if m.is_cancelled() || m.target_type() != *target || board.is_none() {
+                    return false;
+                }
+                b.write(board, key, BlackboardValue::Number(m.real_delta.as_float()));
             }
             // 32790EC: the recorded change includes shields and HP clamping.
             Self::Delta(target, op) => {

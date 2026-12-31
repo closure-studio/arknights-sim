@@ -22,6 +22,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 mod a1;
 mod a2;
 mod a3;
+mod a3_nodes;
 mod a4;
 mod a5;
 mod a6;

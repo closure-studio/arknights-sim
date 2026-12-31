@@ -1484,7 +1484,6 @@ mod tests {
                         let blockers: &[&str] = match key {
                             "char_249_mlyss" => &[
                                 expected,
-                                "SetTilesEnableOverlap",
                                 "FilterSubProfessionAttackType",
                                 "ReplaceAbilityDamageType",
                             ],
