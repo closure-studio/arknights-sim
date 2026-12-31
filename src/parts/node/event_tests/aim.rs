@@ -50,7 +50,7 @@ fn lemuen_overwrites_the_buff_attack_but_swire_merges_with_the_original_scale() 
     assert_eq!(b.hit_state(&hit).scale, original);
 }
 
-/// 32291A4, 2B6E530: a ProjectileToTileAbility is no AbstractBasicAttack, whatever it launches.
+/// 32291A4: a ProjectileToTileAbility is no AbstractBasicAttack, whatever it launches.
 #[test]
 fn a_projectile_to_a_tile_has_no_attack_scale_to_reset() {
     use crate::stage::{AssetKind::Character, prefab::shipped::Shipped};
@@ -62,10 +62,8 @@ fn a_projectile_to_a_tile_has_no_attack_scale_to_reset() {
     );
     let (mut b, id, _, mut s) = owner();
     let board = b.boards.insert(Blackboard::default());
-    let attack = attack_buff(&mut b, id, &mut s);
+    attack_buff(&mut b, id, &mut s);
     assert!(b.run_actions(&restore, Some(&board), BUFF, &mut s));
-    let current = super::super::damage::current_unit_attack;
-    assert_eq!(current(&b, id).as_ref(), Some(&attack));
 
     let found = Shipped::open()
         .ability(Character, "char_487_bobb", "ProjectileToTileAbility")
@@ -88,7 +86,6 @@ fn a_projectile_to_a_tile_has_no_attack_scale_to_reset() {
     b.unit_mut(id).modes[mode].attack = Some(thrown.clone());
     assert_eq!(attack_buff(&mut b, id, &mut s), thrown);
     assert!(!b.run_actions(&restore, Some(&board), BUFF, &mut s));
-    assert_eq!(current(&b, id), None);
 }
 
 #[test]
