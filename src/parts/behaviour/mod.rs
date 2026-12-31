@@ -5,6 +5,7 @@ pub(crate) mod counter;
 pub(crate) mod decay;
 pub(crate) mod effect;
 pub(crate) mod extra;
+pub(crate) mod grid_range;
 pub(crate) mod scale;
 pub(crate) mod shared;
 pub(crate) mod variable;

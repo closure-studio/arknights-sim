@@ -12,6 +12,8 @@ mod cross_tile_range;
 pub(in crate::parts) use cross_tile_range::{cross, cross_distance};
 mod foam;
 pub(in crate::parts) use foam::foam;
+mod polygon;
+pub(in crate::parts) use polygon::{enclose, polygon};
 
 #[derive(Debug)]
 struct Dminon(bool);

@@ -4,13 +4,20 @@ use crate::engine::{Arg, BattleController, BattleEvent, BuffId, Fp};
 use crate::entity::{AbilityEvent, AbilityRef, PartState};
 use crate::parts::ability::charge;
 
-/// BehaviourLink 313F828 and TriggerExtraBehaviours 314DDE0 forward only OnEvent.
+/// BehaviourLink 313F828, TriggerExtraBehaviours 314DDE0 and AbilityBehaviourEventLink 26968F4 forward
+/// only OnEvent; the last one only the events that it lists.
 #[derive(Debug)]
-pub(crate) struct Link(pub Vec<i64>);
+pub(crate) struct Link {
+    pub counters: Vec<i64>,
+    pub only: Option<Vec<AbilityEvent>>,
+}
 
 impl BehaviourClass for Link {
     fn event(&self, b: &mut BattleController, a: &AbilityRef, _: usize, event: AbilityEvent) {
-        for &path in &self.0 {
+        if self.only.as_ref().is_some_and(|own| !own.contains(&event)) {
+            return;
+        }
+        for &path in &self.counters {
             let parts = &b.unit(b.ability_owner(a)).parts;
             let Some(host) = parts.iter().find(|p| b.ability(p).path == path).cloned() else {
                 continue;

@@ -23,6 +23,7 @@ pub(crate) mod paint;
 pub(crate) mod pollute;
 pub(super) mod rope;
 pub(crate) mod shadow;
+pub(crate) mod shooting;
 mod sight;
 #[cfg(test)]
 mod tests;

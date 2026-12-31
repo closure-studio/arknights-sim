@@ -1,5 +1,7 @@
 //! The classes of projectiles and of their parts (chapter 27 of P5_BATTLE_FRAMEWORK.md). The registry has a
 //! line for each.
+#[cfg(test)]
+mod a3_tests;
 pub(crate) mod action;
 pub(crate) mod aura;
 #[cfg(test)]
@@ -9,17 +11,21 @@ mod b5_tests;
 pub(crate) mod bounce;
 pub(crate) mod cache_atk;
 pub(crate) mod class;
+mod condition;
 pub(crate) mod extra;
 pub(crate) mod funnel;
 pub(crate) mod hit;
+mod keyframes;
 pub(crate) mod movement;
 pub(super) mod phenxi;
+pub(crate) mod polygon;
 pub(crate) mod pull;
 #[cfg(test)]
 mod r3_w3;
 pub(super) mod random_hit_effect_behaviour;
 pub(crate) mod read;
 pub(crate) mod selector;
+pub(super) mod shooting_scale;
 pub(super) mod time_scale;
 #[cfg(test)]
 mod w3_tests;

@@ -112,6 +112,7 @@ pub(crate) trait AbilityRow: Fields {
     /// Gives it the range on its object.
     fn range(&mut self) -> Result<()>;
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
+    fn target_ranges(&mut self, name: &'static str) -> Result<Vec<crate::entity::RangeId>>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
     /// Host paths of the referenced counters, in event delivery order.
@@ -1608,7 +1609,22 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(counter::Link(r.linked_counters()?)))
+    Ok(Arc::new(counter::Link {
+        counters: r.linked_counters()?,
+        only: None,
+    }))
+}
+pub(in crate::parts) fn event_link(r: &mut Row<'_>) -> Result<Behaviour> {
+    let key = "_eventToLink";
+    let events = r.numbers(key)?.into_iter().map(|n| {
+        let event = AbilityEvent::ALL.get(n as usize).copied();
+        event.ok_or_else(|| r.reject(key, Data("require AbilityStandard events from 0 to 8")))
+    });
+    let only = Some(events.collect::<Result<_>>()?);
+    Ok(Arc::new(counter::Link {
+        counters: r.linked_counters()?,
+        only,
+    }))
 }
 pub(in crate::parts) fn pulls_cast(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(crate::parts::projectile::pull::PullsCast {
@@ -2052,14 +2068,15 @@ fn shown_effects(r: &mut Row<'_>, fields: &[&'static str]) -> Result<()> {
     }
     Ok(())
 }
-/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing.
+/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing themselves.
 pub(in crate::parts) fn shared_tiles(r: &mut Row<'_>) -> Result<Class> {
-    r.ignore(
-        Unused::Battle,
-        &["_showEffectWhenAttach", "_effectInterval"],
-    );
+    r.ignore(Unused::Battle, &["_effectInterval"]);
     shown_effects(r, &["_tileEffectKey"])?;
-    Ok(Arc::new(aura::tiles::Shared(contact(r, false)?)))
+    let shows = r.truth("_showEffectWhenAttach")? && r.word("_tileEffectKey")?.is_some();
+    Ok(Arc::new(aura::tiles::Shared {
+        aura: contact(r, false)?,
+        shows,
+    }))
 }
 /// FoamSpreadAuraAbility, whose effects on its tiles (307BAE4) draw nothing.
 pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
@@ -2154,6 +2171,29 @@ pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
         origin: r.truth("_updateOriginTile")?,
         attach: r.truth("_bindOnAttach")?,
         clear: r.truth("_clearCollidersOnDetach")?,
+    }))
+}
+/// SharedBlackboardGridRangeBehaviour.
+pub(in crate::parts) fn grid_range(r: &mut Row<'_>) -> Result<Behaviour> {
+    let ranges = r.target_ranges("_targetRanges")?;
+    if ranges.is_empty() {
+        // 314B1CC takes those below its object.
+        return Err(r.reject("_targetRanges", Data("require a local range")));
+    }
+    // 314C2FC tells of a change whatever this says; one outside of the attack range changes nothing.
+    r.ignore(Unused::Native, &["_notifyAttackRangeChanged"]);
+    Ok(Arc::new(crate::parts::behaviour::grid_range::GridRange {
+        ranges,
+        enable: r.text("_enableBBKey")?,
+        row: r.text("_rowBBKey")?,
+        col: r.text("_colBBKey")?,
+        direction: r.text("_sharedBlackboardLocatedDirBBKey")?,
+        replaced: (
+            r.text("_replacedRangeIdKey")?,
+            r.text("_defaultRangeId")?.into(),
+        ),
+        refresh: r.truth("_refreshOnAttach")?,
+        attack: r.truth("_useAttackRangeInsteadOfRangeId")?,
     }))
 }
 pub(in crate::parts) fn extra_passive(r: &mut Row<'_>) -> Result<Behaviour> {
@@ -2703,9 +2743,16 @@ pub(in crate::parts) fn adjacent_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Checke
     }))
 }
 pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
-    Ok(Arc::new(checker::HasBuff {
+    Ok(Arc::new(checker::HasBuff::One {
         key: r.text("_buffKey")?,
         exclude: r.truth("_excludeBuff")?,
+    }))
+}
+pub(in crate::parts) fn buff_count(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(checker::HasBuff::Count {
+        keys: r.words("_buffKeys")?,
+        min: r.whole("_minCount")?,
+        max: r.whole("_maxCount")?,
     }))
 }
 pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {
@@ -2820,6 +2867,13 @@ pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
         dead: r.truth("_includeDeadTargets")?,
         managed: r.truth("_manageProjectileByOwner")?,
         only_input: r.truth("_onlyToInputTarget")?,
+    }))
+}
+/// PolygonProjectileToTile
+pub(in crate::parts) fn polygon_emitter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(run::PolygonEmitter {
+        shot: r.shot()?,
+        mount: r.mount()?,
     }))
 }
 /// MultiHitUberEffectEmitter

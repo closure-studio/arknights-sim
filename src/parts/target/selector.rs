@@ -495,6 +495,12 @@ enum Filter {
     },
     Name(String),
     GlobalBuff(String),
+    Healable(String),
+    Caused {
+        recorder: String,
+        limit: usize,
+        characters: bool,
+    },
     Blocker,
     Extra {
         count: i32,
@@ -814,6 +820,23 @@ pub(in crate::parts) fn by_id(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClas
         Filter::Name(f.word("_filterID")?.unwrap_or_default()),
     )))
 }
+/// Kalts2Selector: who cannot be healed is no target, except Mon3tr.
+pub(in crate::parts) fn kalts2(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::Healable(f.word("_mon3terId")?.unwrap_or_default()),
+    )))
+}
+pub(in crate::parts) fn caused_damage(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::Caused {
+            recorder: f.word("_damageRecorderBuffKey")?.unwrap_or_default(),
+            limit: f.whole("_maxTargetNum")?.max(0) as usize,
+            characters: f.truth("_characterOnly")?,
+        },
+    )))
+}
 pub(in crate::parts) fn global_buff(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(
         Advanced::read(f)?,
@@ -887,6 +910,12 @@ impl SelectorClass for Plain {
             return Some(first.into_iter().collect());
         }
         let mut found = b.search_range(s, at)?;
+        // 2B0E870: whatever the options say of heal-free targets.
+        if let Filter::Healable(spared) = &self.1 {
+            found.retain(|&id| {
+                !b.unit(id).has(crate::entity::Flag::HealFree) || b.unit_key(id) == spared
+            });
+        }
         self.post_filter(b, s, &mut found);
         if let Some(first) = first {
             found.retain(|&id| id != first);
@@ -1091,7 +1120,50 @@ impl SelectorClass for Plain {
             });
         }
         self.0.post_filter(battle, own, found);
+        // 2B1E09C: after the ordinary sort and limit.
+        if let Filter::Caused {
+            recorder,
+            limit,
+            characters,
+        } = &self.1
+        {
+            if *characters {
+                found.retain(|&id| battle.is_character(id));
+            }
+            let owner = battle.selector(own).owner.lock(battle);
+            if let Some(owner) = owner.filter(|&id| battle.is_enemy(id)) {
+                by_caused_damage(battle, owner, recorder, found, *limit, |_| false);
+            }
+        }
     }
+}
+
+/// Comparators 2B22A08 and 2B1E740: the damage that the buff `recorder` of the owner has noted, then taunt and
+/// hatred. Without the buff there is neither an order nor a limit.
+fn by_caused_damage(
+    b: &BattleController,
+    owner: InstanceId,
+    recorder: &str,
+    found: &mut Vec<InstanceId>,
+    limit: usize,
+    low: impl Fn(InstanceId) -> bool,
+) {
+    let Some(buff) = b.enabled_buffs(owner, recorder, By::Anyone).next() else {
+        return;
+    };
+    let board = b.unit(owner).buffs.board(buff.uid);
+    found.sort_by_key(|&id| {
+        let damage = if b.is_character(id) {
+            b.fp(board, &b.instance_uid(id).to_string(), 0.)
+        } else {
+            Fp::default()
+        };
+        (
+            low(id),
+            std::cmp::Reverse((damage, b.unit(id).taunt(), b.hatred(id))),
+        )
+    });
+    found.truncate(limit);
 }
 
 // 2ABB6BC: ListSet<Entity> keeps the object itself, not an allocation UID.
@@ -1917,26 +1989,10 @@ impl SelectorClass for Empgrd {
         if !b.is_enemy(owner) {
             return;
         }
-        let Some(buff) = b.enabled_buffs(owner, &self.recorder, By::Anyone).next() else {
-            return;
-        };
-        let board = b.unit(owner).buffs.board(buff.uid);
-        found.sort_by_key(|&id| {
-            let low = self
-                .low
-                .as_ref()
-                .is_some_and(|key| b.enabled_buffs(id, key, By::Anyone).next().is_some());
-            let damage = if b.is_character(id) {
-                b.fp(board, &b.instance_uid(id).to_string(), 0.)
-            } else {
-                Fp::default()
-            };
-            (
-                low,
-                std::cmp::Reverse((damage, b.unit(id).taunt(), b.hatred(id))),
-            )
+        by_caused_damage(b, owner, &self.recorder, found, self.limit, |id| {
+            let key = self.low.as_ref();
+            key.is_some_and(|key| b.enabled_buffs(id, key, By::Anyone).next().is_some())
         });
-        found.truncate(self.limit);
     }
 }
 

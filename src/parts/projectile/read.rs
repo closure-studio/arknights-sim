@@ -1,9 +1,10 @@
 //! Reads the classes and the parts of a projectile. What only its prefab knows it asks a [`ShotRow`] for.
 use super::class::{Bounce, Lasso, Life, LifeType, Link, Simple};
 use super::hit::{self, Around, Hit, Hits, Multi, Scaled};
+use super::keyframes::Keyframes;
 use super::movement::{
     Advanced, AttachTo, Bounced, Flight, Heading, MoveType, Movement, Moving, Paracurve, Reset,
-    Spread, Turn, grid,
+    Spread, Turn, course::Curves, grid,
 };
 use super::pull::{Net, Part, PullsTarget};
 use super::selector::{self, Scattered, Selected, Selects, Tiles};
@@ -48,6 +49,8 @@ pub(crate) trait ShotRow: Fields {
     fn buffs(&mut self, field: &'static str) -> Result<crate::engine::ability::BuffList>;
     /// Its `_actions`.
     fn actions(&mut self) -> Result<ActionList>;
+    /// The FuncCurveMovementData on its object.
+    fn curves(&self) -> Result<Curves>;
     /// The table with the forces of a pull.
     fn pull_forces(&self) -> Result<Forces>;
     /// The projectile that it launches by itself.
@@ -66,6 +69,9 @@ pub(crate) enum ShotPart {
     /// A group reads its child components and controller through their prefab references.
     Group,
     TimeSwitch,
+    TileSwitch,
+    /// Its numbers go to the movement on the same object.
+    Curves,
     /// It has colliders, which its body can turn.
     Shaped(PartReader),
     /// It is a movement that goes on to the next target of a BounceHitBehaviour.
@@ -204,8 +210,10 @@ impl Row<'_> {
             3 => MoveType::Line,
             4 => MoveType::Direction,
             5 => MoveType::Distance,
+            8 => MoveType::Along(Arc::new(self.curves()?)),
+            9 => MoveType::ToTarget(Arc::new(self.curves()?)),
             _ => {
-                let rule = Projectiles("require no movement by a function: P6");
+                let rule = Projectiles("require no wave and no spiral: P6");
                 return Err(self.reject("_moveType", rule));
             }
         };
@@ -349,6 +357,17 @@ pub(in crate::parts) fn bounce(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClas
     Ok(Arc::new(Bounce(r.life(false)?)))
 }
 pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(simple_fields(r)?))
+}
+/// Thorn2ExtraProjectile, which adds no field.
+pub(in crate::parts) fn thorn2_extra(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(super::extra::Extra(simple_fields(r)?)))
+}
+/// Thorn2PolygonProjectile, which adds none either.
+pub(in crate::parts) fn thorn2_polygon(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(super::polygon::Polygon(simple_fields(r)?)))
+}
+fn simple_fields(r: &mut Row<'_>) -> Result<Simple> {
     let key = r.word("_maxHitNumBBKey")?;
     // 29F0414: an empty one means `max_target`.
     let key = key.unwrap_or_else(|| "max_target".into());
@@ -357,7 +376,7 @@ pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClas
         r.truth("_limitedMaxHitNumToSourceBlockedCnt")?,
         r.truth("_allowZeroBlockCntLimit")?,
     );
-    Ok(Arc::new(Simple {
+    Ok(Simple {
         life: r.given_life()?,
         hits: (r.life_type("_hitNumType")?, r.whole("_maxHitNum")?),
         hits_key: from_board.then_some(key),
@@ -368,7 +387,7 @@ pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClas
         forces_at_end: r.truth("_alwaysHitTraceTargetInTheEnd")?,
         forces_on_reach: r.truth("_alwaysHitTraceTargetWhenReached")?,
         reaches_at_end: r.truth("_alwaysReachInTheEnd")?,
-    }))
+    })
 }
 fn link(r: &mut Row<'_>) -> Result<Link> {
     let (split, times) = (r.truth("_splitDamage")?, r.whole("_maxHitTimes")?);
@@ -713,8 +732,22 @@ pub(in crate::parts) fn scan_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
     }))
 }
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
-    let kind = r.advanced()?;
-    r.movement(kind)
+    Ok(plain(r)?)
+}
+/// An AdvancedMovement by its own class.
+pub(crate) fn plain(r: &mut Row<'_>) -> Result<Arc<Movement<Advanced>>> {
+    let (kind, flight) = (r.advanced()?, r.flight()?);
+    Ok(Arc::new(Movement { flight, kind }))
+}
+/// 2EDE360 and 2EDE3B0: a serialized curve is never null, so it never is their default.
+pub(crate) fn curves(d: &mut dyn Fields) -> Result<Curves> {
+    let mut one = |curve, scale| Ok((Keyframes::read(d, curve, true)?, d.real(scale)?));
+    Ok(Curves {
+        speed: one("_curve", "_speed")?,
+        offset: one("_offsetCurve", "_offsetScale")?,
+        height: one("_zOffsetCurve", "_zOffsetScale")?,
+        distance: d.real("_distanceX")?,
+    })
 }
 pub(in crate::parts) fn token_relay(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = super::movement::TokenRelay {
@@ -812,21 +845,21 @@ pub(in crate::parts) fn clemnt(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
         eps: r.real("_hitEps")?,
     }))
 }
+fn fixed(r: &mut Row<'_>, name: &'static str) -> Result<Fp> {
+    let mut raw = 0;
+    r.below(name, &mut |f| {
+        raw = f.wide("_serializedValue")?;
+        Ok(())
+    })?;
+    Ok(Fp::from_raw(raw))
+}
 pub(in crate::parts) fn yato(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let own = r.choice(false)?;
-    let mut fixed = |name| {
-        let mut raw = 0;
-        r.below(name, &mut |f| {
-            raw = f.wide("_serializedValue")?;
-            Ok(())
-        })?;
-        Ok(Fp::from_raw(raw))
-    };
     let reach = selector::yato::Reach {
-        least: fixed("_minDistance")?,
-        most: fixed("_maxDistance")?,
-        interval: fixed("_intervalDistance")?,
-        unit: fixed("_extandUnit")?,
+        least: fixed(r, "_minDistance")?,
+        most: fixed(r, "_maxDistance")?,
+        interval: fixed(r, "_intervalDistance")?,
+        unit: fixed(r, "_extandUnit")?,
     };
     Ok(Arc::new(selector::yato::Extending { own, reach }))
 }
@@ -1055,6 +1088,46 @@ pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
 }
+fn allied(r: &mut Row<'_>) -> Result<super::polygon::Allied> {
+    let allies = r.search("_allySelector", false)?;
+    // 2EBF1F4 asks it without a check.
+    allies
+        .map(super::polygon::Allied)
+        .ok_or_else(|| r.reject("_allySelector", Data("require a selector")))
+}
+pub(in crate::parts) fn selects_enclosed(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.ignore(Unused::Battle, &["_audioSignal"]);
+    let kind = super::polygon::Enclosing(allied(r)?);
+    r.selects(kind, false)
+}
+pub(in crate::parts) fn increase_by_time(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // 2EB5D14 scales the object itself.
+    let field = "_syncProjectileScaleBbKey";
+    let scaled = r.word(field)?.is_some_and(|key| !key.is_empty());
+    r.check(
+        !scaled,
+        field,
+        Projectiles("require no scale from its board: P6"),
+    );
+    let mut groups = Vec::new();
+    r.each("_bbGroups", &mut |f| {
+        let mut key = |name| Ok(f.word(name)?.unwrap_or_default());
+        groups.push([
+            key("blackboardKey")?,
+            key("increaseValueKey")?,
+            key("maxValueKey")?,
+        ]);
+        Ok(())
+    })?;
+    Ok(Arc::new(super::polygon::Increase {
+        groups,
+        after_reach: r.truth("_onlyIncreaseReached")?,
+        interval: (
+            r.word("_intervalKey")?.unwrap_or_default(),
+            r.real("_interval")?,
+        ),
+    }))
+}
 pub(in crate::parts) fn force_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let force = r.truth("_forceHit")?;
     r.selects(selector::Force(force), false)
@@ -1117,6 +1190,45 @@ pub(in crate::parts) fn snapshot(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
         range: r.range("_targetRange")?,
         reanchor: r.truth("_reanchorWhenMoved")?,
     }))
+}
+/// SourceGraphicFollowBehaviour (cs 1043225): 2EC44FC shows its source in the place of the projectile.
+pub(in crate::parts) fn graphic_follow(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // 2BD0230 → 2BAF888: Unit.OnLateTick turns the follower, once its animator has ticked.
+    let turns = r.truth("_faceToMoveDirection")?;
+    let rule = Projectiles("require the late tick of a unit");
+    r.check(!turns, "_faceToMoveDirection", rule);
+    r.ignore(
+        Unused::Battle,
+        &["_follower", "_priority", "_policy", "_restoreOnEnd"],
+    );
+    Ok(Arc::new(super::Shown))
+}
+pub(in crate::parts) fn reach_condition(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let on = r.whole("_reachOn")?;
+    let distance = if on & 1 != 0 {
+        Some(fixed(r, "_distanceMax")?)
+    } else {
+        r.ignore(Unused::Native, &["_distanceMax"]);
+        None
+    };
+    let mut options = None;
+    if on & 4 != 0 {
+        r.below("_options", &mut |f| {
+            options = Some(crate::parts::target::tile::Options::read(f)?);
+            Ok(())
+        })?;
+    } else {
+        r.ignore(Unused::Native, &["_options"]);
+    }
+    Ok(Arc::new(super::condition::Reach {
+        distance,
+        highland: on & 2 != 0,
+        options,
+        leaves_first: r.truth("_ignoreInitialTile")?,
+    }))
+}
+pub(in crate::parts) fn with_skill(_: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::condition::WithSkill))
 }
 pub(in crate::parts) fn respawn(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let range = r.range("_targetRange")?;
