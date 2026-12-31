@@ -953,6 +953,8 @@ nodes! {
     ("ModifyAbilityAttackTime", super::node::values::attack_time),
     ("ModifyAbilityBlackboard", super::node::values::modify),
     ("ModifyAbilityBlackboardAndCast", super::node::values::modify_and_cast),
+    ("AddFunnelAbilityActiveCnt", super::node::whitw2::add_funnels),
+    ("Whitw2Skill3EmitFunnelProjectile", super::node::whitw2::attach_wolf),
     ("ModifyFunnelMaxAtkScaleMultiplier", super::node::values::funnel),
     ("ResetAbilityAtkScale", super::node::values::reset_scale),
     ("ResetBuffAbilityAtkScaleWithBuffCnt", super::node::values::buff_scale),
@@ -1605,7 +1607,11 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     (
         "MultiFunnelExtraActiveCntAbility",
-        Ability(ability::passive),
+        Ability(ability::extra_funnels),
+    ),
+    (
+        "Whitw2Skill3FunnelRangedAttack",
+        Scaled(ability::wolves, "atk_scale"),
     ),
     (
         "MultiFunnelNormalAttack",
@@ -1886,6 +1892,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("MovementSwitchControllerAglna2", ShotPart::TileSwitch),
     ("FuncCurveMovementData", ShotPart::Curves),
     ("MovementSwitchControllerOblvns", ShotPart::TargetSwitch),
+    ("MovementSwitchControllerForWhitw2", ShotPart::StageSwitch),
     ("FarthestPointMovement", Acts(projectile::farthest)),
     ("TargetTileLRFarthestMovement", Acts(projectile::edges)),
     (
@@ -1977,7 +1984,15 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("HarpoonRenderer", Shown),
     ("HitBehaviour", Shaped(projectile::hit)),
     ("FunnelHitbehaviour", Acts(projectile::single_funnel)),
-    ("MultiFunnelHitBehaviour", Acts(projectile::funnel)),
+    (
+        "MultiFunnelHitBehaviour",
+        Acts(|r| projectile::funnel(r, false)),
+    ),
+    (
+        "Whitw2S1HitBehaviour",
+        Acts(|r| projectile::funnel(r, true)),
+    ),
+    ("HoveringInPlaceMovement", Acts(projectile::hover)),
     ("LaserHitBehaviour", Shaped(projectile::laser)),
     ("MultiHitBehaviour", Shaped(projectile::multi)),
     ("ParacurveMovement", Acts(projectile::paracurve)),

@@ -1,6 +1,6 @@
 //! Remote funnel attacks and the per-trait data of the projectiles they send out.
 use super::super::ranged::{Plain, Ranged};
-use super::{Combo, Funnels, Streak, active};
+use super::{Active, Combo, Funnels, Streak, active};
 use crate::engine::ability::AbilityClass;
 use crate::engine::{BattleController as Battle, Fp, InstanceId, Listener, UnitEvent};
 use crate::entity::{AbilityRef, Assignment, Effects, States};
@@ -192,6 +192,8 @@ fn busy(b: &mut Battle, talent: &AbilityRef, launcher: &AbilityRef, casting: boo
 #[derive(Debug)]
 pub(crate) struct Remote {
     pub base: Funnels,
+    /// `_alwaysUseFunnelSelector`: its funnels look for targets of their own in every tick, and never follow its cast.
+    pub alone: bool,
 }
 
 fn send(b: &mut Battle, a: &AbilityRef, casting: bool) {
@@ -218,18 +220,22 @@ impl AbilityClass for Remote {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)
     }
-    /// 302DD14
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.get_mut::<Active>().remote = true;
+    }
+    /// 302DD14, 302DDEC
     fn cast_on_targets(&self, b: &mut Battle, a: &AbilityRef, effects: &Effects) -> bool {
-        let ok = self.base.0.cast_on_targets(b, a, effects);
-        if ok {
+        let ok = self.base.base.cast_on_targets(b, a, effects);
+        if ok && !self.alone {
             send(b, a, true);
         }
         ok
     }
-    /// 302ECF4 / 3E6E8EC
+    /// 302ECF4 / 3E6E8EC, 302ED78
     fn tick_ability(&self, b: &mut Battle, a: &AbilityRef, dt: Fp) {
         self.base.tick_ability(b, a, dt);
-        if ready_without_attack(b, a) {
+        if self.alone || ready_without_attack(b, a) {
             send(b, a, false);
         }
     }

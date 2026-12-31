@@ -5,6 +5,7 @@ use crate::engine::{
 };
 use crate::entity::{AbilityRef, Aim, PartRef, States};
 use crate::parts::ability::funnel::{self, remote};
+use crate::parts::node::condition::stays_still;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -12,6 +13,8 @@ pub(crate) struct FunnelHit {
     pub options: Arc<OptionsData>,
     /// `_waitFirstPeriod` of FunnelHitbehaviour; MultiFunnelHitBehaviour uses its own clock.
     pub single: Option<bool>,
+    /// Whitw2S1HitBehaviour stays only on an enemy that stands still.
+    pub still: bool,
 }
 
 #[derive(Clone)]
@@ -78,13 +81,15 @@ impl ProjectilePart for FunnelHit {
         own.options = Some(options);
         own.talent = talent;
     }
-    /// 2EA7CD8 / 2EA7E10 and 2EAEA9C / 2EAF0D4: verify the trace without searching again.
+    /// 2EA7CD8 / 2EA7E10, 2EAEA9C / 2EAF0D4 and 2ECE5F4: verify the trace without searching again.
     fn tick(&self, b: &mut Battle, me: PartRef, dt: Fp) {
         let id = me.projectile;
         let options = &b.shot_part::<Flight>(me).options;
         let valid = b
             .shot_target(id)
             .is_some_and(|t| b.alive(t) && options.as_ref().is_some_and(|o| o.verify(b, t)));
+        let moves = |t| b.is_enemy(t) && !stays_still(b, t);
+        let valid = valid && !(self.still && b.shot_target(id).is_some_and(moves));
         if !valid || !b.shot_source(id).is_some_and(|s| b.alive(s)) {
             stop(b, me, self.single.is_none());
             // 2EA7D74 falls through to hasReached, even after Stop.
