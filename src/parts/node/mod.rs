@@ -456,6 +456,32 @@ impl<'a> Templates<'a> {
         Ok(())
     }
 
+    // 327F30C/31C17D4 borrow the selector. TriggerAbility (33027EC) can instead cast by name.
+    pub(crate) fn selector_only(&self, name: &str) -> bool {
+        fn check(v: &Value, name: &str, found: &mut bool) -> bool {
+            match v {
+                Value::Object(o) => {
+                    let borrow = matches!(
+                        o.get("$type").and_then(Value::as_str).map(node_name),
+                        Some("EmitProjectileUseAbilitySelector" | "CreateBuffUseAbilitySelector")
+                    );
+                    o.iter().all(|(k, value)| {
+                        if borrow && k == "_abilityName" && value == name {
+                            *found = true;
+                            true
+                        } else {
+                            check(value, name, found)
+                        }
+                    })
+                }
+                Value::Array(items) => items.iter().all(|v| check(v, name, found)),
+                _ => v != name,
+            }
+        }
+        let mut found = false;
+        self.raw.values().all(|v| check(v, name, &mut found)) && found
+    }
+
     fn has(&self, name: &str) -> bool {
         self.raw.contains_key(name)
     }

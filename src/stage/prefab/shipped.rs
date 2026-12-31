@@ -1552,6 +1552,66 @@ fn refused(why: std::result::Result<Arc<ProjectileData>, LoadError>) -> (String,
 }
 
 #[test]
+fn a0_only_an_unshared_selector_lender_can_omit_its_projectile() {
+    let own = Shipped::open();
+    let p = &own.prefabs;
+    for (kind, key, name) in [
+        (AssetKind::Token, "trap_148_amblls", "DamageAmy"),
+        (AssetKind::Enemy, "enemy_1559_vtlionk", "s2range"),
+        (AssetKind::Enemy, "enemy_9032_aclionk", "s2range"),
+    ] {
+        let log = Log::default();
+        let record = p.value(&log, kind, key).unwrap().unwrap();
+        let graph = p.graph(&log, key).unwrap();
+        let read = |record: &Value| {
+            let board = Blackboard::default();
+            own.reads(&[record], &board, |f, user, templates| {
+                p.with_hierarchy(user.log, record, |h| {
+                    let (&index, _) = h
+                        .components
+                        .iter()
+                        .find(|(_, c)| {
+                            h.nodes[c.owner].name == name && short(c.name) == "RangedAttack"
+                        })
+                        .unwrap();
+                    let mut parts = Components::unit(h, graph);
+                    let mut src = Sources {
+                        hierarchy: h,
+                        searches: &mut Searches::default(),
+                        prefabs: p,
+                        board: &board,
+                        user,
+                        templates: Some(templates),
+                        clips: None,
+                        hooks: &[],
+                        skill: None,
+                    };
+                    let id = parts.read(f, &mut src, index)?;
+                    let spec = &parts.specs[id.0];
+                    assert_eq!(&*spec.meta.name, name);
+                    assert!(spec.selector.is_some());
+                    Ok(spec.path)
+                })
+            })
+        };
+        let id = read(record).unwrap();
+        let mut shared = record.clone();
+        set_field(
+            &p.schema,
+            shared.as_array_mut().unwrap(),
+            None,
+            "_attack",
+            json!([0, id]),
+        );
+        let why = read(&shared).unwrap_err().to_string();
+        assert!(
+            why.contains("_projectileKey") && why.contains("require the prefab"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn a0_draw_free_tile_and_delayed_projectile_effects() {
     let mut own = Shipped::open();
     let from = (

@@ -626,7 +626,8 @@ impl PrefabData {
                         fighter.bake(&h, Field::root(log, file, &data.value))?;
                     }
                     let mut bundle = record.bundle.as_deref();
-                    tree = colliders::Tree::read(self, &h, key, kind, Some(&graph)).map_err(fail)?;
+                    tree =
+                        colliders::Tree::read(self, &h, key, kind, Some(&graph)).map_err(fail)?;
                     fighter.unit(&h, &graph, kind);
                     if kind == Enemy || fighter.local_graphic && fighter.trap_skin.is_none() {
                         fighter.graphic(&h, false, self, bundle);
