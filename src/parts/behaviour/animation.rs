@@ -1,7 +1,7 @@
 //! ThreePartChannelingAnimation runs on the behaviour's own coroutine host (3113858).
 use crate::engine::ability::BehaviourClass;
 use crate::engine::{
-    Arg, BattleController, By, CoroutineId, InstanceId, Listener, Routine, Step, UnitEvent,
+    Arg, BattleController, By, CoroutineId, Fp, InstanceId, Listener, Routine, Step, UnitEvent,
     wait_for_fixed_seconds, wait_while_for_fixed_seconds,
 };
 use crate::entity::{
@@ -203,6 +203,10 @@ struct Sequence {
     middle: f32,
     end: f32,
     finished: bool,
+    /// `_earlyFinishEndIdleAnimation`.
+    early: bool,
+    /// m_playTime: when the wait for the end of the cast began, then how long it took.
+    waited: Fp,
     listeners: Vec<(UnitEvent, Listener)>,
 }
 impl Channeling {
@@ -247,6 +251,9 @@ impl Channeling {
                             b.play_scaled_ability_clip(&me, &keys[1], 1.);
                         }
                         if class.wait_finish {
+                            // 3114A1C
+                            let now = b.fixed_play_time();
+                            b.behaviour_mut::<Sequence>(&me, i).waited = now;
                             let me = me.clone();
                             return Step::Child(wait_while_for_fixed_seconds(
                                 move |b| !b.behaviour::<Sequence>(&me, i).finished,
@@ -258,6 +265,12 @@ impl Channeling {
                         }
                     }
                     2 => {
+                        if class.wait_finish {
+                            // 3114AC0
+                            let now = b.fixed_play_time();
+                            let state = b.behaviour_mut::<Sequence>(&me, i);
+                            state.waited = now - state.waited;
+                        }
                         if class.attack_finish && class.finish_delay.is_none() {
                             b.emit(UnitEvent::AttackFinished, owner, Arg::Ability(me.clone()));
                         }
@@ -284,7 +297,9 @@ impl Channeling {
                         if class.anim_end {
                             b.emit(UnitEvent::AnimationEnd, owner, Arg::Nothing);
                         }
-                        if class.idle {
+                        // 3114BEC, 3114C20: a loop cut short ends in Idle even without class.idle.
+                        let state = b.behaviour::<Sequence>(&me, i);
+                        if state.early && state.waited < Fp::from_float(middle) || class.idle {
                             b.play_scaled_ability_clip(&me, "Idle", 1.);
                         }
                         return Step::Done;
@@ -390,6 +405,36 @@ impl BehaviourClass for Channeling {
                 b.unit_mut(id).events.forget(event, &cb);
             }
         }
+    }
+}
+
+/// ThreePartChannelingAnimation with `_earlyFinishEndIdleAnimation`.
+#[derive(Debug)]
+pub(crate) struct EarlyIdle(pub Channeling);
+impl BehaviourClass for EarlyIdle {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Sequence {
+            early: true,
+            ..Default::default()
+        })
+    }
+    fn speed(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        timing: SpeedTiming,
+    ) -> Option<f32> {
+        self.0.speed(b, a, i, timing)
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        self.0.cast_start(b, a, i);
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        self.0.event(b, a, i, event);
+    }
+    fn cast_finish(&self, b: &mut BattleController, a: &AbilityRef, i: usize, why: FinishReason) {
+        self.0.cast_finish(b, a, i, why);
     }
 }
 

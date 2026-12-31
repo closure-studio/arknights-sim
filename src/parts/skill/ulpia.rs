@@ -1,0 +1,413 @@
+//! UlpiaS3CastSkill: a skill that goes on after its owner has moved like a respawn, until it brings the owner back.
+use super::*;
+use crate::engine::{BlackboardValue as Value, By, PeriodicTimer, Reason};
+use crate::stage::GridPosition;
+
+#[derive(Debug, Default)]
+struct Keys {
+    respawn: String,
+    restore: String,
+    progress: String,
+    col: String,
+    row: String,
+    located_col: String,
+    located_row: String,
+    in_place: String,
+}
+#[derive(Debug)]
+struct Ulpia {
+    base: Suspend,
+    /// `_isManuallyDiscardable`
+    manual: bool,
+    keys: Keys,
+    /// `_respawnPlaceTokenBuffKey`
+    token_buff: Option<String>,
+    reset: Blackboard,
+    add: Blackboard,
+    remove: Blackboard,
+}
+#[derive(Clone)]
+struct Moved {
+    class: Arc<Ulpia>,
+    /// m_isCharacterResapwn
+    respawned: bool,
+    timer: Option<PeriodicTimer>,
+}
+#[derive(Debug)]
+struct Respawning(Arc<Ulpia>);
+
+pub(in crate::parts) fn ulpia(d: &mut dyn Fields) -> Result<Class> {
+    let (base, manual) = (Suspend::read(d)?, d.truth("_isManuallyDiscardable")?);
+    let mut key = |name| Ok(d.word(name)?.unwrap_or_default());
+    let keys = Keys {
+        respawn: key("_respawnBBKey")?,
+        restore: key("_restoreBBKey")?,
+        progress: key("_skillProgressBBKey")?,
+        col: key("_colBBKey")?,
+        row: key("_rowBBKey")?,
+        located_col: key("_locatedColBBKey")?,
+        located_row: key("_locatedRowBBKey")?,
+        in_place: key("_respawnInPlaceBBKey")?,
+    };
+    let mut pairs = |name| crate::parts::buff::data_pairs(d, name);
+    let (reset, add, remove) = (
+        pairs("_resetBlackboard")?,
+        pairs("_addRespawnBlackboard")?,
+        pairs("_removeRespawnBlackboard")?,
+    );
+    Ok(Arc::new(Respawning(Arc::new(Ulpia {
+        base,
+        manual,
+        keys,
+        token_buff: d.word("_respawnPlaceTokenBuffKey")?,
+        reset,
+        add,
+        remove,
+    }))))
+}
+
+fn put(b: &mut Battle, id: Id, key: &str, value: f32) {
+    b.shared_data(id).put(key, Value::Number(value));
+}
+fn moved(b: &mut Battle, id: Id) -> Option<&mut Moved> {
+    b.skill_mut(id).state.own.find_mut::<Moved>()
+}
+fn respawned(b: &Battle, id: Id) -> Option<&Moved> {
+    let moved = b.skill(id).state.own.find::<Moved>();
+    moved.filter(|moved| moved.respawned)
+}
+fn take(b: &mut Battle, id: Id) -> bool {
+    moved(b, id).is_some_and(|moved| std::mem::take(&mut moved.respawned))
+}
+
+impl Ulpia {
+    /// 2A7416C
+    fn reset_shared(&self, b: &mut Battle, id: Id) {
+        let keys = &self.keys;
+        for (key, value) in [
+            (&keys.row, -1.),
+            (&keys.col, -1.),
+            (&keys.progress, 0.),
+            (&keys.respawn, 0.),
+            (&keys.restore, 0.),
+            (&keys.located_col, -1.),
+            (&keys.located_row, -1.),
+        ] {
+            put(b, id, key, value);
+        }
+        b.shared_data(id).assign(&self.reset);
+    }
+    /// 2A7454C
+    fn respawn(&self, b: &mut Battle, id: Id) -> bool {
+        let keys = &self.keys;
+        put(b, id, &keys.respawn, 0.);
+        let shared = &b.shared(id).board;
+        let at = shared
+            .int(&keys.located_row)
+            .zip(shared.int(&keys.located_col));
+        let at = at.map(|(row, col)| GridPosition { row, col });
+        let free = at.is_some_and(|at| b.root_tile(id) == Some(at) || self.held(b, id, at));
+        if free {
+            put(b, id, &keys.restore, 1.);
+            // 2A75148: the loader has checked that `_restoreAbility` is the first extra ability.
+            let a = b.unit(id).parts[b.skill(id).extra[0].0].clone();
+            if b.ability(&a).attached {
+                b.cast_direct(&a, None, true);
+                return true;
+            }
+        }
+        b.suicide(id, true, true);
+        false
+    }
+    /// 2A74750–2A747F0: whether the character on this tile keeps the place.
+    fn held(&self, b: &Battle, id: Id, at: GridPosition) -> bool {
+        let there = b.map().contains(at).then(|| b.bottom(at)).flatten();
+        there.is_some_and(|other| {
+            b.character_data(other).linked == b.character(id).card_uid
+                || self
+                    .token_buff
+                    .as_ref()
+                    .is_some_and(|key| b.enabled_buffs(other, key, By::Anyone).next().is_some())
+        })
+    }
+    /// 2A74BC4 and 2A74D4C
+    fn keep_tile(&self, b: &mut Battle, id: Id, keep: bool) {
+        let pairs = if keep { &self.add } else { &self.remove };
+        b.shared_data(id).assign(pairs);
+        b.exclude_from_tile_reset(id, keep);
+    }
+}
+
+/// UlpiaS3CastSkill.OnOwnerFinish 2A74A24 up to the base, which interrupts the skill (2A512AC).
+pub(in crate::parts) fn leaving(b: &mut Battle, id: Id, reason: Reason) {
+    if !b.has_skill(id) || b.unit(id).dummy {
+        return;
+    }
+    let Some(class) = moved(b, id).map(|moved| moved.class.clone()) else {
+        return;
+    };
+    if reason == Reason::MoveLikeRespawnSelf {
+        let shared = &b.shared(id).board;
+        let truth = |key: &str| shared.truth(key).unwrap_or(false);
+        let back = truth(&class.keys.restore) && !truth(&class.keys.in_place);
+        class.keep_tile(b, id, !back);
+        return;
+    }
+    // 2A74ED4
+    let tokens: Vec<_> = b.token_or_host(id).take(128).collect();
+    for token in tokens {
+        class.keep_tile(b, token, false);
+        b.suicide(token, false, true);
+    }
+    class.reset_shared(b, id);
+}
+
+impl SkillClass for Respawning {
+    // 2A73DB4
+    fn progress(&self, b: &Battle, id: Id) -> Option<Fp> {
+        let done = respawned(b, id)?.timer.map(|timer| timer.progress());
+        Some(Fp::from(1) - done.unwrap_or(Fp::from(1)))
+    }
+    // 2A73E8C
+    fn affecting(&self, b: &Battle, id: Id) -> bool {
+        respawned(b, id).is_some() || self.0.base.affecting(b, id)
+    }
+    /// AssignData 2A73F10, of which nothing between it and this step reads what it leaves.
+    fn init(&self, b: &mut Battle, id: Id) {
+        let mut timer = PeriodicTimer::new(b.cooldown(&b.main_skill(id)));
+        timer.restart();
+        if b.shared(id).last_reason.is_none() {
+            self.0.reset_shared(b, id);
+        }
+        let shared = &b.shared(id).board;
+        let respawned = shared.truth(&self.0.keys.respawn).unwrap_or(false);
+        if respawned {
+            // 3E6EDF8
+            let done = Fp::from_float(shared.number(&self.0.keys.progress).unwrap_or(0.));
+            let done = done.clamp(Fp::from(0), Fp::from(1));
+            timer.remaining = timer.period - done * timer.period;
+        }
+        let own = &mut b.skill_mut(id).state.own;
+        *own = Default::default();
+        own.add(Moved {
+            class: self.0.clone(),
+            respawned,
+            timer: Some(timer),
+        });
+        self.0.base.init(b, id);
+    }
+    // 2A742CC
+    fn born(&self, b: &mut Battle, id: Id) {
+        let keys = &self.0.keys;
+        if respawned(b, id).is_some() {
+            put(b, id, &keys.respawn, 0.);
+        } else if b
+            .shared(id)
+            .board
+            .int(&keys.located_row)
+            .is_none_or(|row| row == -1)
+        {
+            let at = b.character(id).tile;
+            put(b, id, &keys.located_row, at.row as f32);
+            put(b, id, &keys.located_col, at.col as f32);
+        }
+    }
+    fn available(&self, b: &mut Battle, id: Id) -> bool {
+        self.0.base.available(b, id)
+    }
+    // 2A73D34
+    fn discardable(&self, b: &Battle, id: Id) -> bool {
+        self.0.manual && self.0.base.discardable(b, id)
+    }
+    fn protected(&self, b: &Battle, id: Id) -> bool {
+        self.0.base.protected(b, id)
+    }
+    // 2A744C0
+    fn interrupted(&self, b: &mut Battle, id: Id) {
+        if take(b, id) {
+            self.0.respawn(b, id);
+        }
+    }
+    // 2A74830
+    fn use_skill(&self, b: &mut Battle, id: Id) -> bool {
+        if !take(b, id) {
+            return self.0.base.use_skill(b, id);
+        }
+        b.stop_skill(id);
+        self.0.respawn(b, id)
+    }
+    // 2A74904
+    fn tick(&self, b: &mut Battle, id: Id, dt: Fp) {
+        self.0.base.tick(b, id, dt);
+        let Some(moved) = moved(b, id).filter(|moved| moved.respawned) else {
+            return;
+        };
+        let timer = moved.timer.as_mut();
+        let timer = timer.filter(|timer| timer.period.above(Fp::from(0)));
+        if timer.is_some_and(|timer| timer.update(dt)) {
+            moved.timer = None;
+            b.stop_skill(id);
+        }
+    }
+    fn do_cast(&self, b: &mut Battle, id: Id, state: bool) -> bool {
+        self.0.base.do_cast(b, id, state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{CardRef, PlayerSide, Spawn, SpawnResult};
+    use crate::stage::prefab::AssetKind;
+    use crate::stage::prefab::shipped::changed_part;
+    use crate::stage::{GameData, Input, Member, Run};
+    use serde_json::json;
+
+    // The first with the slot of a player, which her token takes over.
+    const ULPIA: u32 = 0x8000_0001;
+    const TOKEN: u32 = 0x4000_0001;
+    const OTHER: u32 = 3;
+    const FIRST: GridPosition = GridPosition { row: 3, col: 5 };
+    const SECOND: GridPosition = GridPosition { row: 3, col: 3 };
+
+    fn battle() -> (Battle, CardRef, CardRef) {
+        let data = GameData::open("data".as_ref()).unwrap();
+        let squad = [("char_4145_ulpia", 2, ULPIA), ("char_201_moeshd", 0, OTHER)];
+        let squad = squad.into_iter().map(|(key, skill, card)| Member {
+            card,
+            character: key.into(),
+            phase: 2,
+            level: 1,
+            favor: 0,
+            potential: 0,
+            skill,
+            skill_level: 7,
+            skin: None,
+            module: None,
+        });
+        let input = Input {
+            squad: squad.collect(),
+            ..Default::default()
+        };
+        // What the throw does on its tile is not loaded yet; `throw` stands for it.
+        let field = ("ProjectileToTileWithExtraActionsAbility", "_extraActions");
+        let prefabs = changed_part(AssetKind::Skill, "skchr_ulpia_3", field, json!(["[]", []]));
+        let run = Run::load(&data, "main_01-01", &prefabs, &input).unwrap();
+        let mut b = Battle::new(0);
+        b.start_game(run.into());
+        let [one, two] = [ULPIA, OTHER].map(|n| b.find_card(PlayerSide::Default, n).unwrap());
+        (b, one, two)
+    }
+    fn place(b: &mut Battle, card: CardRef, at: GridPosition) -> Id {
+        let spawn = Spawn {
+            free: true,
+            ..Default::default()
+        };
+        let SpawnResult::Succeeded(Some(id)) = b.spawn_card(card, at, 1, spawn) else {
+            panic!("{at:?}")
+        };
+        frames(b, 60);
+        id
+    }
+    fn frames(b: &mut Battle, count: u32) {
+        for _ in 0..count {
+            b.on_tick(|_, _| {});
+        }
+    }
+    fn ulpia(b: &Battle) -> Option<Id> {
+        let mut all = b
+            .operators()
+            .filter(|(_, m)| m.character == "char_4145_ulpia");
+        all.find(|&(id, _)| b.alive(id)).map(|(id, _)| id)
+    }
+    fn shared(b: &Battle, id: Id, key: &str) -> Option<f32> {
+        b.shared(id).board.number(key)
+    }
+    /// What RespawnCharacter does after the throw, with half of the skill gone.
+    fn throw(b: &mut Battle, id: Id) -> Id {
+        put(b, id, "ulpia_respawn", 1.);
+        put(b, id, "ulpia_skill_progress", 0.5);
+        let done = b.move_like_respawn(id, SECOND, 1, false, false);
+        let SpawnResult::Succeeded(Some(id)) = done else {
+            panic!("no respawn")
+        };
+        id
+    }
+
+    /// 2A74404 remembers the first place, 2A74130 the progress, and the timer brings the owner back.
+    #[test]
+    fn ulpia_returns_to_the_first_place_when_the_rest_of_the_skill_is_over() {
+        let (mut b, card, _) = battle();
+        let id = place(&mut b, card, FIRST);
+        assert_eq!(shared(&b, id, "ulpia_located_row"), Some(3.));
+        assert_eq!(shared(&b, id, "ulpia_located_col"), Some(5.));
+        assert!(!b.skill_affecting(id));
+        let id = throw(&mut b, id);
+        assert_eq!(shared(&b, id, "ulpia_keep_tile_option"), Some(1.));
+        assert!(b.skill_affecting(id));
+        assert_eq!(b.skill_progress(id), Fp::from_float(0.5));
+        let period = b.cooldown(&b.main_skill(id));
+        assert!(period.above(Fp::from(1)));
+        // Her token keeps the place, which her talent or the throw has put there.
+        let token = b.find_card(PlayerSide::Default, TOKEN).unwrap();
+        place(&mut b, token, FIRST);
+        // 2A743B4: only the respawn itself is over, not the place that it left.
+        assert_eq!(shared(&b, id, "ulpia_respawn"), Some(0.));
+        assert_eq!(shared(&b, id, "ulpia_located_col"), Some(5.));
+        assert_eq!(b.root_tile(id), Some(SECOND));
+        let left = b.skill_progress(id) * period;
+        frames(&mut b, (left.as_float() * 30.) as u32 - 2);
+        assert_eq!(ulpia(&b), Some(id));
+        assert!(b.skill_affecting(id));
+        frames(&mut b, 90);
+        let back = ulpia(&b).expect("back on the first tile");
+        assert_eq!(b.root_tile(back), Some(FIRST));
+        assert!(!b.skill_affecting(back));
+    }
+
+    /// 2A74798 and 2A747F0: somebody else on the first tile, without the buff of a token, takes the place.
+    #[test]
+    fn ulpia_dies_when_somebody_else_stands_on_the_first_place() {
+        for taken in [true, false] {
+            let (mut b, card, other) = battle();
+            let id = place(&mut b, card, FIRST);
+            let id = throw(&mut b, id);
+            frames(&mut b, 60);
+            if taken {
+                place(&mut b, other, FIRST);
+            } else {
+                // The same with a free tile, which has nobody who keeps it: only the own token does.
+                assert_eq!(b.bottom(FIRST), None);
+            }
+            b.stop_skill(id);
+            assert!(!b.alive(id));
+        }
+    }
+
+    /// 2A74A24: a death forgets the place, a move does not.
+    #[test]
+    fn ulpia_forgets_the_place_when_the_deployment_ends() {
+        let (mut b, card, _) = battle();
+        let id = place(&mut b, card, FIRST);
+        put(&mut b, id, "ulpia_restore", 1.);
+        b.unit_mut(id).dummy = true;
+        leaving(&mut b, id, Reason::Withdraw);
+        assert_eq!(shared(&b, id, "ulpia_located_col"), Some(5.));
+        b.unit_mut(id).dummy = false;
+        leaving(&mut b, id, Reason::MoveLikeRespawnSelf);
+        assert_eq!(shared(&b, id, "ulpia_located_col"), Some(5.));
+        assert_eq!(shared(&b, id, "ulpia_keep_tile_option"), Some(0.));
+        put(&mut b, id, "ulpia_respawn_in_place", 1.);
+        leaving(&mut b, id, Reason::MoveLikeRespawnSelf);
+        assert_eq!(shared(&b, id, "ulpia_keep_tile_option"), Some(1.));
+        leaving(&mut b, id, Reason::Withdraw);
+        for (key, want) in [
+            ("ulpia_located_col", -1.),
+            ("ulpia_located_row", -1.),
+            ("ulpia_restore", 0.),
+            ("ulpia_keep_tile_option", 0.),
+        ] {
+            assert_eq!(shared(&b, id, key), Some(want), "{key}");
+        }
+    }
+}

@@ -1,6 +1,7 @@
+use super::casts::direct;
 use super::checks::changed;
 use super::*;
-use crate::engine::{Buff, action::FROM_PROJECTILE};
+use crate::engine::{Buff, ability::Channel, action::FROM_PROJECTILE};
 use crate::entity::{BuffData, FinishReason};
 use crate::stage::prefab::shipped::LEVEL_INPUTS;
 
@@ -165,5 +166,193 @@ fn vtcar_summons_on_its_selected_tiles_unless_interrupted() {
             "enemy_10028_vtswd" | "enemy_10029_vtshld" | "enemy_10030_vtwand"
         ));
         assert_eq!(b.cursor(b.main_cursor(child)).data.end.center(), (0., 0.));
+    }
+}
+
+fn events(b: &mut BattleController, a: &AbilityRef, event: AbilityEvent) {
+    for i in 0..b.ability(a).behaviours.len() {
+        let class = b.ability(a).behaviours[i].class.clone();
+        if format!("{class:?}").starts_with("Cached {") {
+            class.event(b, a, i, event);
+        }
+    }
+}
+
+/// 311B818, 311BEDC: the plane of closur stays on whoever is still a target, for a second at most.
+#[test]
+fn closur_keeps_her_buff_on_repeated_targets_for_a_second() {
+    let from = (Character, "char_4228_closur", "RangedAttack");
+    let class = "CachedBuffToCastTargetsBehaviour";
+    let key = "closur_s_3[eff_airplane]";
+    // Her own buff but for its template, whose effect the export does not have yet.
+    let buffs_field = json!([[
+        [[], [], [], [], [], []],
+        key,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        "empty",
+        0,
+        "",
+        0,
+        1,
+        0,
+        0,
+        -1,
+        0,
+        "",
+        0,
+        0,
+        "",
+        2,
+        0,
+        "_",
+        "",
+        "3e4ccccd",
+        0,
+        0,
+        "bf800000",
+        1,
+        "bf800000",
+        -1,
+        [],
+        0,
+        [],
+        0
+    ]]);
+    let [timed, kept] = [0, 1].map(|endless| {
+        let fields = [
+            ("_notCacheTime", json!(endless)),
+            ("_buffs", buffs_field.clone()),
+        ];
+        let mut own = changed(from, class, &fields);
+        // It is the third of them that has it.
+        own.drop(from.0, from.1, from.2);
+        own.drop(from.0, from.1, from.2);
+        own
+    });
+    for (own, timed) in [(&timed, true), (&kept, false)] {
+        let (mut b, _, [one, two, ..]) = crowd();
+        let id = b.operators().next().unwrap().0;
+        let a = attach_of(own, &mut b, id, from, &[]);
+        let count = |b: &BattleController| [one, two].map(|id| buffs(b, id, key));
+        let uid = |b: &BattleController| {
+            let mut found = b.enabled_buffs(two, key, By::Anyone);
+            found.next().map(|buff| buff.uid)
+        };
+        let targets = |b: &mut BattleController, ids: &[InstanceId]| {
+            let ids = ids.iter().map(|&id| ObjectPtr::new(b, id)).collect();
+            b.ability_mut(&a).cast.targets = ids;
+            events(b, &a, AbilityEvent::ALL[4]);
+        };
+        targets(&mut b, &[one, two]);
+        assert_eq!(count(&b), [1, 1]);
+        let first = uid(&b);
+        targets(&mut b, &[two]);
+        b.finish_buffs(one);
+        assert_eq!(count(&b), [0, 1]);
+        assert_eq!(uid(&b), first, "the same buff, not a new one");
+        let tick = |b: &mut BattleController, time: f32| {
+            for i in 0..b.ability(&a).behaviours.len() {
+                let class = b.ability(&a).behaviours[i].class.clone();
+                if format!("{class:?}").starts_with("Cached {") {
+                    class.tick(b, &a, i, Fp::from_float(time));
+                }
+            }
+            b.finish_buffs(two);
+        };
+        tick(&mut b, 0.75);
+        assert_eq!(count(&b), [0, 1]);
+        tick(&mut b, 0.25);
+        assert_eq!(count(&b), [0, usize::from(!timed)]);
+        targets(&mut b, &[two]);
+        assert_eq!(count(&b), [0, 1]);
+        events(&mut b, &a, AbilityEvent::Detached);
+        b.finish_buffs(two);
+        assert_eq!(count(&b), [0, 0]);
+    }
+}
+
+/// 3140170: monstr gets her SP back unless the cast was interrupted, and the target of the context stays.
+#[test]
+fn monstr_runs_her_actions_for_every_other_reason_to_finish() {
+    let from = (Skill, "skchr_monstr_3", "AnimatedActionToOwnerAbility");
+    let class = "CastFinishReasonActionBehaviour";
+    // Her own actions, without the buffs of the ability, which this does not ask about.
+    let no_buffs = (from.2, "_activeBuffs");
+    let [other, only] = [0, 1].map(|matching| {
+        let mut own = changed(from, class, &[("_isReasonMatch", json!(matching))]);
+        own.set(from.0, from.1, no_buffs, json!([]));
+        own
+    });
+    for (own, matching) in [(&other, false), (&only, true)] {
+        for (reason, interrupted) in [
+            (FinishReason::Normal, false),
+            (FinishReason::Interrupted, true),
+            (FinishReason::OwnerDead, false),
+        ] {
+            let (mut b, id, _) = two();
+            let a = attach_of(own, &mut b, id, from, &[]);
+            b.unit_mut(id).sp.max = 10;
+            b.unit_mut(id).sp.set(Fp::from(0));
+            let i = b.ability(&a).behaviours.len();
+            for i in 0..i {
+                let class = b.ability(&a).behaviours[i].class.clone();
+                if format!("{class:?}").starts_with("FinishActions {") {
+                    class.cast_finish(&mut b, &a, i, reason);
+                }
+            }
+            let sp = &b.unit(id).sp;
+            let full = sp.value() == Fp::from(sp.max);
+            assert_eq!(full, interrupted == matching, "{matching} {reason:?}");
+        }
+    }
+}
+
+/// 3114BEC–3114C30: a loop that ends before its time leaves in Idle, one that has lasted it does not.
+#[test]
+fn ulpia_ends_in_idle_only_after_a_loop_cut_short() {
+    let from = (Skill, "skchr_ulpia_1", "RangedAttack");
+    let (shipped, mut plain) = (direct(from), direct(from));
+    let field = (
+        "ThreePartChannelingAnimation",
+        "_earlyFinishEndIdleAnimation",
+    );
+    plain.set(from.0, from.1, field, json!(0));
+    for (own, cut, idle) in [
+        (&shipped, true, true),
+        (&shipped, false, false),
+        (&plain, true, false),
+    ] {
+        let (mut b, id, target) = both();
+        // The projectile is gone long before 60 seconds are over, and there is no loop to cut in one.
+        let time = Fp::from(if cut { 60 } else { 1 });
+        b.overwrite_raw(id, Attribute::BaseAttackTime, time, true);
+        b.unit_mut(id).clips = Shipped::clips("char_4145_ulpia");
+        let a = attach_of(own, &mut b, id, from, &[]);
+        let attack = b.channel(id, Channel::Attack).unwrap();
+        b.detach_ability(&attack);
+        assert!(b.cast_on(&a, Some(target), None, true));
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..300 {
+            frames(&mut b, 1);
+            let name = b.unit(id).playback.as_ref().unwrap().face.name.to_string();
+            if seen.last() != Some(&name) {
+                seen.push(name);
+            }
+            // 3114BE4 ends the cast in the frame of the last clip.
+            if !b.ability(&a).cast.active {
+                break;
+            }
+        }
+        let mut want = vec!["Skill_1_Begin", "Skill_1_Loop", "Skill_1_End"];
+        want.extend(idle.then_some("Idle"));
+        assert_eq!(seen, want, "{cut}");
     }
 }

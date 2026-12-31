@@ -218,6 +218,16 @@ impl Index {
             .and_then(|m| m.get(key))
             .map_or(key, String::as_str)
     }
+    /// BattleUtil.TryHookEffect 2BF9C94 with the pairs of a skin (2B68528). None for a skin outside the
+    /// built-in ones, whose prefab and pairs no loader reads.
+    pub fn hooked<'a>(&'a self, skin: &str, key: &'a str) -> Option<&'a str> {
+        if skin.contains('@') {
+            return None;
+        }
+        let unit = skin.split('#').next().unwrap_or_default();
+        let to = self.replace.get(unit).and_then(|pairs| pairs.get(key));
+        Some(to.map_or(key, String::as_str))
+    }
     pub fn create(
         &self,
         b: &mut B,

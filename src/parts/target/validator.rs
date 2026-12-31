@@ -93,6 +93,46 @@ impl ValidatorClass for FilterBuff {
     }
 }
 
+/// BlockedByTargetWithBuffValidator
+#[derive(Debug)]
+struct BlockerBuff {
+    keys: Vec<String>,
+    exclude: bool,
+    from_owner: bool,
+}
+pub(in crate::parts) fn blocker_buff(f: &mut dyn Fields) -> Result<Validator> {
+    let filter = BlockerBuff {
+        keys: f.words("_buffs")?,
+        exclude: f.truth("_excludeKey")?,
+        from_owner: f.truth("_filterBuffSource")?,
+    };
+    options(f, Arc::new(filter))
+}
+impl ValidatorClass for BlockerBuff {
+    /// 2B4CCFC
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        // 2B4CE14: outside the inversion, unlike an enemy that nobody blocks.
+        if !b.is_enemy(id) {
+            return false;
+        }
+        let by = if self.from_owner {
+            By::Only(owner)
+        } else {
+            By::Anyone
+        };
+        b.blocker(id).is_some_and(|blocker| {
+            let mut keys = self.keys.iter();
+            keys.any(|key| b.enabled_buffs(blocker, key, by).next().is_some())
+        }) != self.exclude
+    }
+}
+
 /// 2B4DFF8: the absent manager is a hard failure, outside the inversion.
 #[derive(Debug)]
 struct Fever(String, bool);

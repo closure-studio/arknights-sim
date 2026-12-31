@@ -204,6 +204,7 @@ pub(crate) const EXECUTORS: &[crate::engine::scheduler::Execute] = &[
 pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("CastSkill", skill::cast),
     ("CastTokenSkill", skill::token),
+    ("UlpiaS3CastSkill", skill::ulpia),
     ("CastSkillWithCost", skill::cost),
     ("RetriggerableCastSkillWithCost", skill::retrigger),
     ("CastSkillWithLimitTimes", skill::ammo),
@@ -828,6 +829,13 @@ nodes! {
     ("AssignAbilityBlackboard", super::node::b5::assign_ability_blackboard),
     ("AssignMapPositionToBlackboard", super::node::b5::assign_map_position_to_blackboard),
     ("NightmareShowBuff", super::node::b5::nightmare_show_buff),
+    ("AssignSkinIdToBlackboard", super::node::b2::skin_id),
+    ("CreateBuffUseOverrideBuffKey", super::node::buff::create_named),
+    ("FilterCharacterLastDeathReason", super::node::b2::last_death),
+    ("FilterIsDummy", super::node::b2::dummy),
+    ("SetDisableClickCharacterInfo", super::node::b2::disable_click),
+    ("StackByBuffStart", super::node::b2::stack_by_start),
+    ("UpdateAttackSelectorByBlackboard", super::node::b2::attack_selector),
     ("AssignAbilityBlackboardFromOthers", super::node::ability_board::copy),
     ("AddAbilityBlackboard", super::node::ability_board::read),
     ("ModifyAbilityAttackTime", super::node::values::attack_time),
@@ -1243,6 +1251,7 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
 /// `Torappu.Battle.<class>` of the validators.
 pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("FilterBuffTargetValidator", validator::filter_buff),
+    ("BlockedByTargetWithBuffValidator", validator::blocker_buff),
     (
         "FilterIsInEpBreakRecoveryValidator",
         validator::ep_break_recovery,
@@ -1404,6 +1413,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("MultiFunnelRemoteAttack", Ability(ability::remote)),
     ("BoomberangTrait", Ability(ability::boomberang_trait)),
+    ("UlpiaS3Ability", Ability(ability::ulpia)),
     ("MultiFunnelTrait", Ability(ability::funnel_trait)),
     ("PassiveAttachmentAbility", Ability(ability::attachment)),
     (
@@ -1502,6 +1512,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("TriggerExtraBehaviours", ability::behaviour_link),
     ("BuffTriggerEventCounter", ability::buff_counter),
     ("ActionToOwner", ability::owner_actions),
+    ("CastFinishReasonActionBehaviour", ability::finish_actions),
     ("AnimationEmitBehaviour", ability::emit_animation),
     ("BuffAfterAffecting", ability::after_affecting),
     ("ExtraPassiveBuff", ability::extra_passive),
@@ -1551,6 +1562,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
         ability::exclude_succeeded,
     ),
     ("BuffToCastTargets", ability::cast_targets),
+    ("CachedBuffToCastTargetsBehaviour", ability::cached_targets),
     ("BuffWhenCastOnSameTarget", ability::same_target),
     ("ExtraAbilities", ability::extra),
     ("SetAttributeAsDynamicVar", ability::dynamic_var),
@@ -1827,6 +1839,10 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 27,
         shorten: tile::nearest_vacant,
+    },
+    TileFilter {
+        number: 28,
+        shorten: tile::nearest_with_target,
     },
     TileFilter {
         number: 32,
