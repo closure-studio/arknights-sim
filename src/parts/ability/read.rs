@@ -2,6 +2,7 @@
 //! [`AbilityRow`] for.
 use super::hit::BasicAttack;
 use super::listener::lease::Lease;
+use super::listener::snow::Snow;
 use super::listener::{Attach, Part, Setting};
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
@@ -496,6 +497,26 @@ fn attach(r: &mut Row<'_>) -> Result<Attach> {
 pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
     let part = attach(r)?;
     tiles(r, part.base.force_face, part)
+}
+pub(in crate::parts) fn snow(r: &mut Row<'_>) -> Result<Class> {
+    let base = attach(r)?;
+    // 305261C and 3053968 give the tiles that they add no timer.
+    r.check(
+        base.duration == 0. && base.duration_key.is_empty(),
+        "_duration",
+        Abilities("require tiles without a duration"),
+    );
+    let mut options = None;
+    r.below("_tileOptions", &mut |f| {
+        options = Some(crate::parts::target::tile::Options::read(f)?);
+        Ok(())
+    })?;
+    let force = base.base.force_face;
+    tiles(
+        r,
+        force,
+        Snow::new(base, options.expect("it has been read")),
+    )
 }
 pub(in crate::parts) fn lease(r: &mut Row<'_>) -> Result<Class> {
     let base = attach(r)?;
@@ -1909,6 +1930,9 @@ pub(in crate::parts) fn contacts(r: &mut Row<'_>) -> Result<Class> {
 }
 pub(in crate::parts) fn real_check(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(contact(r, true)?))
+}
+pub(in crate::parts) fn hosted_aura(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(aura::Hosted(contact(r, false)?)))
 }
 pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(aura::Random {

@@ -139880,6 +139880,30 @@
       ],
       "children": []
     },
+    "sbell2_ground_01": {
+      "bundle": "battle/prefabs/effects/sbell2.ebf282.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight"
+      ],
+      "children": []
+    },
+    "sbell2_ground_02": {
+      "bundle": "battle/prefabs/effects/sbell2.ebf282.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight"
+      ],
+      "children": []
+    },
+    "sbell2_ground_03": {
+      "bundle": "battle/prefabs/effects/sbell2.ebf282.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight"
+      ],
+      "children": []
+    },
     "sbell2_idle": {
       "bundle": "battle/prefabs/effects/sbell2.ebf282.ab",
       "scripts": [

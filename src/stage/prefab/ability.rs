@@ -940,6 +940,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                             | "GlobalAuraAbility"
                             | "AuraAbilityRealCheck"
                             | "RandomAuraAbility"
+                            | "AuraWithHostAsSourceAbility"
                             | "BuffToCastTargets"
                             | "BuffToCharacterTileListener"
                     )
