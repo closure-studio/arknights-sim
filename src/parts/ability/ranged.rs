@@ -104,10 +104,10 @@ pub(crate) trait RangedKind:
         own.shot.clone()
     }
 }
-/// 3018DAC / 3034E3C: even a selector lender gets its ordinary ranged damage node on SetData.
+/// 3018DAC / 3034E3C: even an attack that nothing casts gets its ordinary ranged damage node on SetData.
 #[derive(Debug)]
-pub(super) struct SelectorOnly(pub BasicAttack);
-impl AbilityClass for SelectorOnly {
+pub(super) struct Unfired(pub BasicAttack);
+impl AbilityClass for Unfired {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.0)
     }

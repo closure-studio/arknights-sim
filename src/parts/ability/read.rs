@@ -43,6 +43,15 @@ type Behaviour = Arc<dyn BehaviourClass>;
 pub(crate) type ItemReader<'r> =
     &'r mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Result<()>;
 
+/// A ranged attack that nothing casts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unfired {
+    /// Other parts only borrow its selector.
+    SelectorOnly,
+    /// The main attack of an enemy behind a NeverTrigger.
+    NeverTriggered,
+}
+
 /// A component of a unit with what lies around it in the prefab.
 pub(crate) trait AbilityRow: Fields {
     /// Notes the `rule` that the field `name` breaks and reads on.
@@ -58,7 +67,8 @@ pub(crate) trait AbilityRow: Fields {
     fn trap_owner(&self) -> Option<&crate::stage::Member>;
     fn instance(&mut self, member: &crate::stage::Member);
     fn element_break(&mut self, element: crate::entity::Element, ratio: f32) -> Result<()>;
-    fn selector_only(&self) -> Result<bool>;
+    /// Why this attack never needs its projectile, if so.
+    fn unfired(&self) -> Result<Option<Unfired>>;
     fn animation_key(&self) -> Result<Arc<str>>;
     /// The clips it plays, each with its field, and the ones after them that need no timing.
     fn animation_keys(
@@ -820,14 +830,11 @@ pub(in crate::parts) fn cross_ranged(r: &mut Row<'_>) -> Result<Class> {
 
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     // 302D198: only CreateProjectile needs the key, not assignment or selector searches.
-    if r.selector_only()? {
+    if let Some(why) = r.unfired()? {
         let base = r.basic()?;
+        let mut keys = base.base.keys.iter().chain(&base.base.ends);
         r.check(
-            base.base
-                .keys
-                .iter()
-                .chain(&base.base.ends)
-                .all(|key| key.is_empty()),
+            why == Unfired::NeverTriggered || keys.all(|key| key.is_empty()),
             "_animKey",
             Abilities("require no cast animation on a selector-only attack"),
         );
@@ -856,7 +863,7 @@ pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
                 "_fireCreateProjectileEvent",
             ],
         );
-        return Ok(Arc::new(ranged::SelectorOnly(base)));
+        return Ok(Arc::new(ranged::Unfired(base)));
     }
     shooting(r, Ok(ranged::Plain))
 }

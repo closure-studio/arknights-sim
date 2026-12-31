@@ -485,6 +485,22 @@ impl<'a> Templates<'a> {
         self.raw.values().all(|v| check(v, name, &mut found)) && found
     }
 
+    /// Whether a node that can cast an ability (TriggerAbility 33027EC and its kind) names this one.
+    pub(crate) fn casts(&self, name: &str) -> bool {
+        fn check(v: &Value, name: &str) -> bool {
+            match v {
+                Value::Object(o) => {
+                    let class = o.get("$type").and_then(Value::as_str).map(node_name);
+                    let caster = class.is_some_and(|c| c.contains("Trigger") || c.contains("Cast"));
+                    o.values().any(|v| (caster && v == name) || check(v, name))
+                }
+                Value::Array(items) => items.iter().any(|v| check(v, name)),
+                _ => false,
+            }
+        }
+        self.raw.values().any(|v| check(v, name))
+    }
+
     fn has(&self, name: &str) -> bool {
         self.raw.contains_key(name)
     }
