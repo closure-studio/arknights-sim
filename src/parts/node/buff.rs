@@ -850,6 +850,7 @@ pub(super) fn check_key_write(n: &Object<'_>, class: &str) -> Result<()> {
             "_blackboardKey"
         }
         "ModifyAbilityBlackboard" if v["_assignString"] == true => "_blackboardKeys",
+        "AssignUidToBuffBlackBoard" => "_blackBoardKey",
         "AssignCardUIDToBlackBoard"
             if v["_assignAsString"] == true && v["_assignAsKey"] == false =>
         {

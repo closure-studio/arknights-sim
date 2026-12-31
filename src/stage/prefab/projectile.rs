@@ -200,6 +200,17 @@ fn read(
             continue;
         }
         let path = f.below(&format!("{}[{}].", short(c.name), c.id));
+        if part_name == "Hsgma2SlowDownBehaviour" {
+            for required in ["RotateAroundMovement", "AuraHitBehaviour"] {
+                path.check(
+                    h.components
+                        .values()
+                        .any(|p| p.owner == 0 && short(p.name) == required),
+                    required,
+                    Projectiles("require orbit and aura on the projectile root"),
+                );
+            }
+        }
         if part_name == "RandomHitEffectBehaviour" {
             // 2EB7A34 / 2EB8178: base lists empty, every possible random hit must be cosmetic.
             c.data.unset(&path, Projectiles, EFFECTS);

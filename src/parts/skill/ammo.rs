@@ -65,6 +65,18 @@ impl Ammunition {
         Some((a.clone(), *i))
     }
 
+    // 2A66354 / 2A664F8: both read m_progressSource, never currentProgressSource.
+    pub(in crate::parts) fn maximum(&self, b: &Battle, original: bool) -> i32 {
+        self.sources.first().map_or(0, |(_, a, i)| {
+            let counter = b.behaviour::<Count>(a, *i);
+            if original {
+                counter.maximum
+            } else {
+                counter.max_count()
+            }
+        })
+    }
+
     /// AbilityEventCounter::ManualTriggerCountEvent (31219C4) via CastSkillWithLimitTimes.currentProgressSource.
     pub(crate) fn manual_trigger_count_event(b: &mut Battle, id: crate::engine::InstanceId) {
         let mode = b.unit(id).mode_index();
@@ -92,7 +104,7 @@ impl Ammunition {
             return 0;
         };
         let main = b.behaviour::<Count>(a, *i);
-        let max = (main.maximum + main.addition).max(1);
+        let max = main.max_count();
         if !self.config.extra {
             return max - main.used;
         }
