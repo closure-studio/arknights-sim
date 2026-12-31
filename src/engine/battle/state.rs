@@ -23,6 +23,10 @@ impl BattleController {
     /// StateMachine.Start 462C190.
     pub(super) fn start_state(&mut self, id: InstanceId, state: i32) {
         self.unit_mut(id).machine.forget();
+        // OnStart 462C1FC resets the blackboard of the states. That of a character is empty (2B70AE8).
+        if self.is_enemy(id) {
+            self.enemy_mut(id).reset_states();
+        }
         self.switch_state(id, state, true);
     }
     /// _SwitchStateInternal 462C364. The state 0 means the default one (462C3B4).

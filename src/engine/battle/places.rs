@@ -526,6 +526,18 @@ impl Places {
     pub(super) fn root(&self, id: InstanceId) -> Option<Place> {
         self.root_collider(id).map(|(place, _)| place)
     }
+    pub(super) fn install_boxes(
+        &mut self,
+        owner: &crate::entity::Toucher,
+        serial: u32,
+        slots: std::ops::Range<usize>,
+    ) {
+        for slot in slots {
+            let place = self.stack.take();
+            let extra = &mut self.stack.order().extra;
+            extra.push((owner.clone(), serial, slot, place));
+        }
+    }
     // 3149DE8: disabling a pending box exits its pairs; survivors keep their actual places.
     pub(super) fn retire_boxes(&mut self, owner: &crate::entity::Toucher, first: usize, n: usize) {
         let stack = &mut self.stack;

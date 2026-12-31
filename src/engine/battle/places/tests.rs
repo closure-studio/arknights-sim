@@ -592,3 +592,29 @@ fn an_aura_also_counts_the_boxes_of_the_selector_below_it() {
     // more; the second aura has no child.
     assert_eq!(own, [6, 3]);
 }
+
+/// 3149A24 and 3149DE8, without a step between them.
+#[test]
+fn boxes_that_a_range_gets_take_their_places_at_once_and_give_them_back() {
+    use crate::entity::Toucher;
+    let (mut b, owner, other) = crate::engine::battle::talent_tests::neighbours();
+    let range = b.contacts.iter().find_map(|watch| match &watch.owner {
+        Toucher::Aura(a, range) if b.ability_owner(a) == owner => Some(range.clone()),
+        _ => None,
+    });
+    let range = range.unwrap();
+    let next = |b: &crate::engine::BattleController, n: usize| -> Vec<usize> {
+        let mut stack = b.places.stack.clone();
+        (0..n).map(|_| stack.take().index).collect()
+    };
+    let free = next(&b, 3);
+    let tile = b.grid(other);
+    b.replace_range_tiles(&range, owner, vec![tile]);
+    assert_eq!(next(&b, 2), free[1..]);
+    b.replace_range_tiles(&range, owner, vec![tile]);
+    assert_eq!(next(&b, 1), free[2..]);
+    b.destroy_pending(&range, true);
+    assert_eq!(next(&b, 3), [free[1], free[0], free[2]]);
+    crate::engine::battle::buff_tests::run_for(&mut b, 1);
+    assert_eq!(next(&b, 3), [free[1], free[0], free[2]]);
+}

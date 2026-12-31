@@ -629,7 +629,7 @@ fn mesh_enemies(key: &str) -> BattleController {
     }
     for enemy in &mut run.stage.enemies.0 {
         let prefab = Arc::make_mut(&mut enemy.prefab);
-        prefab.soles = None;
+        prefab.soles.clear();
         prefab.holder = (0., 0.); // Both mesh graphics are at the root, unlike the slime's skeleton.
     }
     start(run)
@@ -819,7 +819,7 @@ fn an_enemy_with_a_born_clip_plays_it_for_the_time_until_it_is_born() {
 fn the_shown_side_survives_recycling_mid_turn_but_the_switcher_resets() {
     let mut run = load("main_00-01", &[]);
     for enemy in &mut run.stage.enemies.0 {
-        Arc::make_mut(&mut enemy.prefab).soles = Some([(0.25, 0.), (-0.25, 0.)]);
+        Arc::make_mut(&mut enemy.prefab).soles = vec![[(0.25, 0.), (-0.25, 0.)]];
     }
     let mut b = start(run);
     let log = Log::default();
