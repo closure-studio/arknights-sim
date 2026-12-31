@@ -317,7 +317,13 @@ impl Animations {
         };
         let via = mix.between.as_deref()?;
         let count = self.face_count();
-        if !(1..=2).contains(&count) || from.is_empty() || via.is_empty() || to.is_empty() {
+        // 26C3EF4, 26C4748: without a fallback or names of its own, a third face plays as the other two do.
+        let third = self
+            .three
+            .as_ref()
+            .is_some_and(|t| !t.fallback && t.names.is_empty());
+        if !(1..=2).contains(&count) && !third || from.is_empty() || via.is_empty() || to.is_empty()
+        {
             return None;
         }
         if mix.down.is_some() && self.zero_mix_faces == 2 {
@@ -416,12 +422,18 @@ impl Animations {
         }
         // A turn may skip the intro. A guarded front must still have every mount of the target's front.
         let shown = if front { 1 } else { targets };
-        if (!looping || mixed || front || count == 1)
-            && intro[..faces]
-                .iter()
-                .chain(&target[..shown])
-                .any(|f| !target[0].mounts.keys().eq(f.mounts.keys()))
-        {
+        let keys = |face: &Face| face.mounts.keys().copied().collect::<Vec<_>>();
+        let differ = if third {
+            // 26C41C0-4220: a turn shows another skeleton, whose mounts differ in every clip.
+            intro.iter().zip(target).any(|(a, b)| keys(a) != keys(b))
+        } else {
+            (!looping || mixed || front || count == 1)
+                && intro[..faces]
+                    .iter()
+                    .chain(&target[..shown])
+                    .any(|f| keys(f) != keys(&target[0]))
+        };
+        if differ {
             return None;
         }
         Some([from, to, via])
@@ -1751,6 +1763,58 @@ fn phatm2_queues_a_loop_that_opens_with_its_marker() {
         face.events[0].0 = 1.;
     }
     assert!(check(a, &[]).is_err());
+}
+
+/// The third tower of radian stands in Skill_Idle while the skill runs and comes to it from Idle through Skill_Begin,
+/// on each of its three skeletons.
+#[test]
+fn a_third_face_mixes_as_the_other_two() {
+    let key = "token_10053_radian_tower3";
+    let clips = shipped::Shipped::clips(key);
+    for (index, face_to) in [(0, (1., 0.)), (1, (0., 1.)), (2, (0., -1.))] {
+        let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+        let u = b.unit_mut(id);
+        (u.clips, u.face_to, u.back) = (clips.clone(), face_to, index == 1);
+        assert!(b.play_animation(id, "Idle", true));
+        assert!(b.play_animation(id, "Skill_Idle", true));
+        let plays = |b: &crate::engine::BattleController, name: &str| {
+            let p = b.unit(id).playback.as_ref().unwrap();
+            assert_eq!(&*p.face.name, name);
+            assert!(Arc::ptr_eq(&p.face, p.clip.faces[index].as_ref().unwrap()));
+        };
+        plays(&b, "Skill_Begin");
+        // It takes a third of a second.
+        b.tick_animation(id, 0.3);
+        plays(&b, "Skill_Begin");
+        b.tick_animation(id, 0.04);
+        plays(&b, "Skill_Idle");
+    }
+
+    let p = &*shipped::LEVEL_INPUTS;
+    let log = Log::default();
+    let record = p.entry(AssetKind::Token, key).unwrap();
+    let value = p.value(&log, AssetKind::Token, key).unwrap().unwrap();
+    let (Part::Unit(mut unit), _) = p
+        .decode(&log, AssetKind::Token, key, record, value, None)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let a = &mut unit.animations;
+    let check = |a: &Animations| {
+        Faults::read(|f| {
+            a.check_mixes(f, ["Idle", "Skill_Idle", "Skill_Loop"].into_iter());
+            Ok(())
+        })
+    };
+    check(a).unwrap();
+    // Another skeleton may take the place of a clip that is missing.
+    a.three.as_mut().unwrap().fallback = true;
+    assert!(check(a).is_err());
+    a.three.as_mut().unwrap().fallback = false;
+    let down = &mut a.clips.get_mut("Skill_Begin").unwrap()[2];
+    down.mounts.remove(&MountKind(5));
+    assert!(check(a).is_err());
 }
 
 #[test]
