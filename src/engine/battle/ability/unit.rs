@@ -50,6 +50,10 @@ impl BattleController {
                 self.places.mode(id, combat.default_mode, true);
             }
         }
+        // Unit.OnInit 2BCA488 follows Attributes.Reset 27BCBF4.
+        if let Some(own) = own {
+            self.unit_mut(id).attributes.exchange(own);
+        }
         for (i, spec) in combat.modes.iter().enumerate() {
             self.assign_mode(id, i, &spec.data, spec.signals.clone());
         }
@@ -59,9 +63,6 @@ impl BattleController {
         self.assign_commons(id, &common);
         if enemy {
             self.assign_enemy_skills(id);
-        }
-        if let Some(own) = own {
-            self.unit_mut(id).attributes.exchange(own);
         }
         self.switch_ability_mode(id, combat.default_mode, false, false, true);
         if !enemy {

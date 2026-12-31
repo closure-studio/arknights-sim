@@ -2,7 +2,7 @@ use super::buff_tests::{buff, run_for, stunning};
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
-use crate::entity::{BattleSide, Character, DamageType, Marker, ModeSpec};
+use crate::entity::{BattleSide, Character, ComponentKey, DamageType, Marker, ModeSpec};
 use crate::parts::ability::attack::MeleeAttack;
 use crate::parts::ability::ranged::{Plain, Ranged};
 use crate::stage::{GridPosition, Input, Member, Operation};
@@ -1000,4 +1000,24 @@ fn the_group_of_an_enemy_takes_the_attributes_of_the_last_unit() {
     advance_until(&mut b, |b| find(b).is_some());
     let (period, attack) = periods(&b, find(&b).unwrap());
     assert_eq!(period, attack);
+
+    // The abilities of a mode get their data after that reset (2BCA488).
+    let mut run = load("act37side_ex08", &[]);
+    for own in &mut run.enemies {
+        let combat = &mut own.combat;
+        let group = combat
+            .abilities
+            .iter()
+            .position(|a| a.name == "AbilityParallelGroup");
+        let Some(group) = group.map(ComponentKey) else {
+            continue;
+        };
+        combat.assigned.retain(|(key, _)| *key != group);
+        combat.enemy_skills.retain(|own| own.ability != group);
+        combat.modes[0].combat = Some(group);
+    }
+    let mut b = start(run);
+    advance_until(&mut b, |b| find(b).is_some());
+    let (period, attack) = periods(&b, find(&b).unwrap());
+    assert!(period == attack && attack > Fp::from(0));
 }
