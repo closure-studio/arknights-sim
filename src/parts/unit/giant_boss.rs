@@ -93,6 +93,7 @@ pub(in crate::parts) fn token(
                 potential,
                 skill: -1,
                 skill_level: 0,
+                skin: None,
                 module: None,
             });
             Ok(())

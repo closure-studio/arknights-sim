@@ -97,6 +97,7 @@ fn chiave_checks_the_robot_deck_grant_not_the_held_card_buff() {
             potential: 5,
             skill: -1,
             skill_level: 0,
+            skin: None,
             module: None,
         }],
         ..Default::default()
@@ -406,6 +407,7 @@ pub(super) fn with_skill() -> (Battle, InstanceId, Snapshot) {
             potential: 0,
             skill: 0,
             skill_level: 1,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {

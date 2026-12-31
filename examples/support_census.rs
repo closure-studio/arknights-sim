@@ -148,6 +148,7 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
                 potential,
                 skill,
                 skill_level,
+                skin: None,
                 module,
             });
         };

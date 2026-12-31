@@ -1228,6 +1228,7 @@ fn a3_wscoot_display_neither_installs_nor_supplies_the_talent_prefab() {
         potential: 0,
         skill: -1,
         skill_level: 0,
+        skin: None,
         module: None,
     };
     let read = |value: &Value| {
@@ -1263,6 +1264,7 @@ fn rank_immunity_only_projects_a_represented_field() {
         potential: 1,
         skill: -1,
         skill_level: 0,
+        skin: None,
         module: None,
     };
     for (flag, mask) in [(9, 0), (0, 1)] {

@@ -408,6 +408,7 @@ fn character_skill_sp_cost_writes_cost_and_tolerates_missing_skill() {
             potential: 0,
             skill: 0,
             skill_level: 1,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {

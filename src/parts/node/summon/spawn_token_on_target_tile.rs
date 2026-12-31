@@ -31,6 +31,7 @@ impl Instance {
             skill_level: board.int("skill_level").unwrap_or(0),
             potential: 0,
             favor: 0,
+            skin: None,
             module: None,
         })
     }

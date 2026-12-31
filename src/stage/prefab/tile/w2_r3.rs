@@ -257,6 +257,7 @@ fn gravity_signal_is_owned_by_the_pressed_button_and_requires_enough_block() {
         potential: 0,
         skill: 0,
         skill_level: 1,
+        skin: None,
         module: None,
     };
     let op = Member {

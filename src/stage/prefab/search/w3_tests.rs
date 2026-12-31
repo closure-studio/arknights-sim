@@ -154,6 +154,7 @@ fn lisa_heal_aura_uses_the_two_boxes_of_its_child_selector() {
         potential: 0,
         skill: 2,
         skill_level: 10,
+        skin: None,
         module: None,
     };
     let ally = Member {

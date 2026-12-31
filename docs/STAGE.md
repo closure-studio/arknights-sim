@@ -341,6 +341,8 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 键为 `null` 的行跳过（`0x4351BA0`，如 `enemy_10101_crgun` 的 `biu`）；空键拒绝，非空键保留原字符（包括换行）。空 `valueStr` 且省略 `value` 时数值为 0。仅大小写不同的重复键按原次序保留，查找取第一个（`0x4350038`、`0x4350C48`）。
 
+**皮肤。** `Member.skin` 为 `None`（默认皮肤）或 `skin_table.json` 中 `charSkins` 的键。录像的 `skin=` 在成员行末，独立于模组；旧录像不带此字段，仍用默认皮肤。
+
 **模组。** `Member.module` 为 `None` 或 `Module { id, level }`，`id` 是 `uniEquipId`，`level` 从 1 计。
 
 | 输入 | 客户端 | 这里 |
@@ -1250,7 +1252,7 @@ gzip 压缩的文本。行以 LF 结尾，字段之间一个空格，只用可�
 trace 4 <资源版本>
 stage <stageId>
 run seed=<i32>
-member <card> <character> <phase> <level> <favor> <potential> <skill> <skill_level> [<module> <level>]
+member <card> <character> <phase> <level> <favor> <potential> <skill> <skill_level> [<module> <level>] [skin=<skinId>]
 op <stamp> <op> <card> <row> <col> <direction>
 ```
 

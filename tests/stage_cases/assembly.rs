@@ -39,6 +39,7 @@ fn spot(phase: usize, level: i32, skill_level: i32) -> Member {
         potential: 0,
         skill: if skill_level == 0 { -1 } else { 0 },
         skill_level,
+        skin: None,
         module: None,
     }
 }
