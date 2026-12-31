@@ -65,10 +65,13 @@ fn board_element(text: &str) -> Option<i32> {
 pub(in crate::parts) fn recovery_type(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let who = target(o, "_target")?;
     let skip = o.bool("_skipInEPBreakRecoveryCheck")?;
-    // 32E213C dereferences the target before its null check.
-    let guaranteed = who == Target::BuffOwner
-        || who == Target::ModifierTarget && site.event == crate::engine::BuffEvent::OutputDamage;
-    if !skip && (!guaranteed || site.names.is_empty()) {
+    // 32E213C dereferences the target before its null check; 31D4228 guarantees TARGET inside ForEachTargetInRange.
+    let guaranteed = !site.names.is_empty()
+        && (who == Target::BuffOwner
+            || who == Target::ModifierTarget
+                && site.event == crate::engine::BuffEvent::OutputDamage)
+        || who == Target::Target && site.per_target;
+    if !skip && !guaranteed {
         return Err(o.reject(
             "_target",
             Data("require buff owner or output damage recipient when testing recovery"),
