@@ -35,6 +35,7 @@ pub(in crate::parts) mod dsdevr_mark_tile_aura;
 pub(in crate::parts) mod duo;
 pub(in crate::parts) mod durbus;
 pub(in crate::parts) mod emitters;
+pub(in crate::parts) mod leizi2_talent;
 pub(in crate::parts) mod lrwzrd;
 pub(in crate::parts) mod rotating;
 pub(in crate::parts) mod summon_enemy_to_tile;
@@ -60,6 +61,7 @@ pub(crate) trait AbilityRow: Fields {
     /// Fields that a run executes with one number only.
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
     fn serialized_fp(&self, name: &'static str) -> Result<Fp>;
+    fn reals(&self, name: &'static str) -> Result<Vec<f32>>;
     fn seconds(&self, name: &'static str) -> Result<Fp>;
     fn check_fp_override(&self, key: &str) -> Result<()> {
         self.check_fp_override_if(key, |_| true)
@@ -962,6 +964,25 @@ pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     }
     shooting(r, Ok(ranged::Plain))
 }
+pub(in crate::parts) fn multi_salvo(r: &mut Row<'_>) -> Result<Class> {
+    let attack = repeated(
+        r,
+        |r| {
+            let base = r.several();
+            let counts = r.numbers("_salvoCount")?;
+            let offsets = r.reals("_targetPosOffsets")?;
+            let (salvo, beside) = (r.truth("_useSalvo")?, r.truth("_useTargetPosOffset")?);
+            let kind = base.map(|base| ranged::Salvo {
+                base,
+                counts: if salvo { counts } else { Vec::new() },
+                offsets: beside.then_some(offsets),
+            });
+            shooting(r, kind)
+        },
+        true,
+    )?;
+    split_attack(r, attack)
+}
 fn several(r: &mut Row<'_>) -> Result<Class> {
     let kind = r.several();
     shooting(r, kind)
@@ -1755,6 +1776,45 @@ pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
         first_only: r.truth("_onlyPlayBeginAnimWhenFirstAttack")?,
     }))
 }
+/// CycleThreePartAnimation: one ThreePartOneshotAnimation after the other, which always has all of its parts.
+pub(in crate::parts) fn cycle(r: &mut Row<'_>) -> Result<Behaviour> {
+    let slow_playing = r.truth("_fixAnimWhenCooldownSlow")?;
+    let face = r.truth("_faceToTarget")?;
+    let (least, most) = (r.real("_minAnimScale")?, r.real("_maxAnimScale")?);
+    let rule = Data("require a scale other than zero");
+    r.check(most != 0., "_maxAnimScale", rule);
+    let mut groups = Vec::new();
+    r.each("_animGroups", &mut |f| {
+        let mut bundle = |name| {
+            let mut keys = Vec::<Arc<str>>::new();
+            f.below(name, &mut |f| {
+                for part in ["beginAnim", "attackAnim", "endAnim"] {
+                    keys.push(f.word(part)?.unwrap_or_default().into());
+                }
+                Ok(())
+            })?;
+            Ok(keys.try_into().expect("one for each of the three"))
+        };
+        let (default, down): ([Arc<str>; 3], _) = (bundle("normal")?, bundle("down")?);
+        groups.push(animation::Oneshot {
+            default,
+            down: f.truth("_overrideDownAnimation")?.then_some(down),
+            face,
+            least,
+            most,
+            first_only: false,
+            slow_playing,
+        });
+        Ok(())
+    })?;
+    if groups.is_empty() {
+        return Err(r.reject("_animGroups", Data("require an animation group")));
+    }
+    let keys: Vec<_> = groups.iter().flat_map(|group| group.keys_of()).collect();
+    let keys: Vec<_> = keys.iter().map(|key| ("_animGroups", key)).collect();
+    r.animation_keys(&keys, &[], true);
+    Ok(Arc::new(animation::Cycle(groups)))
+}
 pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
     let [default, down, up] = ["_default", "_down", "_up"].map(|key| bundle(r, key, "loopAnim"));
     let (default, down, up) = (default?, down?, up?);
@@ -2102,6 +2162,10 @@ pub(in crate::parts) fn prob_eliminate(r: &mut Row<'_>) -> Result<Behaviour> {
     r.ignore(Unused::Battle, &shown);
     let on_enter = r.truth("_eliminateOnEnter")?;
     Ok(Arc::new(projectile_aura::ProbEliminate { on_enter }))
+}
+pub(in crate::parts) fn exit_eliminate(r: &mut Row<'_>) -> Result<Behaviour> {
+    let keeps_tracing = r.truth("_keepAliveIfContainsTraceTarget")?;
+    Ok(Arc::new(projectile_aura::ExitEliminate { keeps_tracing }))
 }
 pub(in crate::parts) fn no_pre(r: &mut Row<'_>) -> Result<Behaviour> {
     let cap = r.real("_maxAnimScale")?;
@@ -2811,6 +2875,13 @@ pub(in crate::parts) fn audio_event(r: &mut Row<'_>) -> Result<Behaviour> {
     r.event("_triggerEvent")?;
     r.ignore(Unused::Battle, &["_audioSubSignal", "_onlyRunOnce"]);
     Ok(Arc::new(effect::Shown { random: 0 }))
+}
+pub(in crate::parts) fn input_emitter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(crate::parts::behaviour::input_emitter::FourWays {
+        shot: r.shot()?,
+        event: r.event("_emitEvent")?,
+        delta: r.real("_triggerDelta")?,
+    }))
 }
 pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(run::Emitter {

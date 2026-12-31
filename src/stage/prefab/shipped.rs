@@ -271,7 +271,12 @@ impl Shipped {
         })));
     }
     /// Its record, after this `change`. Each object is `[id, class, fields]`.
-    fn change(&mut self, kind: AssetKind, key: &str, change: impl FnOnce(&Self, &mut Vec<Value>)) {
+    pub(crate) fn change(
+        &mut self,
+        kind: AssetKind,
+        key: &str,
+        change: impl FnOnce(&Self, &mut Vec<Value>),
+    ) {
         let mut record: Vec<Value> = serde_json::from_str(self.text(kind, key)).unwrap();
         change(self, &mut record);
         self.replace(kind, key, serde_json::to_string(&record).unwrap());
@@ -1168,8 +1173,11 @@ const BUILT: &[(&str, &str)] = &[
     ("ScanMovement", "Movement/Scan"),
     ("SelectorForScanHitBehaviour", "Scan"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("AdvancedMovementWithOffset", "Movement/WithOffset"),
+    ("DistanceSelectorHitBehaviour", "ByDistance"),
     ("GroupedMovement", "Group"),
     ("FarthestPointMovement", "Movement/Farthest"),
+    ("ReboundMovement", "Movement/Rebound"),
     ("TargetTileLRFarthestMovement", "Movement/Edges"),
     ("SubProjectileToTileBeforeReachBehaviour", "OnNewTiles"),
     ("NearestHighlandWallBottomMovement", "Movement/WallBottom"),
@@ -1228,6 +1236,7 @@ const BUILT: &[(&str, &str)] = &[
     ("ShpkgBurstHitBehaviour", "Selected/Burst"),
     ("ShpkgRayHitBehaviour", "Selected/Ray"),
     ("SequenceEffectBehaviour", "Shown"),
+    ("StopWithAnimBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
     ("Thorn2S2AdvancedMovement", "Movement/Thorn2S2"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
@@ -1405,7 +1414,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
     // A movement controller is read via GroupedMovement, not attached as a behaviour.
     let parts = PROJECTILE_PARTS.iter().filter_map(|(name, part)| {
-        (!matches!(part, crate::parts::projectile::read::ShotPart::TimeSwitch)).then_some(*name)
+        use crate::parts::projectile::read::ShotPart;
+        (!matches!(part, ShotPart::TimeSwitch | ShotPart::TargetSwitch)).then_some(*name)
     });
     let mut own = Shipped::open();
     let known =
@@ -1418,6 +1428,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_s2_logic",
         "projectile_bombd",
         "projectile_chr_dminon_dead",
+        "projectile_char_leizi2_s3_logic",
+        "projectile_chr_orchd2_s1",
+        "projectile_chr_orchd2_s3",
+        "projectile_chr_orchd2_t",
         "projectile_chr_roland",
         "projectile_snsant_s2",
         "projectile_chr_cetsyr_talent",
@@ -1495,6 +1509,14 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_sfsui_s3_ray",
         "projectile_enemy_stmkgt_s",
     ];
+    // Its own cached damage is refused, which is not of this test.
+    for _ in 0..2 {
+        own.drop(
+            SHOT,
+            "projectile_chr_orchd2_s3",
+            "ProjectileActionBehaviour",
+        );
+    }
     let mut left = entries;
     for key in keys.into_iter().chain(LATER.iter().map(|r| r.0)) {
         let later = LATER.iter().find(|(own, _)| *own == key);

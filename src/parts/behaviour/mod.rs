@@ -5,6 +5,7 @@ pub(crate) mod counter;
 pub(crate) mod decay;
 pub(crate) mod effect;
 pub(crate) mod extra;
+pub(crate) mod input_emitter;
 pub(crate) mod scale;
 pub(crate) mod shared;
 pub(crate) mod variable;

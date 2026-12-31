@@ -97,9 +97,13 @@ impl AbilityClass for ProjectileAura {
         shots.retain(|ptr| ptr.lock(b).is_some());
         within(b, a).shots = shots;
         b.behaviours(a, |battle, _, index| {
-            let state = &battle.ability(a).behaviours[index].own;
-            if state.as_ref().read().is::<AuraGrants>() {
+            let state = battle.ability(a).behaviours[index].own.as_ref().read();
+            let (grants, exits) = (state.is::<AuraGrants>(), state.is::<Exits>());
+            if grants {
                 AuraGrants::tick(battle, a, index);
+            }
+            if exits {
+                Exits::tick(battle, a, index);
             }
         });
     }
@@ -216,6 +220,106 @@ impl BehaviourClass for ProbEliminate {
         let chance = b.behaviour::<Factor>(a, i).0.as_float();
         if entered == self.on_enter && b.shot(id).eliminatable && b.dice(chance) {
             b.eliminate(id);
+        }
+    }
+}
+
+/// ElimateProjectileByExitRangeTime (cs 473490).
+#[derive(Debug)]
+pub(crate) struct ExitEliminate {
+    /// `_keepAliveIfContainsTraceTarget`.
+    pub keeps_tracing: bool,
+}
+#[derive(Clone, Default)]
+struct Exits {
+    keeps_tracing: bool,
+    delay: Fp,
+    /// m_projectileExitTime: a Dictionary fills the slot that was freed last, and goes by its slots.
+    times: Vec<Option<(ObjectPtr, Fp)>>,
+    free: Vec<usize>,
+}
+impl Exits {
+    fn clear(&mut self) {
+        self.times.clear();
+        self.free.clear();
+    }
+    fn remove(&mut self, shot: ObjectPtr) {
+        let known = |slot: &Option<(ObjectPtr, Fp)>| slot.is_some_and(|(own, _)| own == shot);
+        if let Some(i) = self.times.iter().position(known) {
+            self.times[i] = None;
+            self.free.push(i);
+        }
+    }
+    fn add(&mut self, shot: ObjectPtr, time: Fp) {
+        match self.free.pop() {
+            Some(i) => self.times[i] = Some((shot, time)),
+            None => self.times.push(Some((shot, time))),
+        }
+    }
+    /// 3140B80 is the tick of an aura (slot 16), after it has looked for its projectiles.
+    fn tick(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let now = b.user_fixed_play_time().0;
+        let own = b.behaviour::<Self>(a, i);
+        let (keeps, delay) = (own.keeps_tracing, own.delay);
+        let mut late = Vec::new();
+        for slot in 0..own.times.len() {
+            let Some((ptr, time)) = b.behaviour::<Self>(a, i).times[slot] else {
+                continue;
+            };
+            let Some(id) = ptr.lock(b) else {
+                continue;
+            };
+            let kept = keeps && b.shot_target(id).is_some_and(|target| b.alive(target));
+            if kept {
+                b.behaviour_mut::<Self>(a, i).times[slot] = Some((ptr, now));
+            }
+            let time = if kept { now } else { time };
+            if !b.shot(id).stopped && (now - time).above(delay) {
+                late.push((ptr, id));
+            }
+        }
+        for &(_, id) in &late {
+            b.eliminate(id);
+        }
+        for (ptr, _) in late {
+            b.behaviour_mut::<Self>(a, i).remove(ptr);
+        }
+    }
+}
+impl BehaviourClass for ExitEliminate {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Exits {
+            keeps_tracing: self.keeps_tracing,
+            ..Exits::default()
+        })
+    }
+    /// 3140A30.
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let delay = b.fp(Some(&b.ability(a).board), "delay", 1.);
+        let own = b.behaviour_mut::<Exits>(a, i);
+        own.clear();
+        own.delay = delay;
+    }
+    /// 3141A5C.
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if matches!(event, AbilityEvent::Attached | AbilityEvent::Detached) {
+            b.behaviour_mut::<Exits>(a, i).clear();
+        }
+    }
+    /// 3141740, 3141878.
+    fn projectile(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        i: usize,
+        id: InstanceId,
+        entered: bool,
+    ) {
+        let (shot, now) = (ObjectPtr::new(b, id), b.user_fixed_play_time().0);
+        let own = b.behaviour_mut::<Exits>(a, i);
+        own.remove(shot);
+        if !entered {
+            own.add(shot, now);
         }
     }
 }

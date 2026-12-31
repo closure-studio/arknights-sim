@@ -186,7 +186,7 @@ fn read(
             continue;
         };
         // A movement controller is a FriendComponent, not a Projectile.Behaviour.
-        if matches!(part, ShotPart::TimeSwitch) {
+        if matches!(part, ShotPart::TimeSwitch | ShotPart::TargetSwitch) {
             continue;
         }
         if matches!(part, ShotPart::Group) && children {
@@ -302,7 +302,7 @@ fn read(
             c.owner
         });
         let result = match part {
-            ShotPart::TimeSwitch => unreachable!(),
+            ShotPart::TimeSwitch | ShotPart::TargetSwitch => unreachable!(),
             ShotPart::Group => grouped::read(&mut row),
             ShotPart::Shown => {
                 parts.push((short(part_name), Arc::new(Shown)));

@@ -11,6 +11,7 @@ use std::fmt::Debug;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+pub(super) mod angle;
 mod curves;
 pub(super) use curves::{BouncedCurve, Brigid};
 pub(in crate::parts) mod clemnt;
@@ -19,7 +20,10 @@ pub(super) mod farthest;
 pub(super) mod grid;
 pub(crate) mod grouped;
 pub(in crate::parts) mod narant;
+pub(crate) mod oblvns;
+pub(super) mod offset;
 pub(in crate::parts) mod orbit;
+pub(super) mod rebound;
 pub(super) mod sector;
 mod start;
 pub(super) mod wall;
@@ -807,7 +811,7 @@ impl Moving for NetCatcher {
     }
 }
 
-/// `_moveType` of AdvancedMovement. Those from FUNC_WAVE on compute their way from a curve and are missing parts.
+/// `_moveType` of AdvancedMovement. Those after FUNC_ANGLE_AND_TIME are missing parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MoveType {
     None,
@@ -816,6 +820,7 @@ pub(crate) enum MoveType {
     Line,
     Direction,
     Distance,
+    Angle(angle::Wave),
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Advanced {
@@ -849,6 +854,8 @@ struct Moved {
     back: bool,
     waited: bool,
     ending: Option<CoroutineId>,
+    /// movementCalculator, of a way by a function.
+    wave: Option<angle::Own>,
 }
 impl Advanced {
     fn own(b: &mut BattleController, me: PartRef) -> &mut Moved {
@@ -886,7 +893,8 @@ impl Advanced {
     }
 
     /// The next position of OnTick 2ED036C.
-    fn next(&self, b: &mut BattleController, c: Call<'_>, dt: f32) -> Option<Vec3> {
+    fn next(&self, b: &mut BattleController, c: Call<'_>, tick: Fp) -> Option<Vec3> {
+        let dt = tick.as_float();
         let position = c.position(b);
         let direction = c.own(b).direction;
         Some(match self.way {
@@ -895,6 +903,17 @@ impl Advanced {
                 let ratio = b.shot(c.me.projectile).time_ratio();
                 let own = c.own(b);
                 [0, 1, 2].map(|i| own.origin[i] + (own.target[i] - own.origin[i]) * ratio)
+            }
+            MoveType::Angle(wave) => {
+                let own = Self::own(b, c.me);
+                let (next, direction) = wave.next(own.wave.as_mut()?, tick);
+                own.speed = if dt <= 0. {
+                    0.
+                } else {
+                    length(difference(next, position)) / dt
+                };
+                c.own_mut(b).direction = direction;
+                next
             }
             MoveType::Direction => {
                 self.hurry(b, c.me, dt);
@@ -1019,10 +1038,16 @@ impl Moving for Advanced {
         let own = Self::own(b, c.me);
         own.after = if own.back { Fp::from(0) } else { after };
         own.turn = turn;
-        own.aims = !matches!(self.way, MoveType::None | MoveType::Direction);
+        own.aims = !matches!(
+            self.way,
+            MoveType::None | MoveType::Direction | MoveType::Angle(_)
+        );
         match self.way {
+            // 2ED19E0: the point of the class itself, which can lie beside the target.
             MoveType::Trace | MoveType::TraceInLifetime => {
+                let point = c.top.trace_point(b, c).ok_or(())?;
                 let own = c.own_mut(b);
+                own.target = point;
                 if !c.flight.keeps_heading {
                     own.direction = normalized(difference(own.target, own.origin)).0;
                 }
@@ -1030,6 +1055,14 @@ impl Moving for Advanced {
             MoveType::Distance => {
                 let own = c.own_mut(b);
                 own.target = [0, 1, 2].map(|i| own.origin[i] + own.direction[i] * self.distance);
+            }
+            MoveType::Angle(_) => {
+                let motion = c.own(b);
+                let (origin, direction) = (motion.origin, motion.direction);
+                let drawn = b.random_imp().next();
+                let own = Self::own(b, c.me);
+                let speed = Fp::from_float(own.speed);
+                own.wave = Some(angle::Own::start(speed, origin, direction, drawn));
             }
             MoveType::None | MoveType::Line | MoveType::Direction => {}
         }
@@ -1044,7 +1077,7 @@ impl Moving for Advanced {
             return;
         }
         let before = c.own(b).direction;
-        let Some(next) = self.next(b, c, step) else {
+        let Some(next) = self.next(b, c, dt) else {
             return;
         };
         // 2ED0C68: a failed commit skips smoothing, turning and the arrival check.

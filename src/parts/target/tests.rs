@@ -1390,3 +1390,81 @@ fn b3_fthlgj_filters_tiles_by_their_character() {
     filter(1)(&mut b, &s, &mut tiles);
     assert!(tiles.is_empty());
 }
+
+/// 2B0AEF4: the most resistance first, and among equals the hatred.
+#[test]
+fn oblvns_seeks_the_highest_resistance_first() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let key = "projectile/projectile_chr_oblvns_s3_phy";
+    let s = selector(&mut b, a, key, 624954705620235638);
+    let class = b.selector(&s).class.clone();
+    let mut first = |res: [i32; 2]| {
+        for (id, res) in [a, c].into_iter().zip(res) {
+            b.overwrite_raw(id, Attribute::Res, Fp::from(res), true);
+        }
+        [vec![a, c], vec![c, a]].map(|mut found| {
+            class.post_filter(&mut b, &s, &mut found);
+            found[0]
+        })
+    };
+    assert_eq!(first([30, 20]), [a, a]);
+    assert_eq!(first([20, 30]), [c, c]);
+    let [one, other] = first([30, 30]);
+    assert_eq!(one, other);
+}
+
+/// 2A9D5C0 on main_01-01: three steps over lowland, from a tile that need not be one. 2A9D290: only an update sees
+/// that a tile has changed, and the boxes stay where they are on the map when she turns.
+#[test]
+fn leizi2_range_runs_along_the_lowland() {
+    let key = "character/char_1043_leizi2";
+    let (b, on_road, above) = edited_neighbours(|_| {});
+    let sorted = |mut tiles: Vec<crate::stage::GridPosition>| {
+        tiles.sort_unstable_by_key(|at| (at.row, at.col));
+        tiles
+            .into_iter()
+            .map(|at| (at.row, at.col))
+            .collect::<Vec<_>>()
+    };
+    let road = |cols: std::ops::RangeInclusive<i32>| cols.map(|col| (3, col)).collect::<Vec<_>>();
+    let joined = |parts: [&[(i32, i32)]; 3]| parts.concat();
+    let options = RangeOptions {
+        id: None,
+        radius: -1.,
+    };
+    // (3, 5) is on the road, (4, 5) on the wall above it.
+    for (id, all, cut) in [
+        (
+            on_road,
+            joined([&[(0, 5), (1, 5), (2, 5)], &road(2..=8), &[(4, 4), (5, 4)]]),
+            joined([&[(0, 5), (1, 5), (2, 5)], &road(5..=8), &[]]),
+        ),
+        (
+            above,
+            joined([
+                &[(1, 5), (2, 5)],
+                &road(3..=7),
+                &[(4, 4), (4, 5), (5, 4), (6, 4)],
+            ]),
+            joined([
+                &[(1, 5), (2, 5)],
+                &road(5..=7),
+                &[(4, 4), (4, 5), (5, 4), (6, 4)],
+            ]),
+        ),
+    ] {
+        let mut b = b.clone();
+        let s = selector(&mut b, id, key, -5467049662254557170);
+        let range = b.selector(&s).range.clone().unwrap();
+        b.reset_range(&range, &options, &Default::default());
+        let at = b.grid(id).center();
+        let reached = |b: &BattleController| sorted(b.grid_range(&range).tiles(b, at));
+        assert_eq!(reached(&b), all);
+        let gap = crate::stage::GridPosition { row: 3, col: 4 };
+        b.tile_mut(gap).highland = true;
+        assert_eq!(reached(&b), all);
+        b.unit_mut(id).direction = 0;
+        b.update_range_options(&range, &options);
+        assert_eq!(reached(&b), cut);
+    }
+}

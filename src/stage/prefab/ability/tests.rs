@@ -643,6 +643,21 @@ fn shipped_component_readers() {
         ),
         ("MultiRangedAttack", "enemy_1586_suiy", -1739935168942716278),
         (
+            "MultiRangedAttackWithSalvo",
+            "char_1048_orchd2",
+            1437592870916631876,
+        ),
+        (
+            "Leizi2Talent1Ability",
+            "char_1043_leizi2",
+            -2886547592984864754,
+        ),
+        (
+            "CycleThreePartAnimation",
+            "char_1048_orchd2",
+            -3624085658370134716,
+        ),
+        (
             "NoTargetRangedAttack",
             "enemy_10211_murad",
             -3297816983592835983,

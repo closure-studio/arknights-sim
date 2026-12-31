@@ -1530,7 +1530,8 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let force = n.bool("_forceUseProjectileCachedAtk")?;
     let carrier = site.preprocess == super::Preprocess::Carrier;
     let shared_list = site.preprocess == super::Preprocess::Shared;
-    let nested = site.per_target && !site.t.launching.is_empty();
+    // An own list of a projectile: its nodes keep the cache of that projectile.
+    let nested = !site.t.launching.is_empty() && (site.per_target || site.names.is_empty());
     if force && site.names.is_empty() && !carrier && !shared_list && !nested {
         return Err(n.reject(
             "_forceUseProjectileCachedAtk",

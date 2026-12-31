@@ -198,6 +198,13 @@ pub(crate) struct AnimationPlan {
     pub(super) required: BTreeSet<Arc<str>>,
 }
 impl AnimationPlan {
+    /// A node plays this clip on the loaded unit and needs its length.
+    pub(crate) fn plays(&mut self, key: &str) {
+        let key: Arc<str> = key.into();
+        self.mounts.entry(key.clone()).or_default();
+        self.required.insert(key.clone());
+        self.emitted.insert(key);
+    }
     pub(in crate::stage) fn check(
         &self,
         log: &Log,

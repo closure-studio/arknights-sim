@@ -776,6 +776,12 @@ impl AbilityRow for Row<'_, '_, '_> {
                 .map(Fp::from_raw)
         })
     }
+    fn reals(&self, name: &'static str) -> Checked<Vec<f32>> {
+        self.raw().take(name, |slot| {
+            let bits = slot.elements()?.map(|item| item.typed("float")?.bits());
+            bits.map(|bits| bits.map(f32::from_bits)).collect()
+        })
+    }
     fn seconds(&self, name: &'static str) -> Checked<Fp> {
         self.c.data.seconds(self.f, name)
     }
@@ -935,6 +941,8 @@ impl AbilityRow for Row<'_, '_, '_> {
             || matches!(
                 name,
                 "_passiveBuffs"
+                    | "_passiveBuffsToOwner"
+                    | "_buffsToOwnerOnCast"
                     | "_unmanagedBuffsWhenToggleOn"
                     | "_buffsWhenCarryPassenger"
                     | "_buffsWhenToggleOff"

@@ -1,6 +1,6 @@
 //! A group's movements are references to child components, not independent shot behaviours.
 use super::*;
-use crate::parts::projectile::movement::grouped::Group;
+use crate::parts::projectile::movement::{grouped::Group, oblvns::Seeking};
 
 pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>> {
     // GroupedMovement.OnInit, OnInitPose and DealReached are empty (2EE1A84–2EE1BCC).
@@ -87,7 +87,10 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
         .get("_controller")
         .and_then(|slot| {
             slot.component(h, "movement switch controller", |c| {
-                matches!(part(c), Some((_, ShotPart::TimeSwitch)))
+                matches!(
+                    part(c),
+                    Some((_, ShotPart::TimeSwitch | ShotPart::TargetSwitch))
+                )
             })
         })
         .ok()
@@ -101,6 +104,17 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
     let path = row
         .f
         .below(&format!("{}[{}].", short(controller.name), controller.id));
+    if let Some((_, ShotPart::TargetSwitch)) = part(controller) {
+        let mut own = Row {
+            c: controller,
+            f: &path,
+            by: &mut reborrow(row.by),
+            ..*row
+        };
+        let read = seeking(&mut own, children)?;
+        controller.data.close(&path);
+        return Ok(Arc::new(read));
+    }
     let mut raw = Raw(&path, &controller.data);
     let keys = raw.words("_periodTimeBBKeys")?;
     let periods = if keys.is_empty() {
@@ -135,4 +149,38 @@ pub(super) fn read(row: &mut Row<'_, '_, '_>) -> Checked<Arc<dyn ProjectilePart>
     };
     controller.data.close(&path);
     Ok(Arc::new(group))
+}
+
+fn seeking(row: &mut Row<'_, '_, '_>, children: Vec<Arc<dyn ProjectilePart>>) -> Checked<Seeking> {
+    use crate::parts::projectile::read::ShotRow;
+    // UpdateTarget 2EE3E24, the only reader of the names, is not called by this class.
+    row.ignore(Unused::Native, &["_abilityNames"]);
+    let seconds = |row: &mut Row<'_, '_, '_>, name| {
+        let value = row.real(name)?;
+        let rule = Data("require FP-representable seconds");
+        row.f.check(value.abs() < 2147483648., name, rule);
+        Ok(value)
+    };
+    let straight = if row.truth("_useSwitchToTracingTime")? {
+        Some(seconds(row, "_switchToTracingTime")?)
+    } else {
+        row.ignore(Unused::Native, &["_switchToTracingTime"]);
+        None
+    };
+    Ok(Seeking {
+        group: Group {
+            children,
+            periods: Vec::new(),
+            keys: Vec::new(),
+            abilities: Vec::new(),
+            near: None,
+            inherit: false,
+        },
+        search: row.search("_selector", false)?,
+        through: row.truth("_traceThoughAndHitPassby")?,
+        pass_key: row.word("_hitPassbyTimeKey")?.unwrap_or_default(),
+        pass: seconds(row, "_hitPassbyTime")?,
+        straight,
+        period: seconds(row, "_tickTime")?,
+    })
 }

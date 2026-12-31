@@ -15,6 +15,7 @@ pub(super) mod calculation;
 pub(super) mod card;
 pub(super) mod card_buff;
 pub(super) mod change;
+pub(super) mod check_in_projectile_range;
 pub(super) mod clemnt;
 pub(super) mod condition;
 pub(super) mod damage;
@@ -33,6 +34,7 @@ mod fire_tests;
 pub(crate) mod flow;
 pub(super) mod give;
 pub(super) mod grants;
+pub(super) mod highest_blackboard_value;
 pub(crate) mod hit;
 pub(super) mod impact;
 pub(super) mod lease;
@@ -46,6 +48,7 @@ pub(super) mod projectile;
 pub(super) mod query;
 pub(super) mod r3_w3;
 pub(super) mod rebuild;
+pub(super) mod reset_born_state;
 pub(super) mod respawn;
 pub(super) mod ristar;
 pub(super) mod schedule;
@@ -197,7 +200,7 @@ const TARGETS: [(&str, ActionTargetType); 12] = [
 ];
 
 /// Whom the field `name` means.
-fn target(node: &mut Object<'_>, name: &str) -> Result<ActionTargetType> {
+pub(super) fn target(node: &mut Object<'_>, name: &str) -> Result<ActionTargetType> {
     one_of(node, name, &TARGETS, Data("require an ActionTargetType"))
 }
 
