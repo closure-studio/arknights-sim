@@ -14,7 +14,8 @@ type Node = Result<Box<dyn ActionNode>>;
 enum Action {
     FinishReason(FinishReason, bool),
     Ignores(bool, bool),
-    Main(String),
+    /// The key, and whether the main buff has it rather than the buff.
+    Key(String, bool),
     BlockFlags(Vec<Flag>),
     Resistance(Target, Flag, Fp),
     BuffResistance(bool, Flag, Fp),
@@ -57,7 +58,15 @@ pub(in crate::parts) fn block_flags(n: &mut Object<'_>, _: &mut Site<'_, '_>) ->
 }
 
 pub(in crate::parts) fn main_buff(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    Ok(Box::new(Action::Main(n.string("_idToFilter")?.into())))
+    Ok(Box::new(Action::Key(n.string("_idToFilter")?.into(), true)))
+}
+
+/// FilterBuffKeyInSnapshot.Execute 3265028.
+pub(in crate::parts) fn buff_key(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::Key(
+        n.string("_key")?.into(),
+        n.bool("_mainBuff")?,
+    )))
 }
 
 pub(in crate::parts) fn resistance(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -160,11 +169,12 @@ impl ActionNode for Action {
                 b.mark_finish(own, true);
                 true
             }),
-            // 32D82A0.
-            Self::Main(key) => s
-                .main_buff
-                .and_then(|own| b.unit(own.target).buffs.data(own.uid))
-                .is_some_and(|data| data.key == *key),
+            // 32D82A0, 32650C0.
+            Self::Key(key, main) => {
+                let own = if *main { s.main_buff } else { s.buff };
+                own.and_then(|own| b.unit(own.target).buffs.data(own.uid))
+                    .is_some_and(|data| data.key == *key)
+            }
             // 32CF310 / 32CF558: strict FP operator, not MathUtil.GT.
             Self::Resistance(who, flag, threshold) => b
                 .action_target(s, *who)

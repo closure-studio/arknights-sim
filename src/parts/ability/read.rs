@@ -112,6 +112,7 @@ pub(crate) trait AbilityRow: Fields {
     /// Gives it the range on its object.
     fn range(&mut self) -> Result<()>;
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
+    fn target_ranges(&mut self, name: &'static str) -> Result<Vec<crate::entity::RangeId>>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
     /// Host paths of the referenced counters, in event delivery order.
@@ -2156,6 +2157,29 @@ pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
         clear: r.truth("_clearCollidersOnDetach")?,
     }))
 }
+/// SharedBlackboardGridRangeBehaviour.
+pub(in crate::parts) fn grid_range(r: &mut Row<'_>) -> Result<Behaviour> {
+    let ranges = r.target_ranges("_targetRanges")?;
+    if ranges.is_empty() {
+        // 314B1CC takes those below its object.
+        return Err(r.reject("_targetRanges", Data("require a local range")));
+    }
+    // 314C2FC tells of a change whatever this says; one outside of the attack range changes nothing.
+    r.ignore(Unused::Native, &["_notifyAttackRangeChanged"]);
+    Ok(Arc::new(crate::parts::behaviour::grid_range::GridRange {
+        ranges,
+        enable: r.text("_enableBBKey")?,
+        row: r.text("_rowBBKey")?,
+        col: r.text("_colBBKey")?,
+        direction: r.text("_sharedBlackboardLocatedDirBBKey")?,
+        replaced: (
+            r.text("_replacedRangeIdKey")?,
+            r.text("_defaultRangeId")?.into(),
+        ),
+        refresh: r.truth("_refreshOnAttach")?,
+        attack: r.truth("_useAttackRangeInsteadOfRangeId")?,
+    }))
+}
 pub(in crate::parts) fn extra_passive(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(hook::ExtraPassive(r.buffs("_passiveBuffs")?)))
 }
@@ -2703,9 +2727,16 @@ pub(in crate::parts) fn adjacent_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Checke
     }))
 }
 pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
-    Ok(Arc::new(checker::HasBuff {
+    Ok(Arc::new(checker::HasBuff::One {
         key: r.text("_buffKey")?,
         exclude: r.truth("_excludeBuff")?,
+    }))
+}
+pub(in crate::parts) fn buff_count(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(checker::HasBuff::Count {
+        keys: r.words("_buffKeys")?,
+        min: r.whole("_minCount")?,
+        max: r.whole("_maxCount")?,
     }))
 }
 pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {

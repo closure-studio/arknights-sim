@@ -1,7 +1,7 @@
 //! RespawnCharacter (33442C4). Its check is not the eventual free spawn.
 use super::{Site, buff::new_buff, optional_key, target};
 use crate::engine::{
-    BattleController, BlackboardValue, Fp, Spawn, SpawnResult,
+    BattleController, BlackboardValue, Fp, InstanceId, Spawn, SpawnResult,
     action::{ALL, ActionNode, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
@@ -118,6 +118,30 @@ fn external_respawn_restores_the_fraction_on_the_rebuilt_unit() {
     assert_eq!(b.unit(rebuilt).hp, hp);
 }
 
+/// Character.CheckRespawnSelfBuildable 2B60E58. It has a card, or it could not respawn either.
+pub(in crate::parts) fn buildable(
+    b: &mut BattleController,
+    id: InstanceId,
+    at: GridPosition,
+    direction: u8,
+    ignore_type: bool,
+    ignore_advanced: bool,
+) -> bool {
+    let Some(c) = b.card_of(id) else {
+        return false;
+    };
+    // 2B60F70: a card refreshes the supplemental masks before even a failed placement.
+    let q = &b.card(c).condition;
+    let bits = (q.buildable, q.advanced);
+    let live = &mut b.character_mut(id).build_condition;
+    (live.buildable, live.advanced) = bits;
+    let spawn = Spawn {
+        ignore_advanced,
+        ..Spawn::default()
+    };
+    b.check_facing(c, at, direction, spawn, ignore_type)
+}
+
 impl ActionNode for Respawn {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -136,9 +160,9 @@ impl ActionNode for Respawn {
         else {
             return false;
         };
-        let Some(c) = b.card_of(id) else {
+        if b.card_of(id).is_none() {
             return false;
-        };
+        }
         if self.row.is_empty() || self.col.is_empty() {
             return false;
         }
@@ -157,16 +181,14 @@ impl ActionNode for Respawn {
             GridPosition { row, col }
         };
         let dir = b.unit(id).direction;
-        let check = Spawn {
-            ignore_advanced: self.ignore_advanced,
-            ..Spawn::default()
-        };
-        // 2B60F70: a card refreshes the supplemental masks before even a failed placement.
-        let q = &b.card(c).condition;
-        let bits = (q.buildable, q.advanced);
-        let live = &mut b.character_mut(id).build_condition;
-        (live.buildable, live.advanced) = bits;
-        let in_place = !b.check_facing(c, destination, dir, check, self.ignore_type);
+        let in_place = !buildable(
+            b,
+            id,
+            destination,
+            dir,
+            self.ignore_type,
+            self.ignore_advanced,
+        );
         if in_place && (!self.in_place || !self.force_place && at != destination) {
             return false;
         }

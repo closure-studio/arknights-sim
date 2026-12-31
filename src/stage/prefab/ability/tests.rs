@@ -466,6 +466,16 @@ fn shipped_component_readers() {
             1714448674687758424,
         ),
         (
+            "SharedBlackboardGridRangeBehaviour",
+            "char_1015_aglna2",
+            -7166977784919950501,
+        ),
+        (
+            "FilterBuffCountFitToggleChecker",
+            "shu_equip_2_2_p2",
+            -5595931477404371834,
+        ),
+        (
             "SharedCharacterRangeBehaviour",
             "char_4228_closur",
             -7728196263897149934,

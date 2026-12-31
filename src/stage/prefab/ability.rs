@@ -1170,6 +1170,25 @@ impl AbilityRow for Row<'_, '_, '_> {
         let range = super::search::range(self.f, h, component.owner)?;
         Ok(self.sources.searches.range(range))
     }
+    fn target_ranges(&mut self, key: &'static str) -> Checked<Vec<crate::entity::RangeId>> {
+        let h = self.sources.hierarchy;
+        let rule = || self.f.reject(key, Data("require local ranges"));
+        let list = self.c.data.get(key).map_err(|_| rule())?;
+        let mut found = Vec::new();
+        for item in list.elements().map_err(|_| rule())? {
+            // 314B148 passes over an empty place.
+            let Some(k) = item.target(&h.ids).map_err(|_| rule())? else {
+                continue;
+            };
+            let c = h.components.get(&k);
+            let c = c
+                .filter(|c| super::modes::is_range(c.name))
+                .ok_or_else(rule)?;
+            found.push(super::search::range(self.f, h, c.owner)?);
+        }
+        let searches = &mut self.sources.searches;
+        Ok(found.into_iter().map(|own| searches.range(own)).collect())
+    }
     fn range(&mut self) -> Checked<()> {
         self.touches = true;
         Ok(())

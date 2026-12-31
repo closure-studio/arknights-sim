@@ -1044,14 +1044,17 @@ pub(in crate::parts) fn to_token(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         None
     };
     let child = n.get("_buffData")?.object()?;
+    let source = target(n, "_sourceType")?;
+    // Of a token itself token_or_host would give the host.
+    let host = site.t.instance_owner.is_none() && site.owns(source);
     Ok(Box::new(BuffToToken {
-        source: target(n, "_sourceType")?,
+        source,
         target: target(n, "_targetType")?,
         exclude_target: n.bool("_excludeTarget")?,
         exclude_key,
         first: n.bool("_onlyToFirstTarget")?,
         derived: derived(n)?,
-        data: new_buff(n, child, None, site)?,
+        data: buff_for(n, child, None, host, site)?,
     }))
 }
 
@@ -1253,8 +1256,19 @@ impl ActionNode for CreateBuff {
 /// The BuffData `new` that `node` gives this `owner`, with the nodes of its template.
 pub(super) fn new_buff(
     node: &Object<'_>,
-    mut new: Object<'_>,
+    new: Object<'_>,
     owner: impl Into<Option<ActionTargetType>>,
+    site: &mut Site<'_, '_>,
+) -> Result<Arc<BuffData>> {
+    buff_for(node, new, owner.into(), false, site)
+}
+
+/// `token`: whether only the tokens of the operator that is being read get it.
+fn buff_for(
+    node: &Object<'_>,
+    mut new: Object<'_>,
+    owner: Option<ActionTargetType>,
+    token: bool,
     site: &mut Site<'_, '_>,
 ) -> Result<Arc<BuffData>> {
     let user = User {
@@ -1272,7 +1286,10 @@ pub(super) fn new_buff(
     new.close();
     let (data, board, checked) = data?;
     checked?;
-    created_template(node, data, board, owner.into(), "_buff.templateKey", site)
+    let outer = std::mem::replace(&mut site.t.on_token, token);
+    let data = created_template(node, data, board, owner, "_buff.templateKey", site);
+    site.t.on_token = outer;
+    data
 }
 
 fn created_template(

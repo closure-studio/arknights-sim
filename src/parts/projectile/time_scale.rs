@@ -1,26 +1,15 @@
 //! ScaleAtkScaleViaTimeRatioBehaviour (29D738C) changes the bound hits, not the ability's list.
-use super::read::Row;
+use super::{keyframes::Keyframes, read::Row};
 use crate::engine::{BattleController, Fp, InstanceId, projectile::ProjectilePart};
 use crate::entity::{PartRef, ProjectileEvent};
-use crate::read::{
-    Result,
-    Rule::{Data, Projectiles},
-    Unused,
-};
+use crate::read::{Result, Rule::Data};
 use std::sync::Arc;
 
-#[derive(Debug)]
-struct Key {
-    time: f32,
-    value: f32,
-    left: f32,
-    right: f32,
-}
 #[derive(Debug)]
 struct TimeScale {
     min: String,
     max: String,
-    keys: Vec<Key>,
+    curve: Keyframes,
 }
 
 pub(in crate::parts) fn read(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
@@ -28,63 +17,9 @@ pub(in crate::parts) fn read(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>>
     let max = r
         .word("_maxKey")?
         .ok_or_else(|| r.reject("_maxKey", Data("require the scale key")))?;
-    let mut keys = Vec::new();
-    r.below("_scaleCurve", &mut |curve| {
-        curve.each("m_Curve", &mut |key| {
-            if key.whole("weightedMode")? != 0 {
-                return Err(key.reject("weightedMode", Projectiles("require an unweighted curve")));
-            }
-            key.ignore(Unused::Native, &["inWeight", "outWeight"]);
-            keys.push(Key {
-                time: key.real("time")?,
-                value: key.real("value")?,
-                left: key.real("inSlope")?,
-                right: key.real("outSlope")?,
-            });
-            Ok(())
-        })?;
-        // timeRatio is clamped, so neither wrap mode is consulted for a covering curve.
-        if keys.first().is_none_or(|k| k.time > 0.)
-            || keys.last().is_none_or(|k| k.time < 1.)
-            || keys.windows(2).any(|p| p[0].time >= p[1].time)
-        {
-            return Err(curve.reject(
-                "m_Curve",
-                Projectiles("require increasing keys covering 0..1"),
-            ));
-        }
-        curve.ignore(
-            Unused::Native,
-            &["m_PreInfinity", "m_PostInfinity", "m_RotationOrder"],
-        );
-        Ok(())
-    })?;
-    Ok(Arc::new(TimeScale { min, max, keys }))
-}
-
-impl TimeScale {
-    // 29D7538: Unity AnimationCurve.Evaluate, unweighted Hermite segments.
-    fn evaluate(&self, t: f32) -> f32 {
-        let i = self.keys.partition_point(|k| k.time <= t);
-        let a = &self.keys[i - 1];
-        let Some(b) = self.keys.get(i) else {
-            return a.value;
-        };
-        if a.right.is_infinite() || b.left.is_infinite() {
-            return a.value;
-        }
-        // libunity 6FC190–6FC290, 6FD704–6FD740: normalizing x changes the last bits.
-        let dx = (b.time - a.time).max(0.0001);
-        let inv = 1. / dx;
-        let inv2 = inv * inv;
-        let dy = b.value - a.value;
-        let d1 = dx * a.right;
-        let d2 = dx * b.left;
-        let c0 = (d1 + d2 - dy - dy) * inv2 * inv;
-        let c1 = (dy + dy + dy - d1 - d1 - d2) * inv2;
-        let x = t - a.time;
-        ((x * c0 + c1) * x + a.right) * x + a.value
-    }
+    // timeRatio is clamped.
+    let curve = Keyframes::read(r, "_scaleCurve", false)?;
+    Ok(Arc::new(TimeScale { min, max, curve }))
 }
 
 impl ProjectilePart for TimeScale {
@@ -98,7 +33,7 @@ impl ProjectilePart for TimeScale {
         );
         let min = b.fp(board, &self.min, 1.);
         // 29D75A4 / 99E9ADC: the curve result itself can be above one.
-        let scale = (max - min) * Fp::from_float(self.evaluate(shot.time_ratio())) + min;
+        let scale = (max - min) * Fp::from_float(self.curve.evaluate(shot.time_ratio())) + min;
         let list = shot.payload.actions[ProjectileEvent::HitObject as usize].clone();
         for hit in list.nodes().filter_map(|node| node.damage_hit()) {
             b.hit_states.get_mut(hit).scale = scale; // 29D7878
