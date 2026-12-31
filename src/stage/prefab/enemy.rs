@@ -88,6 +88,7 @@ const SHOWN: &[&str] = &[
     // 26A030C / 26A31F0: reads buff alpha for a separate Spine track only.
     "BuffBlackboardExtraLayer",
     "CharacterAudioHooker",
+    "ConstMuzzle", // 2A75F9C: moves itself below the direction of a Character (2A760A8), never of an enemy.
     "EffectImportData", // 265DE34–9C: import, resource and sorting layer only.
     "EffectWhenPlayAnimation",
     "EmptyAnimator",
