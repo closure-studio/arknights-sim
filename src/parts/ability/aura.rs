@@ -505,7 +505,8 @@ impl GlobalAura {
             _ if self.only_initial && b.ability(a).owner != p => return,
             BattleEvent::RallypointlikeSwitch if self.durable => return,
             BattleEvent::RallypointlikeSwitch => take(b, a, p, true),
-            BattleEvent::UnitReborn if self.remove_first => take(b, a, p, true),
+            // 307F804 hears all three births (307D944, 307D9B8, 307DACC).
+            _ if self.remove_first => take(b, a, p, true),
             _ => {}
         }
         self.deal(b, a, id);
