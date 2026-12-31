@@ -1,5 +1,6 @@
 //! TileSelector: which tiles a trigger asks for, and the kinds of filter that shorten them.
 pub(in crate::parts) mod necromancer;
+pub(in crate::parts) mod stone;
 
 use super::options::{CATEGORIES, SIDES, UNIT_TYPES, motion};
 use crate::engine::OptionsData;
@@ -185,6 +186,17 @@ pub(in crate::parts) fn own_tokens(
     let owner = selector.owner.lock(b).filter(|&id| b.is_character(id));
     let tokens: Vec<_> = owner.into_iter().flat_map(|id| b.tokens(id)).collect();
     tiles.retain(|&at| character(b, selector, at).is_some_and(|id| tokens.contains(&id)));
+}
+
+/// _ExcludeOwnerRootTile 2B3B7D8 as a filter of its own (2B2F2F8). It neither draws nor cuts.
+pub(in crate::parts) fn without_own_root(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let owner = b.selector(s).owner.lock(b);
+    let root = owner.and_then(|id| b.root_tile(id));
+    tiles.retain(|&at| Some(at) != root);
 }
 
 /// _DoFilter 2B300F0: GetCharacter without the options, and all that is left shuffled once.
@@ -1012,6 +1024,7 @@ impl Options {
 #[derive(Debug)]
 struct Tiles {
     queue: Option<necromancer::Config>,
+    stones: Option<stone::Config>,
     cover: Option<(i32, f32)>,
     options: Options,
     /// `_maxNum`, if `_limitTargetNum`, or 256.
@@ -1274,6 +1287,7 @@ fn read_tiles(
     });
     Ok(Tiles {
         queue,
+        stones: None,
         targets,
         check_hit: f.truth("_checkTileHitRange")?,
         cover,
@@ -1475,6 +1489,9 @@ impl SelectorClass for Tiles {
     }
     fn set_data(&self, state: &mut crate::entity::States, board: &Blackboard) -> Given {
         let mut given = self.read_board(board);
+        if let Some(own) = &self.stones {
+            own.set_data(state, board);
+        }
         if let Some(limit) = state.find_mut::<TileLimit>() {
             limit.reset = given.most;
             if board.int("max_cnt").is_none() {
@@ -1567,6 +1584,25 @@ impl SelectorClass for Tiles {
     fn finds_tiles(&self) -> bool {
         true
     }
+    fn tiles(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: crate::math::Vec2,
+    ) -> Vec<GridPosition> {
+        let center = match &self.stones {
+            Some(own) => own.center(b, s, at),
+            None => Some(at),
+        };
+        let range = b.selector(s).range.clone().zip(center);
+        let Some((range, center)) = range else {
+            return Vec::new();
+        };
+        let mut found = b.find_tiles_in_range(&range, center);
+        found.retain(|&tile| self.validates_tile(b, b.selector(s), tile));
+        self.post_filter_tiles(b, s, &mut found);
+        found
+    }
     /// ValidateTile 2B3BA80, which asks what limits the hits on its own unit whether that lets it choose the tile.
     fn validates_tile(&self, battle: &BattleController, own: &Selector, at: GridPosition) -> bool {
         let owner = own.owner.lock(battle);
@@ -1629,6 +1665,9 @@ impl SelectorClass for Tiles {
             config.filter(self, battle, own, found);
         } else {
             (self.filter.shorten)(battle, own, found);
+            if let Some(stones) = &self.stones {
+                stones.filter(battle, own, found);
+            }
         }
         if let Some(owner) = owner.filter(|_| self.excludes_own_last) {
             let own = battle.root_tile(owner);
