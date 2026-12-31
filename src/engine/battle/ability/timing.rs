@@ -359,6 +359,17 @@ impl BattleController {
     pub(crate) fn anim_scale(&self, a: &AbilityRef) -> f32 {
         self.ability(a).own.get::<Times>().scale
     }
+    /// AbstractAnimatedAbility.ApplyAttackTime 306B000, before the virtual cooldown read at 306C320.
+    pub(crate) fn apply_attack_time(&mut self, a: &AbilityRef, time: Fp) {
+        let ability = self.ability_mut(a);
+        let Some(times) = ability.own.find_mut::<Times>() else {
+            return;
+        };
+        times.period = time.as_float();
+        times.duration = time;
+        ability.cooldown.retime(time);
+        self.refresh_speed(a, SpeedTiming::Force);
+    }
     pub(crate) fn change_cooldown(
         &mut self,
         a: &AbilityRef,

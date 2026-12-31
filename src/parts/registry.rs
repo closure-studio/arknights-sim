@@ -796,6 +796,7 @@ nodes! {
     ("FinishTokenBuffsById", super::node::a1::finish_token_buffs_by_id),
     ("AssignAbilityBlackboardFromOthers", super::node::ability_board::copy),
     ("AddAbilityBlackboard", super::node::ability_board::read),
+    ("ModifyAbilityAttackTime", super::node::values::attack_time),
     ("ModifyAbilityBlackboard", super::node::values::modify),
     ("ModifyAbilityBlackboardAndCast", super::node::values::modify_and_cast),
     ("ModifyFunnelMaxAtkScaleMultiplier", super::node::values::funnel),
