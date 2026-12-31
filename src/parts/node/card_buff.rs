@@ -945,24 +945,29 @@ impl ActionNode for Hide {
         let Some(c) = card.and_then(|id| b.related_card(id, true)) else {
             return false;
         };
-        let reasons = &mut b.card_mut(c).reasons;
-        if self.show {
-            // 2788FFC: one that is not hidden fails. Another reason keeps it hidden (27890F8).
-            if reasons.is_empty() {
-                return false;
-            }
-            reasons.remove(&self.reason);
-            if reasons.is_empty() {
-                b.notify_deck(c.side);
-            }
-            return true;
-        }
-        // 27892F8.
-        if !reasons.is_empty() && !self.force {
+        // Card.isHidden 2789120: a reason, or its state (278D1E4).
+        let hidden = |b: &Battle| {
+            let card = b.card(c);
+            !card.reasons.is_empty()
+                || card.stock == 0
+                || matches!(card.state, CardState::None | CardState::Using)
+        };
+        // 2788FFC, 27892F8.
+        if hidden(b) != self.show && !self.force {
             return false;
         }
-        reasons.insert(self.reason.clone());
-        b.notify_deck(c.side);
+        let reasons = &mut b.card_mut(c).reasons;
+        if self.show {
+            reasons.remove(&self.reason);
+            // 27890F8: another reason or its state keeps it hidden.
+            if !hidden(b) {
+                b.notify_deck(c.side);
+            }
+        } else {
+            // 2789324: the reason that it has now hides it.
+            reasons.insert(self.reason.clone());
+            b.notify_deck(c.side);
+        }
         true
     }
 }

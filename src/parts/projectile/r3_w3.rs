@@ -286,7 +286,7 @@ fn bombd_falls_for_whole_ticks_then_starts_tracing() {
         AssetKind::Projectile,
         key,
         ("BombdMovement", "_moveType"),
-        json!(6),
+        json!(7),
     );
     assert!(
         shipped

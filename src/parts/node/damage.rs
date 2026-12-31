@@ -1843,12 +1843,7 @@ pub(super) fn current_unit_attack(
         .flatten()
         .or_else(|| b.channel(source, Channel::Attack))
         // 2B6E530: the chosen channel must be an AbstractBasicAttack.
-        .filter(|a| {
-            b.ability(a)
-                .own
-                .find::<crate::parts::ability::hit::BasicState>()
-                .is_some()
-        })
+        .filter(|a| b.damage_node(a).is_some())
 }
 
 pub(in crate::parts) fn splash(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
