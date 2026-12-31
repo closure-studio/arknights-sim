@@ -159,7 +159,7 @@ impl Loader<'_> {
         self.templates.modes.clear();
         self.templates.animation = Some(Default::default());
         let templates = &mut self.templates;
-        let mut combat = prefabs.combat(log, key, false, options, Some(templates), beside)?;
+        let mut combat = prefabs.combat(log, key, None, options, Some(templates), beside)?;
         let refers = refers
             .into_iter()
             .map(|own| own.map(|i| combat.assigned[i].0));
@@ -229,7 +229,7 @@ impl Loader<'_> {
             .animation
             .take()
             .unwrap()
-            .check(log, prefabs, key, &combat)?;
+            .check(log, prefabs, key, None, &combat)?;
         for (place, mode) in std::mem::take(&mut templates.modes) {
             executes(log, &combat, mode, &place, file)?;
         }

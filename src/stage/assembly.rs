@@ -66,6 +66,7 @@ pub(super) struct Mounted<'a> {
 }
 #[derive(Default)]
 pub(super) struct AssignmentPlan<'a> {
+    pub skin: Option<Box<super::prefab::FighterData>>,
     /// Part indices in allocation order, before talent filtering and hierarchy sorting.
     pub modules: Vec<usize>,
     pub talents: Vec<Mounted<'a>>,
@@ -436,10 +437,12 @@ impl<'a> Assembly<'a> {
         m: &Member,
         p: MemberParameters,
         parts: &[PartPrefab],
+        skin: Option<&str>,
     ) -> (Self, AssignmentPlan<'a>) {
         let log = Log::default();
         let mut plan = AssignmentPlan::default();
         if let Ok(graph) = prefabs.graph(&log, &m.character) {
+            plan.skin = skin.and_then(|id| prefabs.dressed(&log, &m.character, id).ok());
             plan.member(&p, prefabs, graph, &log, m, parts);
         }
         let skill = p.skill.as_ref().and_then(|s| {
@@ -500,7 +503,9 @@ impl<'a> Assembly<'a> {
         let mut talents = Vec::new();
         let mut abilities: &[UnitAbility] = &[];
         if let Ok(graph) = prefabs.graph(&log, key) {
-            prefabs.missing_animation(&log, key);
+            if plan.skin.is_none() {
+                prefabs.missing_animation(&log, key);
+            }
             abilities = &graph.abilities;
             let member = match &parameters {
                 Parameters::Member(p) => Some(p),
@@ -509,7 +514,7 @@ impl<'a> Assembly<'a> {
             let skill = member
                 .and_then(|p| p.skill.as_ref())
                 .zip(plan.selected.as_ref().map(|s| s.prefab));
-            let checked = prefabs.check_modes(key, graph, member.is_some());
+            let checked = prefabs.check_modes(key, graph, plan.skin.as_deref());
             for (i, (definition, unsupported)) in graph.modes.iter().zip(checked).enumerate() {
                 let mut boards: Vec<_> = attack_boards(&plan.talents, i).collect();
                 if let Some((s, _)) = skill.filter(|(_, d)| d.feeds(i)) {
@@ -580,6 +585,7 @@ impl GameData {
                         m,
                         row.parameters,
                         &row.prefabs.talents,
+                        row.skin.as_deref(),
                     )
                     .0
                 }

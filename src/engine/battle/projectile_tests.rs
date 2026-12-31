@@ -83,6 +83,8 @@ pub(super) fn base_fields() -> BaseFields {
         main: Some("main".into()),
         fix_left: true,
         reached_event: false,
+        stops_graphic: false,
+        clears_on_reach: false,
         eliminatable: None,
         adjustable: None,
         managed: false,

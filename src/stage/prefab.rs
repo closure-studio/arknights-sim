@@ -347,8 +347,7 @@ mod talent;
 pub(super) mod tile;
 mod unread;
 pub(crate) use combat::AnimationPlan;
-pub(in crate::stage) use combat::Beside;
-use combat::FighterData;
+pub(in crate::stage) use combat::{Beside, FighterData};
 pub(crate) use enemy::{BlockCondition, EnemyPrefab};
 
 impl EnemyPrefab {
@@ -552,7 +551,7 @@ impl PrefabData {
         let loaded = record.loaded.get_or_init(|| {
             Log::load(|log| {
                 let (text, value) = record.contents(log)?;
-                let (part, tree) = self.decode(log, kind, key, record, &value)?;
+                let (part, tree) = self.decode(log, kind, key, record, &value, None)?;
                 Ok(Box::new(Loaded {
                     text,
                     value,
@@ -574,6 +573,7 @@ impl PrefabData {
         key: &str,
         record: &Record,
         value: &Value,
+        skin: Option<&str>,
     ) -> Checked<(Part, Arc<colliders::Tree>)> {
         use AssetKind::*;
         let file = &record.file;
@@ -615,45 +615,11 @@ impl PrefabData {
             let mut tree = Arc::default();
             match h().and_then(|h| Ok((modes::resolve(file, &h)?, h))) {
                 Ok((graph, h)) => {
-                    let skin = format!("{key}_defaultskin");
-                    let bake = match kind {
-                        Character => skin.clone(),
-                        Token => format!("{key}_default"),
-                        _ => key.to_owned(),
-                    };
-                    if let Some(data) = self.load(log, Bake, &bake)? {
-                        let file = &self.entry(Bake, &bake).unwrap().file;
-                        fighter.bake(&h, Field::root(log, file, &data.value))?;
-                    }
-                    let mut bundle = record.bundle.as_deref();
                     tree =
                         colliders::Tree::read(self, &h, key, kind, Some(&graph)).map_err(fail)?;
                     fighter.unit(&h, &graph, kind);
-                    if kind == Enemy || fighter.local_graphic && fighter.trap_skin.is_none() {
-                        fighter.graphic(&h, false, self, bundle);
-                    }
                     fighter.graph = Some(Ok(graph));
-                    let skin = fighter
-                        .trap_skin
-                        .as_deref()
-                        .or((kind == Character).then_some(skin.as_str()));
-                    if let Some(skin) = skin {
-                        if let Some(data) = self.load(log, Skin, skin)? {
-                            let source = self.entry(Skin, skin).unwrap();
-                            bundle = source.bundle.as_deref();
-                            let mut h = hierarchy(&source.file, &data.value, &self.schema, &seen)
-                                .map_err(fail)?;
-                            // PoolManager.Allocate 4A0279C, MapDependentTrap._TryLoadSkin 2BB5080 → 9A1305C.
-                            let root = &mut h.nodes[0];
-                            root.position = [0; 3];
-                            root.rotation = [0, 0, 0, 1f32.to_bits()];
-                            root.scale = [1f32.to_bits(); 3];
-                            fighter.graphic(&h, kind == Character, self, bundle);
-                        }
-                    }
-                    if let Some(bundle) = bundle {
-                        fighter.bind_skeletons(log, bundle, self)?;
-                    }
+                    fighter.bind_graphic(log, self, key, &h, skin)?;
                 }
                 Err(Failure::Reference(e)) => fighter.graph = Some(Err(e)),
                 Err(e) => return Err(fail(e)),
@@ -725,7 +691,7 @@ impl PrefabData {
         }
     }
 
-    fn fighter(&self, key: &str) -> &FighterData {
+    pub(in crate::stage) fn fighter(&self, key: &str) -> &FighterData {
         self.unit(&Log::default(), key)
             .expect("checked unit")
             .expect("resolved unit")
@@ -1841,6 +1807,7 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
                 &m,
                 p.clone(),
                 &row.prefabs.talents[..parts],
+                None,
             );
             let grants: Vec<_> = plan
                 .talents

@@ -79,7 +79,13 @@ impl Preset {
             })?,
             skill,
             skill_level: if skill < 0 { 0 } else { rank },
-            skin: None,
+            skin: o
+                .optional("skinId")
+                .map(|v| v.nullable_string())
+                .transpose()?
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
             module: modules
                 .into_iter()
                 .next()
@@ -122,7 +128,7 @@ impl Preset {
                 Data("require the selected character template"),
             )?;
         }
-        o.ignore(Unused::Battle, &["skinId", "showSpIllust"]);
+        o.ignore(Unused::Battle, &["showSpIllust"]);
         o.close();
         Ok(Self {
             member,

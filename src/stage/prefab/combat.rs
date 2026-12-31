@@ -16,7 +16,7 @@ use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
 #[derive(Default)]
-pub(super) struct FighterData {
+pub(in crate::stage) struct FighterData {
     pub(super) local_graphic: bool,
     pub(super) trap_skin: Option<String>,
     /// That of its root, if that is a [`Kind::BasicCharacter`], which every operator requires.
@@ -27,8 +27,9 @@ pub(super) struct FighterData {
     block: (MotionMode, bool),
     pub(super) overlap_buffs: Vec<crate::parts::buff::Request>,
     deployment: Deployment,
-    no_effect_pairs: bool,
-    replacements: std::collections::BTreeMap<String, crate::entity::card::ShotPair>,
+    pub(in crate::stage) no_effect_pairs: bool,
+    pub(in crate::stage) replacements:
+        std::collections::BTreeMap<String, crate::entity::card::ShotPair>,
     /// What no mode of it can do without.
     invalid: Vec<Broken>,
     pub(super) radius: f32,
@@ -200,15 +201,17 @@ impl AnimationPlan {
         log: &Log,
         p: &PrefabData,
         key: &str,
+        skin: Option<&FighterData>,
         combat: &Combat,
     ) -> Checked<()> {
         if self.changes.is_empty() && self.emitted.is_empty() {
             return Ok(());
         }
-        if let Some(missing) = p.missing_skeletons(log, key) {
+        let model = skin.unwrap_or_else(|| p.fighter(key));
+        if let Some(missing) = p.missing_skeletons_for(log, key, model) {
             return Err(missing);
         }
-        let clips = &p.fighter(key).animations;
+        let clips = &model.animations;
         p.judge(log, key, "animations.", |f| {
             let mut used = BTreeSet::new();
             let check = |from: &str, to: &str, mounts: &[MountKind], pose: bool| {
@@ -819,6 +822,83 @@ impl FighterData {
         Ok(())
     }
 
+    // 29FD338, 2A0E5AC, 2B6F94C: the skin and its bake use the same form + skin key.
+    pub(super) fn bind_graphic(
+        &mut self,
+        log: &Log,
+        p: &PrefabData,
+        key: &str,
+        h: &Hierarchy<'_>,
+        selected: Option<&str>,
+    ) -> Checked<()> {
+        use AssetKind::*;
+        let kind = self.kind.unwrap();
+        let default = match kind {
+            Character => format!("{key}_defaultskin"),
+            Token => format!("{key}_default"),
+            _ => key.to_owned(),
+        };
+        let bake = selected.unwrap_or(&default);
+        if let Some(data) = p.load(log, Bake, bake)? {
+            let file = &p.entry(Bake, bake).unwrap().file;
+            self.bake(h, Field::root(log, file, &data.value))?;
+        } else if selected.is_some() {
+            return Err(p.reject(log, bake, "bake", Data("require the selected skin bake")));
+        }
+        let mut bundle = p.entry(kind, key).unwrap().bundle.as_deref();
+        let skin = selected
+            .or(self.trap_skin.as_deref())
+            .or((kind == Character).then_some(default.as_str()));
+        if let Some(skin) = skin {
+            if let Some(data) = p.load(log, Skin, skin)? {
+                let source = p.entry(Skin, skin).unwrap();
+                bundle = source.bundle.as_deref();
+                let seen = Seen::default();
+                let mut h = hierarchy(&source.file, &data.value, &p.schema, &seen)
+                    .map_err(|e| log.report(e))?;
+                // PoolManager.Allocate 4A0279C, MapDependentTrap._TryLoadSkin 2BB5080 → 9A1305C.
+                let root = &mut h.nodes[0];
+                root.position = [0; 3];
+                root.rotation = [0, 0, 0, 1f32.to_bits()];
+                root.scale = [1f32.to_bits(); 3];
+                if selected.is_some() {
+                    // 27A00BC → 2BF9C94: only verified draw-free redirects can be elided.
+                    self.check(|_, f| {
+                        for hook in h
+                            .components
+                            .values()
+                            .filter(|c| c.name == "Torappu.Battle.CharacterSkinHooker")
+                        {
+                            let _ = Raw(f, &hook.data).each("_replaceEffectPairs", &mut |pair| {
+                                let from = pair.word("fromEffect")?.unwrap_or_default();
+                                let to = pair.word("toEffect")?.unwrap_or_default();
+                                if !p.unit_effects().is_some_and(|index| {
+                                    (to.is_empty() || index.visual_only(&to))
+                                        && (!index.knows(&from) || index.visual_only(&from))
+                                }) {
+                                    return Err(pair.reject(
+                                        "toEffect",
+                                        Data("require indexed visual-only skin redirects"),
+                                    ));
+                                }
+                                Ok(())
+                            });
+                        }
+                    });
+                }
+                self.graphic(log, &h, kind == Character || selected.is_some(), p, bundle);
+            } else if selected.is_some() {
+                return Err(p.reject(log, skin, "skin", Data("require the selected skin prefab")));
+            }
+        } else if kind == Enemy || self.local_graphic {
+            self.graphic(log, h, false, p, bundle);
+        }
+        if let Some(bundle) = bundle {
+            self.bind_skeletons(log, bundle, p)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn bake(&mut self, h: &Hierarchy<'_>, record: Field<'_>) -> Checked<()> {
         let multi = turning(h).filter(|c| c.name == ANIMATORS[3]);
         if let Some(c) = multi {
@@ -834,8 +914,9 @@ impl FighterData {
         }
     }
 
-    pub(super) fn graphic(
+    fn graphic(
         &mut self,
+        log: &Log,
         h: &Hierarchy<'_>,
         skin: bool,
         data: &PrefabData,
@@ -859,15 +940,26 @@ impl FighterData {
                 return;
             };
             let mut raw = Raw(f, &hook.data);
-            if !matches!(raw.truth("_useFakeProjectile"), Ok(true)) {
-                return;
-            }
             let mut skin_logic = false;
             if hook.data.declares("_battleLogicConfig") {
                 let _ = raw.below("_battleLogicConfig", &mut |config| {
                     skin_logic = config.truth("enabled")?;
-                    Ok(())
+                    if !skin_logic {
+                        return Ok(());
+                    }
+                    let path = config.word("sourceBakePath")?.unwrap_or_default();
+                    let key = path.rsplit('/').next().unwrap();
+                    let value = data.value(log, AssetKind::Bake, key)?.ok_or_else(|| {
+                        config.reject("sourceBakePath", Data("require the inherited bake record"))
+                    })?;
+                    let file = &data.entry(AssetKind::Bake, key).unwrap().file;
+                    let mut source = Animations::default();
+                    source.bake(Field::root(log, file, value))?;
+                    this.animations.inherit(f, config, &source)
                 });
+            }
+            if !matches!(raw.truth("_useFakeProjectile"), Ok(true)) {
+                return;
             }
             // CharacterSkinHooker.TryHookProjectile 27A01B8 uses the first match, including the spelling of logicProjecitleKey.
             let _ = raw.each("_fakeProjectileConfigs", &mut |v| {
@@ -1309,14 +1401,52 @@ impl PrefabData {
             broken => Err(self.broken(log, key, "", broken)),
         }
     }
-    pub(in crate::stage) fn no_effect_pairs(&self, key: &str) -> bool {
-        self.fighter(key).no_effect_pairs
-    }
-    pub(in crate::stage) fn replacements(
+    // Keep a selected skin local to the assignment, never in the unit's shared OnceLock.
+    pub(in crate::stage) fn dressed(
         &self,
+        log: &Log,
         key: &str,
-    ) -> std::collections::BTreeMap<String, crate::entity::card::ShotPair> {
-        self.fighter(key).replacements.clone()
+        skin: &str,
+    ) -> Checked<Box<FighterData>> {
+        let kind = self.unit_kind(key).unwrap();
+        let record = self.entry(kind, key).unwrap();
+        let value = self.value(log, kind, key)?.unwrap();
+        let (Part::Unit(model), _) = self.decode(log, kind, key, record, value, Some(skin))? else {
+            unreachable!()
+        };
+        if !model.invalid.is_empty() {
+            return Err(self.broken(log, skin, "", &model.invalid));
+        }
+        if let Some(missing) = self.missing_skeletons_for(log, skin, &model) {
+            return Err(missing);
+        }
+        if !model.has_faces() {
+            return Err(self.reject(
+                log,
+                skin,
+                "skeletonDataAsset",
+                Data("require a distinct skeleton for each skin face"),
+            ));
+        }
+        Ok(model)
+    }
+
+    fn checked_model<'a>(
+        &'a self,
+        log: &Log,
+        key: &str,
+        skin: Option<&'a FighterData>,
+    ) -> Checked<&'a FighterData> {
+        if let Some(model) = skin {
+            return Ok(model);
+        }
+        if self.unit_kind(key) == Some(AssetKind::Enemy) {
+            self.enemy(log, key)?;
+        } else {
+            self.check_operator(log, key)?;
+        }
+        self.check_unit(log, key)?;
+        Ok(self.fighter(key))
     }
     pub(in crate::stage) fn overlap_buffs(
         &self,
@@ -1450,7 +1580,7 @@ impl PrefabData {
             })?;
             let file = &self.entry(AssetKind::Bake, &name).unwrap().file;
             selected.bake(h, Field::root(log, file, bake))?;
-            selected.graphic(h, false, self, record.bundle.as_deref());
+            selected.graphic(log, h, false, self, record.bundle.as_deref());
             if !selected.invalid.is_empty() {
                 return Err(self.broken(log, key, "", &selected.invalid));
             }
@@ -1495,6 +1625,7 @@ impl PrefabData {
         })
     }
 
+    #[cfg(test)]
     fn stand(&self, log: &Log, key: &str) -> Checked<(Clips, Body, Option<bool>)> {
         self.stand_for(log, key, self.fighter(key))
     }
@@ -1543,19 +1674,18 @@ impl PrefabData {
     fn check_clips(
         &self,
         log: &Log,
-        key: &str,
+        (key, fighter): (&str, &FighterData),
         h: &Hierarchy<'_>,
         parts: &mut Components,
         mode: &ModeSpec,
         def: &UnitMode,
     ) -> Checked<()> {
-        let fighter = self.fighter(key);
         let clips = &fighter.animations;
         let enemy = fighter.enemy.iter().flatten().next();
         let dead = enemy.is_some_and(|e| e.specific_dead);
         let exit = enemy.is_some_and(|e| e.specific_exit);
         if dead || exit || mode.attack.is_some() || mode.combat.is_some() {
-            if let Some(missing) = self.missing_skeletons(log, key) {
+            if let Some(missing) = self.missing_skeletons_for(log, key, fighter) {
                 return Err(missing);
             }
         }
@@ -1644,17 +1774,12 @@ impl PrefabData {
         &self,
         key: &str,
         graph: &Graph,
-        character: bool,
+        skin: Option<&FighterData>,
     ) -> Vec<Option<LoadError>> {
         Log::load(|log| {
-            if character {
-                self.check_operator(log, key)?;
-            } else {
-                self.enemy(log, key)?;
-            }
-            self.check_unit(log, key)?;
+            let model = self.checked_model(log, key, skin)?;
             let record = self.value(log, self.unit_kind(key).unwrap(), key)?.unwrap();
-            let (clips, ..) = self.stand(log, key)?;
+            let (clips, ..) = self.stand_for(log, key, model)?;
             self.with_hierarchy(log, record, |h| {
                 let mut searches = Searches::default();
                 let mut parts = Components::unit(h, graph);
@@ -1693,7 +1818,7 @@ impl PrefabData {
                                     (key, i),
                                 )
                             })?;
-                            self.check_clips(log, key, h, &mut parts, &spec, def)
+                            self.check_clips(log, (key, model), h, &mut parts, &spec, def)
                         })
                         .err()
                     })
@@ -1718,17 +1843,14 @@ impl PrefabData {
         &self,
         log: &Log,
         key: &str,
-        character: bool,
+        skin: Option<&FighterData>,
         options: impl Fn(usize) -> (Arc<Blackboard>, RangeOptions),
         mut templates: Option<&mut Templates<'_>>,
         beside: Vec<Beside>,
     ) -> Checked<Combat> {
         let graph = self.graph(log, key)?;
-        if character {
-            self.check_operator(log, key)?;
-        }
-        self.check_unit(log, key)?;
-        let (clips, body, left) = self.stand(log, key)?;
+        let model = self.checked_model(log, key, skin)?;
+        let (clips, body, left) = self.stand_for(log, key, model)?;
         let record = self.value(log, self.unit_kind(key).unwrap(), key)?.unwrap();
         self.with_hierarchy(log, record, |h| {
             let mut searches = Searches::default();
@@ -1763,7 +1885,7 @@ impl PrefabData {
                     let spec = self.judge(log, key, &format!("_modes[{i}]."), |f| {
                         read_mode(f, &mut parts, &mut src, def, range.clone(), (key, i))
                     })?;
-                    self.check_clips(log, key, h, &mut parts, &spec, def)?;
+                    self.check_clips(log, (key, model), h, &mut parts, &spec, def)?;
                     Ok(spec)
                 };
                 let mode = if i == 0 {
@@ -2055,8 +2177,11 @@ impl PrefabData {
 
     /// Reports the SkeletonDataAssets that the unit or its default skin refers to without a record.
     pub(super) fn missing_skeletons(&self, log: &Log, key: &str) -> Option<Reported> {
+        self.missing_skeletons_for(log, key, self.fighter(key))
+    }
+    fn missing_skeletons_for(&self, log: &Log, key: &str, model: &FighterData) -> Option<Reported> {
         let rule = Data("require this SkeletonDataAsset");
-        let skeletons = self.fighter(key).skeletons.iter();
+        let skeletons = model.skeletons.iter();
         let missing = skeletons.filter(|s| !s.loaded);
         missing.fold(None, |_, s| Some(self.reject(log, key, &s.path, rule)))
     }
@@ -2146,7 +2271,7 @@ fn b4_parrot_default_replacement_is_a_pose_not_an_ability_clock() {
     let key = "enemy_10045_parrot";
     let p = &*shipped::LEVEL_INPUTS;
     assert_eq!(p.fighter(key).animations.duration("Default_B"), Some(0.));
-    let check = |plan: &AnimationPlan| Log::load(|log| plan.check(log, p, key, &combat));
+    let check = |plan: &AnimationPlan| Log::load(|log| plan.check(log, p, key, None, &combat));
     let mut plan = AnimationPlan::default();
     plan.changes.push(AnimationChange {
         mode: Some(0),
@@ -2172,7 +2297,7 @@ fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
     let key = "enemy_1201_sfzhi";
     let unbaked = shipped::with_unbaked_key(key, "missing");
     let check = |plan: &AnimationPlan, data: &PrefabData| {
-        Log::load(|log| plan.check(log, data, key, &combat))
+        Log::load(|log| plan.check(log, data, key, None, &combat))
     };
     let data = &*shipped::LEVEL_INPUTS;
     let mut plan = AnimationPlan::default();
@@ -2288,7 +2413,7 @@ fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
         ..Default::default()
     };
     shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
-        next.graphic(h, false, p, None);
+        next.graphic(&Log::default(), h, false, p, None);
     });
     assert!(next.invalid.is_empty(), "{:?}", next.invalid);
     assert_eq!(next.skeletons[0].asset, -1202900908785459464);
@@ -2321,7 +2446,7 @@ fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
     let p = &*LEVEL_INPUTS;
     for key in ["enemy_1201_sfzhi", "enemy_1201_sfzhi_2"] {
         let graph = p.graph(&Log::default(), key).unwrap();
-        let modes = p.check_modes(key, graph, false);
+        let modes = p.check_modes(key, graph, None);
         assert!(modes[0].is_none(), "{key}: {:?}", modes[0]);
         let (clips, body, _) = p.stand(&Log::default(), key).unwrap();
         assert!(!clips.0["Attack"].mounts.contains_key(&MountKind(2)));
@@ -2362,7 +2487,7 @@ fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
                 .bundle
                 .as_deref()
                 .unwrap();
-            unit.graphic(h, false, p, Some(bundle));
+            unit.graphic(&Log::default(), h, false, p, Some(bundle));
             unit.bind_skeletons(&Log::default(), bundle, p).unwrap();
             let bad = Faults::read(|f| {
                 unit.animations.check(f, "Attack", &[MountKind(2)]);

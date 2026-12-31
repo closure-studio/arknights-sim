@@ -60,6 +60,24 @@ impl BattleController {
             self.init_skill_ability(id);
         }
     }
+    /// GetRangeIdByModeIndex 2BD1D88. The modes belong to the object: Unit.OnReset 2BCF400 goes back to the default
+    /// mode, but the options of its attack stay those of its last use until Unit.OnInit assigns new ones.
+    pub(crate) fn mode_range_id(&self, id: InstanceId, mode: usize) -> Option<&Arc<str>> {
+        let unit = self.unit(id);
+        let spec = unit
+            .combat
+            .modes
+            .get(mode)
+            .filter(|m| m.trigger.is_some())?;
+        let path = unit.combat.abilities[spec.attack?.0].path;
+        let attack = unit.parts.iter().map(|a| self.ability(a));
+        attack
+            .into_iter()
+            .find(|a| a.path == path)?
+            .range
+            .id
+            .as_ref()
+    }
     /// The abilities of its talents and its skills.
     fn assign_beside(&mut self, id: InstanceId, combat: &Combat) {
         for (key, data) in &combat.assigned {
