@@ -119,9 +119,10 @@ fn the_wolves_leave_in_a_ring() {
     assert!(whitw2::attach(&mut b, &a, enemy, 3));
     assert_eq!(keys(&b)[2], one(4, "_attach"));
     // It takes along the hits of its funnel, which has no projectile of its own.
-    let from = b.trace().unwrap().len();
-    frames(&mut b, 2);
-    assert!(!super::funnels::dealt(&b, id, enemy, from).is_empty());
+    let child = b.ability(&a).children[3].0.clone();
+    let class = b.ability(&child).class.clone();
+    let hits = class.shot_actions(&mut b, &child, 0).unwrap();
+    assert!(!hits.is_empty());
     let attack = b.unit(id).modes[0].attack.clone().unwrap();
     assert!(!whitw2::attach(&mut b, &attack, enemy, 0));
     b.detach_ability(&a);
