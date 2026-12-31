@@ -1112,6 +1112,49 @@ fn frozen_and_turning_ranges_keep_their_own_origins() {
 }
 
 #[test]
+fn a_path_range_is_built_again_for_a_character_that_stands_on_it() {
+    use crate::engine::{Arg, BattleEvent};
+    let (mut b, owner, [enemy, _]) = field([(0., 0.); 2]);
+    let s = Finder::all(
+        "AphrisRange",
+        json!({"_infinite":true,"_extendLengthEveryValidateChar":0,"_extendLengthBbKey":""}),
+    )
+    .give(&mut b, owner);
+    let r = b.selector(&s).range.clone().unwrap();
+    let path = b.grid_range(&r).grids.clone();
+    let off = b.all_tiles().find(|tile| !path.contains(tile)).unwrap();
+    let other = b.operators().map(|(id, _)| id).find(|&id| id != owner);
+    let other = other.unwrap();
+    b.character_mut(other).tile = path[1];
+    let told = Arc::new(Mutex::new(0));
+    let count = told.clone();
+    let listen: crate::engine::Listener = Arc::new(move |_, (who, _)| {
+        *count.lock().unwrap() += i32::from(who == Some(owner));
+    });
+    b.events.listen(BattleEvent::RangeChanged, false, &listen);
+    let changes = |b: &mut BattleController, event, who| {
+        *told.lock().unwrap() = 0;
+        b.update_grids(&r, owner, path[..2].to_vec());
+        b.emit(event, who, Arg::Nothing);
+        let built = b.grid_range(&r).grids == path;
+        let told = *told.lock().unwrap();
+        assert_eq!(built, told > 0);
+        told
+    };
+    use BattleEvent::*;
+    for event in [UnitBorn, UnitFinish, UnitReborn, CharacterDirectionChanged] {
+        assert_eq!(changes(&mut b, event, other), 1);
+    }
+    assert_eq!(changes(&mut b, RallypointReborn, other), 0);
+    assert_eq!(changes(&mut b, UnitBorn, enemy), 0);
+    b.unit_mut(other).dummy = true;
+    assert_eq!(changes(&mut b, UnitBorn, other), 0);
+    b.unit_mut(other).dummy = false;
+    b.character_mut(other).tile = off;
+    assert_eq!(changes(&mut b, UnitBorn, other), 0);
+}
+
+#[test]
 fn a_selector_keeps_its_own_position_when_queried_elsewhere() {
     let (mut b, owner, _) = field([(0., 0.); 2]);
     let mut searches = Searches::default();

@@ -588,12 +588,23 @@ impl BattleController {
                 let events = [
                     BattleEvent::UnitBorn,
                     BattleEvent::UnitFinish,
-                    BattleEvent::RallypointReborn,
+                    BattleEvent::UnitReborn,
+                    // 2A9612C: OnEnable adds this one.
+                    BattleEvent::CharacterDirectionChanged,
                 ];
                 let r = range.clone();
-                let update: Listener = Arc::new(move |b, _| {
-                    let ext = b.ranges.get(&r).extend;
-                    class.refresh(b, &r, owner, ext);
+                // 2A97344: a character on the path, a dummy never.
+                let update: Listener = Arc::new(move |b, (who, _)| {
+                    let own = b.ranges.get(&r);
+                    let on_path = who
+                        .filter(|&id| b.is_character(id) && !b.unit(id).dummy)
+                        .and_then(|id| b.root_tile(id))
+                        .is_some_and(|tile| own.grids.contains(&tile));
+                    let extend = own.extend;
+                    if on_path {
+                        class.refresh(b, &r, owner, extend);
+                        b.range_changed(owner);
+                    }
                 });
                 for event in events {
                     self.events.listen(event, false, &update);
