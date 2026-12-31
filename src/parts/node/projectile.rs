@@ -296,7 +296,7 @@ impl Emit {
             else {
                 return Some(aim);
             };
-            if !b.selector(&s).class.finds_tiles() {
+            if !b.selector(&s).class.is_tile_selector() {
                 return None;
             }
             let tiles = b.find_tiles(&s);

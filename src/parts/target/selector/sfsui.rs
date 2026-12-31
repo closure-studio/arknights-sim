@@ -99,6 +99,10 @@ impl SelectorClass for Sfsui {
     fn finds_tiles(&self) -> bool {
         matches!(self.kind, Kind::LowlandColumn | Kind::Rows(_))
     }
+    /// It extends AdvancedSelector, not TileSelector.
+    fn is_tile_selector(&self) -> bool {
+        false
+    }
     /// OnPostFilter 2B22DBC: the kinds for tiles leave the units as they are.
     fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
         if self.finds_tiles() {

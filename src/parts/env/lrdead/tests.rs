@@ -126,6 +126,23 @@ fn each_side_hurts_whoever_stands_behind_the_line() {
     mark(&mut b, "enemy_lrking[mark][p1]");
     assert_eq!(lost(&b, enemy), 0.);
 }
+/// 29299D0 and 292A218 walk the sides: trap_159_lrcore is a character of the enemy, and nobody of the front hurts it.
+#[test]
+fn whoever_is_of_the_other_side_is_not_hurt() {
+    use crate::entity::BattleSide;
+    let (mut b, id, enemy) = front();
+    b.enemy_mut(enemy).registered = Some(Grid { row: 3, col: 9 });
+    own_mut(&mut b, |own| {
+        own.enemy.trigger();
+        own.ally.trigger();
+    });
+    assert_eq!((lost(&b, id), lost(&b, enemy)), (100., 100.));
+    let mut core = b.clone();
+    core.switch_side(id, BattleSide::Enemy);
+    assert_eq!((lost(&core, id), lost(&core, enemy)), (0., 100.));
+    b.switch_side(enemy, BattleSide::Ally);
+    assert_eq!((lost(&b, id), lost(&b, enemy)), (100., 0.));
+}
 fn own_mut(b: &mut B, edit: impl FnOnce(&mut State)) {
     edit(b.manager_state::<State>(KEY).unwrap());
 }

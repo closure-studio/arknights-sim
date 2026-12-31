@@ -1872,6 +1872,8 @@ fn b5_sfsui_takes_the_lowland_of_the_second_column_to_its_right() {
         .map(|row| (row, 4))
         .collect();
     assert!(!expected.is_empty() && expected.len() < height as usize);
+    let class = b.selector(&s).class.clone();
+    assert!(class.finds_tiles() && !class.is_tile_selector());
     assert_eq!(cells(&mut b, &s), expected);
     b.set_position(owner, (width as f32 - 1., 3.));
     assert!(cells(&mut b, &s).is_empty());
@@ -1922,7 +1924,7 @@ fn b5_mandra_finds_every_tile_with_the_selector_of_the_input_alone() {
         2381605633716693809,
     );
     let class = b.selector(&s).class.clone();
-    assert!(class.finds_tiles() && class.finds_units());
+    assert!(class.finds_tiles() && class.finds_units() && !class.is_tile_selector());
     let mut tiles = vec![b.grid(other), b.grid(owner)];
     let before = tiles.clone();
     assert!(class.validates_tile(&b, b.selector(&s), tiles[0]));

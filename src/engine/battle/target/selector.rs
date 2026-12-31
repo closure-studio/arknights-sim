@@ -110,6 +110,10 @@ pub(crate) trait SelectorClass: Debug + Send + Sync + UnwindSafe + RefUnwindSafe
     fn finds_tiles(&self) -> bool {
         false
     }
+    /// Whether the class is a TileSelector, which some abilities and nodes ask before they search (305A0A4, 327CB9C, 336E1F0).
+    fn is_tile_selector(&self) -> bool {
+        self.finds_tiles()
+    }
     /// ignoreHitRange (slot 9) and forceIgnoreCamouflage (slot 10).
     fn checks_tile_hit_range(&self) -> bool {
         false

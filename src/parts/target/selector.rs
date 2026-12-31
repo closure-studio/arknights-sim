@@ -2154,6 +2154,10 @@ impl SelectorClass for InputOnly {
     fn finds_tiles(&self) -> bool {
         true
     }
+    /// It extends RangeSelector, not TileSelector.
+    fn is_tile_selector(&self) -> bool {
+        false
+    }
     /// 2B26288
     fn validates_tile(
         &self,
