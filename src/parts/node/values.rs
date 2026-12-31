@@ -658,6 +658,59 @@ impl ActionNode for ResetScale {
     }
 }
 
+/// ModifyAbilityAttackTime 32FF2C0. The name is literal, never an event-board override.
+#[derive(Debug)]
+struct AttackTime {
+    other: Option<String>,
+    key: String,
+    fallback: f32,
+}
+pub(in crate::parts) fn attack_time(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let other = if o.bool("_useOtherAbility")? {
+        Some(optional_key(o, "_abilityName")?.unwrap_or_default())
+    } else {
+        o.ignore(Unused::Native, &["_abilityName"]);
+        None
+    };
+    Ok(Box::new(AttackTime {
+        other,
+        key: optional_key(o, "_bbKey")?.unwrap_or_default(),
+        fallback: o.float("_value")?,
+    }))
+}
+impl ActionNode for AttackTime {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (a, board) = if let Some(name) = &self.other {
+            let Some(a) = b
+                .action_target(s, Target::BuffOwner)
+                .filter(|_| !name.is_empty())
+                .and_then(|id| b.named_ability(id, name))
+            else {
+                return false;
+            };
+            let board = &b.ability(&a).board;
+            (a, Some(board))
+        } else {
+            let Some(a) = super::unit::parent_ability(b, s) else {
+                return true;
+            };
+            (a, board)
+        };
+        b.apply_attack_time(&a, b.fp(board, &self.key, self.fallback));
+        true
+    }
+}
+
 #[derive(Debug)]
 enum FromBoard {
     Ability,

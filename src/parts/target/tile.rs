@@ -367,6 +367,60 @@ pub(in crate::parts) fn vacant(
     tiles.retain(|&t| b.bottom(t).is_none() && !has_enemy(b, selector, t));
 }
 
+/// TileSelector._DoFilter #46 MCGRAF_SKILL_3 (2B31178 / 2B3418C–2B343EC).
+pub(in crate::parts) fn mcgraf_skill_3(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let Some(owner) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+        tiles.clear();
+        return;
+    };
+    if tiles.is_empty() {
+        return;
+    }
+    let (dr, dc) = match b.unit(owner).direction {
+        0 => (1, 0),
+        1 => (0, 1),
+        2 => (-1, 0),
+        3 => (0, -1),
+        _ => (0, 0),
+    };
+    // 2B3C8E4 / 2B3F564: stable descending squared float distance to owner.
+    let (ox, oy) = b.ability_position(owner);
+    let dist = |at: GridPosition| {
+        let (x, y) = at.center();
+        let (dx, dy) = (x - ox, y - oy);
+        dx * dx + dy * dy
+    };
+    const EPS: f32 = 1e-5;
+    tiles.sort_by(|&a, &c| {
+        let (da, dc) = (dist(a), dist(c));
+        if da < dc - EPS {
+            std::cmp::Ordering::Greater
+        } else if dc < da - EPS {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    let mut chosen = tiles[0];
+    for &tile in tiles.iter().rev() {
+        let next = GridPosition {
+            row: tile.row + dr,
+            col: tile.col + dc,
+        };
+        if (b.map().contains(next) && b.tile(next).highland) || has_enemy(b, selector, tile) {
+            chosen = tile;
+            break;
+        }
+    }
+    tiles.clear();
+    tiles.push(chosen);
+}
+
 #[derive(Clone, Copy, Debug)]
 struct FixedDistance(usize);
 
@@ -1079,8 +1133,14 @@ impl SelectorClass for TargetRelated {
     fn checks_tile_hit_range(&self) -> bool {
         self.base.check_hit
     }
+    fn finds_units(&self) -> bool {
+        self.base.finds_units()
+    }
     fn finds_tiles(&self) -> bool {
         true
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        self.base.post_filter(b, s, found);
     }
     fn validates_tile(&self, b: &BattleController, s: &Selector, at: GridPosition) -> bool {
         self.base.validates_tile(b, s, at)

@@ -615,6 +615,19 @@ fn a_directional_clip_does_not_choose_the_duration_and_one_frame_is_not_half_a_f
 }
 
 #[test]
+fn applying_attack_time_replaces_the_private_period_and_forces_speed() {
+    let (mut b, id) = owner();
+    let mut action = animated();
+    action.keys[0] = "Attack".into();
+    let a = install(&mut b, id, spec(action));
+    let (length, speed) = b.clip_time(id, "Attack").unwrap();
+    b.apply_attack_time(&a, Fp::from(4));
+    assert_eq!(b.cooldown(&a), Fp::from(4));
+    assert_eq!(b.ability(&a).speed, (1. / (4. / length)) * speed);
+    assert!(b.ready(&a));
+}
+
+#[test]
 fn active_buffs_stop_at_once_but_finish_after_the_cooldown_resets() {
     // 303B768 marks the buffs; 274DA1C finishes them at the next sweep.
     let (mut b, id) = owner();

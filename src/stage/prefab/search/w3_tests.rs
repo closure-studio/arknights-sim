@@ -893,6 +893,59 @@ fn w3_tile_filters() {
             "2B3B498: false skips the blacklist"
         );
     }
+    // MCGRAF_SKILL_3 (#46): stops before a highland tile ahead or falls back to the farthest.
+    let s = selector(
+        &mut b,
+        owner,
+        "skill/sktok_mcgraf",
+        2893496192822870562,
+        &[],
+    );
+    let orig = b.root_tile(owner).unwrap();
+    let dir = b.unit(owner).direction;
+    let (dr, dc) = match dir {
+        0 => (1, 0),
+        1 => (0, 1),
+        2 => (-1, 0),
+        _ => (0, -1),
+    };
+    let near = crate::stage::GridPosition {
+        row: orig.row + dr,
+        col: orig.col + dc,
+    };
+    let far = crate::stage::GridPosition {
+        row: orig.row + 2 * dr,
+        col: orig.col + 2 * dc,
+    };
+    if b.map().contains(near) && b.map().contains(far) {
+        let mut tiles = vec![near, far];
+        let far_highland = b.tile(far).highland;
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut tiles);
+        assert_eq!(tiles, vec![if far_highland { near } else { far }]);
+        // Counterexample: flipping highland on the tile ahead changes the chosen tile.
+        let mut flipped = b.tile(far).clone();
+        let saved = flipped.clone();
+        flipped.highland = !far_highland;
+        b.try_tile(far, flipped, false);
+        let mut tiles2 = vec![near, far];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut tiles2);
+        assert_eq!(tiles2, vec![if !far_highland { near } else { far }]);
+        b.try_tile(far, saved, false);
+    }
+    let foe = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let enemy_s = selector(&mut b, foe, "skill/sktok_mcgraf", 2893496192822870562, &[]);
+    let mut cleared = vec![orig];
+    b.selector(&enemy_s)
+        .class
+        .clone()
+        .post_filter_tiles(&mut b, &enemy_s, &mut cleared);
+    assert!(cleared.is_empty(), "non-character owner clears candidates");
     let at = b.root_tile(owner).unwrap();
     let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
     for (from, removed) in [(owner, true), (enemy, false)] {
