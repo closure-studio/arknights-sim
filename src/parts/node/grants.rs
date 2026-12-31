@@ -595,6 +595,10 @@ struct InRange {
 enum Search {
     Area(Area),
     Attack,
+    /// The unit whose current mode names the range: the target if set, else the source.
+    Mode {
+        target: bool,
+    },
     Display {
         target: bool,
         mode: i32,
@@ -686,8 +690,12 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
                     wants! { "_useTargetRangeInsteadOfSource": "false" },
                 );
                 Search::Attack
+            } else if n.bool("_useCurrentModeRange")? {
+                n.ignore(Unused::Native, &["_rangeId"]);
+                Search::Mode {
+                    target: n.bool("_useTargetRangeInsteadOfSource")?,
+                }
             } else {
-                require(n, Abilities, wants! { "_useCurrentModeRange": "false" });
                 Search::Area(Area::Range(optional_key(n, "_rangeId")?))
             }
         }
@@ -1020,6 +1028,26 @@ impl ActionNode for InRange {
                     }
                 }
                 targets
+            }
+            // 31B7460–7818: a target must be a character, a source any unit; the box stays at the target.
+            Search::Mode { target } => {
+                let owner = if *target {
+                    Some(anchor).filter(|&id| b.is_character(id))
+                } else {
+                    source
+                };
+                let Some(owner) = owner else {
+                    return false;
+                };
+                let mode = b.unit(owner).mode_index();
+                if !b.usable_mode(owner, mode) {
+                    return false;
+                }
+                let id = super::unit::mode_range(b, owner, mode).filter(|id| !id.is_empty());
+                let Some(id) = id else {
+                    return false;
+                };
+                b.find_on_tiles(&id, b.grid(anchor), b.unit(anchor).direction, &options)
             }
             Search::Attack => {
                 let Some(source) = source else {

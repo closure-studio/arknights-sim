@@ -963,6 +963,17 @@ impl ActionNode for AbilityRange {
     }
 }
 
+/// Unit.GetRangeIdByModeIndex 2BD1D88: none without an attack or its trigger.
+pub(in crate::parts) fn mode_range(
+    b: &BattleController,
+    id: InstanceId,
+    mode: usize,
+) -> Option<std::sync::Arc<str>> {
+    let mode = b.unit(id).modes.get(mode)?;
+    mode.trigger.as_ref()?;
+    b.ability(mode.attack.as_ref()?).range.id.clone()
+}
+
 #[derive(Debug)]
 struct ModifyRange {
     target: ActionTargetType,
@@ -1009,12 +1020,7 @@ impl ActionNode for ModifyRange {
             return false;
         }
         let key = if let Some(mode) = mode {
-            b.unit(from)
-                .modes
-                .get(mode)
-                .filter(|m| m.trigger.is_some())
-                .and_then(|m| m.attack.as_ref())
-                .and_then(|a| b.ability(a).range.id.clone())
+            mode_range(b, from, mode)
         } else {
             b.character_data(from).base_range.clone()
         };
