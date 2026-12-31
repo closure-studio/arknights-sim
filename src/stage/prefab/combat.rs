@@ -226,6 +226,8 @@ impl AnimationPlan {
             let check = |from: &str, to: &str, mounts: &[MountKind], pose: bool| {
                 clips.check_timing(f, to, mounts, self.required.contains(from), pose);
             };
+            // An AnimationEmitBehaviour only plays its clip.
+            let waits = |key: &str| self.mounts.contains_key(key) && !self.emitted.contains(key);
             for (index, mode) in combat.modes.iter().enumerate() {
                 if mode.refusal.is_some() {
                     continue;
@@ -239,8 +241,10 @@ impl AnimationPlan {
                 for name in requests {
                     if let Some(to) = hook.map_or(Some(name), |h| h.key(name)) {
                         used.insert(to);
-                        if self.emitted.contains(name) {
+                        if waits(name) {
                             timed.insert(to);
+                        }
+                        if self.emitted.contains(name) {
                             check(name, to, &self.mounts[name], false);
                         }
                     }
@@ -262,7 +266,7 @@ impl AnimationPlan {
                             check(from, to, mounts.map_or(&[][..], Vec::as_slice), pose);
                         }
                         used.insert(to.as_str());
-                        if self.emitted.contains(from.as_str()) {
+                        if waits(from) {
                             timed.insert(to.as_str());
                         }
                     }
@@ -278,7 +282,7 @@ impl AnimationPlan {
                                 check(from, from, mounts, false);
                             }
                             used.insert(from.as_str());
-                            if self.emitted.contains(from.as_str()) {
+                            if waits(from) {
                                 timed.insert(from.as_str());
                             }
                         }
@@ -1823,6 +1827,7 @@ impl PrefabData {
                     continue;
                 }
                 let c = &h.components[&h.ids[&ability.path]];
+                let waits = !c.data.empty("_animKey") || !c.data.is("_waitForAttackEvent", 0);
                 for (key, timing) in keys {
                     let Some(name) = play(key) else { continue };
                     if *timing != ClipTiming::Untimed {
@@ -1831,11 +1836,11 @@ impl PrefabData {
                         for hook in mode.animations.iter().filter(|h| h.when.is_some()) {
                             if let Some(to) = hook.key(key) {
                                 clips.check_timing(f, to, &mounts, required, false);
-                                timed.insert(to.to_owned());
+                                timed.extend(waits.then(|| to.to_owned()));
                             }
                         }
                         clips.check_timing(f, &name, &mounts, required, false);
-                        timed.insert(name);
+                        timed.extend(waits.then_some(name));
                     }
                 }
             }

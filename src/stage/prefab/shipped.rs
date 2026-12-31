@@ -871,6 +871,33 @@ fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
     assert!(why.contains("require this clip in the skeleton"), "{why}");
 }
 
+/// The third mode of phatm2 idles in a queued loop that opens with its marker, and its attack runs on `_preDelay`.
+#[test]
+fn a_queued_loop_that_opens_with_a_marker_needs_an_attack_without_it() {
+    let key = "char_1042_phatm2";
+    let refused = |p: &PrefabData| {
+        let graph = p.graph(&Log::default(), key).unwrap();
+        let modes = p.check_modes(key, graph, None).into_iter();
+        modes
+            .map(|why| why.map(|why| why.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(refused(&LEVEL_INPUTS), [None, None, None]);
+    let mut own = Shipped::open();
+    own.change(AssetKind::Character, key, |own, rows| {
+        let class = "Torappu.Battle.Abilities.MeleeAttack";
+        let fields = own.prefabs.schema[class].tree[3].as_array().unwrap();
+        let waits = fields.iter().position(|f| f[1] == "_waitForAttackEvent");
+        let attack = rows.iter_mut().find(|r| r[0] == -349624819848431350_i64);
+        attack.unwrap()[2][waits.unwrap()] = json!(1);
+    });
+    decode_unit(&mut own.prefabs, key);
+    let modes = refused(&own.prefabs);
+    assert_eq!(modes[..2], [None, None]);
+    let why = modes[2].as_ref().unwrap();
+    assert!(why.contains("_mixSettings"), "{why}");
+}
+
 #[test]
 fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     let mut own = Shipped::open();
