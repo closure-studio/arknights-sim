@@ -520,6 +520,7 @@ struct EnemyOptions {
     no_combat: bool,
     visible: bool,
     immune: Option<(crate::entity::Flag, bool)>,
+    can_block: bool,
 }
 
 pub(super) fn enemy_matches(
@@ -556,7 +557,6 @@ pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn Sele
     for key in [
         "_filterByEnemiesKey",
         "_checkReachableToOwner",
-        "_checkOwnerCanBlockEnemy",
         "_filterUnbalance",
         "_filterEnemyMassLevel",
     ] {
@@ -596,6 +596,7 @@ pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn Sele
         )),
         no_combat: f.truth("_excludeInCombat")?,
         visible: f.truth("_excludeDisappeared")?,
+        can_block: f.truth("_checkOwnerCanBlockEnemy")?,
     };
     Ok(Arc::new(Plain(base, Filter::Enemy(options))))
 }
@@ -1098,6 +1099,10 @@ impl SelectorClass for Plain {
         }
         // 2ABA9E0 removes non-enemies and filters before the ordinary sort and limit.
         if let Filter::Enemy(o) = &self.1 {
+            let selector = battle.selector(own);
+            let owner = selector.owner.lock(battle);
+            // 2ABB12C: only a character can.
+            let blocker = owner.filter(|&owner| battle.is_character(owner));
             found.retain(|&id| {
                 if !enemy_matches(battle, id, o.levels, o.motion, o.way, o.none) {
                     return false;
@@ -1117,6 +1122,11 @@ impl SelectorClass for Plain {
                     && o.immune.is_none_or(|(flag, inverted)| {
                         battle.unit(id).attributes.flags.immune(flag) == inverted
                     })
+                    // 2ABB140, 2ABB1A0.
+                    && (!o.can_block
+                        || blocker.is_some_and(|by| {
+                            battle.blockable(by, id) && battle.has_block_room(by, id)
+                        }))
             });
         }
         self.0.post_filter(battle, own, found);

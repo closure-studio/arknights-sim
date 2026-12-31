@@ -1656,9 +1656,32 @@ pub(in crate::parts) fn pulls_cast(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(event_counter(r)?))
+    // 311FCDC, 311FCE8.
+    let key = if r.truth("_persistRemainingCountToSharedBlackboard")? {
+        r.word("_remainingCountSharedBBKey")?
+    } else {
+        r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
+        None
+    };
+    let base = event_counter(r)?;
+    Ok(match key.filter(|key| !key.is_empty()) {
+        Some(key) => Arc::new(counter::SharedCounter {
+            base,
+            key: key.into(),
+        }),
+        None => Arc::new(base),
+    })
+}
+/// The classes that this one is the base of do not persist their count in any record.
+fn keeps_no_count(r: &mut Row<'_>) {
+    r.flags(
+        Abilities,
+        &[("_persistRemainingCountToSharedBlackboard", 0)],
+    );
+    r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
 }
 pub(in crate::parts) fn buff_counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    keeps_no_count(r);
     Ok(Arc::new(counter::BuffCounter {
         base: event_counter(r)?,
         buffs: r.buffs("_buffs")?,
@@ -1666,6 +1689,7 @@ pub(in crate::parts) fn buff_counter(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn charge_counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    keeps_no_count(r);
     Ok(Arc::new(counter::ChargeCounter(event_counter(r)?)))
 }
 pub(in crate::parts) fn charge_listener(r: &mut Row<'_>) -> Result<Behaviour> {
@@ -1677,11 +1701,6 @@ pub(in crate::parts) fn charge_listener(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 fn event_counter(r: &mut Row<'_>) -> Result<counter::EventCounter> {
-    r.flags(
-        Abilities,
-        &[("_persistRemainingCountToSharedBlackboard", 0)],
-    );
-    r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
     Ok(counter::EventCounter {
         event: r.event("_countEvent")?,
         alternate: r.truth("_useAnotherBBKey")?,
