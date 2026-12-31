@@ -263,13 +263,14 @@ mod tests {
 
     /// With the slot of a player, from which her token has its own.
     const ULPIA: u32 = 0x8000_0001;
+    const ULPIA_KEY: &str = "char_4145_ulpia";
     const OTHER: u32 = 3;
     const FIRST: GridPosition = GridPosition { row: 3, col: 5 };
     const SECOND: GridPosition = GridPosition { row: 3, col: 3 };
 
-    fn battle() -> (Battle, CardRef, CardRef) {
+    fn battle(key: &'static str) -> (Battle, CardRef, CardRef) {
         let data = GameData::open("data".as_ref()).unwrap();
-        let squad = [("char_4145_ulpia", 2, ULPIA), ("char_201_moeshd", 0, OTHER)];
+        let squad = [(key, 2, ULPIA), ("char_201_moeshd", 0, OTHER)];
         let squad = squad.into_iter().map(|(key, skill, card)| Member {
             card,
             character: key.into(),
@@ -311,7 +312,7 @@ mod tests {
     fn ulpia(b: &Battle) -> Option<Id> {
         let mut all = b
             .operators()
-            .filter(|(_, m)| m.character == "char_4145_ulpia");
+            .filter(|(_, m)| m.character != "char_201_moeshd");
         all.find(|&(id, _)| b.alive(id)).map(|(id, _)| id)
     }
     fn shared(b: &Battle, id: Id, key: &str) -> Option<f32> {
@@ -328,28 +329,32 @@ mod tests {
         id
     }
 
+    /// Casts until she stands on another tile.
+    fn cast(b: &mut Battle, id: Id) -> Id {
+        let (first, full) = (b.root_tile(id), b.unit(id).sp.max);
+        b.unit_mut(id).sp.set(Fp::from(full));
+        let class = b.skill(id).class.clone();
+        assert!(class.use_skill(b, id));
+        for _ in 0..300 {
+            frames(b, 1);
+            let id = ulpia(b).unwrap();
+            if b.root_tile(id) != first {
+                return id;
+            }
+        }
+        panic!("still there")
+    }
+
     /// 2A74404 remembers the first place, 2A74130 the progress, and the timer brings the owner back to the token
     /// that the throw has left there (3371C44).
     #[test]
     fn ulpia_returns_to_the_first_place_when_the_rest_of_the_skill_is_over() {
-        let (mut b, card, _) = battle();
+        let (mut b, card, _) = battle(ULPIA_KEY);
         let id = place(&mut b, card, FIRST);
         assert_eq!(shared(&b, id, "ulpia_located_row"), Some(3.));
         assert_eq!(shared(&b, id, "ulpia_located_col"), Some(5.));
         assert!(!b.skill_affecting(id));
-        let full = b.unit(id).sp.max;
-        b.unit_mut(id).sp.set(Fp::from(full));
-        let class = b.skill(id).class.clone();
-        assert!(class.use_skill(&mut b, id));
-        let mut thrown = id;
-        for _ in 0..300 {
-            frames(&mut b, 1);
-            thrown = ulpia(&b).unwrap();
-            if b.root_tile(thrown) != Some(FIRST) {
-                break;
-            }
-        }
-        let id = thrown;
+        let id = cast(&mut b, id);
         let there = b.root_tile(id).unwrap();
         assert_ne!(there, FIRST);
         let token = b.bottom(FIRST).expect("her token");
@@ -371,11 +376,27 @@ mod tests {
         assert!(!b.skill_affecting(back) && !b.alive(token));
     }
 
+    /// 31CA97C: the respawn recycles the buff of which the next nodes run, and her token still comes.
+    #[test]
+    fn monstr_leaves_her_token_after_the_respawn_has_recycled_the_buff() {
+        let (mut b, card, _) = battle("char_4179_monstr");
+        let at = GridPosition { row: 4, col: 3 };
+        let id = place(&mut b, card, at);
+        // She changes places with her token.
+        let there = GridPosition { row: 3, col: 4 };
+        let token = b.find_card(PlayerSide::Default, 0x4000_0001).unwrap();
+        place(&mut b, token, there);
+        let id = cast(&mut b, id);
+        assert_eq!(b.root_tile(id), Some(there));
+        let token = b.bottom(at).expect("her token");
+        assert_eq!(b.character_data(token).linked, b.character(id).card_uid);
+    }
+
     /// 2A74798 and 2A747F0: somebody else on the first tile, without the buff of a token, takes the place.
     #[test]
     fn ulpia_dies_when_somebody_else_stands_on_the_first_place() {
         for taken in [true, false] {
-            let (mut b, card, other) = battle();
+            let (mut b, card, other) = battle(ULPIA_KEY);
             let id = place(&mut b, card, FIRST);
             let id = throw(&mut b, id);
             frames(&mut b, 60);
@@ -393,7 +414,7 @@ mod tests {
     /// 2A74A24: a death forgets the place, a move does not.
     #[test]
     fn ulpia_forgets_the_place_when_the_deployment_ends() {
-        let (mut b, card, _) = battle();
+        let (mut b, card, _) = battle(ULPIA_KEY);
         let id = place(&mut b, card, FIRST);
         put(&mut b, id, "ulpia_restore", 1.);
         b.unit_mut(id).dummy = true;
