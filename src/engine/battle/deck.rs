@@ -509,6 +509,7 @@ impl BattleController {
     }
     pub(crate) fn prices_changed(&mut self, side: Side, prices: &[(u32, i32)], notify: bool) {
         self.sort_runtime(side);
+        self.running_game().player_mut(side).deck.dirty = true;
         self.mode.clone().on_card_list_changed(self, side);
         if notify {
             for &(uid, _) in prices {
