@@ -2256,6 +2256,10 @@ impl SelectorClass for Group {
     fn read_board(&self, board: &Blackboard) -> Given {
         group_given(&self.limit, board)
     }
+    /// 2B0D320: itself first. The boxes that it loads switch off those of its children (2A9448C).
+    fn reset_parent(&self) -> (bool, bool) {
+        (true, false)
+    }
     fn find_targets(
         &self,
         b: &mut BattleController,

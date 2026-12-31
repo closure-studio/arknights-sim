@@ -98,3 +98,29 @@ fn a_lock_follows_the_selector_from_interval_to_interval() {
     gone.detach_ability(&a);
     assert!(!linked(&gone, enemy));
 }
+
+/// 2B0D24C: the group loads its own boxes first, as loading them switches off those below it (2A9448C). A child whose
+/// boxes are off would only find who stands on her.
+#[test]
+fn the_selectors_of_the_link_keep_their_boxes_beside_those_of_the_group() {
+    let (mut b, id, _) = w3_r3::deployed("char_1047_halo2", 2, 4);
+    assert!(b.switch_ability_mode(id, 2, false, false, false));
+    let mut parts = b.unit(id).parts.iter();
+    let a = parts.find(|a| &*b.ability(a).meta.name == "LinkEnemy");
+    let selector = b.ability(a.unwrap()).selector.clone().unwrap();
+    let group = b.selector(&selector);
+    assert!(group.range.is_some());
+    // Those without the link.
+    let child = group.children[1].clone();
+    let [x, y, _] = b.root_position(id);
+    let far = |b: &Battle, enemy: InstanceId| {
+        let (to_x, to_y) = b.enemy(enemy).map_position();
+        (to_x - x).hypot(to_y - y) > 1.5
+    };
+    let found = (0..3000).any(|_| {
+        b.on_tick(|_, _| {});
+        let found = b.find_targets(&child).unwrap_or_default();
+        found.into_iter().any(|enemy| far(&b, enemy))
+    });
+    assert!(found);
+}
