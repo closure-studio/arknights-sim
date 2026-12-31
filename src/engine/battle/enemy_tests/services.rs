@@ -639,6 +639,36 @@ fn hatred_order_changes_with_the_aircraft() {
     b.mode = Arc::new(Aircraft([0., 0., 100.]));
     assert_eq!(rank(&mut b), [first, second]);
 }
+/// 2B04B0C and 2B0625C: the least wanted first, and the one with the most water left to fill, then the most wanted.
+#[test]
+fn b1_least_hatred_and_water_order() {
+    use crate::entity::Element;
+    let (mut b, [first, second]) = pair("enemy_5010_catrdg");
+    let rank = |b: &mut BattleController, number| {
+        let mut candidates = vec![first, second];
+        let reference = super::super::target::Reference {
+            id: None,
+            at: (0., 0.),
+            side: b.unit(first).side,
+        };
+        let sort = crate::parts::sorts(number).unwrap();
+        b.rank(&mut candidates, sort, &reference, 2);
+        candidates
+    };
+    for (number, order) in [(46, [second, first]), (60, [first, second])] {
+        b.set_hatred_offset(first, Fp::from(1000));
+        assert_eq!(rank(&mut b, number), order);
+    }
+    b.set_hatred_offset(first, Fp::from(-1000));
+    assert_eq!(rank(&mut b, 46), [first, second]);
+    assert_eq!(rank(&mut b, 60), [second, first]);
+    // Water decides before the hatred does, and no other element.
+    let full = b.unit(first).ep.left(Element::Water);
+    b.unit_mut(second)
+        .ep
+        .set(Element::Water, full - Fp::from(5));
+    assert_eq!(rank(&mut b, 60), [first, second]);
+}
 fn class(name: &str) -> Arc<dyn UnitClass> {
     let (.., read) = UNITS.iter().find(|(key, ..)| *key == name).unwrap();
     super::super::search_tests::part(&json!({}), read)

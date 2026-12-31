@@ -45,6 +45,7 @@ mod impact;
 mod next;
 mod spatial;
 mod thorn2;
+mod tile_lookup;
 mod tiles_r4;
 pub(super) mod token_projectile;
 mod values;

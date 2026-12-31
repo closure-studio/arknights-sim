@@ -1,6 +1,7 @@
 //! Reads the abilities, their behaviours and the checkers of a toggle. What only the prefab knows they ask an
 //! [`AbilityRow`] for.
 use super::hit::BasicAttack;
+use super::listener::kingdom::Kingdom;
 use super::listener::lease::Lease;
 use super::listener::snow::Snow;
 use super::listener::{Attach, Part, Setting};
@@ -499,6 +500,16 @@ fn attach(r: &mut Row<'_>) -> Result<Attach> {
 pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
     let part = attach(r)?;
     tiles(r, part.base.force_face, part)
+}
+pub(in crate::parts) fn kingdom(r: &mut Row<'_>) -> Result<Class> {
+    let base = attach(r)?;
+    let force = base.base.force_face;
+    let mut effect = r.text("_zoneAnchorEffectKey")?;
+    if !effect.is_empty() {
+        r.shared_effect("_zoneAnchorEffectKey", &mut effect)?;
+    }
+    let (most, range) = (r.whole("_maxZoneCount")?, r.text("_zoneRangeId")?);
+    tiles(r, force, Kingdom::new(base, most, range, effect))
 }
 pub(in crate::parts) fn snow(r: &mut Row<'_>) -> Result<Class> {
     let base = attach(r)?;
