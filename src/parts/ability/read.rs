@@ -268,9 +268,11 @@ impl Row<'_> {
             1 => Ok(Some(DamageType::Physical)),
             2 => Ok(Some(DamageType::Arts)),
             3 => Ok(Some(DamageType::Pure)),
+            // 3019208 / 3035774 / 32222B8 / 273512C: still an ApplyDamage node.
+            4 => Ok(Some(DamageType::Heal)),
             _ => Err(self.reject(
                 key,
-                Abilities("require none, physical, magical or pure damage"),
+                Abilities("require none, physical, magical, pure or heal damage"),
             )),
         }
     }

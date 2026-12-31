@@ -6,6 +6,24 @@ use super::spells::refusal;
 use super::*;
 use crate::engine::{Buff, Flag};
 
+#[test]
+fn a3_lumen_aura_keeps_a_typed_damage_node() {
+    let from = (Skill, "skchr_lumen_1", "RangedAttack");
+    let (mut b, id, _) = two();
+    let a = attach(&mut b, id, from, &[]);
+    assert!(b.damage_node(&a).is_some());
+    let mut shipped = Shipped::open();
+    shipped.set(from.0, from.1, (from.2, "_damageType"), json!(5));
+    assert!(
+        shipped
+            .ability(from.0, from.1, from.2)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("_damageType")
+    );
+}
+
 const BROWNB: (AssetKind, &str, &str) = (Character, "char_137_brownb", "BrownbTalent_1");
 
 fn give(b: &mut BattleController, id: InstanceId, key: &str, flags: Vec<Flag>) {

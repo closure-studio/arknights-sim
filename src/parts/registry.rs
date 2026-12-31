@@ -678,6 +678,10 @@ nodes! {
     ("CheckAbnormalComboImmune", |v,_|super::node::buff::combo(v,true)),
     ("AtkToHpRecovery", super::node::buff::recovery),
     ("IsDamage", super::node::modifier::is_damage),
+    ("AOEElementDamage", super::node::element::aoe),
+    ("UpdateAttackElementDamageScale", super::node::a3::scale),
+    ("FilterSubProfessionAttackType", super::node::a3::profession),
+    ("ReplaceAbilityDamageType", super::node::a3::replace),
     ("AssignModifierRealDeltaToBB", super::node::modifier::assign_delta),
     ("AssignProjectileGridPosToBB", super::node::a3::projectile),
     ("CheckEnemyRealReachableToTile", super::node::a3::reach),
@@ -1202,6 +1206,7 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("FilterTagTargetValidator", validator::filter_tag),
     ("TargetRootTileValidator", validator::root_tile),
     ("FeverValidator", validator::fever),
+    ("SelfValidator", validator::self_only),
     ("TargetValidator", validator::target),
     ("WithCooldownTargetValidator", validator::cooldown),
 ];

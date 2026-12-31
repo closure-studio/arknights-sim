@@ -1481,18 +1481,8 @@ mod tests {
                 (Err(why), Some(expected)) => {
                     let message = why.to_string();
                     let accepted = if operator {
-                        let blockers: &[&str] = match key {
-                            "char_249_mlyss" => &[
-                                expected,
-                                "FilterSubProfessionAttackType",
-                                "ReplaceAbilityDamageType",
-                            ],
-                            _ => &[expected],
-                        };
-                        blockers.iter().all(|blocker| message.contains(blocker))
-                            && message
-                                .lines()
-                                .all(|line| blockers.iter().any(|blocker| line.contains(blocker)))
+                        message.contains(expected)
+                            && message.lines().all(|line| line.contains(expected))
                     } else {
                         message.lines().next().unwrap().contains(expected)
                             && !message.contains("expected known field")

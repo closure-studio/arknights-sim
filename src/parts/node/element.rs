@@ -201,6 +201,113 @@ struct ApplyElementDamage {
     environment: bool,
 }
 
+#[derive(Debug)]
+struct Aoe {
+    source: ActionTargetType,
+    target: ActionTargetType,
+    element: Element,
+    area: super::modifier::Area,
+    options: std::sync::Arc<crate::engine::OptionsData>,
+    fixed: bool,
+    key: Option<String>,
+    fallback: f32,
+    exclude: bool,
+}
+
+pub(in crate::parts) fn aoe(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    use super::modifier::Area;
+    let element = one_of(
+        node,
+        "_elementDamageType",
+        &ELEMENT_NAMES,
+        Data("require an ElementType"),
+    )?;
+    site.t.read_break(element, site.user)?;
+    let area = if node.bool("_useRadius")? {
+        node.ignore(Unused::Native, &["_rangeId"]);
+        Area::Radius(0., false)
+    } else {
+        Area::Range(optional_key(node, "_rangeId")?)
+    };
+    let fallback = node.float("_fixedEpDamage")?;
+    if !crate::parts::buff::in_range(fallback) {
+        return Err(node.reject("_fixedEpDamage", Data("require binary32 within FP range")));
+    }
+    let key = optional_key(node, "_fixedEpDamageKey")?;
+    for k in [Some("ep_damage_ratio"), key.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        node.judge(|f| crate::parts::buff::number(f, site.board, k, 0.))?;
+    }
+    Ok(Box::new(Aoe {
+        source: target(node, "_sourceType")?,
+        target: target(node, "_targetType")?,
+        element,
+        area,
+        options: super::flow::options(node)?,
+        fixed: node.bool("_isFixedEpDamage")?,
+        key,
+        fallback,
+        exclude: node.bool("_excludeTarget")?,
+    }))
+}
+
+impl ActionNode for Aoe {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn purpose(&self) -> u8 {
+        4
+    } // 3234504
+    // 323456C / 3234A1C / 3234FB8 / 3235064 / 3234CF8. No projectile cache (3234EC8).
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let (Some(source), Some(main), Some(owner)) = (
+            b.action_target(s, self.source),
+            b.action_target(s, self.target),
+            s.source,
+        ) else {
+            return false;
+        };
+        let options = crate::engine::TargetOptions::bind(self.options.clone(), b, owner);
+        let ratio = b.fp(board, "ep_damage_ratio", 0.);
+        let fixed = self
+            .key
+            .as_ref()
+            .map_or_else(
+                || Fp::from_float(self.fallback),
+                |key| b.fp(board, key, self.fallback),
+            )
+            .max(Fp::default());
+        let mut targets = self.area.find(b, board, main, &options).unwrap_or_default();
+        targets.retain(|&id| b.unit(id).map_layer == b.unit(source).map_layer);
+        for id in targets {
+            if self.exclude && id == main {
+                continue;
+            }
+            let base = if self.fixed {
+                fixed
+            } else {
+                b.unit(source).atk() * ratio
+            };
+            let value = b.unit(id).resisted_element(base);
+            let mut hit = b.element_damage(value, self.element, Some(source), id);
+            b.apply_modifier(id, &mut hit, false);
+        }
+        true
+    }
+}
+
 pub(in crate::parts) fn apply_element_damage(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,

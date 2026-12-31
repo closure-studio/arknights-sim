@@ -17,6 +17,9 @@ enum Action {
     Reach(Target, String, String, bool),
     Clear(Target),
     Overlap(Target, bool, Tiles),
+    Scale(Target, String, String),
+    Replace(Target, Vec<i32>, crate::entity::DamageType),
+    Profession(Target, Vec<String>),
 }
 
 #[derive(Debug)]
@@ -73,6 +76,54 @@ pub(in crate::parts) fn overlap(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
     )))
 }
 
+pub(in crate::parts) fn scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::Scale(
+        target(o, "_targetType")?,
+        o.string("_abilityName")?.into(),
+        o.string("_epDamageRatioKey")?.into(),
+    )))
+}
+
+pub(in crate::parts) fn replace(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::Replace(
+        target(o, "_targetType")?,
+        every(o.get("_modes")?.indexed()?.map(|m| m.int()))?,
+        super::impact::damage_type(o)?,
+    )))
+}
+
+pub(in crate::parts) fn profession(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    use crate::read::{Field, Rule::Data};
+    let kind = super::one_of(
+        o,
+        "_targetAttackType",
+        &[("NONE", 0), ("PHYSICAL", 1), ("MAGICAL", 2), ("HEAL", 3)],
+        Data("require a SubProfessionAttackType"),
+    )?;
+    let file = &site.t.constants;
+    let log = site.user.log;
+    let table = log.json(file)?;
+    let mut keys = vec![];
+    for (key, value) in Field::root(log, file, &table)
+        .object()?
+        .get("subProfessionDamageTypePairs")?
+        .members()?
+    {
+        let n = value.int()?;
+        value.require(
+            (0..=3).contains(&n),
+            Data("require a SubProfessionAttackType"),
+        )?;
+        if n == kind && !key.is_empty() {
+            keys.push(key.to_owned());
+        }
+    }
+    Ok(Box::new(Action::Profession(
+        target(o, "_targetType")?,
+        keys,
+    )))
+}
+
 impl ActionNode for Action {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -86,6 +137,42 @@ impl ActionNode for Action {
         s: &mut Snapshot,
     ) -> bool {
         match self {
+            // 32DA8FC / 40766A4
+            Self::Profession(who, keys) => {
+                return b.action_target(s, *who).is_some_and(|id| {
+                    b.is_character(id) && keys.contains(&b.character_data(id).sub_profession)
+                });
+            }
+            // 32289E8
+            Self::Scale(who, name, key) => {
+                let Some(a) = b
+                    .action_target(s, *who)
+                    .and_then(|id| b.named_ability(id, name))
+                else {
+                    return false;
+                };
+                return b.set_element_scale(&a, b.fp(board, key, 1.));
+            }
+            // 3229904 / 2BD1B54
+            Self::Replace(who, modes, kind) => {
+                let Some(id) = b
+                    .action_target(s, *who)
+                    .filter(|&id| b.any_unit(id).is_some())
+                else {
+                    return false;
+                };
+                for &index in modes {
+                    let Some(mode) = b.unit(id).modes.get(index as usize) else {
+                        continue;
+                    };
+                    for a in [mode.attack.clone(), mode.combat.clone()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        b.change_damage_kind(&a, *kind);
+                    }
+                }
+            }
             // 31A6AB4: an expired first entry replaces the snapshot too.
             Self::Projectile(row, col, managed) => {
                 let mut shot = s.projectile;

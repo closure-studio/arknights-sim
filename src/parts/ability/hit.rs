@@ -395,12 +395,20 @@ impl BattleController {
         }
         list.replace(node);
     }
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "P6 replaces the damage of a unit")
-    )]
+    /// 3018424 / 3018570: the original ratio is shared, not the previous product.
+    pub(in crate::parts) fn set_element_scale(&mut self, a: &AbilityRef, factor: Fp) -> bool {
+        let Some(BasicState(list, ratio)) = self.ability(a).own.find::<BasicState>() else {
+            return false;
+        };
+        if let Some(hit) = list.as_ref().and_then(|list| list.element.as_ref()) {
+            let state = hit.state.clone();
+            self.hit_states.get_mut(&state).scale = *ratio * factor;
+        }
+        true
+    }
+    /// 3018330
     pub(crate) fn change_damage_kind(&mut self, a: &AbilityRef, kind: DamageType) {
-        let Some(list) = &self.ability(a).own.get::<BasicState>().0 else {
+        let Some(BasicState(Some(list), _)) = self.ability(a).own.find::<BasicState>() else {
             return;
         };
         if list.main.kind != Some(kind) {

@@ -17,6 +17,25 @@ fn takes(b: &mut BattleController, v: &Validator, owner: InstanceId, target: Ins
 }
 
 #[test]
+fn a3_ftshad_self_validator_only_accepts_owner() {
+    use super::super::{Seen, hierarchy, shipped::LEVEL_INPUTS};
+    let file = std::path::Path::new("prefab_data/token/trap_221_ftshad.json");
+    let row = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let seen = Seen::default();
+    let h = hierarchy(file, &row, &LEVEL_INPUTS.schema, &seen).unwrap();
+    let c = h
+        .components
+        .values()
+        .find(|c| c.name.ends_with(".SelfValidator"))
+        .unwrap();
+    let v =
+        Faults::read(|f| super::ability::read_validator(f, &h, c, None, &mut Vec::new())).unwrap();
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    assert!(takes(&mut b, &v, owner, owner));
+    assert!(!takes(&mut b, &v, owner, other));
+}
+
+#[test]
 fn botany_ep_break_recovery_validator_through_loader() {
     let v = Shipped::sample("character/char_4223_botany", &[], |_, _, h| {
         let c = h
