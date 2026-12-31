@@ -460,7 +460,8 @@ impl Animations {
                 .all(|next| next.pair[0].as_ref().is_some_and(|s| s != via && s != to))
     }
 
-    pub(super) fn check_mixes<'a>(&self, f: &Faults<'_>, keys: impl Iterator<Item = &'a str>) {
+    #[cfg(test)]
+    fn check_mixes<'a>(&self, f: &Faults<'_>, keys: impl Iterator<Item = &'a str>) {
         self.check_timed_mixes(f, keys, &BTreeSet::new());
     }
     /// `timed` are the keys that an ability waits for: how it times a queued loop is not verified.
