@@ -575,6 +575,26 @@ fn shipped_component_readers() {
             -2830364345930879800,
         ),
         (
+            "FoamSpreadAuraAbility",
+            "char_4235_thumpy",
+            2178085198454802049,
+        ),
+        (
+            "CharacterSharedTileAuraAbility",
+            "char_1039_thorn2",
+            -8972178697481518183,
+        ),
+        (
+            "RangeLineEffectEmitter",
+            "char_1043_leizi2",
+            -488822022301362162,
+        ),
+        (
+            "TileEffectFollowRangeBehaviour",
+            "char_4246_dminon",
+            3964539958469740090,
+        ),
+        (
             "AirSupportLockEffectBehaviour",
             "enemy_1145_atkspd",
             6387098968381394391,

@@ -33,6 +33,7 @@ mod b2;
 mod b3;
 mod b4;
 mod b5;
+mod b5_nodes;
 mod b6;
 mod durcar;
 mod grants;

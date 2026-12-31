@@ -10,6 +10,8 @@ use crate::entity::{AbilityRef, Assignment, Dictionary, States};
 use crate::sort::legacy_sort;
 use std::sync::Arc;
 
+pub(crate) mod tiles;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SelfOption {
     Default,

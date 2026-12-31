@@ -211,11 +211,16 @@ const ALLY: u8 = 1;
 #[derive(Debug)]
 struct Related {
     advanced: Option<Advanced>,
+    upgrade: Option<Upgrade>,
     limit: usize,
     range: bool,
     buff: Option<(String, bool)>,
 }
-fn read_related(f: &mut dyn Fields, advanced: Option<Advanced>) -> Result<Arc<dyn SelectorClass>> {
+fn read_related(
+    f: &mut dyn Fields,
+    advanced: Option<Advanced>,
+    upgrade: Option<Upgrade>,
+) -> Result<Arc<dyn SelectorClass>> {
     let (limit, range) = if advanced.is_some() {
         (128, f.truth("_checkInRange")?)
     } else {
@@ -233,18 +238,87 @@ fn read_related(f: &mut dyn Fields, advanced: Option<Advanced>) -> Result<Arc<dy
     };
     Ok(Arc::new(Related {
         advanced,
+        upgrade,
         limit,
         range,
         buff,
     }))
 }
 pub(in crate::parts) fn related(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
-    read_related(f, None)
+    read_related(f, None, None)
 }
 pub(in crate::parts) fn advanced_related(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let base = Advanced::read(f)?;
-    read_related(f, Some(base))
+    read_related(f, Some(base), None)
 }
+
+/// NecromancerUpgradeTokenSelector 2B11FB4: it sorts and limits instead of its base.
+#[derive(Debug)]
+struct Upgrade {
+    /// The ability whose queue of tiles it reads.
+    queue: String,
+    stack: String,
+}
+/// That ability from the first lookup that finds it until the next Reset (m_tileQueue 2B11BF4, 2B11E20).
+#[derive(Clone)]
+struct Queued(Option<AbilityRef>);
+
+pub(in crate::parts) fn upgrade(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    f.member(
+        "_necromancerUpgradeFilterType",
+        &[("MORPHS", 0)],
+        Scope("require MORPHS"),
+    )?;
+    if !f.truth("_useOtherSelectorQueue")? {
+        // Nothing calls PushTileIntoQueue 2B11F14, so a queue of its own would stay empty.
+        return Err(f.reject("_useOtherSelectorQueue", Scope("require another queue")));
+    }
+    let upgrade = Upgrade {
+        queue: f.word("_selectorAbilityName")?.unwrap_or_default(),
+        stack: f.word("_stackBuffKey")?.unwrap_or_default(),
+    };
+    let base = Advanced::with_options(f, false, sorts(0))?;
+    read_related(f, Some(base), Some(upgrade))
+}
+
+impl Upgrade {
+    fn trigger(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+    ) -> Option<crate::stage::GridPosition> {
+        use super::tile::necromancer::{has_queue, next_tile};
+        let bound = b.selector(s).own.get::<Queued>().0.clone();
+        let ability = bound.or_else(|| {
+            let owner = b.selector(s).owner.lock(b)?;
+            let found = b.named_ability(owner, &self.queue)?;
+            has_queue(b, &found).then_some(found)
+        })?;
+        b.selector_mut(s).own.get_mut::<Queued>().0 = Some(ability.clone());
+        next_tile(b, &ability)
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        // 2B12054: an entry goes even if there is nothing to sort.
+        let trigger = self.trigger(b, s);
+        if found.len() >= 2 {
+            let count = found.len();
+            b.random_imp().shuffle(found, count);
+            // 2B1265C, 2B12418.
+            found.sort_by_key(|&id| {
+                let near = trigger.zip(b.root_tile(id)).map_or(2, |(at, own)| {
+                    match (at.row - own.row).abs() + (at.col - own.col).abs() {
+                        0 => 0,
+                        1 => 1,
+                        _ => 2,
+                    }
+                });
+                (b.stack_of(id, &self.stack, By::Anyone, false), near)
+            });
+        }
+        found.truncate(b.selector(s).given.most);
+    }
+}
+
 impl SelectorClass for Related {
     fn can_exclude(&self) -> bool {
         self.advanced.is_some()
@@ -285,10 +359,24 @@ impl SelectorClass for Related {
                 })
             })
             .collect();
-        if let Some(base) = &self.advanced {
-            base.post_filter(b, s, &mut found);
-        }
+        self.post_filter(b, s, &mut found);
         Some(found)
+    }
+    fn set_data(&self, state: &mut crate::entity::States, board: &Blackboard) -> Given {
+        if self.upgrade.is_some() {
+            match state.find_mut::<Queued>() {
+                Some(queued) => queued.0 = None,
+                None => state.add(Queued(None)),
+            }
+        }
+        self.read_board(board)
+    }
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        if let Some(upgrade) = &self.upgrade {
+            upgrade.post_filter(b, s, found);
+        } else if let Some(base) = &self.advanced {
+            base.post_filter(b, s, found);
+        }
     }
 }
 #[derive(Debug)]
