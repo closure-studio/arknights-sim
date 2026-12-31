@@ -1381,7 +1381,7 @@ mod tests {
                 "char_249_mlyss",
                 0,
                 Some("token_10030_mlyss_wtrman"),
-                Some("SetTilesEnableOverlap"),
+                Some("_mixSettings"),
             ),
         ] {
             let operator = pair.is_some();
@@ -1485,19 +1485,10 @@ mod tests {
                 (Err(why), Some(expected)) => {
                     let message = why.to_string();
                     let accepted = if operator {
-                        let blockers: &[&str] = match key {
-                            "char_249_mlyss" => &[
-                                expected,
-                                "SetTilesEnableOverlap",
-                                "FilterSubProfessionAttackType",
-                                "ReplaceAbilityDamageType",
-                            ],
-                            _ => &[expected],
-                        };
-                        blockers.iter().all(|blocker| message.contains(blocker))
-                            && message
-                                .lines()
-                                .all(|line| blockers.iter().any(|blocker| line.contains(blocker)))
+                        message.contains(expected)
+                            && message.lines().all(|line| {
+                                line.contains(expected) || line.contains("_modeIndex mode 5:")
+                            })
                     } else {
                         message.lines().next().unwrap().contains(expected)
                             && !message.contains("expected known field")

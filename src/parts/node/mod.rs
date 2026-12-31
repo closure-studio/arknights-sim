@@ -3,6 +3,7 @@
 
 pub(super) mod a1;
 pub(super) mod a2;
+pub(super) mod a3;
 pub(super) mod a5;
 pub(super) mod ability_board;
 pub(super) mod buff;

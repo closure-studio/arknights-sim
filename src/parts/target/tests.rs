@@ -646,6 +646,32 @@ fn a5_bdhkgt_counts_the_origin_and_falls_back_to_the_farthest_in_line() {
 }
 
 #[test]
+fn a3_mlyss_filters_neighbours_in_facing_order_before_trimming() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "token/token_10030_mlyss_wtrman",
+        2281662192274790507,
+    );
+    let root = b.grid(owner);
+    let tile = |dx| crate::stage::GridPosition {
+        row: root.row,
+        col: root.col + dx,
+    };
+    b.selector_mut(&s).given.most = 1;
+    for (direction, expected) in [(1, 1), (3, -1)] {
+        b.unit_mut(owner).direction = direction;
+        let mut found = vec![tile(-1), tile(2), tile(1)];
+        b.selector(&s)
+            .class
+            .clone()
+            .post_filter_tiles(&mut b, &s, &mut found);
+        assert_eq!(found, [tile(expected)]);
+    }
+}
+
+#[test]
 fn tinman_prefers_the_farthest_tile_in_front_before_shuffling() {
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let s = selector(&mut b, owner, "skill/skchr_tinman_2", -6219421552040567171);
