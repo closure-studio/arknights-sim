@@ -258,6 +258,16 @@ fn shipped_component_readers() {
         ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
         (
+            "Sbell2AttachListenerToTileAbility",
+            "char_1046_sbell2",
+            -1608487455922877623,
+        ),
+        (
+            "AuraWithHostAsSourceAbility",
+            "sktok_skadi2_1",
+            3328386347553164904,
+        ),
+        (
             "ColliderControllerAbility",
             "enemy_1236_bouncy_3",
             5611112594886837140,
@@ -814,6 +824,7 @@ fn shipped_component_readers() {
                         name,
                         "AttachListenerToTileAbility"
                             | "TimedTileLeaseAbility"
+                            | "Sbell2AttachListenerToTileAbility"
                             | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileOnceAbility"
