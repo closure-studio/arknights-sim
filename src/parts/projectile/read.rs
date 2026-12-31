@@ -942,7 +942,6 @@ pub(in crate::parts) fn chain(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
     r.flags(
         Projectiles,
         &[
-            ("_onlyCheckHitWhenReachTarget", 1),
             ("_onlyCheckHitWhenStop", 0),
             ("_selectTargetOnce", 0),
             ("_finishIfNoTarget", 0),

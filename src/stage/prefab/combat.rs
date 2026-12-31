@@ -583,6 +583,10 @@ impl FighterData {
                     continue;
                 };
                 let d = &attack.data;
+                // The down key belongs to a ranged attack itself, whether or not a group chooses it.
+                let ranged = ranged
+                    || attack.name == "Torappu.Battle.Abilities.RangedAttack"
+                        && !d.empty("_downAnimKey");
                 let turns = [
                     "_faceToDefault",
                     "_faceToFront",

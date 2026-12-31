@@ -353,10 +353,12 @@ impl Animations {
         if self.zero_mix_faces != count {
             for (face, mix) in intro[..faces].iter().zip(&self.spine_mix) {
                 let mix = mix.as_ref()?;
-                let delay = face.duration? - mix.duration(via, to);
+                let length = face.duration?;
+                let delay = length - mix.duration(via, to);
                 // The entry can start from an earlier applied track (93FAEB4). Do not
                 // admit overlapping fades: handoff never initializes a second source.
-                if delay <= 0.
+                if delay < 0.
+                    || delay == 0. && length != 0.
                     || mix.default > delay
                     || mix
                         .pairs
@@ -390,7 +392,10 @@ impl Animations {
                 })
         };
         for face in &intro[..faces] {
-            if !valid(face, self.local_spine) || face.duration? == 0. {
+            // 93FB29C-93FB2A4, 27057E4: a zero-length intro just started queues its target without a delay, and
+            // 27045F4 hands over in the first update.
+            let pose = face.duration? == 0.;
+            if !valid(face, pose || self.local_spine) || pose && (count != 1 || self.local_spine) {
                 return None;
             }
         }
@@ -400,9 +405,10 @@ impl Animations {
             count
         };
         for face in &target[..targets] {
-            // 93FB29C/368: the previous clip times the handoff, not the queued pose.
+            // 93FB29C/368: the previous clip times the handoff, not the queued pose. 2704100 leaves the clock of
+            // a zero-length loop alone.
             if !valid(face, looping)
-                || (face.duration? == 0. && (count != 1 || looping || !face.events.is_empty()))
+                || (face.duration? == 0. && (count != 1 || !face.events.is_empty()))
             {
                 return None;
             }
@@ -1008,7 +1014,7 @@ fn b3_baked_start_is_not_an_attack_marker() {
 }
 
 #[test]
-fn uashld_can_queue_a_silent_pose_but_cannot_time_the_intro_with_it() {
+fn uashld_can_queue_a_silent_pose_and_start_from_one() {
     let a = &shipped::LEVEL_INPUTS
         .fighter("enemy_10124_uashld")
         .animations;
@@ -1027,6 +1033,67 @@ fn uashld_can_queue_a_silent_pose_but_cannot_time_the_intro_with_it() {
     edge.pair[1] = Some("Idle".into());
     assert!(a.transition(&edge).is_some());
     edge.between = Some("Default".into());
+    assert!(a.transition(&edge).is_some());
+}
+
+#[test]
+fn jesca2_ends_her_third_skill_with_a_down_attack_of_the_front_alone() {
+    let a = &shipped::LEVEL_INPUTS.fighter("char_1034_jesca2").animations;
+    let mut edges = a.mixes.iter().filter(|mix| {
+        mix.pair[1].as_deref() == Some("Attack_Down")
+            && mix.between.as_deref() == Some("Skill_3_End")
+    });
+    assert!(
+        a.face("Attack_Down", 1)
+            .is_none_or(|f| f.duration.is_none())
+    );
+    assert!(edges.clone().count() == 2 && edges.all(|mix| a.transition(mix).is_some()));
+}
+
+#[test]
+fn a_pose_with_a_marker_or_a_fade_times_no_handoff() {
+    let shipped = &shipped::LEVEL_INPUTS
+        .fighter("enemy_7072_xbfrog")
+        .animations;
+    let edge = Mix {
+        pair: [Some("Attack".into()), Some("Move".into())],
+        between: Some("Default".into()),
+        down: None,
+    };
+    assert_eq!(shipped.face("Default", 0).unwrap().duration, Some(0.));
+    assert!(shipped.transition(&edge).is_some());
+    let load = || {
+        let mut a = Animations {
+            faces: Some(1),
+            ..Default::default()
+        };
+        for (key, duration, looping) in [("Default", 0., false), ("Move", 1., true)] {
+            let name = key.to_owned();
+            a.rows.insert(
+                key.into(),
+                Some(Row {
+                    name,
+                    speed: 1.,
+                    looping,
+                }),
+            );
+            a.clips.entry(key.into()).or_default()[0].duration = Some(duration);
+        }
+        a
+    };
+    let mut a = load();
+    a.spine_mix[0] = Some(Default::default());
+    assert!(a.transition(&edge).is_some());
+    let fade = SpineMix {
+        default: 0.1,
+        ..Default::default()
+    };
+    a.spine_mix[0] = Some(Arc::new(fade));
+    assert!(a.transition(&edge).is_none());
+    let mut a = load();
+    a.zero_mix_faces = 1;
+    assert!(a.transition(&edge).is_some());
+    a.clips.get_mut("Default").unwrap()[0].events = vec![(0., Marker::Attack)];
     assert!(a.transition(&edge).is_none());
 }
 
@@ -1127,6 +1194,17 @@ fn a_two_face_intro_to_a_front_attack_requires_a_verified_cast_path() {
                 [
                     ["Skill_2_Idle", "Attack_Down", "Skill_2_End"],
                     ["Skill_2_Loop", "Attack_Down", "Skill_2_End"],
+                ]
+            );
+            continue;
+        }
+        if key == "char_1034_jesca2" {
+            // The same check of the direction for a ranged attack without a group.
+            assert_eq!(
+                down,
+                [
+                    ["Skill_3_Loop", "Attack_Down", "Skill_3_End"],
+                    ["Skill_3_Skill", "Attack_Down", "Skill_3_End"],
                 ]
             );
             continue;

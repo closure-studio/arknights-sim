@@ -1152,6 +1152,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("ParallelGroupSelector", selector::parallel),
     ("GroupSelector", selector::group),
     ("SecondaryFilterGroupSelector", selector::secondary_group),
+    ("SequenceGroupSelector", selector::sequence),
     ("InputTargetOnlySelector", selector::input_only),
     ("LatestDeployedAllyAttackRangeSelector", selector::latest),
     ("NearestRangeSelector", selector::nearest),
@@ -1178,7 +1179,6 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "EnemyOnlyBlockedSelector", "Kalts2Selector",
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector",
     "NecromancerUpgradeTokenSelector", "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
-    "SequenceGroupSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
     "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector", "WangTileSelector",
 ]}

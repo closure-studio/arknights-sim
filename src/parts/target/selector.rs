@@ -2097,6 +2097,50 @@ impl SelectorClass for Group {
     }
 }
 
+/// SequenceGroupSelector: the first of one selector, then those that another finds around it.
+#[derive(Debug)]
+struct Sequence(Option<(String, i32)>);
+pub(in crate::parts) fn sequence(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Sequence(group_limit(f)?)))
+}
+impl SelectorClass for Sequence {
+    /// 2B1BD44.
+    fn read_board(&self, board: &Blackboard) -> Given {
+        group_given(&self.0, board)
+    }
+    /// 2B1BEC8: without a first one the second does not look.
+    fn find_targets(
+        &self,
+        b: &mut BattleController,
+        s: &SelectorRef,
+        at: Vec2,
+    ) -> Option<Vec<InstanceId>> {
+        let own = b.selector(s);
+        let (children, input) = (own.children.clone(), own.input);
+        let mut found = b
+            .find_targets_at(&children[0], at, input)
+            .unwrap_or_default();
+        found.truncate(1);
+        let Some(&first) = found.first() else {
+            return Some(found);
+        };
+        let at = b.ability_position(first);
+        let mut next = b
+            .find_targets_at(&children[1], at, input)
+            .unwrap_or_default();
+        if let Some(i) = next.iter().position(|&id| id == first) {
+            next.remove(i);
+        }
+        found.extend(next);
+        self.post_filter(b, s, &mut found);
+        Some(found)
+    }
+    /// 2B1C520.
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        found.truncate(b.selector(s).given.most);
+    }
+}
+
 /// SelfSelectorInCertainCondition 2B1B1B0.
 #[derive(Debug)]
 struct ConditionalSelf {

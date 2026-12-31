@@ -426,3 +426,65 @@ fn snsant_net_catcher_aims_at_first_pull_destination_and_stops_when_no_hit() {
     assert!(!hit.shot(shot).stopped);
     assert_eq!(hit.shot(shot).position, [dest.0, dest.1, 0.]);
 }
+
+/// 2EBE74C: without `_onlyCheckHitWhenReachTarget` the chain hits by its timer.
+#[test]
+fn pasngr_chain_hits_by_its_interval_and_not_on_arrival() {
+    let shipped = Shipped::open();
+    let data = shipped.projectile("projectile_chr_pasngr_s3").unwrap();
+    let attack = shipped
+        .ability(AssetKind::Character, "char_472_pasngr", "RangedAttack")
+        .unwrap();
+    let (mut b, _, owner) = edited_neighbours(|run| {
+        // The attack gives the sluggish buff by this template.
+        run.templates.entry("empty".into()).or_default();
+    });
+    let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(first)).route.clone();
+    let next = b
+        .spawn_with_route(MAIN, "enemy_1000_gopro_2", route, &Default::default())
+        .unwrap();
+    b.set_position(first, (2., 1.));
+    b.set_position(next, (3., 1.));
+    b.unit_mut(owner).searches = attack.searches.into();
+    b.set_up_searches(owner);
+    let a = b.make_abilities(owner, &attack.specs).pop().unwrap();
+    let mut board = Blackboard::default();
+    board.put("chain.max_target", BlackboardValue::Number(2.));
+    board.put("interval", BlackboardValue::Number(0.5));
+    b.give_ability(
+        &a,
+        owner,
+        &Assignment {
+            family: Family::General,
+            signal: None,
+            board: board.into(),
+            range: RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+        },
+    );
+    let at = b.root_position(first);
+    let shot = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(a.clone()),
+            start: Aim::Fixed(at),
+            target: Aim::Unit(ObjectPtr::new(&b, first)),
+        })
+        .unwrap();
+    b.reach(shot);
+    assert!(!b.was_hit(shot, first) && !b.was_hit(shot, next));
+    let losses: Vec<_> = (0..40)
+        .map(|_| {
+            let hp = b.unit(next).hp;
+            b.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+            hp - b.unit(next).hp
+        })
+        .collect();
+    // Once: the clock of the battle stands still, so that both stay among those hit.
+    let hits: Vec<_> = (0..40).filter(|&i| losses[i] > Fp::default()).collect();
+    assert_eq!(hits, [14]);
+    assert!(b.was_hit(shot, first) && b.was_hit(shot, next));
+}

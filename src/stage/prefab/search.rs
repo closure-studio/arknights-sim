@@ -232,9 +232,15 @@ fn read_selector(
         )?);
         stack.pop();
     }
-    for field in ["_rangeSelectorsList", "_selectorGroup"]
-        .into_iter()
-        .filter(|&key| d.declares(key))
+    let sequence = d.declares("_firstOrderSelector");
+    for field in [
+        "_rangeSelectorsList",
+        "_selectorGroup",
+        "_firstOrderSelector",
+        "_appendOrderSelector",
+    ]
+    .into_iter()
+    .filter(|&key| d.declares(key))
     {
         let missing = || f.reject(field, Data("require acyclic local selector references"));
         if stack.contains(&component.id) {
@@ -242,8 +248,15 @@ fn read_selector(
         }
         stack.push(component.id);
         let list = d.get(field).map_err(|_| missing())?;
-        for slot in list.elements().map_err(|_| missing())? {
+        let slots: Vec<_> = if sequence {
+            vec![list]
+        } else {
+            list.elements().map_err(|_| missing())?.collect()
+        };
+        for slot in slots {
             let Some(k) = slot.target(&h.ids).map_err(|_| missing())? else {
+                // 2B1C214: a sequence without its first selector throws, and none ships without its second.
+                f.check(!sequence, field, Data("require a selector"));
                 continue;
             };
             let child = h.components.get(&k).ok_or_else(missing)?;
@@ -293,7 +306,8 @@ fn read_selector(
             | "BlockedRandomSelector"
             | "RandomSelector"
     );
-    let ranged = !d.declares("_rangeSelectorsList")
+    let ranged = !sequence
+        && !d.declares("_rangeSelectorsList")
         && (d.declares("_limitTargetNum") || hides)
         && (!d.declares("_selectorGroup")
             || h.components

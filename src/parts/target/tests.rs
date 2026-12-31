@@ -1164,3 +1164,43 @@ fn sleach_ranks_occupied_tiles_by_hatred_and_fills_up_from_the_nearest() {
     // The occupied tile stays a candidate, unlike with the filter 7.
     assert_eq!(pick(&mut b, 2, &[held, far]).len(), 2);
 }
+
+#[test]
+fn pasngr_chains_from_one_enemy_only_to_those_around_it() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let (first, second) = two_enemies(&mut b);
+    let s = selector(
+        &mut b,
+        owner,
+        "projectile/projectile_chr_pasngr_s3",
+        2065526691827095997,
+    );
+    let mut board = crate::engine::Blackboard::default();
+    board.put(
+        "chain.max_target",
+        crate::engine::BlackboardValue::Number(9.),
+    );
+    let mut by = Targeting {
+        ability: None,
+        board: std::sync::Arc::new(board),
+        purpose: 0,
+        range: RangeOptions {
+            id: None,
+            radius: -1.,
+        },
+    };
+    b.reset_selector(&s, &by, None);
+    let find = |b: &mut BattleController, x: f32| {
+        b.set_position(first, (2., 1.));
+        b.set_position(second, (x, 1.));
+        b.find_targets_at(&s, (3., 1.), None).unwrap()
+    };
+    let near = find(&mut b, 3.);
+    assert!(near.len() == 2 && near.contains(&first) && near.contains(&second));
+    // Both are in the first range, but the second circle is around the one chosen.
+    assert_eq!(find(&mut b, 4.).len(), 1);
+    // `_maxNum` without the key.
+    by.board = Default::default();
+    b.reset_selector(&s, &by, None);
+    assert_eq!(find(&mut b, 3.).len(), 1);
+}
