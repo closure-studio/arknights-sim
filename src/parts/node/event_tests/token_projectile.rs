@@ -73,6 +73,7 @@ pub(super) fn deploy(character: &str, skill: i32) -> (Battle, InstanceId, Spawn)
             potential: 0,
             skill,
             skill_level: 7,
+            skin: None,
             module: None,
         }],
         ..Input::default()

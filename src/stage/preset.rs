@@ -79,6 +79,7 @@ impl Preset {
             })?,
             skill,
             skill_level: if skill < 0 { 0 } else { rank },
+            skin: None,
             module: modules
                 .into_iter()
                 .next()
@@ -217,6 +218,7 @@ impl Presets {
                     potential: 0,
                     skill: board.int("skill").unwrap_or(-1),
                     skill_level: board.int("skill_level").unwrap_or(1),
+                    skin: None,
                     module: None,
                 },
                 alias: key.into(),

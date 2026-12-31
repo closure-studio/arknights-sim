@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_171_bldsk_witch#1_SkeletonData","pathID":-4747299256908884933},
+"skeletonJSON":{"name":"char_171_bldsk_witch#1.skel","pathID":-7116095110231889929},
+"hash":"QRggC/0xxBJt9lA8lqTDdBB6qMc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","402aaaab",[]],
+["Start","3f800000",[["3f555555","OnStart"]]],
+["Stun","3f800000",[]]
+]
+}

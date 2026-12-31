@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_378_asbest_whirlwind#3_SkeletonData","pathID":-1113004544849991391},
+"skeletonJSON":{"name":"char_378_asbest_whirlwind#3.skel","pathID":3609909574937966188},
+"hash":"fHOygz5G1q8gQ0prkMfzcSu0/dc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40600000",[]],
+["Skill_Begin","3f555555",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Idle","40400000",[]],
+["Skill_Loop","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Start","3f800000",[["3f3bbbbc","OnStart"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10008_cqbw_box_epoque#7_SkeletonData","pathID":-5557063182503346690},
+"skeletonJSON":{"name":"token_10008_cqbw_box_epoque#7.skel","pathID":-3247284700165046117},
+"hash":"fYZ8wRqwA5fbJebpmB7m2MadN/s",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3fc00000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3e2aaaab",[]],
+["Idle","00000000",[]],
+["Start","3f000000",[["3f000000","OnStart"]]]
+]
+}

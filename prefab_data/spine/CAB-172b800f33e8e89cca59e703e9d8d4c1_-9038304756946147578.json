@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10011_beewax_oblisk_epoque#9_SkeletonData","pathID":-9038304756946147578},
+"skeletonJSON":{"name":"token_10011_beewax_oblisk_epoque#9.skel","pathID":-5538765126427356151},
+"hash":"FnED05sVgQCCxtFVDAV1cd1yh6g",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40eaaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]],
+["Stun","3f800000",[]]
+]
+}

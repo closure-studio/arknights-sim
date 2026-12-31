@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_304_zebra_wild#6_SkeletonData","pathID":3618820614078858196},
+"skeletonJSON":{"name":"char_304_zebra_wild#6.skel","pathID":-4752208540319690736},
+"hash":"249Q8M7zDCZ9ZfZ2MkEK/SM56uA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill","3f800000",[["3e6eeeef","OnAttack"]]],
+["Skill_1_Begin","3ecccccd",[]],
+["Skill_1_End","3e2aaaab",[]],
+["Skill_1_Loop","3f800000",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

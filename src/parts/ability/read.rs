@@ -593,6 +593,7 @@ pub(in crate::parts) fn tile_instance(r: &mut Row<'_>) -> Result<Class> {
             phase: 0,
             favor: 0,
             potential: 0,
+            skin: None,
             module: None,
         })
     } else {

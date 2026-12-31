@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_337_utage_summer#4_SkeletonData","pathID":-9007357762949390964},
+"skeletonJSON":{"name":"char_337_utage_summer#4.skel","pathID":3798735650897868947},
+"hash":"EFD4siwaV1wLpPNjLiMuVRR4HOg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Skill_End","3f000000",[]],
+["Skill_Loop","3fc00000",[]],
+["Skill_Start","3f000000",[]],
+["Start","3f955555",[["3eaaaaab","OnStart"]]]
+]
+}

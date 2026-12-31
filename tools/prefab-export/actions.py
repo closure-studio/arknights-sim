@@ -30,7 +30,7 @@ def referenced(root, data, holder):
     files += [data / 'buff_table.json', *data.glob('battle/**/*.json'), *data.glob('levels/**/*.json')]
     words = set()
     for file in files:
-        words.update(re.findall(rb'"([\w-][\w.\[\]& -]*)"', file.read_bytes()))
+        words.update(re.findall(rb'"([\w-][\w.\[\]&# -]*)"', file.read_bytes()))
     return {key for key in map(bytes.decode, words) if prefab(key) in holder}
 
 
@@ -49,7 +49,8 @@ def routing(root, manifest):
         if fnv1a64(data) != row['fnv1a64']:
             raise ValueError(f'{key}: prefab digest differs from the manifest')
         for _, name, values in json.loads(data):
-            if name == 'Torappu.Battle.CharacterSkinHooker':
+            # The index verifies literal keys. An alternate skin may redirect the same key only when equipped.
+            if name == 'Torappu.Battle.CharacterSkinHooker' and not (kind == 'skin' and '#' in key):
                 pairs = values[fields[name].index('_replaceEffectPairs')]
                 replaced.update(old for old, new in pairs if old != new)
             elif name == 'Torappu.Battle.EmptyAnimator':
@@ -127,6 +128,13 @@ def inspect(bundle, path, key):
             if not isinstance(tree['_effect'], str) or not tree['_effect']:
                 raise ValueError(f'{key}: require a named emitter child')
             children.append(tree['_effect'])
+        elif root and name == 'Torappu.Battle.Effects.SwitchableMultiEffectByBuffStackCnt':
+            # 33ADB4C–33ADD2C: first matching stack count, not RNG. GatherEffects (33AE01C) includes
+            # the optional transition (33AE790) before every nonempty candidate; closure checks all of them.
+            keys = [tree['_switchEffect'], *(item['effect'] for item in tree['_effects'])]
+            if not all(isinstance(k, str) for k in keys) or not any(keys):
+                raise ValueError(f'{key}: require named stack effects')
+            children.extend(k for k in keys if k)
         elif root and name == 'Torappu.Battle.Effects.LineEffectEmitterDynamic':
             # 3394200, 33949CC: every frame of Unity it lays these (3396B7C) between two units.
             children.extend(tree[f] for f in ('_startEffect', '_midEffect', '_endEffect', '_effectGeneratedOnTargetIfFinish',

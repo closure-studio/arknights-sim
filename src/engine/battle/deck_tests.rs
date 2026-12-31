@@ -930,6 +930,12 @@ fn wiring_visible_preset_numbers_are_live_after_none() {
         rows.iter()
             .any(|r| matches!(r.event, Event::Allocate { uid: 1, .. }))
     );
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.event == Event::CharRecycle { uid: 1 })
+            .count(),
+        1
+    );
     assert_eq!(c.instance_uid(c.bottom(ROAD).unwrap()), b.instance_uid(id));
 }
 #[test]

@@ -12,6 +12,7 @@ fn squad(character: &str, skill: i32, module: Option<Module>) -> Input {
             potential: 0,
             skill,
             skill_level: 10,
+            skin: None,
             module,
         }],
         operations: vec![],

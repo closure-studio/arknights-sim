@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_198_blackd_as#1_SkeletonData","pathID":-1046917555013571419},
+"skeletonJSON":{"name":"char_198_blackd_as#1.skel","pathID":2765547557864838829},
+"hash":"l9DhMtf6pJ3MYqZZt3Nh4udTX2M",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f3bbbbc",[["3e4ccccd","OnStart"]]]
+]
+}

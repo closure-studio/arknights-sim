@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_102_texas_epoque#7_SkeletonData","pathID":-8728656474245117018},
+"skeletonJSON":{"name":"char_102_texas_epoque#7.skel","pathID":149702860424570184},
+"hash":"+nV0HIFNFcoMaLWYPOBluB4d6JY",
+"version":"3.8.99",
+"animations":[
+["Attack_End","3f000000",[]],
+["Attack_Loop","3f800000",[["3eeeeeef","OnAttack"]]],
+["Attack_Start","3f000000",[]],
+["Default","00000000",[]],
+["Idle","40c00000",[]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

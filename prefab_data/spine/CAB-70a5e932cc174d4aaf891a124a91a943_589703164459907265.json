@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_235_jesica_sweep#1_SkeletonData","pathID":589703164459907265},
+"skeletonJSON":{"name":"char_235_jesica_sweep#1.skel","pathID":1002296935189633771},
+"hash":"grerrBfURSmExBLr/s5OIHJB8Sc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

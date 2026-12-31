@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_010_chen_sale#10_SkeletonData","pathID":2410558039359469023},
+"skeletonJSON":{"name":"char_010_chen_sale#10.skel","pathID":-2836157326829628780},
+"hash":"98OTLzAUvPQWMwbhh5EegXXtjfk",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc00000",[["3eddddde","OnAttack"],["3f800000","OnAttack"]]],
+["Attack_End","3f19999a",[]],
+["Attack_Pre","3f19999a",[]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill","3f800000",[["3eeeeeef","OnAttack"]]],
+["Skill_End","3f19999a",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

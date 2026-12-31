@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_344_beewax_summer#11_SkeletonData","pathID":-182012037766486221},
+"skeletonJSON":{"name":"char_344_beewax_summer#11.skel","pathID":6250257150050856641},
+"hash":"WDD98a7dBrevMhZX49V2pV3MQJM",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Skill_Begin","3f2aaaab",[]],
+["Skill_End","3f2aaaab",[]],
+["Skill_Idle","40000000",[]],
+["Skill_Loop","3f800000",[["3e088889","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

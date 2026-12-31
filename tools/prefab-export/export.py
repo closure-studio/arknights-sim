@@ -48,7 +48,7 @@ TRAP_SKINS = 'dyn/battle/prefabs/skins/trap/'
 # The records of a step may select projectiles and skeletons of the later ones.
 STEPS = (('enemy', 'tile', 'character', 'token', 'globalbuff', 'envsystem', 'dynamicability'), ('skin',),
          ('skill', 'module'), ('projectile',), ('bake',))
-KEY = re.compile(r'[\w-][\w.\[\]& -]*', re.ASCII)
+KEY = re.compile(r'[\w-][\w.\[\]&# -]*', re.ASCII)
 EXTERNAL = re.compile(r'archive:/(CAB-[0-9a-f]{32})/\1|Library/unity default resources')
 PROJECTILE_FIELD = re.compile(r'\w*[pP]rojec\w*Keys?')  # also FakeProjectileConfig.logicProjecitleKey (sic)
 SKELETON = 'Spine.Unity.SkeletonAnimation'
@@ -262,27 +262,26 @@ class Bundle:
         return rows
 
 
-def chosen(path):
+def chosen(path, paths):
     """The same for the records that a file names as kind/key, one per line."""
+    containers = {record: name for name, record in everything(paths).items()}
     out = {}
     for line in path.read_text('utf-8').splitlines():
         kind, _, key = line.partition('/')
         if kind not in PREFIXES or not KEY.fullmatch(key):
             raise ValueError(f'{path.name}: expected kind/key, got {line!r}')
-        prefix = PREFIXES[kind]
-        if kind == 'skin' and key.startswith('skin_'):
-            prefix = TRAP_SKINS
-        asset = f'character/{key}.bytes' if kind == 'bake' else f'{key}.prefab'
-        out[prefix + asset] = kind, key
+        if (kind, key) not in containers:
+            raise ValueError(f'{path.name}: resource index has no {line!r}')
+        out[containers[kind, key]] = kind, key
     return out
 
 
 def everything(paths):
-    """The same for every asset of these kinds, except the skins that change only the looks (named like epoque#4)."""
+    """The same for every asset of these kinds, including alternate skins and their bakes."""
     out = {}
     for path in paths:
         for kind, prefix in (*PREFIXES.items(), ('skin', TRAP_SKINS)):
-            if path.startswith(prefix) and '#' not in path:
+            if path.startswith(prefix):
                 key = path[len(prefix):].rpartition('.')[0]
                 # skins/character/<operator>/<skin>, bakemuzzledata/{character,enemy}/<key>
                 out[path] = kind, key.replace('/', '_') if kind == 'skin' else key.rpartition('/')[2]
@@ -298,7 +297,7 @@ class Export:
         self.scripts = bundles.scripts()
         self.only = records is not None
         self.whole = whole
-        self.wanted = everything(self.index.holder) if whole else chosen(records) if self.only else selection()
+        self.wanted = everything(self.index.holder) if whole else chosen(records, self.index.holder) if self.only else selection()
         for kind in () if self.only or whole else ('enemy', 'tile'):
             prefix = PREFIXES[kind]
             for path in filter(lambda p: p.startswith(prefix), self.index.holder):
@@ -567,7 +566,7 @@ def main():
     cli.add_argument('out', type=Path, help='a new directory')
     some = cli.add_mutually_exclusive_group()
     some.add_argument('--records', type=Path, help='only these records, as kind/key lines')
-    some.add_argument('--all', action='store_true', help='every battle prefab, bake and skeleton, with default skins only')
+    some.add_argument('--all', action='store_true', help='every battle prefab, bake and skeleton, including skins')
     args = cli.parse_args()
     if args.out.exists():
         raise SystemExit(f'{args.out}: expected a new path')

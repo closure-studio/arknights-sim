@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_202_demkni_test#1_SkeletonData","pathID":-5683904630692902743},
+"skeletonJSON":{"name":"char_202_demkni_test#1.skel","pathID":4884612102596244575},
+"hash":"IycyCrTy4kKcqvp44cvxIksxAh0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f111111","OnAttack"]]],
+["Attack_2","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41600000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

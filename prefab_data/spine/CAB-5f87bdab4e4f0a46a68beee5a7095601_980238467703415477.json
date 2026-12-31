@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"token_10015_dusk_drgn_nian#12_SkeletonData","pathID":980238467703415477},
+"skeletonJSON":{"name":"token_10015_dusk_drgn_nian#12.skel","pathID":7466099648867213279},
+"hash":"rQ9XKhotHGNRHSIynxbTHCPnEYo",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f2aaaab",[]],
+["Stun","3f800000",[]]
+]
+}

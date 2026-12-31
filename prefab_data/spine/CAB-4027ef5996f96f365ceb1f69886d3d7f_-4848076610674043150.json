@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_212_ansel_summer#1_SkeletonData","pathID":-4848076610674043150},
+"skeletonJSON":{"name":"char_212_ansel_summer#1.skel","pathID":-5834192632202443718},
+"hash":"Yh6YbDaqXPaSr+byG+yr9gt69SM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

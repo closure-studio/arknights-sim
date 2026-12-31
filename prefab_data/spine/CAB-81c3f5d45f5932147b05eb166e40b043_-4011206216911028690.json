@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"token_10063_buddy_bddg_mh#2_SkeletonData","pathID":-4011206216911028690},
+"skeletonJSON":{"name":"token_10063_buddy_bddg_mh#2.skel","pathID":-3063030171758374603},
+"hash":"fNnMN7kyzCS0ivRhS+DJ3cMshxw",
+"version":"3.8.99",
+"animations":[
+["Attack_A","3f800000",[["3ecccccd","OnAttack"]]],
+["Attack_B","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e4ccccd","OnAttack"]]],
+["Stun","3f800000",[]],
+["Stun_Begin","3f800000",[]],
+["Stun_End","3f800000",[]]
+]
+}

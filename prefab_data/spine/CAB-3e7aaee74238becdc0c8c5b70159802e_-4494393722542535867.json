@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4043_erato_snow#5_SkeletonData","pathID":-4494393722542535867},
+"skeletonJSON":{"name":"char_4043_erato_snow#5.skel","pathID":2454472084487623639},
+"hash":"iY/ptxCSIVBHw8ZIekKIVaLpTsk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_1","3fa22222",[["3f088889","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Idle","3faaaaab",[]],
+["Skill_2_Loop","3f800000",[["3f000000","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

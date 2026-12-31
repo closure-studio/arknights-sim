@@ -45,6 +45,8 @@ pub struct Member {
     pub skill: i32,
     /// mainSkillLvl + specializeLevel, counted from 1; 0 when `skill` is -1.
     pub skill_level: i32,
+    /// Exact skin_table.charSkins key, or the built-in skin when absent.
+    pub skin: Option<String>,
     pub module: Option<Module>,
 }
 
@@ -1087,6 +1089,7 @@ impl Run {
                                     potential: 0,
                                     skill: *skill,
                                     skill_level: i32::from(*skill >= 0),
+                                    skin: None,
                                     module: None,
                                 });
                         }
@@ -1378,7 +1381,7 @@ mod tests {
                 "char_249_mlyss",
                 0,
                 Some("token_10030_mlyss_wtrman"),
-                Some("FinishTokenBuffsById"),
+                Some("SetTilesEnableOverlap"),
             ),
         ] {
             let operator = pair.is_some();
@@ -1397,6 +1400,7 @@ mod tests {
                 } else {
                     1
                 },
+                skin: None,
                 module: None,
             };
             let slot = Slot {
@@ -1569,6 +1573,7 @@ mod tests {
             potential: 0,
             skill: -1,
             skill_level: 0,
+            skin: None,
             module: None,
         };
         let own = member("char_500_noirc");

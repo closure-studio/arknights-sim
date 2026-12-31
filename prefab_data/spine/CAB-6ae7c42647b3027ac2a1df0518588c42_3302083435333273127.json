@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_274_astesi_shining#1_SkeletonData","pathID":3302083435333273127},
+"skeletonJSON":{"name":"char_274_astesi_shining#1.skel","pathID":1768150835458742481},
+"hash":"VSUhYGdVzJ81MNG5miTG0XxI6sY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[]]
+]
+}

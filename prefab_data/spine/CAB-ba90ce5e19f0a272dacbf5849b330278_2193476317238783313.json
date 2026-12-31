@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_154_morgan_epoque#47_SkeletonData","pathID":2193476317238783313},
+"skeletonJSON":{"name":"char_154_morgan_epoque#47.skel","pathID":-5552415994179584718},
+"hash":"un32bZta428erUZaGl/TDY3q/Rs",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3faaaaab",[["3eddddde","OnAttack"]]],
+["Skill_2","3faaaaab",[["3f111111","OnAttack"]]],
+["Start","3f800000",[["3dcccccd","OnStart"]]]
+]
+}

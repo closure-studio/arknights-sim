@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_151_myrtle_taiko#1_SkeletonData","pathID":-2139990727240884648},
+"skeletonJSON":{"name":"char_151_myrtle_taiko#1.skel","pathID":8588557792374337544},
+"hash":"NXd1bBxY4fkqfg4BnZ8E/o3zyx0",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","411a2222",[]],
+["Skill_Begin","3f19999a",[]],
+["Skill_End","3e6eeeef",[]],
+["Skill_Loop","40caaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

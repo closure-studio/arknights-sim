@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_243_waaifu_whirlwind#2_SkeletonData","pathID":1384736571042948401},
+"skeletonJSON":{"name":"char_243_waaifu_whirlwind#2.skel","pathID":7839106758651382033},
+"hash":"16UUg+PU7k/FCiyQq1/HCtc1YZ0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]],
+["Start_2","3f800000",[["3e2aaaab","OnStart"],["3eeeeeef","OnAttack"]]]
+]
+}

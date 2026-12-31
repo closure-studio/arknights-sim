@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_261_sddrag_ambienceSynesthesia#2_SkeletonData","pathID":-1239262498498618584},
+"skeletonJSON":{"name":"char_261_sddrag_ambienceSynesthesia#2.skel","pathID":4331130022089272884},
+"hash":"HyPaJ1xTgRlfbYbi9p0J7+AAyws",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3e2aaaab",[]],
+["Attack_End","3e2aaaab",[]],
+["Attack_Loop","3f444444",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[]]
+]
+}

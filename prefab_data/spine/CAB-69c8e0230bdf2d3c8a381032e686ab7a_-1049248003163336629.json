@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4172_xingzh_epoque#51_SkeletonData","pathID":-1049248003163336629},
+"skeletonJSON":{"name":"char_4172_xingzh_epoque#51.skel","pathID":-6480674957636344237},
+"hash":"DIilZglXfQxuQzTYU3h0Iu5OmAU",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_1","3fcccccd",[["3f111111","OnAttack"]]],
+["Skill_2_Begin","3e2aaaab",[]],
+["Skill_2_End","3e2aaaab",[]],
+["Skill_2_Idle","3faaaaab",[]],
+["Skill_2_Loop","3fcccccd",[["3f000000","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

@@ -369,6 +369,7 @@ fn tknogi_aura_triggers_the_db_buff_only_up_to_its_hp_threshold() {
         potential: 0,
         skill: -1,
         skill_level: 0,
+        skin: None,
         module: None,
     };
     let support = Member {

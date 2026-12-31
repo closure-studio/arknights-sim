@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_1011_lava2_whirlwind#9_SkeletonData","pathID":-8940712400944757082},
+"skeletonJSON":{"name":"char_1011_lava2_whirlwind#9.skel","pathID":-6410231261620612903},
+"hash":"PowKxsGr3ZdzY1PN6PLIUDFowsw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_1","3fb33333",[["3eddddde","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[["3eaaaaab","OnAttack"]]],
+["Skill_2_End","3eeeeeef",[]],
+["Skill_2_Loop","3f800000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

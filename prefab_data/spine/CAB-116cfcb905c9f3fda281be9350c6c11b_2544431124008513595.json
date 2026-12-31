@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_118_yuki_boc#2_SkeletonData","pathID":2544431124008513595},
+"skeletonJSON":{"name":"char_118_yuki_boc#2.skel","pathID":5672275745026569731},
+"hash":"H/whwqGBkVUjHuQQOprR5pGn5YI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

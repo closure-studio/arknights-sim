@@ -98,6 +98,7 @@ fn the_heals_of_spot_give_the_hits_and_draws_of_the_capture() {
             potential: 0,
             skill: 0,
             skill_level: 7,
+            skin: None,
             module: None,
         }],
         operations: vec![operation(1092616182, 0, 1), operation(1106457380, 2, 0)],

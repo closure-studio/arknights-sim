@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_179_cgbird_sightseer#1_SkeletonData","pathID":-7293285784256749181},
+"skeletonJSON":{"name":"char_179_cgbird_sightseer#1.skel","pathID":-2736308215380766580},
+"hash":"UQ88P3e4SKdO/auMClyA8099Xls",
+"version":"3.8.99",
+"animations":[
+["Attack_A","40400000",[["3f666666","OnAttack"]]],
+["Attack_B","40400000",[["3f666666","OnAttack"]]],
+["Attack_C","40400000",[["3f666666","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

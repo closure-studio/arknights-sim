@@ -239,7 +239,7 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     let key = name.string()?;
     if key.is_empty()
         || !key.bytes().enumerate().all(|(i, b)| {
-            b.is_ascii_alphanumeric() || b"_-".contains(&b) || i > 0 && b".[]& ".contains(&b)
+            b.is_ascii_alphanumeric() || b"_-".contains(&b) || i > 0 && b".[]& #".contains(&b)
         })
     {
         return Err(name.shape("a prefab key matching the exporter"));
@@ -1770,6 +1770,7 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
         favor: 0,
         skill: 0,
         skill_level: 1,
+        skin: None,
         module: Some(super::Module {
             id: "uniequip_002_ghost".into(),
             level: 2,

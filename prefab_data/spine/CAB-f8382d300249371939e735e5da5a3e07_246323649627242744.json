@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_252_bibeak_winter#2_SkeletonData","pathID":246323649627242744},
+"skeletonJSON":{"name":"char_252_bibeak_winter#2.skel","pathID":-1736253481041762266},
+"hash":"8QPR5BBdwoqTQAqVfn/DZYImrus",
+"version":"3.8.99",
+"animations":[
+["Attack","3f333333",[["3e888889","OnAttack"],["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f6eeeef",[]],
+["Idle","40000000",[]],
+["Skill","3f444444",[["3eaaaaab","OnAttack"]]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

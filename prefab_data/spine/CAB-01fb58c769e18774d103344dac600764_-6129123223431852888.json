@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_369_bena_epoque#38_SkeletonData","pathID":-6129123223431852888},
+"skeletonJSON":{"name":"char_369_bena_epoque#38.skel","pathID":7272713816262327544},
+"hash":"yV5sCDqQ7Y9Xdir/qNSiXNWA/l8",
+"version":"3.8.99",
+"animations":[
+["Attack_A","3f8ccccd",[["3eeeeeef","OnAttack"]]],
+["Attack_B","3f8ccccd",[["3eeeeeef","OnAttack"]]],
+["Default_A","00000000",[]],
+["Default_B","00000000",[]],
+["Idle_A","40000000",[]],
+["Idle_B","3f800000",[]],
+["Start_A","3f800000",[["3e4ccccd","OnStart"]]],
+["Start_B","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}
