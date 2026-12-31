@@ -285,6 +285,13 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         let signal = numbered.then(|| format!(".extra.{i}"));
         extra.push((c.ok_or_else(invalid)?.id, signal));
     }
+    // UlpiaS3CastSkill casts it by itself (2A75148), and finds it among the extra abilities.
+    if d.declares("_restoreAbility") {
+        let own_restore = reference("_restoreAbility")?.map(|c| c.id);
+        if own_restore.is_none() || own_restore != extra.first().map(|(id, _)| *id) {
+            return Err(own.reject("_restoreAbility", Data("require the first extra ability")));
+        }
+    }
     if counter.is_some_and(|c| {
         c.owner != skill.owner
             && !extra

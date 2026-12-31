@@ -8,11 +8,13 @@ use crate::entity::{
     SkillBehaviour, SkillClass, SkillEvent,
 };
 mod ammo;
+mod ulpia;
 use crate::read::{Fields, Log, Result, Rule::Skills, Unused};
 use crate::stage::SkillType;
 pub(crate) use ammo::Ammunition;
 pub(super) use ammo::{AmmoChange, ammo, burst};
 use std::sync::Arc;
+pub(super) use ulpia::{leaving, ulpia};
 
 type Class = Arc<dyn SkillClass>;
 type Behaviour = Arc<dyn SkillBehaviour>;
@@ -577,12 +579,17 @@ struct Suspend {
     protect: bool,
 }
 pub(super) fn suspend(d: &mut dyn Fields) -> Result<Class> {
-    Ok(Arc::new(Suspend {
-        limit: d.whole("_suspendableLimitedTimes")?,
-        doze: d.truth("_discardableInDoze")?,
-        refresh: d.truth("_checkFinishedBuffWhenStopAffect")?,
-        protect: d.truth("_keepSkillStateWhenStunned")?,
-    }))
+    Ok(Arc::new(Suspend::read(d)?))
+}
+impl Suspend {
+    fn read(d: &mut dyn Fields) -> Result<Self> {
+        Ok(Self {
+            limit: d.whole("_suspendableLimitedTimes")?,
+            doze: d.truth("_discardableInDoze")?,
+            refresh: d.truth("_checkFinishedBuffWhenStopAffect")?,
+            protect: d.truth("_keepSkillStateWhenStunned")?,
+        })
+    }
 }
 impl SkillClass for Suspend {
     fn available(&self, b: &mut Battle, id: Id) -> bool {

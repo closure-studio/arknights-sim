@@ -249,9 +249,14 @@ pub(in crate::parts) fn audio(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
 }
 
 pub(in crate::parts) fn death(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let reason = finish_reason(o)?;
+    Ok(Box::new(Condition::Death(target(o, "_source")?, reason)))
+}
+
+pub(super) fn finish_reason(o: &mut Object<'_>) -> Result<Option<Reason>> {
     use Reason::*;
     // Entity.FinishReason (cs 490796), not the reason an ability ended.
-    let reason = one_of(
+    one_of(
         o,
         "_finishReason",
         &[
@@ -270,8 +275,7 @@ pub(in crate::parts) fn death(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
             ("MOVE_LIKE_RESPAWN_EXTERNAL", Some(MoveLikeRespawnExternal)),
         ],
         Data("require an Entity.FinishReason"),
-    )?;
-    Ok(Box::new(Condition::Death(target(o, "_source")?, reason)))
+    )
 }
 
 pub(in crate::parts) fn player_side(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {

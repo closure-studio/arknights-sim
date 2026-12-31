@@ -2,6 +2,7 @@
 //! [`AbilityRow`] for.
 use super::hit::BasicAttack;
 use super::listener::lease::Lease;
+use super::listener::snow::Snow;
 use super::listener::{Attach, Part, Setting};
 use super::ranged::{self, Destination, Lost, MountGroup, Ranged, Shooting};
 use super::{
@@ -43,6 +44,15 @@ type Behaviour = Arc<dyn BehaviourClass>;
 pub(crate) type ItemReader<'r> =
     &'r mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Result<()>;
 
+/// A ranged attack that nothing casts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unfired {
+    /// Other parts only borrow its selector.
+    SelectorOnly,
+    /// The main attack of an enemy behind a NeverTrigger.
+    NeverTriggered,
+}
+
 /// A component of a unit with what lies around it in the prefab.
 pub(crate) trait AbilityRow: Fields {
     /// Notes the `rule` that the field `name` breaks and reads on.
@@ -58,7 +68,8 @@ pub(crate) trait AbilityRow: Fields {
     fn trap_owner(&self) -> Option<&crate::stage::Member>;
     fn instance(&mut self, member: &crate::stage::Member);
     fn element_break(&mut self, element: crate::entity::Element, ratio: f32) -> Result<()>;
-    fn selector_only(&self) -> Result<bool>;
+    /// Why this attack never needs its projectile, if so.
+    fn unfired(&self) -> Result<Option<Unfired>>;
     fn animation_key(&self) -> Result<Arc<str>>;
     /// The clips it plays, each with its field, and the ones after them that need no timing.
     fn animation_keys(
@@ -272,10 +283,9 @@ impl Row<'_> {
             3 => Ok(Some(DamageType::Pure)),
             // 3019208 / 3035774 / 32222B8 / 273512C: still an ApplyDamage node.
             4 => Ok(Some(DamageType::Heal)),
-            _ => Err(self.reject(
-                key,
-                Abilities("require none, physical, magical, pure or heal damage"),
-            )),
+            // 32227B8 / 2735208: HP damage that only epDamageResistance reduces.
+            5 => Ok(Some(DamageType::Element)),
+            _ => Err(self.reject(key, Abilities("require a DamageType"))),
         }
     }
     fn attack_type(&mut self) -> Result<u8> {
@@ -486,6 +496,26 @@ fn attach(r: &mut Row<'_>) -> Result<Attach> {
 pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
     let part = attach(r)?;
     tiles(r, part.base.force_face, part)
+}
+pub(in crate::parts) fn snow(r: &mut Row<'_>) -> Result<Class> {
+    let base = attach(r)?;
+    // 305261C and 3053968 give the tiles that they add no timer.
+    r.check(
+        base.duration == 0. && base.duration_key.is_empty(),
+        "_duration",
+        Abilities("require tiles without a duration"),
+    );
+    let mut options = None;
+    r.below("_tileOptions", &mut |f| {
+        options = Some(crate::parts::target::tile::Options::read(f)?);
+        Ok(())
+    })?;
+    let force = base.base.force_face;
+    tiles(
+        r,
+        force,
+        Snow::new(base, options.expect("it has been read")),
+    )
 }
 pub(in crate::parts) fn lease(r: &mut Row<'_>) -> Result<Class> {
     let base = attach(r)?;
@@ -820,14 +850,11 @@ pub(in crate::parts) fn cross_ranged(r: &mut Row<'_>) -> Result<Class> {
 
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     // 302D198: only CreateProjectile needs the key, not assignment or selector searches.
-    if r.selector_only()? {
+    if let Some(why) = r.unfired()? {
         let base = r.basic()?;
+        let mut keys = base.base.keys.iter().chain(&base.base.ends);
         r.check(
-            base.base
-                .keys
-                .iter()
-                .chain(&base.base.ends)
-                .all(|key| key.is_empty()),
+            why == Unfired::NeverTriggered || keys.all(|key| key.is_empty()),
             "_animKey",
             Abilities("require no cast animation on a selector-only attack"),
         );
@@ -856,7 +883,7 @@ pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
                 "_fireCreateProjectileEvent",
             ],
         );
-        return Ok(Arc::new(ranged::SelectorOnly(base)));
+        return Ok(Arc::new(ranged::Unfired(base)));
     }
     shooting(r, Ok(ranged::Plain))
 }
@@ -1107,6 +1134,16 @@ pub(in crate::parts) fn boomberang_trait(r: &mut Row<'_>) -> Result<Class> {
         skin: r.word("_skinKey")?.unwrap_or_default().into(),
         buffs: r.buffs("_activeBuffsWhenProjectileComeback")?, // 30BE13C
     }))
+}
+pub(in crate::parts) fn ulpia(r: &mut Row<'_>) -> Result<Class> {
+    passive(r)?;
+    Ok(Arc::new(super::ulpia::UlpiaS3(Arc::new(
+        super::ulpia::Landing {
+            progress: r.text("_skillProgressBBKey")?,
+            col: r.text("_colBBKey")?,
+            row: r.text("_rowBBKey")?,
+        },
+    ))))
 }
 pub(in crate::parts) fn boomberang_behaviour(_: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(super::boomberang::OnCast))
@@ -1627,8 +1664,8 @@ pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
 pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
     let [default, down, up] = ["_default", "_down", "_up"].map(|key| bundle(r, key, "loopAnim"));
     let (default, down, up) = (default?, down?, up?);
-    r.flags(Abilities, &[("_earlyFinishEndIdleAnimation", 0)]);
-    Ok(Arc::new(animation::Channeling {
+    let early = r.truth("_earlyFinishEndIdleAnimation")?;
+    let class = animation::Channeling {
         default,
         down: r.truth("_overrideDownAnimation")?.then_some(down),
         up: r.truth("_overrideUpAnimation")?.then_some(up),
@@ -1646,7 +1683,12 @@ pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
             .truth("_delayToAnimateEndAnimation")?
             .then_some(r.real("_delayToAnimateEndAnimationTime")?),
         idle: r.truth("_playIdleAnimInTheEnd")?,
-    }))
+    };
+    Ok(if early {
+        Arc::new(animation::EarlyIdle(class))
+    } else {
+        Arc::new(class)
+    })
 }
 
 pub(in crate::parts) fn collider_controller(r: &mut Row<'_>) -> Result<Class> {
@@ -1903,6 +1945,49 @@ pub(in crate::parts) fn contacts(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn real_check(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(contact(r, true)?))
 }
+pub(in crate::parts) fn hosted_aura(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(aura::Hosted(contact(r, false)?)))
+}
+fn shown_effects(r: &mut Row<'_>, fields: &[&'static str]) -> Result<()> {
+    for &field in fields {
+        if let Some(key) = r.word(field)? {
+            if !r.unit_effect(field, &key)?.visual_on_any_unit(&key) {
+                return Err(r.reject(field, Abilities("require a visual-only effect")));
+            }
+        }
+    }
+    Ok(())
+}
+/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing.
+pub(in crate::parts) fn shared_tiles(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(
+        Unused::Battle,
+        &["_showEffectWhenAttach", "_effectInterval"],
+    );
+    shown_effects(r, &["_tileEffectKey"])?;
+    Ok(Arc::new(aura::tiles::Shared(contact(r, false)?)))
+}
+/// FoamSpreadAuraAbility, whose effects on its tiles (307BAE4) draw nothing.
+pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(
+        Unused::Battle,
+        &["_tileAttachAudioSignal", "_tileEffectsPerTick"],
+    );
+    let field = "_excludeUnbuildableTilesExceptOwner";
+    if r.truth(field)? {
+        // VerifyTarget 307C544 would ask for the tile of each target too.
+        return Err(r.reject(field, Abilities("require a foam on every tile")));
+    }
+    shown_effects(
+        r,
+        &[
+            "_tileLoopEffectKey",
+            "_tileStartEffectKey",
+            "_tileEndEffectKey",
+        ],
+    )?;
+    Ok(Arc::new(aura::tiles::Foam(contact(r, true)?)))
+}
 pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(aura::Random {
         aura: contact(r, false)?,
@@ -2036,6 +2121,31 @@ pub(in crate::parts) fn owner_actions(r: &mut Row<'_>) -> Result<Behaviour> {
         event: r.event("_runActionOnEvent")?,
         actions: r.actions("_actions")?,
         once: r.truth("_onlyRunOnce")?,
+    }))
+}
+/// CastFinishReasonActionBehaviour
+pub(in crate::parts) fn finish_actions(r: &mut Row<'_>) -> Result<Behaviour> {
+    use crate::entity::FinishReason::*;
+    let reason = usize::try_from(r.whole("_reason")?).ok();
+    let reason = reason.and_then(|i| {
+        [Normal, Interrupted, OwnerDead, TargetDead, Palsy]
+            .get(i)
+            .copied()
+    });
+    Ok(Arc::new(run::FinishActions {
+        reason: reason
+            .ok_or_else(|| r.reject("_reason", Data("require an Ability.FinishReason")))?,
+        matching: r.truth("_isReasonMatch")?,
+        actions: r.actions("_actions")?,
+    }))
+}
+/// CachedBuffToCastTargetsBehaviour
+pub(in crate::parts) fn cached_targets(r: &mut Row<'_>) -> Result<Behaviour> {
+    let time = r.real("_maxCacheTime")?;
+    Ok(Arc::new(hook::Cached {
+        event: r.event("_updateEvent")?,
+        buffs: r.buffs("_buffs")?,
+        time: (!r.truth("_notCacheTime")?).then_some(time),
     }))
 }
 pub(in crate::parts) fn trait_scale(r: &mut Row<'_>) -> Result<Behaviour> {
@@ -2191,6 +2301,36 @@ fn visual_marker(r: &mut Row<'_>, field: &'static str) -> Result<()> {
         return Err(r.reject(field, Abilities("require a purely visual tile marker")));
     }
     Ok(())
+}
+fn range_display(r: &mut Row<'_>, field: &'static str) -> Result<Behaviour> {
+    shown_effects(r, &[field])?;
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+/// RangeLineEffectEmitter 312D980, 312DEEC: its handler (27A557C, 27A4A24) lays one effect along each edge of the
+/// attack range of its owner and draws nothing itself.
+pub(in crate::parts) fn range_line(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_disableBlackboardKey",
+            "_heightOffset",
+            "_onlyUpdateOnceOnAttach",
+            "_lineOffsetToMapCenter",
+        ],
+    );
+    range_display(r, "_edgeLineRendererEffectKey")
+}
+/// TileEffectFollowRangeBehaviour 31350C8, 3135264, 3135B7C: one effect on each tile of that range.
+pub(in crate::parts) fn followed_tiles(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_holdByOwner",
+            "_skipDummy",
+            "_recycleImmediatelyExceptDying",
+        ],
+    );
+    range_display(r, "_tileEffectKey")
 }
 /// 312FD30/312FF48/313026C/3130354: only create and finish the exit marker.
 pub(in crate::parts) fn air_lock(r: &mut Row<'_>) -> Result<Behaviour> {
@@ -2514,6 +2654,13 @@ pub(in crate::parts) fn ranged_controlled(r: &mut Row<'_>) -> Result<Class> {
         r,
         Ok(ranged::Waiting),
     )?)))
+}
+pub(in crate::parts) fn double_confirm(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(ranged::DoubleConfirm {
+        checks: r.truth("_checkCanUseAbilityFlag")?,
+        forced: r.truth("_useCachedPositionForced")?,
+        base: shooter(r, Ok(ranged::Plain))?,
+    }))
 }
 pub(in crate::parts) fn single_funnel(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(funnel::Single(shooter(r, Ok(ranged::Plain))?)))

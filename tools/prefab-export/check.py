@@ -27,14 +27,21 @@ HEX8 = re.compile(r'[0-9a-f]{8}')
 # 338B320–928 only updates tile colour; 3397EB0 writes a finish parameter to the visual animator.
 COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
             'FinishEffectIf', 'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PauseEffectIfNotMove',
-            'PlayAnimationBehaviour', 'FlyToPredefinedLocation'}
+            'PlayAnimationBehaviour', 'FlyToPredefinedLocation',
+            # 339DB78 pauses by the animation of the owner, after a time of Unity (339DF98, 339E184).
+            'PauseEffectWithAnimation',
+            # 3392194 turns and moves only itself, drawing from UnityEngine.Random (9A1EAD4, 9A1E998).
+            'FunnelHitEffect',
+            # 338A14C sets a parameter of its own Animator from the board of a buff (3387BBC).
+            'SetAnimatorFloatByCondition', 'BuffProgressFloatSource'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
 # ProjectileEffect 33B7FD8 draws from UnityEngine.Random (9A1EA44); its play delay uses WaitForSeconds (33807E0, 784F1B4).
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
 ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
 # What gives an effect its children.
 EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect',
-            'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableEffectByBuffStackCnt',
+            'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableRightEffect', 'SwitchableEffectByFaceDirection',
+            'SwitchableEffectByBuffStackCnt',
             'SwitchableMultiEffectByBuffStackCnt', 'SwitchableWhenContainsBuff'}
 
 
@@ -242,8 +249,8 @@ class Check:
             expect(type(size) is int and size > 0 and re.fullmatch('[0-9a-f]{64}', digest), f'actions: bad pin {name}')
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
-            # Only a LineEffectEmitterDynamic can be without a child.
-            named = sum(s in EMITTERS and s != 'LineEffectEmitterDynamic' for s in scripts)
+            # Only these can be without a child: an emitter with an empty list creates nothing (3398D10, 3398264).
+            named = sum(s in EMITTERS - {'LineEffectEmitterDynamic', 'OnPlayEmitter', 'OnFinishEmitter'} for s in scripts)
             steps = row.get('steps', [])
             expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
                    [s for s in scripts if s in ('EffectRandomRotate', 'EmitterRandomGroup')]

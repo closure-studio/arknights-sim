@@ -93,6 +93,46 @@ impl ValidatorClass for FilterBuff {
     }
 }
 
+/// BlockedByTargetWithBuffValidator
+#[derive(Debug)]
+struct BlockerBuff {
+    keys: Vec<String>,
+    exclude: bool,
+    from_owner: bool,
+}
+pub(in crate::parts) fn blocker_buff(f: &mut dyn Fields) -> Result<Validator> {
+    let filter = BlockerBuff {
+        keys: f.words("_buffs")?,
+        exclude: f.truth("_excludeKey")?,
+        from_owner: f.truth("_filterBuffSource")?,
+    };
+    options(f, Arc::new(filter))
+}
+impl ValidatorClass for BlockerBuff {
+    /// 2B4CCFC
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        // 2B4CE14: outside the inversion, unlike an enemy that nobody blocks.
+        if !b.is_enemy(id) {
+            return false;
+        }
+        let by = if self.from_owner {
+            By::Only(owner)
+        } else {
+            By::Anyone
+        };
+        b.blocker(id).is_some_and(|blocker| {
+            let mut keys = self.keys.iter();
+            keys.any(|key| b.enabled_buffs(blocker, key, by).next().is_some())
+        }) != self.exclude
+    }
+}
+
 /// 2B4DFF8: the absent manager is a hard failure, outside the inversion.
 #[derive(Debug)]
 struct Fever(String, bool);
@@ -571,6 +611,73 @@ impl ValidatorClass for Cooldown {
 pub(in crate::parts) fn cooldown(f: &mut dyn Fields) -> Result<Validator> {
     let period = Fp::from_float(f.real("_cooldown")?);
     options(f, Arc::new(Cooldown(period)))
+}
+
+/// SelfConditionalValidator 2B53100: whoever is asked about, the buffs are those of its owner.
+#[derive(Debug)]
+struct SelfConditional {
+    keys: Vec<String>,
+    exclude: bool,
+}
+impl ValidatorClass for SelfConditional {
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        _: InstanceId,
+    ) -> bool {
+        owner.is_some_and(|own| {
+            self.keys
+                .iter()
+                .any(|key| b.enabled_buffs(own, key, By::Anyone).next().is_some())
+                != self.exclude
+        })
+    }
+}
+pub(in crate::parts) fn self_conditional(f: &mut dyn Fields) -> Result<Validator> {
+    let class = SelfConditional {
+        keys: f.words("_buffs")?,
+        exclude: f.truth("_excludeKey")?,
+    };
+    options(f, Arc::new(class))
+}
+
+/// EnemyMassLevelTargetValidator 2B4DB9C, 2B4DC94.
+#[derive(Debug)]
+struct EnemyMass {
+    compare: super::Comparison,
+    level: i32,
+    key: String,
+}
+impl ValidatorClass for EnemyMass {
+    fn set_data(&self, board: &Blackboard, state: &mut States) {
+        state.add(board.int(&self.key).unwrap_or(self.level));
+    }
+    fn check(
+        &self,
+        b: &mut BattleController,
+        state: &mut States,
+        _: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        b.is_enemy(id)
+            && self.compare.test(
+                Fp::from(b.unit(id).mass_level()),
+                Fp::from(*state.get::<i32>()),
+            )
+    }
+}
+pub(in crate::parts) fn enemy_mass(f: &mut dyn Fields) -> Result<Validator> {
+    let class = EnemyMass {
+        compare: super::Comparison::read(f, "_compareType")?,
+        level: f.whole("_massLevel")?,
+        key: f
+            .word("_massLevelBlackboardKey")?
+            .filter(|key| !key.is_empty())
+            .unwrap_or_else(|| "mass_level".into()),
+    };
+    options(f, Arc::new(class))
 }
 
 #[derive(Debug)]

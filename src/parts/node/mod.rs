@@ -6,6 +6,10 @@ pub(super) mod a2;
 pub(super) mod a3;
 pub(super) mod a5;
 pub(super) mod ability_board;
+pub(super) mod aoe_from_projectile;
+pub(super) mod b1;
+pub(super) mod b2;
+pub(super) mod b5;
 pub(super) mod buff;
 pub(super) mod calculation;
 pub(super) mod card;
@@ -484,6 +488,22 @@ impl<'a> Templates<'a> {
         }
         let mut found = false;
         self.raw.values().all(|v| check(v, name, &mut found)) && found
+    }
+
+    /// Whether a node that can cast an ability (TriggerAbility 33027EC and its kind) names this one.
+    pub(crate) fn casts(&self, name: &str) -> bool {
+        fn check(v: &Value, name: &str) -> bool {
+            match v {
+                Value::Object(o) => {
+                    let class = o.get("$type").and_then(Value::as_str).map(node_name);
+                    let caster = class.is_some_and(|c| c.contains("Trigger") || c.contains("Cast"));
+                    o.values().any(|v| (caster && v == name) || check(v, name))
+                }
+                Value::Array(items) => items.iter().any(|v| check(v, name)),
+                _ => false,
+            }
+        }
+        self.raw.values().any(|v| check(v, name))
     }
 
     fn has(&self, name: &str) -> bool {

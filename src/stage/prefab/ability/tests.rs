@@ -258,6 +258,16 @@ fn shipped_component_readers() {
         ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
         (
+            "Sbell2AttachListenerToTileAbility",
+            "char_1046_sbell2",
+            -1608487455922877623,
+        ),
+        (
+            "AuraWithHostAsSourceAbility",
+            "sktok_skadi2_1",
+            3328386347553164904,
+        ),
+        (
             "ColliderControllerAbility",
             "enemy_1236_bouncy_3",
             5611112594886837140,
@@ -575,6 +585,26 @@ fn shipped_component_readers() {
             -2830364345930879800,
         ),
         (
+            "FoamSpreadAuraAbility",
+            "char_4235_thumpy",
+            2178085198454802049,
+        ),
+        (
+            "CharacterSharedTileAuraAbility",
+            "char_1039_thorn2",
+            -8972178697481518183,
+        ),
+        (
+            "RangeLineEffectEmitter",
+            "char_1043_leizi2",
+            -488822022301362162,
+        ),
+        (
+            "TileEffectFollowRangeBehaviour",
+            "char_4246_dminon",
+            3964539958469740090,
+        ),
+        (
             "AirSupportLockEffectBehaviour",
             "enemy_1145_atkspd",
             6387098968381394391,
@@ -669,6 +699,17 @@ fn shipped_component_readers() {
         ),
         ("BuffToCastTargets", "skchr_heyak_1", 4415111132108643985),
         (
+            "CachedBuffToCastTargetsBehaviour",
+            "char_4228_closur",
+            -2557554485638541806,
+        ),
+        (
+            "CastFinishReasonActionBehaviour",
+            "skchr_monstr_3",
+            -2856885312962925572,
+        ),
+        ("UlpiaS3Ability", "char_4145_ulpia", 2516051002928001502),
+        (
             "BuffWhenCastOnSameTarget",
             "enemy_8011_mcndog",
             6504716919371107986,
@@ -697,6 +738,11 @@ fn shipped_component_readers() {
             "GloballUniqueBuffAbility",
             "enemy_5054_dqxi",
             8031359943629071614,
+        ),
+        (
+            "RangedAttackWithDoubleConfirm",
+            "skchr_glady_3",
+            -5091373855863291267,
         ),
         (
             "RangedAttackWithExtraActions",
@@ -772,6 +818,10 @@ fn shipped_component_readers() {
             }
             // The export does not have the lease effect yet.
             "TimedTileLeaseAbility" => record[72][2][68] = json!(""),
+            // The export does not have the effect of its template yet.
+            "CachedBuffToCastTargetsBehaviour" => record[62][2][5][0][11] = json!("empty"),
+            // One of its buffs replaces animations, which only the loader of a unit prepares.
+            "UlpiaS3Ability" => record[134][2][11] = json!([]),
             // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.
             "TraceTargetAbility" => {
                 record[160][2][7] = json!(4);
@@ -814,6 +864,7 @@ fn shipped_component_readers() {
                         name,
                         "AttachListenerToTileAbility"
                             | "TimedTileLeaseAbility"
+                            | "Sbell2AttachListenerToTileAbility"
                             | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
                             | "ProjectileToTileOnceAbility"

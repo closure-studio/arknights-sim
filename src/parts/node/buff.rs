@@ -915,6 +915,8 @@ enum Grant {
         key: BuffKey,
         literal: Option<Arc<BuffData>>,
     },
+    /// The key is `_overrideBuffKeyFormat`, which takes that of the buff that runs the node.
+    Named(Arc<BuffData>),
 }
 
 /// CreateBuffById.Execute 31B44B8, Entity.AddBuffById 27B7B64.
@@ -1100,10 +1102,25 @@ impl ActionNode for BuffToToken {
     }
 }
 
-pub(in crate::parts) fn create_buff(
+pub(in crate::parts) fn create_buff(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(read_create(node, site, None)?))
+}
+
+/// CreateBuffUseOverrideBuffKey.Execute 31B1960.
+pub(in crate::parts) fn create_named(node: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let field = "_overrideBuffKeyFormat";
+    let format: String = node.string(field)?.into();
+    if format.replace("{0}", "").contains(['{', '}']) {
+        return Err(node.reject(field, Data("require no other placeholder than {0}")));
+    }
+    Ok(Box::new(read_create(node, site, Some(format))?))
+}
+
+fn read_create(
     node: &mut Object<'_>,
     site: &mut Site<'_, '_>,
-) -> Result<Box<dyn ActionNode>> {
+    named: Option<String>,
+) -> Result<CreateBuff> {
     let owner = target(node, "_buffOwner");
     let special = target(node, "_specialBuffSource");
     let source = match node.bool("_useSpecialBuffSource")? {
@@ -1115,17 +1132,26 @@ pub(in crate::parts) fn create_buff(
     let owner = owner?;
     let derived = node.bool("_isDerivedBuff");
     let ends = node.bool("_finishDerivedBuffIfParentFinish");
-    let new = node.get("_buff").and_then(Field::object);
-    let data = new_buff(node, new?, owner, site)?;
-    Ok(Box::new(CreateBuff {
+    let new = node.get("_buff")?;
+    let data = if let Some(format) = named {
+        // 31B1A5C gives the clone its key before anybody reads it.
+        let mut raw = new.dict()?.clone();
+        raw.insert("buffKey".into(), format.into());
+        let raw = raw.into();
+        let new = Field { value: &raw, ..new };
+        Grant::Named(new_buff(node, new.object()?, owner, site)?)
+    } else {
+        Grant::Fixed(new_buff(node, new.object()?, owner, site)?)
+    };
+    Ok(CreateBuff {
         owner,
         source,
         inherit_shot,
         count: None,
         fail_if_not_added: false,
         derived: if derived? { Some(ends?) } else { None },
-        data: Grant::Fixed(data),
-    }))
+        data,
+    })
 }
 
 impl ActionNode for CreateBuff {
@@ -1146,6 +1172,18 @@ impl ActionNode for CreateBuff {
         let selected;
         let data = match &self.data {
             Grant::Fixed(data) => data,
+            // 31B19F4, 31B1A5C
+            Grant::Named(data) => {
+                let own = snapshot.buff;
+                let Some(own) = own.and_then(|own| battle.unit(own.target).buffs.data(own.uid))
+                else {
+                    return false;
+                };
+                let mut named = BuffData::clone(data);
+                named.key = data.key.replace("{0}", &own.key);
+                selected = Arc::new(named);
+                &selected
+            }
             Grant::ById { key, literal } => {
                 let Some(id) = key.get(battle, board).filter(|id| !id.is_empty()) else {
                     return false;

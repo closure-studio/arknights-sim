@@ -321,3 +321,182 @@ fn vtcar_cannot_change_character_range_but_a_character_needs_the_named_selector(
     b.ability_mut(&a).selector = None;
     assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
 }
+
+#[test]
+fn monstr_writes_the_skin_that_her_card_wears() {
+    let list = node(
+        "monstr_t_2[atk_spd]",
+        "AssignSkinIdToBlackboard",
+        "_targetType",
+    );
+    for (worn, want) in [
+        (None, "char_201_moeshd#1"),
+        (Some("char_201_moeshd@test#1"), "char_201_moeshd@test#1"),
+    ] {
+        let (mut b, id, _) = edited_neighbours(|r| {
+            r.squad[0].member.skin = worn.map(str::to_owned);
+        });
+        let mut s = b.snapshot();
+        let board = b.boards.insert(Blackboard::default());
+        let enemy = moving_enemy(&mut b);
+        // 3197938: an enemy has no skin.
+        s.buff = Some(attach(&mut b, enemy, id));
+        assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+        assert!(!b.board(Some(&board)).has("skin_id"));
+        s.buff = Some(attach(&mut b, id, id));
+        assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+        assert_eq!(b.board(Some(&board)).text("skin_id"), Some(want));
+    }
+}
+
+#[test]
+fn prosts_blocks_clicks_only_on_a_character() {
+    let list = node(
+        "prosts_t_1[born_charge]",
+        "SetDisableClickCharacterInfo",
+        "_reasonMask",
+    );
+    let (mut b, id, _, mut s) = owner();
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn closur_asks_why_the_last_deployment_ended() {
+    use crate::engine::Reason;
+    let list = node(
+        "closur_s_2[friend]",
+        "FilterCharacterLastDeathReason",
+        "_finishReason",
+    );
+    let (mut b, id, _, mut s) = owner();
+    // A first deployment has no reason yet, and the one that lives now does not count.
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    b.unit_mut(id).finish_reason = Some(Reason::MoveLikeRespawnSelf);
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    b.unit_mut(id).finish_reason = None;
+    for (reason, want) in [
+        (Reason::MoveLikeRespawnSelf, true),
+        (Reason::MoveLikeRespawnExternal, false),
+        (Reason::Withdraw, false),
+    ] {
+        b.character_finished(id, reason);
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), want);
+    }
+    b.character_finished(id, Reason::MoveLikeRespawnSelf);
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+#[test]
+fn ourbase_tells_a_preview_from_a_deployed_character() {
+    let list = node("closur_ourbase[eff]", "FilterIsDummy", "_target");
+    let (mut b, id, _, mut s) = owner();
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+    b.unit_mut(id).dummy = true;
+    assert!(b.run_actions(&list, None, BUFF, &mut s));
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    assert!(!b.run_actions(&list, None, BUFF, &mut s));
+}
+
+/// 2BD1038: below zero every mode, else only the one with the index; 319A434: never from an empty board.
+#[test]
+fn closur_updates_the_selector_of_the_named_mode() {
+    let raw = row("closur_s_3[data]", "UpdateAttackSelectorByBlackboard");
+    let (base, id, _, _) = owner();
+    assert!(base.unit(id).modes.len() < 3);
+    let limit = |b: &Battle| {
+        let a = b.channel(id, Channel::Attack).unwrap();
+        b.board(Some(&b.ability(&a).board)).int("max_target")
+    };
+    let before = limit(&base);
+    for (mode, key, number, ran, want) in [
+        (2, "max_target", Some(3.), true, before),
+        (0, "max_target", Some(3.), true, Some(3)),
+        (-1, "max_target", Some(4.), true, Some(4)),
+        // `_defaultNum`
+        (-1, "other", Some(4.), true, Some(1)),
+        (-1, "max_target", None, false, before),
+    ] {
+        let mut raw = raw.clone();
+        raw["_modeIndex"] = json!(mode);
+        let list = checked_node(raw, "_modeIndex");
+        let mut b = base.clone();
+        let mut s = b.snapshot();
+        s.buff = Some(attach(&mut b, id, id));
+        let mut bb = Blackboard::default();
+        if let Some(number) = number {
+            bb.put(key, V::Number(number));
+        }
+        let board = b.boards.insert(bb);
+        assert_eq!(b.run_actions(&list, Some(&board), BUFF, &mut s), ran);
+        assert_eq!(limit(&b), want, "{mode} {key}");
+    }
+}
+
+/// 319A4D8 writes the text where the other form writes a number.
+#[test]
+fn horn_hands_a_text_to_the_selector() {
+    let mut raw = row("horn_e_004_tr", "UpdateAttackSelectorByBlackboard");
+    raw["_blackboardKey"] = json!("text");
+    raw["_useNumberValue"] = json!(false);
+    let list = checked_node(raw, "_targetType");
+    let (mut b, id, _, mut s) = owner();
+    let mut bb = Blackboard::default();
+    bb.put("text", V::String("own".into()));
+    let board = b.boards.insert(bb);
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    let a = b.channel(id, Channel::Attack).unwrap();
+    let own = b.board(Some(&b.ability(&a).board));
+    assert_eq!((own.text("text"), own.number("text")), (Some("own"), None));
+}
+
+/// 31B1A5C and 31B1DB8 through the loader: both casts slow by 0.2 under one key, up to `max_stack_cnt`.
+#[test]
+fn slow_down_stacks_on_the_first_buff_of_the_same_source() {
+    use crate::entity::BuffData;
+    let names = ["slow_down", "slow_down_internal"];
+    let loaded = templates(&names, &Blackboard::default()).unwrap();
+    let (mut b, first, second) = edited_neighbours(|r| r.templates.extend(loaded));
+    let enemy = moving_enemy(&mut b);
+    let slow = |b: &mut Battle, source, key: &str, value| {
+        let mut data = BuffData::from(crate::engine::Buff {
+            key: key.into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        });
+        data.template = Some("slow_down".into());
+        data.by_card = true;
+        let mut bb = Blackboard::default();
+        for (key, value) in [
+            ("slow_down", value),
+            ("slow_down_time", 3.),
+            ("max_stack_cnt", 2.),
+        ] {
+            bb.put(key, V::Number(value));
+        }
+        b.create_buff((enemy, Some(source)), &data.into(), bb, None, None)
+    };
+    let stacks = |b: &Battle, key: &str, source| {
+        let own = b.enabled_buffs(enemy, key, By::Only(Some(source))).next();
+        own.map(|own| {
+            let board = b.unit(enemy).buffs.board(own.uid);
+            b.board(board).int("cur_stack_cnt").unwrap()
+        })
+    };
+    for want in [1, 2, 2] {
+        slow(&mut b, first, "a", 0.2);
+        assert_eq!(stacks(&b, "a[internal]", first), Some(want));
+        assert_eq!(stacks(&b, "slow_down_internal", first), None);
+    }
+    // Neither another key nor another source adds to it. Only a stronger one gets past the first (`overrideKey`).
+    slow(&mut b, first, "b", 0.4);
+    assert_eq!(stacks(&b, "b[internal]", first), Some(1));
+    slow(&mut b, second, "a", 0.6);
+    assert_eq!(stacks(&b, "a[internal]", second), Some(1));
+}

@@ -1003,3 +1003,81 @@ fn w3_tile_filters() {
         assert!(errors.iter().any(|(field, _)| field == "_tileSortType"));
     });
 }
+
+/// 2B4CCFC: the buff is asked of the blocker, and nobody else than an enemy passes, whatever `_excludeKey` says.
+#[test]
+fn b2_closur_takes_the_enemies_that_her_friends_block() {
+    use crate::engine::ObjectPtr;
+    let key = "character/char_4228_closur";
+    let v = validator(key, -3989557548788298222);
+    let without = Shipped::sample(key, &[("_excludeKey", json!(1))], |_, _, h| {
+        let c = &h.components[&h.ids[&-3989557548788298222]];
+        Faults::read(|f| super::ability::read_validator(f, h, c, None, &mut Vec::new())).unwrap()
+    });
+    let (mut b, owner, friend) = edited_neighbours(|_| {});
+    let id = enemy(&b);
+    let check = |b: &mut BattleController, target| {
+        [&v, &without].map(|v| {
+            let mut own = crate::entity::States::default();
+            v.class.check(b, &mut own, Some(owner), target)
+        })
+    };
+    b.enemy_mut(id).blocker = ObjectPtr::NULL;
+    assert_eq!(check(&mut b, id), [false, true]);
+    b.enemy_mut(id).blocker = ObjectPtr::new(&b, friend);
+    assert_eq!(check(&mut b, id), [false, true]);
+    // `_filterBuffSource`: from anybody but the owner it does not count.
+    let mut other = b.clone();
+    mark(&mut other, friend, "closur_friend", vec![]);
+    assert_eq!(check(&mut other, id), [false, true]);
+    let buff = Buff {
+        key: "closur_friend".into(),
+        flags: vec![],
+        modifiers: vec![],
+        lifetime: None,
+    };
+    b.add_buff(friend, Some(owner), buff).unwrap();
+    assert_eq!(check(&mut b, id), [true, false]);
+    assert_eq!(check(&mut b, friend), [false, false]);
+}
+
+/// 2B33A2C: the nearest tile with somebody on it, else the farthest, and the own one in combat.
+#[test]
+fn b2_ulpia_throws_at_the_nearest_tile_with_a_target() {
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let key = "skill/skchr_ulpia_3";
+    let s = selector(&mut b, owner, key, 3286683950489400794, &[]);
+    let at = b.root_tile(owner).unwrap();
+    let foe = enemy(&b);
+    let tile = |n| crate::stage::GridPosition {
+        row: at.row,
+        col: at.col - n,
+    };
+    let ask = |b: &mut BattleController, s: &SelectorRef| {
+        let mut tiles = vec![tile(1), tile(2), tile(3)];
+        b.selector(s)
+            .class
+            .clone()
+            .post_filter_tiles(b, s, &mut tiles);
+        tiles
+    };
+    let place = |b: &mut BattleController, n| {
+        b.set_position(foe, tile(n).center());
+        b.update_current_tile(foe, true);
+    };
+    b.unit_mut(owner).block.list.clear();
+    for id in b.enemies().map(|(id, _)| id).collect::<Vec<_>>() {
+        b.set_position(id, (0., 0.));
+        b.update_current_tile(id, true);
+    }
+    assert_eq!(ask(&mut b, &s), [tile(3)]);
+    for n in [2, 1] {
+        place(&mut b, n);
+        assert_eq!(ask(&mut b, &s), [tile(n)]);
+    }
+    b.hold(owner, &[foe]);
+    assert_eq!(ask(&mut b, &s), [at]);
+    b.unit_mut(owner).block.list.clear();
+    let other = selector(&mut b, foe, key, 3286683950489400794, &[]);
+    assert!(ask(&mut b, &other).is_empty());
+}

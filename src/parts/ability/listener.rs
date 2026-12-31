@@ -4,7 +4,7 @@ use crate::engine::{
     Fp, InstanceId as Id, Listener, Validator,
     ability::{AbilityClass, Animated},
 };
-use crate::entity::{AbilityRef, Assignment, FinishReason, Finished, States};
+use crate::entity::{AbilityRef, Assignment, Dictionary, FinishReason, Finished, States};
 use crate::math::{DIRECTIONS, Vec2, is_zero};
 use crate::parts::tile::{Handler, TileHandler};
 use crate::read::{Fields, Result, Rule::Data};
@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 pub(crate) mod gift;
 pub(crate) mod lease;
+pub(crate) mod snow;
 
 /// AttachableTileListener: a component that its ability `a` puts on each of its tiles, as the one at `i`.
 pub(crate) trait Part: Debug + Send + Sync + UnwindSafe + RefUnwindSafe {
@@ -67,8 +68,8 @@ fn own_mut<'b, T: 'static>(b: &'b mut B, (a, i): (&AbilityRef, usize)) -> &'b mu
 }
 /// GetTileCastedTimes 3043E6C
 fn casted_times(b: &B, a: &AbilityRef, g: Grid) -> Option<i32> {
-    let mut casts = b.ability(a).own.get::<Live>().casts.iter();
-    casts.find(|cast| cast.g == g).map(|cast| cast.count)
+    let casts = &b.ability(a).own.get::<Live>().casts;
+    casts.get(&g).map(|cast| cast.count)
 }
 
 #[derive(Debug)]
@@ -160,15 +161,17 @@ impl Part for Conveyor {
 
 #[derive(Clone)]
 struct Cast {
-    g: Grid,
     count: i32,
     until: Fp,
-    effect: Option<(String, String)>,
 }
 #[derive(Clone, Default)]
 struct Live {
+    class: Option<Arc<Attach>>,
     parts: Vec<Own>,
-    casts: Vec<Cast>,
+    /// m_tileCastedStatus, and m_tileTimers with the same keys in the same order.
+    casts: Dictionary<Grid, Cast>,
+    /// m_castedTileEffect: its key and that of the one as it ends. SyncStatusFromOtherAbility leaves them.
+    effects: Dictionary<Grid, (String, String)>,
     /// ON_TILE_LISTENER_REMOVED, from the data on.
     callback: Option<Listener>,
     /// Those of DoAttach.
@@ -217,11 +220,8 @@ fn unhear(b: &mut B, a: &AbilityRef, g: Grid) {
         b.tile_handler(g, &handler, false);
     }
 }
-fn release(b: &mut B, a: &AbilityRef, cast: Cast) {
-    let Some((key, end)) = cast.effect else {
-        return;
-    };
-    b.release_tile_effect(cast.g, &key, a);
+fn release(b: &mut B, a: &AbilityRef, g: Grid, (key, end): (String, String)) {
+    b.release_tile_effect(g, &key, a);
     if !end.is_empty() {
         let index = b.game().unwrap().run.effects.clone().unwrap();
         index.create(b, &end, b.ability(a).owner.lock(b), None, false);
@@ -229,24 +229,75 @@ fn release(b: &mut B, a: &AbilityRef, cast: Cast) {
 }
 /// RemoveTileListener 3042EE4: the tile counts as cast on until nobody listens to it.
 fn remove(b: &mut B, a: &AbilityRef, g: Grid) {
-    if casted_times(b, a, g).is_none() {
-        return;
+    if casted_times(b, a, g).is_some() {
+        unhear(b, a, g);
+        b.ability_mut(a).own.get_mut::<Live>().casts.remove(&g);
     }
-    unhear(b, a, g);
-    let casts = &mut b.ability_mut(a).own.get_mut::<Live>().casts;
-    if let Some(at) = casts.iter().position(|cast| cast.g == g) {
-        let cast = casts.remove(at);
-        release(b, a, cast);
+    let effects = &mut b.ability_mut(a).own.get_mut::<Live>().effects;
+    if let Some(effect) = effects.remove(&g) {
+        release(b, a, g, effect);
     }
+}
+/// The tiles that it is on, in the order of the dictionary.
+fn tiles(b: &B, a: &AbilityRef) -> Vec<Grid> {
+    let casts = &b.ability(a).own.get::<Live>().casts;
+    casts.iter().map(|&(g, _)| g).collect()
+}
+/// _ClearListeners 3041930
+fn clear_listeners(b: &mut B, a: &AbilityRef) {
+    for g in tiles(b, a) {
+        unhear(b, a, g);
+    }
+    b.ability_mut(a).own.get_mut::<Live>().casts.clear();
 }
 /// _ClearListeners 3041930 and _ClearEffects 3041BB8.
 fn clear(b: &mut B, a: &AbilityRef) {
-    let casts = &b.ability(a).own.get::<Live>().casts;
-    for g in casts.iter().map(|cast| cast.g).collect::<Vec<_>>() {
-        unhear(b, a, g);
+    clear_listeners(b, a);
+    let effects = std::mem::take(&mut b.ability_mut(a).own.get_mut::<Live>().effects);
+    for (g, effect) in effects.iter() {
+        release(b, a, *g, effect.clone());
     }
-    for cast in std::mem::take(&mut b.ability_mut(a).own.get_mut::<Live>().casts) {
-        release(b, a, cast);
+}
+/// TryFindFirstAttachedAbility of AttachListenerToTileAbility.
+pub(in crate::parts) fn named(b: &B, id: Id, name: &str) -> Option<AbilityRef> {
+    let mut all = b.unit(id).attached.iter();
+    all.find(|a| *b.ability(a).meta.name == *name && b.ability(a).own.find::<Live>().is_some())
+        .cloned()
+}
+/// AttachToTile 30423F4, asked for by a node. Whether the tile is a new one.
+pub(in crate::parts) fn attach_to(b: &mut B, a: &AbilityRef, g: Grid) -> bool {
+    let class = b.ability(a).own.get::<Live>().class.clone();
+    class.expect("it has its data").attach_tile(b, a, g)
+}
+/// What ManageAttachListenerAbility asks for: GetTileCastedTimes 3043E6C, -1 for a tile that it is not on.
+pub(in crate::parts) fn times(b: &B, a: &AbilityRef, g: Option<Grid>) -> i32 {
+    g.and_then(|g| casted_times(b, a, g)).unwrap_or(-1)
+}
+pub(in crate::parts) fn leave(b: &mut B, a: &AbilityRef, g: Grid) {
+    remove(b, a, g);
+}
+/// SyncStatusFromOtherAbility 3044710: no OnRefresh, and no effect comes or goes.
+pub(in crate::parts) fn sync(b: &mut B, a: &AbilityRef, from: &AbilityRef) {
+    clear_listeners(b, a);
+    let until = b.fixed_play_time() + b.ability(a).own.get::<Live>().duration;
+    for g in tiles(b, from) {
+        let count = casted_times(b, from, g).unwrap_or(0);
+        let live = b.ability_mut(a).own.get_mut::<Live>();
+        live.casts.set(g, Cast { count, until });
+        for i in 0..live.parts.len() {
+            let handler = b.ability(a).own.get::<Live>().parts[i].handler.clone();
+            b.tile_handler(g, &handler, true);
+        }
+    }
+}
+/// RefreshTileStatus 30444F8
+pub(in crate::parts) fn refresh(b: &mut B, a: &AbilityRef) {
+    let class = b.ability(a).own.get::<Live>().class.clone();
+    let class = class.expect("it has its data");
+    for g in tiles(b, a) {
+        for (i, part) in class.listeners.iter().enumerate() {
+            part.refreshed(b, (a, i), g);
+        }
     }
 }
 impl AbilityClass for Attach {
@@ -294,8 +345,10 @@ impl AbilityClass for Attach {
             .listen(BattleEvent::TileListenerRemoved, false, &callback);
         let live = b.ability_mut(a).own.get_mut::<Live>();
         *live = Live {
+            class: Some(Arc::new(self.clone())),
             parts,
-            casts: vec![],
+            casts: Dictionary::default(),
+            effects: Dictionary::default(),
             callback: Some(callback),
             reborn: std::mem::take(&mut live.reborn),
             duration: Fp::from_float(duration),
@@ -371,8 +424,8 @@ impl AbilityClass for Attach {
         self.base.tick_ability(b, a, dt);
         let (now, live) = (b.fixed_play_time(), b.ability(a).own.get::<Live>());
         if live.duration > Fp::from(0) {
-            let over = live.casts.iter().filter(|cast| cast.until <= now);
-            for g in over.map(|cast| cast.g).collect::<Vec<_>>() {
+            let over = live.casts.iter().filter(|(_, cast)| cast.until <= now);
+            for g in over.map(|&(g, _)| g).collect::<Vec<_>>() {
                 remove(b, a, g);
             }
         }
@@ -420,31 +473,33 @@ impl Attach {
         let now = b.fixed_play_time();
         let live = b.ability_mut(a).own.get_mut::<Live>();
         let until = now + live.duration;
-        let (new, n) = if let Some(row) = live.casts.iter_mut().find(|c| c.g == g) {
+        let (new, n) = if let Some(row) = live.casts.get_mut(&g) {
             row.until = until;
             row.count = (row.count + 1).min(live.max);
             (false, row.count)
         } else {
-            live.casts.push(Cast {
-                g,
-                count: 1,
-                until,
-                effect: None,
-            });
+            live.casts.set(g, Cast { count: 1, until });
             (true, 1)
         };
         if new {
-            for (i, part) in self.listeners.iter().enumerate() {
-                let handler = b.ability(a).own.get::<Live>().parts[i].handler.clone();
-                b.tile_handler(g, &handler, true);
-                part.refreshed(b, (a, i), g);
-            }
+            self.listen(b, a, g);
         }
+        self.casted(b, a, g, n);
+        new
+    }
+    /// The listeners of a tile that it was not on.
+    fn listen(&self, b: &mut B, a: &AbilityRef, g: Grid) {
+        for (i, part) in self.listeners.iter().enumerate() {
+            let handler = b.ability(a).own.get::<Live>().parts[i].handler.clone();
+            b.tile_handler(g, &handler, true);
+            part.refreshed(b, (a, i), g);
+        }
+    }
+    fn casted(&self, b: &mut B, a: &AbilityRef, g: Grid, n: i32) {
         for (i, part) in self.listeners.iter().enumerate() {
             part.casted(b, (a, i), g);
         }
         self.show(b, a, g, n);
-        new
     }
     /// _HoldCastedEffectOnTile 30432C8, for a tile that was cast on `n` times.
     fn show(&self, b: &mut B, a: &AbilityRef, g: Grid, n: i32) {
@@ -461,11 +516,12 @@ impl Attach {
         let index = b.game().unwrap().run.effects.clone().unwrap();
         let key = index.replaced(b, &setting.key, Some(owner));
         // A buff that a listener gives can have ended all this.
-        let mut casts = b.ability_mut(a).own.get_mut::<Live>().casts.iter_mut();
-        let Some(cast) = casts.find(|c| c.g == g) else {
+        if casted_times(b, a, g).is_none() {
             return;
-        };
-        let old = cast.effect.replace((key.into(), setting.end.clone()));
+        }
+        let effects = &mut b.ability_mut(a).own.get_mut::<Live>().effects;
+        let old = effects.get(&g).cloned();
+        effects.set(g, (key.into(), setting.end.clone()));
         let same = old.as_ref().is_some_and(|(k, _)| k == key);
         if let Some((old, _)) = old.filter(|_| !same) {
             b.release_tile_effect(g, &old, a);
