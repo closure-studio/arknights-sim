@@ -1647,6 +1647,14 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     #[cfg(test)]
     ("Registered", Shaped(projectile::hit)),
     ("ScaleableHitBehaviour", Shaped(projectile::scaled)),
+    ("PhenxiS2Behaviour", Acts(super::projectile::phenxi::read)),
+    ("Yato2S2Behaviour", Acts(projectile::yato)),
+    ("NarantS2Movement", Acts(projectile::narant_s2)),
+    ("NarantS2HitBehaviour", Shaped(projectile::narant_hit)),
+    ("NarantS3Movement", Acts(projectile::narant_s3)),
+    ("ClemntS2Behaviour", Acts(projectile::clemnt)),
+    // 2EB0550: its clock only plays a sound.
+    ("PeriodicAudioSignalBehaviour", Shown),
     (
         "ScatteredProjectileHitBehaviour",
         Acts(projectile::scattered),
