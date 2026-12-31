@@ -280,6 +280,76 @@ fn a2_finish_buffs_of_every_enemy_by_id_respects_source_and_missing_source() {
     assert_eq!(off.collect::<Vec<_>>(), newest_first);
 }
 
+/// 333995C and 333958C walk UnitManager.enemies and characters, which are tables of a side (2BD44BC), and their
+/// enumerator counts down (8DB7CC4).
+#[test]
+fn finishing_the_buffs_of_every_unit_begins_with_the_last_one_of_its_side() {
+    let enemies = node(
+        "angel2_t_2[cleaner]",
+        "FinishBuffsOfEveryEnemyById",
+        "_checkBuffSource",
+    );
+    let characters = node(
+        "enemy_murad_passive_buff",
+        "FinishBuffsOfEveryCharacterById",
+        "_checkBuffSource",
+    );
+    let switch = load(json!([{
+        "$type": "Torappu.Battle.Action.Nodes+SwitchSide, Assembly-CSharp",
+        "_targetType": "TARGET",
+        "_sideType": "ALLY",
+        "_alwaysShowEnemyHp": false,
+        "_markEnemyKilled": false,
+    }]))
+    .unwrap();
+    let (mut b, id, other, mut s) = owner();
+    let first = moving_enemy(&mut b);
+    let second = loop {
+        if let Some((e, _)) = b.enemies().find(|(e, _)| *e != first) {
+            break e;
+        }
+        assert!(b.fixed_frame_cnt() < 1500);
+        b.on_tick(|_, _| {});
+    };
+    let ended = |b: &Battle, list, s: &Snapshot| {
+        let mut b = b.clone();
+        let mut known = Vec::new();
+        for unit in [id, other, first, second] {
+            for key in [
+                "angel2_t_1[target][mark]",
+                "enemy_murad_check_appear[sp_recover]",
+            ] {
+                let mark = crate::engine::Buff {
+                    key: key.into(),
+                    lifetime: None,
+                    modifiers: vec![],
+                    flags: vec![],
+                };
+                b.add_buff(unit, Some(id), mark).unwrap().unwrap();
+            }
+            known.push((b.instance_uid(unit), unit));
+        }
+        let start = b.trace().unwrap().len();
+        assert!(b.run_actions(list, None, BUFF, &mut s.clone()));
+        let rows = b.trace().unwrap()[start..].iter();
+        rows.filter_map(|row| match row.event {
+            crate::trace::Event::BuffOff { uid, .. } => known
+                .iter()
+                .find(|(own, _)| *own == uid)
+                .map(|(_, unit)| *unit),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(ended(&b, &enemies, &s), [second, first]);
+    assert_eq!(ended(&b, &characters, &s), [other, id]);
+    s.target = Some(first);
+    let board = b.boards.insert(Blackboard::default());
+    assert!(b.run_actions(&switch, Some(&board), BUFF, &mut s));
+    assert_eq!(ended(&b, &enemies, &s), [second]);
+    assert_eq!(ended(&b, &characters, &s), [first, other, id]);
+}
+
 #[test]
 fn a2_check_source_projectile_key_matches_only_the_configured_key() {
     use crate::engine::projectile::{Launch, Origin};

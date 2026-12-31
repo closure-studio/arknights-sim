@@ -3,7 +3,7 @@ use super::{BuffKey, Site, flag, optional_key, target};
 use crate::engine::BattleController;
 use crate::engine::action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::entity::Flag;
+use crate::entity::{BattleSide, Flag};
 use crate::read::{Fields, Object, Result, Unused};
 
 /// Which buffs with its key a FinishBuffsById ends, and how.
@@ -24,9 +24,9 @@ enum Takes {
 enum Scope {
     One(ActionTargetType, bool),
     Blockee(ActionTargetType, bool),
-    /// Every Character in UnitManager order (333958C).
+    /// UnitManager.characters: whoever is on the side of the operators (333958C).
     Characters,
-    /// Every Enemy in UnitManager order (333995C).
+    /// UnitManager.enemies: whoever is on the side of the enemies (333995C).
     Enemies,
 }
 
@@ -249,11 +249,12 @@ impl ActionNode for FinishBuffsById {
                 }
             }
             Scope::Characters | Scope::Enemies => {
-                let units = battle
-                    .tables()
-                    .of_type(matches!(self.scope, Scope::Enemies))
-                    .to_vec();
+                let side = match self.scope {
+                    Scope::Enemies => BattleSide::Enemy,
+                    _ => BattleSide::Ally,
+                };
                 // UnorderedArray.Enumerator.MoveNext 8DB7CC4 begins with the last one.
+                let units = battle.tables().of_side(side).to_vec();
                 // 333974C / 3339B1C: a missing source stops or skips every unit and still succeeds.
                 for id in units.into_iter().rev() {
                     if !remove(battle, id) {
