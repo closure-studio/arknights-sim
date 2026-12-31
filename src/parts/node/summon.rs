@@ -16,11 +16,13 @@ use std::sync::Arc;
 
 mod spawn_token_on_range_tile;
 mod spawn_token_on_target_tile;
+mod spawn_token_on_tile_by_blackboard;
 mod summon_enemies_on_attack_range;
 pub(in crate::parts) use spawn_token_on_range_tile::read as spawn_range;
 pub(in crate::parts) use spawn_token_on_target_tile::{
     conditional as conditional_token, read as spawn_token,
 };
+pub(in crate::parts) use spawn_token_on_tile_by_blackboard::read as spawn_by_board;
 pub(in crate::parts) use summon_enemies_on_attack_range::read as attack_range;
 
 type Part = Result<Box<dyn ActionNode>>;

@@ -629,6 +629,18 @@ pub(in crate::parts) fn wall_bottom(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     };
     r.movement(kind)
 }
+pub(in crate::parts) fn edges(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::edges::Edges {
+        base: r.advanced()?,
+        rightwards: r.truth("_isLeftToRight")?,
+        adjustable: r.truth("_overrideMovementAdjustable")?,
+    };
+    r.movement(kind)
+}
+pub(in crate::parts) fn on_new_tiles(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let shot = r.launched("_projectileKey")?;
+    Ok(Arc::new(selector::OnNewTiles(shot)))
+}
 pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.flags(Projectiles, &[("_useEightWaysDirection", 0)]);
     let height = if r.truth("_withinAbilityRange")? {

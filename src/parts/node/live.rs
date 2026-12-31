@@ -134,7 +134,7 @@ pub(in crate::parts) fn add_tile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
         from: o.word("_additionKey")?,
     }))
 }
-fn action_tile(
+pub(super) fn action_tile(
     b: &B,
     s: &Snapshot,
     who: Target,

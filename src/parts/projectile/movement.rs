@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod curves;
 pub(super) use curves::{BouncedCurve, Brigid};
+pub(super) mod edges;
 pub(super) mod farthest;
 pub(super) mod grid;
 pub(crate) mod grouped;
