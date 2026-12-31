@@ -1215,7 +1215,7 @@ impl ActionNode for OnFoundTiles {
         };
         // 336E1F4: a selector of units is none here.
         let selector = b.ability_selector(&ability);
-        let Some(selector) = selector.filter(|own| b.selector(own).class.finds_tiles()) else {
+        let Some(selector) = selector.filter(|own| b.selector(own).class.is_tile_selector()) else {
             return false;
         };
         let mut spawned = false;
