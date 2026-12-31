@@ -1136,6 +1136,7 @@ pub(super) const CARD_QUERIES: &[(&str, &str, &str)] = &[
         "SharedValue { key: \"aglna2_respawn\", value: 0.0, value_key: \"value\"",
     ),
     ("CrossTileRange", "enemy/enemy_2157_shadvr", "Cross {"),
+    ("InfiniteLineRange", "skill/skchr_yu_3", "Line {"),
     (
         "CrossTileRangeWithDist",
         "enemy/enemy_10258_dsjccs",
@@ -1248,6 +1249,7 @@ const BUILT: &[(&str, &str)] = &[
     ("SequenceEffectBehaviour", "Shown"),
     ("StopWithAnimBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
+    ("WangStoneHitBehaviour", "StoneHit"),
     ("Thorn2S2AdvancedMovement", "Movement/Thorn2S2"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
     ("TokenRelayAudioBehaviour", "Shown"),
@@ -1451,6 +1453,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_leizi",
         "projectile_chr_lemuen_s2",
         "projectile_portlexi",
+        "projectile_chr_wang_stone1_logic",
         "projectile_angel",
         "projectile_chr_archet_s1",
         "projectile_chr_archet_s1_2",
@@ -1847,20 +1850,11 @@ fn a_delayed_main_effect_requires_draw_free_actions() {
 #[test]
 fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
     let mut own = Shipped::open();
-    // Neighbours and a range that come with P6.
-    let (logos, yu) = (AssetKind::Character, AssetKind::Skill);
+    // A neighbour that comes with P6.
+    let logos = AssetKind::Character;
     let thorn = "thorn2_equip_1_1_p1";
     // Its buff still requires FilterAbilityFamily and InterruptAbility.
     own.drop(logos, "char_4133_logos", "BuffDuringCastingFixed");
-    own.change(yu, "skchr_yu_3", |_, record| {
-        for part in record
-            .iter_mut()
-            .filter(|part| part[1] == "Torappu.Battle.InfiniteLineRange")
-        {
-            part[1] = json!("Torappu.Battle.EmptyRange");
-            part[2].as_array_mut().unwrap().truncate(5);
-        }
-    });
     for (kind, key, class, found) in [
         (
             AssetKind::Enemy,
@@ -1869,13 +1863,13 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             "class: Rotating {",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_chyue_3",
             "RangedAttack",
             "class: Ranged { base: BasicAttack",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_kroos_1",
             "MultiRangedAttack",
             "kind: Several { later: [], last: None, mounts: [], first_places: false }",
@@ -1887,19 +1881,19 @@ fn the_abilities_for_projectiles_come_out_of_shipped_prefabs() {
             "class: Eliminate(",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_logos_3",
             "ProjectileAuraAbility",
             "class: ProjectileAura(Check { graphic_exclude: false, side: 2,",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_logos_3",
             "ProjectileAuraAbility",
             "behaviours: [MoveScale(1.0)]",
         ),
         (
-            yu,
+            AssetKind::Skill,
             "skchr_yu_3",
             "ProjectileAuraAbility",
             "behaviours: [ProbEliminate { on_enter: true }]",

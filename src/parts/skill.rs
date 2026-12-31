@@ -13,7 +13,7 @@ mod ulpia;
 use crate::read::{Fields, Log, Result, Rule::Skills, Unused};
 use crate::stage::SkillType;
 pub(crate) use ammo::Ammunition;
-pub(super) use ammo::{AmmoChange, ammo, burst};
+pub(super) use ammo::{AmmoChange, ammo, burst, counter, stones};
 use std::sync::Arc;
 pub(super) use ulpia::{leaving, ulpia};
 

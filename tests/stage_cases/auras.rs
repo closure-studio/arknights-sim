@@ -391,9 +391,9 @@ fn an_aura_that_no_run_executes_is_refused_by_its_field() {
         let host = host(r);
         let mut ranges = r.as_array_mut().unwrap().iter_mut();
         let own = ranges.find(|o| o[1] == BOX && o[2][0][1] == host);
-        own.unwrap()[1] = json!("Torappu.Battle.InfiniteLineRange");
+        own.unwrap()[1] = json!("Torappu.Battle.HollowInfiniteLineRange");
     };
-    refused(&edit, "InfiniteLineRange");
+    refused(&edit, "HollowInfiniteLineRange");
     let edit = |r: &mut Value| {
         let host = host(r);
         let objects = r.as_array_mut().unwrap().iter_mut();

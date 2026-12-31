@@ -16,6 +16,8 @@ mod continuous;
 pub(in crate::parts) use continuous::continuous;
 mod foam;
 pub(in crate::parts) use foam::foam;
+mod line;
+pub(in crate::parts) use line::line;
 mod polygon;
 pub(in crate::parts) use polygon::{enclose, polygon};
 

@@ -222,7 +222,7 @@ impl AnimationPlan {
         }
         let clips = &model.animations;
         p.judge(log, key, "animations.", |f| {
-            let mut used = BTreeSet::new();
+            let (mut used, mut timed) = (BTreeSet::new(), BTreeSet::new());
             let check = |from: &str, to: &str, mounts: &[MountKind], pose: bool| {
                 clips.check_timing(f, to, mounts, self.required.contains(from), pose);
             };
@@ -240,6 +240,7 @@ impl AnimationPlan {
                     if let Some(to) = hook.map_or(Some(name), |h| h.key(name)) {
                         used.insert(to);
                         if self.emitted.contains(name) {
+                            timed.insert(to);
                             check(name, to, &self.mounts[name], false);
                         }
                     }
@@ -261,6 +262,9 @@ impl AnimationPlan {
                             check(from, to, mounts.map_or(&[][..], Vec::as_slice), pose);
                         }
                         used.insert(to.as_str());
+                        if self.emitted.contains(from.as_str()) {
+                            timed.insert(to.as_str());
+                        }
                     }
                     // Overwriting also exposes keys which used to be replaced.
                     if change.overwrite {
@@ -274,11 +278,14 @@ impl AnimationPlan {
                                 check(from, from, mounts, false);
                             }
                             used.insert(from.as_str());
+                            if self.emitted.contains(from.as_str()) {
+                                timed.insert(from.as_str());
+                            }
                         }
                     }
                 }
             }
-            clips.check_mixes(f, used.into_iter());
+            clips.check_timed_mixes(f, used.into_iter(), &timed);
             Ok(())
         })
     }
@@ -1794,6 +1801,7 @@ impl PrefabData {
             }
             let mut pending: Vec<_> = mode.attack.into_iter().chain(mode.combat).collect();
             let mut seen = BTreeSet::new();
+            let mut timed = BTreeSet::new();
             while let Some(ComponentKey(index)) = pending.pop() {
                 if !seen.insert(index) {
                     continue;
@@ -1823,13 +1831,16 @@ impl PrefabData {
                         for hook in mode.animations.iter().filter(|h| h.when.is_some()) {
                             if let Some(to) = hook.key(key) {
                                 clips.check_timing(f, to, &mounts, required, false);
+                                timed.insert(to.to_owned());
                             }
                         }
                         clips.check_timing(f, &name, &mounts, required, false);
+                        timed.insert(name);
                     }
                 }
             }
-            clips.check_mixes(f, used.iter().map(String::as_str));
+            let timed = timed.iter().map(String::as_str).collect();
+            clips.check_timed_mixes(f, used.iter().map(String::as_str), &timed);
             Ok(())
         })
     }

@@ -1120,6 +1120,25 @@ pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
 }
+/// WangStoneHitBehaviour, whose effect only shows.
+pub(in crate::parts) fn stone(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.ignore(Unused::Battle, &["_triggeredEffect"]);
+    let own = r.choice(false)?;
+    // 2ECCD34 asks its base, which no stone tells to wait for the end of its flight.
+    let rule = Projectiles("require a stone that checks on its clock");
+    r.check(!own.on_reach, "_onlyCheckHitWhenReachTarget", rule);
+    let rule = Projectiles("require a stone that checks on its clock");
+    r.check(!own.on_stop, "_onlyCheckHitWhenStop", rule);
+    Ok(Arc::new(selector::stone::StoneHit {
+        own,
+        bursts: [
+            r.search("_explodeSelector", false)?,
+            r.search("_extraExplodeSelector", false)?,
+            r.search("_combineExplodeSelector", false)?,
+        ],
+        on_root: r.truth("_checkTargetRootTile")?,
+    }))
+}
 pub(in crate::parts) fn distance_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let interval = crate::parts::card::fixed(r, "_distanceInterval")?;
     let most = crate::parts::card::fixed(r, "_distanceMax")?;

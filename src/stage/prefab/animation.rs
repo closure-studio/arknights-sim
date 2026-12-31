@@ -404,10 +404,11 @@ impl Animations {
         } else {
             count
         };
+        let opens = self.opens(to);
         for face in &target[..targets] {
             // 93FB29C/368: the previous clip times the handoff, not the queued pose. 2704100 leaves the clock of
             // a zero-length loop alone.
-            if !valid(face, looping)
+            if !valid(face, looping && !opens)
                 || (face.duration? == 0. && (count != 1 || !face.events.is_empty()))
             {
                 return None;
@@ -424,6 +425,16 @@ impl Animations {
             return None;
         }
         Some([from, to, via])
+    }
+    /// 27054A8: a queued clip starts with no marker passed, so that one at zero goes off in its first update
+    /// (27044BC), and a loop clears it at each turn (2704168). A turn of the unit finds the same marker.
+    fn opens(&self, name: &str) -> bool {
+        let count = self.face_count();
+        self.clips.get(name).is_some_and(|faces| {
+            faces[..count]
+                .iter()
+                .all(|face| face.events == [(0., Marker::Attack)])
+        })
     }
     // 26BBA48–AC8, 93FB388: a silent handoff between identical fixed poses needs no
     // guessed delay. Neither intermediate name may itself select a following mix.
@@ -450,6 +461,15 @@ impl Animations {
     }
 
     pub(super) fn check_mixes<'a>(&self, f: &Faults<'_>, keys: impl Iterator<Item = &'a str>) {
+        self.check_timed_mixes(f, keys, &BTreeSet::new());
+    }
+    /// `timed` are the keys that an ability waits for: how it times a queued loop is not verified.
+    pub(super) fn check_timed_mixes<'a>(
+        &self,
+        f: &Faults<'_>,
+        keys: impl Iterator<Item = &'a str>,
+        timed: &BTreeSet<&str>,
+    ) {
         let name = |key| {
             let row = self.rows.get(key)?;
             if row.is_none() {
@@ -462,6 +482,11 @@ impl Animations {
         };
         let played: BTreeSet<_> = keys.filter_map(name).collect();
         let plays = |name: &Option<String>| name.as_ref().is_none_or(|n| played.contains(n));
+        let loops = |key: &str| {
+            let row = self.rows.get(key)?.as_ref()?;
+            (row.looping && self.opens(&row.name)).then_some(&row.name)
+        };
+        let timed: BTreeSet<_> = timed.iter().filter_map(|key| loops(key)).collect();
         // 26BBA24/26BBAAC: silent transitions on a fixed body affect neither markers nor mounts.
         let silent = |key: &String| {
             self.clips.get(key).is_some_and(|faces| {
@@ -470,7 +495,8 @@ impl Animations {
         };
         let mixed = self.mixes.iter().any(|mix| {
             mix.pair.iter().all(plays)
-                && self.transition(mix).is_none()
+                && (self.transition(mix).is_none()
+                    || mix.pair[1].as_ref().is_some_and(|to| timed.contains(to)))
                 && !self.fixed_mix(mix)
                 && !(self.local_spine
                     && mix.between.as_ref().is_some_and(silent)
@@ -1687,6 +1713,43 @@ fn b2_front_intro_needs_the_front_idles_mounts_even_when_the_back_has_fewer() {
         .mounts
         .remove(&MountKind(5));
     assert!(check(a).is_err());
+}
+
+/// Skill_3_Loop, which the third skill of phatm2 stands in, has its marker at zero, where the baked clock finds it
+/// in the first update after Skill_3_Begin.
+#[test]
+fn phatm2_queues_a_loop_that_opens_with_its_marker() {
+    let p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let key = "char_1042_phatm2";
+    let log = Log::default();
+    let record = p.entry(AssetKind::Character, key).unwrap();
+    let value = p.value(&log, AssetKind::Character, key).unwrap().unwrap();
+    let (Part::Unit(mut unit), _) = p
+        .decode(&log, AssetKind::Character, key, record, value, None)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let a = &mut unit.animations;
+    let check = |a: &Animations, timed: &[&str]| {
+        Faults::read(|f| {
+            let timed = timed.iter().copied().collect();
+            a.check_timed_mixes(f, ["Idle", "Skill_3_Loop"].into_iter(), &timed);
+            Ok(())
+        })
+    };
+    check(a, &["Idle"]).unwrap();
+    // An ability that waits for the marker, a marker of one face alone, and a later one.
+    assert!(check(a, &["Skill_3_Loop"]).is_err());
+    let back = std::mem::take(&mut a.clips.get_mut("Skill_3_Loop").unwrap()[1].events);
+    assert!(check(a, &[]).is_err());
+    let faces = a.clips.get_mut("Skill_3_Loop").unwrap();
+    faces[1].events = back;
+    check(a, &[]).unwrap();
+    for face in &mut a.clips.get_mut("Skill_3_Loop").unwrap()[..2] {
+        face.events[0].0 = 1.;
+    }
+    assert!(check(a, &[]).is_err());
 }
 
 #[test]
