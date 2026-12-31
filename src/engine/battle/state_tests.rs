@@ -85,6 +85,32 @@ fn a_machine_that_has_stopped_takes_no_request() {
     assert!(!b.alive_or_reborn(id) && b.unit(id).has_hp());
 }
 
+/// 462C1DC, 2B9066C.
+#[test]
+fn a_machine_that_starts_again_forgets_how_long_its_states_protect() {
+    for (restarts, held) in [(false, true), (true, false)] {
+        let (mut b, id) = hound();
+        b.request_state(id, EnemyState::Frozen as i32);
+        b.protect_unbalance(id);
+        let enemy = b.enemy_mut(id);
+        enemy.hanging = true;
+        (enemy.blink.distance, enemy.blink.place, enemy.blink.direct) = (2., (1., 1.), true);
+        if restarts {
+            b.restart_state(id);
+        }
+        assert_eq!(state(&b, id), EnemyState::Frozen as i32);
+        let enemy = b.enemy(id);
+        assert_eq!(
+            (enemy.hanging, enemy.forced.until > Fp::from(0)),
+            (held, held)
+        );
+        assert_eq!(
+            (enemy.blink.distance, enemy.blink.direct),
+            (if held { 2. } else { 0. }, true)
+        );
+    }
+}
+
 /// CheckSwitchOut of each state: where a unit can go while the flag of its state holds, and anywhere once that
 /// has gone. None leaves DEAD or REACH_EXIT.
 #[test]

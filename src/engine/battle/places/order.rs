@@ -14,6 +14,8 @@ pub(super) struct Pose {
     pub at: [f32; 3],
     pub facing: Vec2,
     pub tilt: Vec2,
+    /// How far its x axis goes up beside that, seen from `facing`.
+    pub slant: f32,
 }
 
 impl Pose {
@@ -26,6 +28,7 @@ impl Pose {
             || (self.facing.1 - other.facing.1).abs() > EPS
             || (self.tilt.0 - other.tilt.0).abs() > EPS
             || (self.tilt.1 - other.tilt.1).abs() > EPS
+            || (self.slant - other.slant).abs() > EPS
     }
 }
 
@@ -67,10 +70,10 @@ impl Proxy {
         let (w, h) = match self.shape {
             Shape::Circle { radius, .. } => (radius, radius),
             Shape::Box { size: (w, h), .. } => {
-                let (c, s) = self.pose.facing;
+                let ((c, s), k) = (self.pose.facing, self.slope());
                 (
-                    (c.abs() * w + s.abs() * h) * 0.5 + SKIN,
-                    (s.abs() * w + c.abs() * h) * 0.5 + SKIN,
+                    ((c - s * k).abs() * w + s.abs() * h) * 0.5 + SKIN,
+                    ((s + c * k).abs() * w + c.abs() * h) * 0.5 + SKIN,
                 )
             }
         };
@@ -79,7 +82,43 @@ impl Proxy {
             upper: (x + w, y + h),
         }
     }
+    /// By how much its box rises along its width.
+    fn slope(&self) -> f32 {
+        if self.pose.slant == 0. || self.pose.tilt.0 == 0. {
+            return 0.;
+        }
+        self.pose.slant / self.pose.tilt.0
+    }
+    /// 5736D8: a box gets no shape if fewer than three corners are left.
+    fn is_flat(&self) -> bool {
+        let Shape::Box { size: (w, h), .. } = self.shape else {
+            return false;
+        };
+        let k = self.slope();
+        w <= 0. || w * w * (1. + k * k) < WELD || h * h < WELD
+    }
+    /// BoxCollider2D 579EC4: its corners by the x and y rows of the matrix (579F54-579FA4), against the clock, and
+    /// its skin.
+    fn hull(&self) -> (Vec<Vec2>, f32) {
+        let (x, y) = self.center();
+        let (w, h) = match self.shape {
+            Shape::Circle { radius, .. } => return (vec![(x, y)], radius),
+            Shape::Box { size: (w, h), .. } => (w * 0.5, h * 0.5),
+        };
+        let ((c, s), k) = (self.pose.facing, self.slope());
+        let (a, b) = ((w * (c - s * k), w * (s + c * k)), (-s * h, c * h));
+        let corners = [(1., -1.), (1., 1.), (-1., 1.), (-1., -1.)];
+        let corners = corners.map(|(i, j)| (x + i * a.0 + j * b.0, y + i * a.1 + j * b.1));
+        (corners.to_vec(), SKIN)
+    }
     fn touches(&self, other: &Self) -> bool {
+        if self.is_flat() || other.is_flat() {
+            return false;
+        }
+        if self.pose.slant != 0. || other.pose.slant != 0. {
+            let ((a, near), (b, far)) = (self.hull(), other.hull());
+            return gap(&a, &b) - (near + far) < 10. * f32::EPSILON;
+        }
         // Prefer the box's frame, or the range's frame for two circles.
         if matches!(self.shape, Shape::Circle { .. })
             && (matches!(other.shape, Shape::Box { .. })
@@ -104,6 +143,43 @@ impl Proxy {
             }
         }
     }
+}
+
+/// b2PolygonShape.Set 58B02C and 5736D8 make one corner of two that are nearer than this (squared).
+const WELD: f32 = 6.25e-6;
+
+/// How far two convex shapes are apart (b2Distance 587738).
+fn gap(a: &[Vec2], b: &[Vec2]) -> f32 {
+    fn edges(of: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+        let next = of.iter().cycle().skip(1);
+        of.iter().zip(next).map(|(&from, &to)| (from, to))
+    }
+    let sub = |a: Vec2, b: Vec2| (a.0 - b.0, a.1 - b.1);
+    let beside = |a: &[Vec2], b: &[Vec2]| {
+        edges(a).any(|(from, to)| {
+            let way = sub(to, from);
+            let right = |&at: &Vec2| way.0 * (at.1 - from.1) - way.1 * (at.0 - from.0) < 0.;
+            b.iter().all(right)
+        })
+    };
+    if !beside(a, b) && !beside(b, a) {
+        return 0.;
+    }
+    let least = |a: &[Vec2], b: &[Vec2]| {
+        let mut least = f32::MAX;
+        for &at in a {
+            for (from, to) in edges(b) {
+                let (way, own) = (sub(to, from), sub(at, from));
+                let long = way.0 * way.0 + way.1 * way.1;
+                let part = (own.0 * way.0 + own.1 * way.1) / long;
+                let part = if long > 0. { part.clamp(0., 1.) } else { 0. };
+                let (x, y) = (own.0 - part * way.0, own.1 - part * way.1);
+                least = least.min((x * x + y * y).sqrt());
+            }
+        }
+        least
+    };
+    least(a, b).min(least(b, a))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -199,6 +275,7 @@ impl Order {
                     at: [0.; 3],
                     facing: (1., 0.),
                     tilt: (1., 1.),
+                    slant: 0.,
                 },
                 layer: if matches!(key, ObstacleKey::Border(_)) {
                     13
@@ -429,7 +506,7 @@ impl Order {
         let Some(old) = self.leaves.get(i).and_then(|l| l.proxy) else {
             return;
         };
-        let shape = shape.tilted(old.pose.tilt);
+        let shape = shape.tilted(old.pose.tilt, old.pose.slant);
         let shape = if shot { old.shot_shape(shape) } else { shape };
         let changed = match (old.shape, shape) {
             // 579E60, 56FB58 and 56E2E0 use different thresholds.
@@ -1091,6 +1168,7 @@ fn a_sleeping_pair_waits_for_a_wake_even_to_leave_the_array() {
             at: [0.; 3],
             facing: (1., 0.),
             tilt: (1., 1.),
+            slant: 0.,
         },
         shape: Shape::Circle {
             center: (0., 0.),
@@ -1166,6 +1244,7 @@ fn contacts_and_pairs_fill_their_own_holes() {
                 at: [0.; 3],
                 facing: (1., 0.),
                 tilt: (1., 1.),
+                slant: 0.,
             },
             shape: Shape::Circle {
                 center: (0., 0.),
@@ -1210,4 +1289,71 @@ fn contacts_and_pairs_fill_their_own_holes() {
     assert_eq!(step(&mut world, [0.; 3]), [3, 2, 1]);
     world.remove(0, true);
     assert!(world.pairs.is_empty() && world.contacts.is_empty());
+}
+
+/// 579F54-579FA4: a flight along (0.6, 0, 0.8), whose x axis the camera leaves at (0.555, -0.721) in the plane.
+#[test]
+fn a_box_that_a_camera_slants_touches_as_the_skewed_one_that_it_is() {
+    let (_, id) = super::super::ability_component_tests::owner();
+    let pose = Pose {
+        at: [0.; 3],
+        facing: (0., -1.),
+        tilt: (0.7206, 0.6),
+        slant: 0.5547,
+    };
+    let long = Shape::Box {
+        center: (0., -0.15),
+        size: (3., 1.3),
+    };
+    let shot = Proxy {
+        pose,
+        shape: long.tilted(pose.tilt, pose.slant),
+        layer: 14,
+        body: Some((id, None)),
+        target: None,
+    };
+    let at = |(x, y): Vec2, shape| Proxy {
+        pose: Pose {
+            at: [x, y, 0.],
+            facing: (1., 0.),
+            tilt: (1., 1.),
+            slant: 0.,
+        },
+        shape,
+        ..shot
+    };
+    let round = |radius| Shape::Circle {
+        center: (0., 0.),
+        radius,
+    };
+    let square = Shape::Box {
+        center: (0., 0.),
+        size: (0.1, 0.1),
+    };
+    // The upper corners are at (-1.312, 1.081) and (-0.532, 1.081), the lower ones at (0.352, -1.081), (1.132, -1.081).
+    for (place, hit) in [
+        ((-0.9, 1.), true),
+        ((0.2, 1.), false),
+        ((0.7, -1.), true),
+        ((-0.4, -1.), false),
+        ((-0.9, 1.2), false),
+        ((0., 0.), true),
+    ] {
+        for shape in [round(0.05), square] {
+            let other = at(place, shape);
+            assert_eq!(shot.touches(&other), hit, "{place:?}");
+            assert_eq!(other.touches(&shot), hit, "{place:?}");
+            let meets = shot.bounds((0., 0.)).overlaps(&other.bounds((0., 0.)));
+            assert!(meets || !hit);
+        }
+    }
+    let Bounds { lower, upper } = shot.bounds((0., 0.));
+    for (own, right) in [(lower, (-1.322, -1.091)), (upper, (1.142, 1.091))] {
+        assert!(within(own, right, 0.001), "{own:?}");
+    }
+    // 5736D8: straight at the camera's plane nothing of it is left.
+    let mut flat = shot;
+    flat.pose.tilt.1 = 0.;
+    flat.shape = long.tilted(flat.pose.tilt, flat.pose.slant);
+    assert!(!flat.touches(&at((0., 0.), round(0.5))));
 }

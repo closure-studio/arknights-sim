@@ -886,7 +886,11 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
     // Another class is not run as a plain search or range.
     for (class, other, place) in [
         (SECONDARY, "ArkDexAdvancedSelector", "selector"),
-        (BOX, "InfiniteLineRange", "selector.InfiniteLineRange"),
+        (
+            BOX,
+            "HollowInfiniteLineRange",
+            "selector.HollowInfiniteLineRange",
+        ),
         (
             TRIGGER,
             "LegionFindLibraryCardTrigger",

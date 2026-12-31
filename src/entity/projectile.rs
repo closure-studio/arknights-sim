@@ -187,10 +187,10 @@ pub(crate) struct Projectile {
     /// m_targetsAlreadyHit: until when each is not hit again; below zero is for good.
     pub hits: Vec<(ObjectPtr, Fp)>,
     pub position: [f32; 3],
-    /// Where the x axis of its body points, a unit vector of the plane.
+    /// Square to its flight in the plane, a unit vector: where the x axis of its body points.
     pub facing: Vec2,
-    /// Projected length of the local x axis (camera-facing roll).
-    pub across: f32,
+    /// What is left of that axis in the plane, seen from `facing`: all of it unless a camera turns the body.
+    pub across: Vec2,
     /// How much of the y axis of its body is left in the plane.
     pub tilt: f32,
     /// Its object, on which its waits run while it is active.

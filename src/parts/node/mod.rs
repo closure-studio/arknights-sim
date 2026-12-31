@@ -10,6 +10,7 @@ pub(super) mod aoe_from_projectile;
 pub(super) mod aphris;
 pub(super) mod b1;
 pub(super) mod b2;
+pub(super) mod b3;
 pub(super) mod b5;
 pub(super) mod buff;
 pub(super) mod calculation;
@@ -29,7 +30,7 @@ pub(super) mod enemy;
 pub(super) mod enemy_facing;
 pub(super) mod envs;
 #[cfg(test)]
-mod event_tests;
+pub(in crate::parts) mod event_tests;
 pub(super) mod filter_tile_blackboard;
 pub(super) mod finish;
 #[cfg(test)]
@@ -121,6 +122,8 @@ pub(crate) enum Preprocess {
     Projectile,
     /// The own list of a projectile that does not preprocess it (322387C).
     Own,
+    /// The SPELL_ON list of an ability that aims (3015A8C): it runs once for each target of the spell.
+    Aimed,
 }
 
 impl Preprocess {
@@ -144,7 +147,7 @@ pub(crate) struct Site<'a, 't> {
     names: &'a [(&'a str, Subject)],
     /// RegisterActions 29E65BC and PreprocessActionsForProjectile 268BC30 visit only direct entries.
     preprocess: Preprocess,
-    /// A target supplied by ForEachTargetInRange; its nested hits have no launch preprocessing.
+    /// A target supplied by ForEachTargetInRange or the spell; its nested hits have no launch preprocessing.
     pub(super) per_target: bool,
     t: &'a mut Templates<'t>,
 }
@@ -402,7 +405,7 @@ impl<'a> Templates<'a> {
         let mut site = Site {
             event: BuffEvent::AbilitySpellOn,
             preprocess,
-            per_target: false,
+            per_target: preprocess == Preprocess::Aimed,
             to: Subject { own: true },
             board,
             user,
@@ -711,6 +714,13 @@ fn read_node(mut node: Object<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn Ac
     let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
     buff::check_key_write(&node, short)?;
     let read = read(&mut node, site)?;
+    // A property without a setter: the class decides it, whatever the file says.
+    if let Some(own) = node.optional("allowedSource") {
+        own.require(
+            own.string()? == "ALL" && read.allowed_source() == crate::engine::action::ALL,
+            Data("require the allowed source of the class"),
+        )?;
+    }
     node.close();
     Ok(read)
 }

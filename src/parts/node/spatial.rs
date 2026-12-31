@@ -42,7 +42,12 @@ enum TileKeys {
 #[derive(Debug)]
 enum Spatial {
     RootTile(Target, bool, TileKeys),
-    AttackRange,
+    AttackRange {
+        from: Target,
+        to: Target,
+        host: bool,
+        overlap: bool,
+    },
     RootInAttackRange(Target, Target),
     HitRange(Target, Option<Target>),
     FaceTo(Target, Target, bool),
@@ -188,17 +193,12 @@ pub(in crate::parts) fn root_in_attack_range(o: &mut Object<'_>, _: &mut Site<'_
 }
 
 pub(in crate::parts) fn attack_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    super::require(
-        o,
-        Data,
-        super::wants! {
-            "_sourceType": "\"BUFF_SOURCE\"",
-            "_targetType": "\"BUFF_OWNER\"",
-            "_useSourceHost": "false",
-            "_useOverlap": "true",
-        },
-    );
-    Ok(Box::new(Spatial::AttackRange))
+    Ok(Box::new(Spatial::AttackRange {
+        from: target(o, "_sourceType")?,
+        to: target(o, "_targetType")?,
+        host: o.bool("_useSourceHost")?,
+        overlap: o.bool("_useOverlap")?,
+    }))
 }
 
 pub(in crate::parts) fn hit_range(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -624,13 +624,28 @@ impl ActionNode for Spatial {
                 b.root_tile(owner).is_some_and(|tile| tiles.contains(&tile))
             }
             // 32E7A80 / 32E8240: use the mode's geometry and options, not the selector's validator or count.
-            Self::AttackRange => {
-                let (Some(from), Some(to)) = (
-                    b.action_target(s, Target::BuffSource),
-                    b.action_target(s, Target::BuffOwner),
-                ) else {
+            Self::AttackRange {
+                from,
+                to,
+                host,
+                overlap,
+            } => {
+                let from = b.action_target(s, *from);
+                // 32E7CF0-32E7D14: with the host the source must be a token that has one.
+                let from = if *host {
+                    from.and_then(|id| b.fetch_host(id))
+                } else {
+                    from
+                };
+                let (Some(from), Some(to)) = (from, b.action_target(s, *to)) else {
                     return false;
                 };
+                if !overlap {
+                    // 32E80C8: where the target stands, without the options of the selector.
+                    return b
+                        .mode_selector(from)
+                        .is_some_and(|sel| b.selector_holds(&sel, to));
+                }
                 let (Some(owner), Some(other)) = (b.any_unit(from), b.any_unit(to)) else {
                     return false;
                 };

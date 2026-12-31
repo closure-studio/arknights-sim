@@ -471,6 +471,18 @@ impl Enemy {
         })
     }
 
+    /// Enemy.States.Blackboard.OnReset 2B9066C, which leaves m_blinkPosDirectly and its tile.
+    pub(crate) fn reset_states(&mut self) {
+        self.forced.until = Fp::from(0);
+        self.hanging = false;
+        self.blink = Blink {
+            direct: self.blink.direct,
+            tile: self.blink.tile,
+            running: self.blink.running,
+            ..Default::default()
+        };
+    }
+
     pub(crate) fn foot_offset(&self) -> (f32, f32) {
         self.steering.foot_offset
     }
