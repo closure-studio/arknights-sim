@@ -10,6 +10,7 @@ use crate::entity::{AbilityPtr, AbilityRef, Assignment, Dictionary, States};
 use crate::sort::legacy_sort;
 use std::sync::Arc;
 
+pub(crate) mod non_physics;
 pub(crate) mod tiles;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
