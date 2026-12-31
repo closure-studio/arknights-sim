@@ -1816,6 +1816,66 @@ fn basic_options(side: u8, motion: (bool, bool), category: i32) -> OptionsData {
     }
 }
 
+#[derive(Debug)]
+struct Empgrd {
+    recorder: String,
+    low: Option<String>,
+    limit: usize,
+}
+
+pub(in crate::parts) fn empgrd(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Empgrd {
+        recorder: f.word("_damageRecorderBuffKey")?.unwrap_or_default(),
+        low: f.word("_lowPriorityBuffKey")?,
+        limit: f.whole("_maxTargetNum")?.max(0) as usize,
+    }))
+}
+
+impl SelectorClass for Empgrd {
+    // 2B221F4–2B2238C. The cap only applies with a recorder (2B2268C).
+    fn read_board(&self, _: &Blackboard) -> Given {
+        Given {
+            most: MOST as usize,
+            options: Some(Arc::new(basic_options(2, (true, true), 1))),
+            ratios: (None, None),
+        }
+    }
+
+    // 2B22390, 2B22750, 2B2288C, comparator 2B22A08.
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        let Some(owner) = b.selector(s).owner.lock(b) else {
+            return;
+        };
+        if found.is_empty() {
+            found.push(owner);
+            return;
+        }
+        if !b.is_enemy(owner) {
+            return;
+        }
+        let Some(buff) = b.enabled_buffs(owner, &self.recorder, By::Anyone).next() else {
+            return;
+        };
+        let board = b.unit(owner).buffs.board(buff.uid);
+        found.sort_by_key(|&id| {
+            let low = self
+                .low
+                .as_ref()
+                .is_some_and(|key| b.enabled_buffs(id, key, By::Anyone).next().is_some());
+            let damage = if b.is_character(id) {
+                b.fp(board, &b.instance_uid(id).to_string(), 0.)
+            } else {
+                Fp::default()
+            };
+            (
+                low,
+                std::cmp::Reverse((damage, b.unit(id).taunt(), b.hatred(id))),
+            )
+        });
+        found.truncate(self.limit);
+    }
+}
+
 /// NearestRangeSelector: those nearest to where it searches.
 #[derive(Debug)]
 struct Nearest {

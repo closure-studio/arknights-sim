@@ -77,7 +77,7 @@ impl Hit {
         }
     }
     /// 2EABCD0.
-    fn deal(&self, b: &mut BattleController, me: PartRef, target: InstanceId) {
+    pub(super) fn deal(&self, b: &mut BattleController, me: PartRef, target: InstanceId) {
         let id = me.projectile;
         let trace = b.shot_target(id) == Some(target);
         let flies = || b.is_character(target) && b.block_mode(target) == MotionMode::Fly;

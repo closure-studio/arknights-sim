@@ -343,6 +343,15 @@ pub(in crate::parts) fn unblocked(b: &mut BattleController, id: InstanceId, _: &
     by_hatred(b, id, Fp::from(i32::from(b.in_combat(id))))
 }
 
+/// HATRED_DES_BLOCKED_FIRST 2B06D18: the opposite of 22.
+pub(in crate::parts) fn blocked_first(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, Fp::from(i32::from(!b.in_combat(id))))
+}
+
 pub(in crate::parts) fn elite(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     let preferred = b.is_enemy(id) && matches!(b.enemy(id).level_type, 1 | 2);
     by_hatred(b, id, Fp::from(i32::from(!preferred)))

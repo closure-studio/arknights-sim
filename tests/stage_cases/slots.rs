@@ -1258,13 +1258,10 @@ fn a_kind_of_damage_that_no_formula_covers_is_refused_by_name() {
         assert_eq!(edit("_damageType", own), None);
         assert_eq!(edit("_damageType", 3), None);
         assert_eq!(edit("_damageType", 4), None);
+        assert_eq!(edit("_damageType", 5), None);
         assert_eq!(edit("_elementDamageType", 1), None);
         for (name, value, rule) in [
-            (
-                "_damageType",
-                5,
-                "none, physical, magical, pure or heal damage",
-            ),
+            ("_damageType", 6, "a DamageType"),
             ("_elementDamageType", 99, "an ElementType"),
         ] {
             let error = edit(name, value).unwrap();

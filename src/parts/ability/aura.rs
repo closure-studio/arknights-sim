@@ -6,7 +6,7 @@ use crate::engine::{
     Arg, BattleController, BattleEvent, BuffId, CoroutineId, Fp, InstanceId, Listener, ObjectPtr,
     PeriodicTimer, TargetOptions, UnitEvent, Validator,
 };
-use crate::entity::{AbilityRef, Assignment, Dictionary, States};
+use crate::entity::{AbilityPtr, AbilityRef, Assignment, Dictionary, States};
 use crate::sort::legacy_sort;
 use std::sync::Arc;
 
@@ -58,11 +58,20 @@ impl Grants {
         if self.own == SelfOption::Exclude && b.ability(a).owner == p {
             return false;
         }
+        // 3073F88: one that names its host as the source gives nothing without it, but knows the target.
+        let own = b.ability(a);
+        let source = match own.own.find::<Host>() {
+            Some(Host(host)) => host.and_then(|host| host.lock(b)),
+            None => own.owner.lock(b),
+        };
+        let given = own.own.find::<Host>().is_none() || source.is_some();
         // 30712B4–12FC, 307F4F4–F594: publish only after AddBuffsToIdList.
-        let buffs = self
-            .buffs
-            .iter()
-            .filter_map(|data| b.give_ability_buff(a, target, data))
+        let (board, by) = (own.board.clone(), AbilityPtr::new(b, a));
+        let buffs = self.buffs.iter().filter(|_| given);
+        let buffs = buffs
+            .filter_map(|data| {
+                b.new_buff_from_boards(target, source, data, &board, None, Some(&by))
+            })
             .collect();
         let state = &mut b.ability_mut(a).own;
         state.get_mut::<Recipients>().set(p, buffs);
@@ -410,6 +419,35 @@ impl AbilityClass for Random {
         b.clear_passives(a);
         self.aura.grants.settle(b, a);
         self.aura.detach(b, a);
+    }
+}
+
+/// AuraWithHostAsSourceAbility, of a token.
+#[derive(Debug)]
+pub(crate) struct Hosted(pub Aura);
+/// m_host
+#[derive(Clone)]
+struct Host(Option<ObjectPtr>);
+impl AbilityClass for Hosted {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn init_state(&self, state: &mut States) {
+        self.0.init_state(state);
+        state.add(Host(None));
+    }
+    /// 30740E8: the base attaches first, and an owner without a host keeps the one from before.
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
+        self.0.attach(b, a, owner, dummy);
+        if dummy || !b.is_character(owner) {
+            return;
+        }
+        let data = b.character_data(owner);
+        if data.is_token() && data.linked != 0 {
+            let host = b.first_character(data.linked);
+            let host = host.map(|id| ObjectPtr::new(b, id));
+            b.ability_mut(a).own.get_mut::<Host>().0 = host;
+        }
     }
 }
 

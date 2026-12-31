@@ -14,6 +14,42 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn b4_empgrd_prefers_damage_unless_marked() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        enemy,
+        "enemy/enemy_1520_empgrd",
+        8817523360950911275,
+    );
+    let class = b.selector(&s).class.clone();
+    let mut found = Vec::new();
+    class.post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [enemy]);
+    let key = "empgrd_damage_buffer";
+    mark(&mut b, enemy, key);
+    let buff = b
+        .enabled_buffs(enemy, key, crate::engine::By::Anyone)
+        .next()
+        .unwrap();
+    let board = b.unit(enemy).buffs.board(buff.uid).cloned();
+    b.write(
+        board.as_ref(),
+        &b.instance_uid(a).to_string(),
+        crate::engine::BlackboardValue::Number(20.),
+    );
+    for expected in [a, c] {
+        let mut found = vec![c, a];
+        class.post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+        if expected == a {
+            mark(&mut b, a, "empgrd_blackfog");
+        }
+    }
+}
+
+#[test]
 fn a4_martyr_orders_columns_before_descending_rows() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let s = selector(
@@ -989,4 +1025,39 @@ fn target_root_tile_selector_drives_unit_selector_trigger_with_tile_post_filter(
         .clone()
         .post_filter(&mut b, &s, &mut found);
     assert_eq!(found, [second, first]);
+}
+
+/// 2B06D18: who is in combat comes first, which 22 puts last.
+#[test]
+fn b3_glady_prefers_an_enemy_that_another_blocks_before_hatred() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let first = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let route = b.cursor(b.main_cursor(first)).route.clone();
+    let second = b
+        .spawn_with_route(
+            crate::engine::scheduler::MAIN,
+            "enemy_1000_gopro_2",
+            route,
+            &Default::default(),
+        )
+        .unwrap();
+    let s = selector(
+        &mut b,
+        owner,
+        "character/char_474_glady",
+        -2335327976636501261,
+    );
+    let targeting = b.targeting(b.unit(owner).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    b.selector_mut(&s).given.most = 1;
+    b.release_from_blocker(first);
+    let at = b.grid(owner).center();
+    b.set_position(first, at);
+    b.set_position(second, at);
+    b.unit_mut(second)
+        .overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(b.find_targets(&s).unwrap(), [second]);
+    let other = crate::engine::ObjectPtr::new(&b, other);
+    b.enemy_mut(first).blocker = other;
+    assert_eq!(b.find_targets(&s).unwrap(), [first]);
 }
