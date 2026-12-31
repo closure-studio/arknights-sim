@@ -62,6 +62,7 @@ pub(super) mod schedule;
 pub(super) mod signals;
 pub(super) mod skill;
 pub(super) mod spatial;
+pub(super) mod stands;
 pub(super) mod steal;
 pub(super) mod summon;
 pub(super) mod svash2;

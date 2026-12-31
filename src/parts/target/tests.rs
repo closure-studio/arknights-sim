@@ -1655,6 +1655,159 @@ fn a_character_is_asked_for_its_blocking_and_its_shared_value() {
     assert!(takes(&mut b, &shared, owner));
 }
 
+const SFSUI: &str = "enemy/enemy_1526_sfsui";
+/// Two operators and the boss that looks for them, with one of its selectors.
+fn sfsui(path: i64) -> (BattleController, [InstanceId; 3], SelectorRef) {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let owner = b.enemies().next().unwrap().0;
+    let s = selector(&mut b, owner, SFSUI, path);
+    b.selector_mut(&s).given.most = 2;
+    (b, [a, c, owner], s)
+}
+fn left(b: &mut BattleController, s: &SelectorRef, mut found: Vec<InstanceId>) -> Vec<InstanceId> {
+    b.selector(s).class.clone().post_filter(b, s, &mut found);
+    found
+}
+
+/// The offset of all of them is (1, 1), and the operators are on (3, 5), which is lowland, and (4, 5).
+#[test]
+fn b5_sfsui_prefers_columns_only_among_the_wanted_buildable_type() {
+    let (mut b, [a, c, owner], s) = sfsui(2377651708017712704);
+    for (id, buildable) in [(a, 1), (c, 1)] {
+        b.character_mut(id).build_condition.buildable = buildable;
+    }
+    // Level with the point is the upper one, and both are in its column.
+    b.set_position(owner, (3., 3.));
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    b.set_position(owner, (3., 2.));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    // Without the type somebody comes after all that have it.
+    b.character_mut(a).build_condition.buildable = 2;
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    // Then only the hatred counts.
+    b.character_mut(c).build_condition.buildable = 2;
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(1));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    b.unit_mut(a).overwrite(Attribute::TauntLevel, Fp::from(-1));
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+}
+
+#[test]
+fn b5_sfsui_measures_the_distance_and_adds_256_without_the_type() {
+    let (mut b, [a, c, owner], s) = sfsui(4791319876694187584);
+    for id in [a, c] {
+        b.character_mut(id).build_condition.buildable = 2;
+    }
+    b.set_position(owner, (3., 4.));
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    b.set_position(owner, (3., 1.));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    // The distance still orders those without it, which the kind by columns leaves to the hatred.
+    b.unit_mut(c).overwrite(Attribute::TauntLevel, Fp::from(1));
+    b.character_mut(a).build_condition.buildable = 1;
+    b.character_mut(c).build_condition.buildable = 1;
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    b.character_mut(c).build_condition.buildable = 2;
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+    b.selector_mut(&s).given.most = 1;
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c]);
+}
+
+#[test]
+fn b5_sfsui_cuts_first_whoever_has_not_been_cut() {
+    let (mut b, [a, c, owner], s) = sfsui(-3118660670653653440);
+    for id in [a, c] {
+        b.character_mut(id).build_condition.buildable = 1;
+    }
+    b.set_position(owner, (3., 2.));
+    assert_eq!(left(&mut b, &s, vec![c, a]), [a, c]);
+    let cut = Buff {
+        key: "sfsui_power_slash_debuff".into(),
+        lifetime: None,
+        modifiers: vec![],
+        flags: vec![],
+    };
+    b.add_buff(a, None, cut).unwrap().unwrap();
+    assert_eq!(left(&mut b, &s, vec![a, c]), [c, a]);
+}
+
+fn cells(b: &mut BattleController, s: &SelectorRef) -> Vec<(i32, i32)> {
+    let tiles = b.find_tiles_at(s, (0., 0.));
+    tiles.into_iter().map(|at| (at.row, at.col)).collect()
+}
+
+#[test]
+fn b5_sfsui_takes_the_lowland_of_the_second_column_to_its_right() {
+    let (mut b, [.., owner], s) = sfsui(6808672791641071168);
+    b.set_position(owner, (2., 3.));
+    let map = b.map();
+    let (height, width) = (map.height as i32, map.width as i32);
+    let expected: Vec<_> = (0..height)
+        .filter(|&row| !b.tile(crate::stage::GridPosition { row, col: 4 }).highland)
+        .map(|row| (row, 4))
+        .collect();
+    assert!(!expected.is_empty() && expected.len() < height as usize);
+    assert_eq!(cells(&mut b, &s), expected);
+    b.set_position(owner, (width as f32 - 1., 3.));
+    assert!(cells(&mut b, &s).is_empty());
+}
+
+#[test]
+fn b5_sfsui_goes_right_until_an_operator_or_from_no_highland() {
+    use crate::stage::GridPosition;
+    let (mut b, [a, _, owner], s) = sfsui(2069231303352262208);
+    // Two columns to the right of (3, 1), in the row of the first operator and the two around it.
+    let width = b.map().width as i32;
+    b.set_position(owner, (1., 3.));
+    let row = |b: &mut BattleController, s: &SelectorRef, row| {
+        let tiles = cells(b, s).into_iter();
+        tiles
+            .filter(|at| at.0 == row)
+            .map(|at| at.1)
+            .collect::<Vec<_>>()
+    };
+    for col in 3..width {
+        b.tile_mut(GridPosition { row: 3, col }).highland = false;
+    }
+    assert_eq!(row(&mut b, &s, 3), [3, 4]);
+    // Neither one that is not of the default category nor one of its own side ends the row; the latter keeps its tile.
+    b.character_mut(a).category = 2;
+    let whole: Vec<_> = (3..width).collect();
+    assert_eq!(row(&mut b, &s, 3), whole);
+    let side = b.unit(a).side;
+    b.unit_mut(a).side = b.unit(owner).side;
+    let without: Vec<_> = (3..width).filter(|&col| col != 5).collect();
+    assert_eq!(row(&mut b, &s, 3), without);
+    b.unit_mut(a).side = side;
+    // Only the first tile must be lowland.
+    b.tile_mut(GridPosition { row: 3, col: 4 }).highland = true;
+    assert_eq!(row(&mut b, &s, 3), whole);
+    b.tile_mut(GridPosition { row: 3, col: 3 }).highland = true;
+    assert!(row(&mut b, &s, 3).is_empty());
+}
+
+/// The trigger of the token that the mandra calls asks its selector for tiles.
+#[test]
+fn b5_mandra_finds_every_tile_with_the_selector_of_the_input_alone() {
+    let (mut b, owner, other) = edited_neighbours(|_| {});
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1523_mandra",
+        2381605633716693809,
+    );
+    let class = b.selector(&s).class.clone();
+    assert!(class.finds_tiles() && class.finds_units());
+    let mut tiles = vec![b.grid(other), b.grid(owner)];
+    let before = tiles.clone();
+    assert!(class.validates_tile(&b, b.selector(&s), tiles[0]));
+    class.post_filter_tiles(&mut b, &s, &mut tiles);
+    assert_eq!(tiles, before);
+    // Of the units it still keeps the input alone.
+    b.selector_mut(&s).input = Some(other);
+    assert_eq!(left(&mut b, &s, vec![owner, other]), [other]);
+}
+
 /// 2B08DD4: cold, then neither, then frozen, and among equals the hatred.
 #[test]
 fn gnosis_heals_the_cold_first_and_the_frozen_last() {

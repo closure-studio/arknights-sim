@@ -10,6 +10,7 @@ use crate::engine::{
 use crate::entity::{BattleSide, BuffData};
 use crate::math::round_int;
 use crate::parts::env::gems::{GEMS, Kind};
+use crate::parts::env::lrdead;
 use crate::parts::env::music::{Mood, Switch};
 use crate::parts::env::paint::{Color, PAINT};
 use crate::parts::env::pollute::POLLUTED;
@@ -232,11 +233,10 @@ impl ActionNode for Firewall {
 
 /// 32F6578
 #[derive(Debug)]
-struct RallyPoint(Target);
+struct RallyPoint(Target, bool);
 pub(in crate::parts) fn rally_point(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    let field = o.get("_checkIsInRallyPointMode")?;
-    field.require(!field.bool()?, Data("require false"))?;
-    Ok(Box::new(RallyPoint(target(o, "_targetType")?)))
+    let mode = o.bool("_checkIsInRallyPointMode")?;
+    Ok(Box::new(RallyPoint(target(o, "_targetType")?, mode)))
 }
 impl ActionNode for RallyPoint {
     fn allowed_source(&self) -> SourceType {
@@ -250,7 +250,87 @@ impl ActionNode for RallyPoint {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        b.action_target(s, self.0).is_some_and(|id| b.is_rally(id))
+        // get_inRallyPointMode 2BB8D60: the category of a deployed rally point is not the default.
+        b.action_target(s, self.0)
+            .is_some_and(|id| b.is_rally(id) && (!self.1 || b.character(id).category == 2))
+    }
+}
+
+/// What tells the manager of an environment something, and fails only without that environment.
+#[derive(Debug)]
+enum Lrdead {
+    /// Mainline14TriggerSkill 33673E8, whether by the boss.
+    Skill(bool),
+    /// Mainline14InformLrdeadDeath 3358D9C
+    Died,
+}
+#[derive(Debug)]
+struct TellLrdead(String, Lrdead);
+pub(in crate::parts) fn lrdead_skill(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let what = Lrdead::Skill(o.bool("_isTriggeredByBoss")?);
+    Ok(Box::new(TellLrdead(o.string("_evnSysKey")?.into(), what)))
+}
+pub(in crate::parts) fn lrdead_died(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = o.string("_evnSysKey")?.into();
+    Ok(Box::new(TellLrdead(key, Lrdead::Died)))
+}
+impl ActionNode for TellLrdead {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        if b.env(&self.0).is_none() {
+            return false;
+        }
+        match self.1 {
+            Lrdead::Skill(by_boss) => lrdead::trigger(b, &self.0, by_boss),
+            Lrdead::Died => lrdead::boss_died(b, &self.0),
+        }
+        true
+    }
+}
+
+/// Act42SideShownMapHiddenArea 335A450
+#[derive(Debug)]
+struct ShowArea {
+    system: String,
+    prefix: String,
+    index: String,
+}
+pub(in crate::parts) fn show_area(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(ShowArea {
+        system: o.string("_envSysKey")?.into(),
+        prefix: o.string("_areaPreStrKey")?.into(),
+        index: o.string("_areaIndexKey")?.into(),
+    }))
+}
+impl ActionNode for ShowArea {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        if self.prefix.is_empty() {
+            return false;
+        }
+        let Some(index) = b.board(board).int(&self.index) else {
+            return false;
+        };
+        let area = format!("{}{index}", self.prefix);
+        crate::parts::env::show_area(b, &self.system, &area)
     }
 }
 
