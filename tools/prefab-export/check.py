@@ -34,7 +34,8 @@ COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'Fx
 ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'SimpleEffect'}
 # What gives an effect its children.
 EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect',
-            'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableEffectByBuffStackCnt'}
+            'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableEffectByBuffStackCnt',
+            'SwitchableMultiEffectByBuffStackCnt'}
 
 
 def fnv1a64(data):
