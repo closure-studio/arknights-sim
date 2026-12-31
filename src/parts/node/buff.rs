@@ -891,21 +891,21 @@ pub(super) fn check_key_write(n: &Object<'_>, class: &str) -> Result<()> {
 }
 
 // EnsureBlackboardDefaultValue may write a literal from any event, including a nested branch.
-fn defaults<'a>(v: &'a Value, ids: &mut Vec<&'a str>) {
+pub(super) fn defaults<'a>(v: &'a Value, key: &str, ids: &mut Vec<&'a str>) {
     match v {
-        Value::Array(values) => values.iter().for_each(|v| defaults(v, ids)),
+        Value::Array(values) => values.iter().for_each(|v| defaults(v, key, ids)),
         Value::Object(fields) => {
             if v["$type"].as_str().map(super::node_name) == Some("EnsureBlackboardDefaultValue") {
                 for entry in v["_defaultSettings"].as_array().into_iter().flatten() {
                     if entry["key"]
                         .as_str()
-                        .is_some_and(|k| k.eq_ignore_ascii_case(BUFF_KEY))
+                        .is_some_and(|k| k.eq_ignore_ascii_case(key))
                     {
                         ids.extend(entry["valStr"].as_str());
                     }
                 }
             }
-            fields.values().for_each(|v| defaults(v, ids));
+            fields.values().for_each(|v| defaults(v, key, ids));
         }
         _ => {}
     }
@@ -956,7 +956,7 @@ pub(in crate::parts) fn by_id(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> No
             }
         }
         for (name, _) in site.names {
-            defaults(&site.t.raw[*name]["eventToActions"], &mut ids);
+            defaults(&site.t.raw[*name]["eventToActions"], BUFF_KEY, &mut ids);
         }
         for id in ids {
             if id.is_empty() || Some(id) == key.own.as_deref() {

@@ -11,7 +11,7 @@ use crate::engine::{
 };
 use crate::entity::Operation;
 use crate::parts::buff::OPERATIONS;
-use crate::read::{Object, Result, Rule::Data, Unused, every};
+use crate::read::{Fields, Object, Result, Rule::Data, Unused, every};
 
 type Node = Result<Box<dyn ActionNode>>;
 
@@ -73,6 +73,9 @@ enum Assign {
     Attributes(Target, [f32; 5], i32),
     Created(Target, Option<String>),
     UiScale(Target),
+    OriginAtk(String),
+    /// The entries for the row and the column.
+    MapPosition([String; 2]),
     Remaining {
         attr: Attribute,
         op: Operation,
@@ -255,6 +258,15 @@ pub(in crate::parts) fn ui_scale(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> No
     o.float("_maxScale")?;
     Ok(Box::new(Assign::UiScale(target(o, "_ownerType")?)))
 }
+pub(in crate::parts) fn origin_atk(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let key = o.word("_blackboardKey")?.unwrap_or_default();
+    Ok(Box::new(Assign::OriginAtk(key)))
+}
+pub(in crate::parts) fn map_position(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let mut key = |name| o.string(name).map(str::to_owned);
+    let keys = [key("_rowKey")?, key("_colKey")?];
+    Ok(Box::new(Assign::MapPosition(keys)))
+}
 pub(in crate::parts) fn remaining(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Assign::Remaining {
         attr: attribute(o)?,
@@ -330,6 +342,21 @@ impl ActionNode for Assign {
                     return false;
                 };
                 b.write(board, key, Value::Number(buff.existing.as_float()));
+            }
+            // 31AAADC
+            Self::OriginAtk(key) => {
+                if key.is_empty() {
+                    return false;
+                }
+                let atk = s.modifier.origin_atk().as_float();
+                b.write(board, key, Value::Number(atk));
+            }
+            // 31A7180: not the tile, as AssignProjectileGridPosToAbilityBB.
+            Self::MapPosition([row, col]) => {
+                let Some(id) = s.projectile else { return false };
+                let [x, y, _] = b.shot(id).position;
+                b.write(board, row, Value::Number(y));
+                b.write(board, col, Value::Number(x));
             }
             // 3198120
             Self::Left { target, buff, key } => {
