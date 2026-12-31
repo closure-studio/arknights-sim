@@ -18,9 +18,9 @@ use std::sync::Arc;
 type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]
-struct Grant {
-    data: Arc<BuffData>,
-    ends: Option<bool>,
+pub(super) struct Grant {
+    pub(super) data: Arc<BuffData>,
+    pub(super) ends: Option<bool>,
 }
 impl Grant {
     fn read(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Self> {
@@ -30,7 +30,7 @@ impl Grant {
             ends: derived(n)?,
         })
     }
-    fn give(
+    pub(super) fn give(
         &self,
         b: &mut BattleController,
         to: InstanceId,

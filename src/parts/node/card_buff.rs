@@ -1,5 +1,5 @@
 //! A card buff outlives the dummy or unit that gave it. Only held and synced buffs require a live BuffId.
-use super::{Site, one_of, optional_key, target};
+use super::{Site, deck::Gift, one_of, optional_key, target};
 use crate::engine::{
     BattleController as Battle, Blackboard, Fp, ObjectPtr, PlayerSide,
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
@@ -15,6 +15,17 @@ enum Kin {
     Token,
     Host,
 }
+/// CardUtil.SelectOrderMask.
+pub(super) const ORDERS: &[(&str, i32)] = &[
+    ("NONE", 0),
+    ("FROM_LEFT", 2),
+    ("MIDDLE", 4),
+    ("FROM_RIGHT", 8),
+    ("FROM_LEFT_OR_RIGHT", 10),
+    ("NEXT_TO_RIGHT", 16),
+    ("NEXT_TO_LEFT", 32),
+    ("NEXT_TO", 48),
+];
 #[derive(Debug)]
 enum Filter {
     All {
@@ -38,6 +49,13 @@ enum Filter {
         count: i32,
         use_token: bool,
         who: Target,
+    },
+    List {
+        selectors: Vec<(Selector, i32)>,
+        use_token: bool,
+        who: Target,
+        deck: Option<Gift>,
+        cards: bool,
     },
 }
 #[derive(Debug)]
@@ -160,16 +178,6 @@ pub(in crate::parts) fn by_selector(v: &mut Object<'_>, _: &mut Site<'_, '_>) ->
 }
 /// CreateCardBuffByDeckSequenceOrder 31CAF54.
 pub(in crate::parts) fn by_sequence_order(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    const ORDERS: &[(&str, i32)] = &[
-        ("NONE", 0),
-        ("FROM_LEFT", 2),
-        ("MIDDLE", 4),
-        ("FROM_RIGHT", 8),
-        ("FROM_LEFT_OR_RIGHT", 10),
-        ("NEXT_TO_RIGHT", 16),
-        ("NEXT_TO_LEFT", 32),
-        ("NEXT_TO", 48),
-    ];
     let order = v.mask("_selectOrder", ORDERS)?;
     let selector = Selector::read(v, "_deckSelector")?;
     let count = v.int("_count")?;
@@ -187,16 +195,6 @@ pub(in crate::parts) fn by_sequence_order(v: &mut Object<'_>, _: &mut Site<'_, '
 }
 /// CreateCardBuffWithSelectOrder 31D09A8 (allowedSource 31D0940).
 pub(in crate::parts) fn by_select_order(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    const ORDERS: &[(&str, i32)] = &[
-        ("NONE", 0),
-        ("FROM_LEFT", 2),
-        ("MIDDLE", 4),
-        ("FROM_RIGHT", 8),
-        ("FROM_LEFT_OR_RIGHT", 10),
-        ("NEXT_TO_RIGHT", 16),
-        ("NEXT_TO_LEFT", 32),
-        ("NEXT_TO", 48),
-    ];
     let order = v.mask("_selectOrder", ORDERS)?;
     let use_token = v.bool("_useTokenAsSouurceCard")?;
     let selector = Selector::read(v, "_deckSelector")?;
@@ -220,9 +218,36 @@ pub(in crate::parts) fn by_select_order(v: &mut Object<'_>, _: &mut Site<'_, '_>
         }),
     )
 }
+/// CreateDeckCardBuffsWithSelectOrderList 31CB494.
+pub(in crate::parts) fn by_select_order_list(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
+    let mut selectors = Vec::new();
+    v.each("_selectors", &mut |v| {
+        let order = v.mask("selectOrder", ORDERS)?;
+        selectors.push((Selector::read(v, "deckSelector")?, order));
+        Ok(())
+    })?;
+    let deck = if v.bool("_createDeckBuff")? {
+        Some(Gift::read(v, site)?)
+    } else {
+        v.ignore(Unused::Native, &["_deckBuff"]);
+        None
+    };
+    let filter = Filter::List {
+        selectors,
+        use_token: v.bool("_useTokenAsSouurceCard")?,
+        who: target(v, "_actionSource")?,
+        deck,
+        cards: v.bool("_createCardBuff")?,
+    };
+    read(v, None, Some(filter))
+}
 impl ActionNode for Add {
     fn allowed_source(&self) -> SourceType {
-        BUFF
+        match self.filter {
+            // 31CB42C.
+            Some(Filter::List { .. }) => ALL,
+            _ => BUFF,
+        }
     }
     /// BaseCreateCardBuff.DoCreateCardBuff 31CA580 uses the source override key for the stack gate.
     fn execute(
@@ -292,6 +317,41 @@ impl ActionNode for Add {
                     }
                     return !cards.is_empty();
                 }
+                Filter::List {
+                    selectors,
+                    use_token,
+                    who,
+                    deck,
+                    cards,
+                } => {
+                    let Some(card) = b
+                        .operator(s, *who)
+                        .and_then(|id| b.related_card(id, *use_token))
+                    else {
+                        return false;
+                    };
+                    let cnt = b.board(given).int("cnt").unwrap_or(0).max(0) as usize;
+                    // CollectBySelectOrderSelectorList 2783380: nothing drops a card found twice.
+                    let mut found = Vec::new();
+                    for (selector, order) in selectors {
+                        found.extend(super::deck::collect_by_order(b, card, selector, *order, 1));
+                        if found.len() > cnt {
+                            found.truncate(cnt);
+                            break;
+                        }
+                    }
+                    if let Some(gift) = deck {
+                        for &c in &found {
+                            gift.give(b, c, given, gift.data.key.to_string());
+                        }
+                    }
+                    if *cards {
+                        for &c in &found {
+                            self.add(b, c, given, source, None);
+                        }
+                    }
+                    return !found.is_empty();
+                }
                 _ => {}
             }
             if matches!(filter, Filter::Deck(key) if key.is_empty() || !b.is_character(source.target))
@@ -340,7 +400,8 @@ impl ActionNode for Add {
                         Filter::Deck(key) => super::deck::has(b, c, key),
                         Filter::Selector(..)
                         | Filter::SequenceOrder { .. }
-                        | Filter::SelectOrder { .. } => unreachable!(),
+                        | Filter::SelectOrder { .. }
+                        | Filter::List { .. } => unreachable!(),
                     }
                 })
                 .collect();

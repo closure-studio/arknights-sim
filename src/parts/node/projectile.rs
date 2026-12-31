@@ -53,7 +53,25 @@ fn key(node: &mut Object<'_>, site: &mut Site<'_, '_>, owned: bool) -> Result<Op
     )?;
     Ok(own)
 }
-fn data(
+/// The same for a node without a key of its own, whose template gives the entry a default.
+pub(super) fn on_board(node: &Object<'_>, site: &mut Site<'_, '_>) -> Result<()> {
+    let mut keys: Vec<_> = site.board.text(KEY).into_iter().collect();
+    for (name, _) in site.names {
+        super::buff::defaults(&site.t.raw[*name]["eventToActions"], KEY, &mut keys);
+    }
+    let path = node.path(KEY);
+    let user = User {
+        path: &path,
+        ..site.user
+    };
+    let mut keys = keys.into_iter().filter(|key| !key.is_empty());
+    every(
+        keys.by_ref()
+            .map(|key| site.t.projectile(key, site.board, user)),
+    )?;
+    Ok(())
+}
+pub(super) fn data(
     b: &BattleController,
     board: Option<&BoardRef>,
     own: Option<&String>,
@@ -302,7 +320,7 @@ impl Emit {
     }
 }
 /// 327C47C, 3283778: resolve the ability of the object running the action.
-fn ability(
+pub(super) fn ability(
     b: &BattleController,
     by: SourceType,
     snapshot: &Snapshot,

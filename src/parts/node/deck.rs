@@ -7,7 +7,7 @@ use crate::engine::{
 };
 use crate::entity::{AbilityBuff, Attribute, BuffData, card::Grant};
 use crate::parts::card::Selector;
-use crate::read::{Object, Result, Rule::Data, Unused};
+use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use std::sync::Arc;
 
 type Node = Result<Box<dyn ActionNode>>;
@@ -39,16 +39,19 @@ pub(super) fn collect_by_order(
         })
         .collect();
     let max_cnt = candidates.len() as i32;
+    // 27843DC: IndexOf among the candidates.
+    let at = candidates.iter().position(|&c| c == source);
+    let at = at.map(|i| i as i32);
     candidates
         .into_iter()
         .enumerate()
-        .filter(|&(i, _)| in_order_mask(max_cnt, count, order_mask, i as i32))
+        .filter(|&(i, _)| in_order_mask(max_cnt, count, order_mask, i as i32, at))
         .map(|(_, c)| c)
         .collect()
 }
 
-/// CardUtil._IsInOrderMask 2783AE4 / _IsInOrder 278431C (with param.sourceCard = null).
-fn in_order_mask(max_cnt: i32, cnt: i32, mask: i32, index: i32) -> bool {
+/// CardUtil._IsInOrderMask 2783AE4 / _IsInOrder 278431C. `at` is the index of the source card.
+fn in_order_mask(max_cnt: i32, cnt: i32, mask: i32, index: i32, at: Option<i32>) -> bool {
     (1..=5).any(|order| {
         (mask & (1 << order)) != 0
             && match order {
@@ -62,8 +65,10 @@ fn in_order_mask(max_cnt: i32, cnt: i32, mask: i32, index: i32) -> bool {
                 }
                 // FROM_RIGHT 2784434
                 3 => index >= max_cnt - cnt,
-                // NEXT_TO_RIGHT 2784448 / NEXT_TO_LEFT 2784418: param.sourceCard is null -> false.
-                _ => false,
+                // NEXT_TO_RIGHT 2784448
+                4 => at.is_some_and(|at| index > at && index <= at + cnt),
+                // NEXT_TO_LEFT 2784418
+                _ => at.is_some_and(|at| index < at && index >= at - cnt),
             }
     })
 }
@@ -123,8 +128,8 @@ impl ActionNode for Contains {
 }
 
 #[derive(Debug)]
-struct Gift {
-    data: Arc<BuffData>,
+pub(super) struct Gift {
+    pub(super) data: Arc<BuffData>,
     next: bool,
     hand: bool,
     off_hand: bool,
@@ -132,7 +137,7 @@ struct Gift {
     switch: bool,
 }
 impl Gift {
-    fn read(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Self> {
+    pub(super) fn read(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Result<Self> {
         let mut d = v.get("_deckBuff")?.object()?;
         let next = one_of(
             &mut d,
@@ -165,7 +170,7 @@ impl Gift {
             switch,
         })
     }
-    fn give(&self, b: &mut B, c: CardRef, board: Option<&BoardRef>, key: String) {
+    pub(super) fn give(&self, b: &mut B, c: CardRef, board: Option<&BoardRef>, key: String) {
         let given = AbilityBuff {
             data: self.data.clone(),
             board: Arc::new(b.board(board).clone()),
@@ -290,6 +295,78 @@ impl ActionNode for CreateBySelector {
         for c in collect_by_selector(b, card, &self.selector) {
             self.gift.give(b, c, board, key.clone());
         }
+        true
+    }
+}
+
+/// CreateDeckBuffWithSelectOrder 3239838 (allowedSource 32397D0).
+#[derive(Debug)]
+struct CreateBySelectOrder {
+    gift: Gift,
+    who: Target,
+    selector: Selector,
+    order: i32,
+    use_token: bool,
+}
+pub(in crate::parts) fn create_by_select_order(
+    v: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Node {
+    Ok(Box::new(CreateBySelectOrder {
+        gift: Gift::read(v, site)?,
+        who: target(v, "_actionSource")?,
+        selector: Selector::read(v, "_deckSelector")?,
+        order: v.mask("_selectOrder", super::card_buff::ORDERS)?,
+        use_token: v.bool("_useTokenAsSouurceCard")?,
+    }))
+}
+impl ActionNode for CreateBySelectOrder {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let source = b.operator(s, self.who);
+        let Some(card) = source.and_then(|id| b.related_card(id, self.use_token)) else {
+            return false;
+        };
+        let count = b.board(board).int("cnt").unwrap_or(0);
+        let found = collect_by_order(b, card, &self.selector, self.order, count);
+        for &c in &found {
+            self.gift.give(b, c, board, self.gift.data.key.clone());
+        }
+        !found.is_empty()
+    }
+}
+
+/// SortDeck 3239EDC: BattleController.SortDeckRuntime 26E34F8 of the side of the character.
+#[derive(Debug)]
+struct Sort(Target);
+pub(in crate::parts) fn sort(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Sort(target(v, "_source")?)))
+}
+impl ActionNode for Sort {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.operator(s, self.0) else {
+            return false;
+        };
+        b.prices_changed(b.unit(id).player_side, &[], false);
         true
     }
 }

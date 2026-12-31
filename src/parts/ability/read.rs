@@ -2763,6 +2763,22 @@ pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {
         clear_on_end: r.truth("_removeBuffWhenCastEnd")?,
     }))
 }
+pub(in crate::parts) fn lock_target(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_lineAudio"]);
+    let interval = r.real("_interval")?;
+    // 30811B4: another one never updates.
+    let rule = Data("require an interval above 0");
+    r.check(interval > 0., "_interval", rule);
+    let mut line = r.text("_lineEffect")?;
+    if !line.is_empty() {
+        r.shared_effect("_lineEffect", &mut line)?;
+    }
+    Ok(Arc::new(super::lock::LockTarget {
+        buff: r.buff("_buff", false)?,
+        interval: Fp::from_float(interval),
+        line,
+    }))
+}
 pub(in crate::parts) fn unique(r: &mut Row<'_>) -> Result<Class> {
     // No shipped one has another selector than of tiles for it (3091308).
     r.flags(Abilities, &[("_useTileSelectorForSearchCharacter", 0)]);

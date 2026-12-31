@@ -309,6 +309,8 @@ talents! {
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
+    ("CommonUICardPluginTalent", talent::card_hud),
+    ("Svash2Skchr3CardIconPluginTalent", talent::card_icon_swap_hud),
     // 2A8BA50/BB54 only subscribes the HUD plugin, without changing SP.
     ("LpeoplFearHudPluginTalent", talent::sandbox_hud), // 2A8CBE0/2A8CCE4: HUD only
     ("HlslpSpHudPluginTalent", talent::sandbox_hud),
@@ -1013,6 +1015,20 @@ nodes! {
     ("AssignCardUIDToBlackBoard", super::node::deck::assign),
     ("CreateDeckBuff",super::node::deck::create),
     ("CreateDeckBuffWithDeckSelector", super::node::deck::create_by_selector),
+    ("AssignEffectKeyBySkinId", super::node::svash2::effect_key),
+    ("AssignModifierOriginAtkToBB", super::node::values::origin_atk),
+    ("AssignProjectileMapPosToBB", super::node::values::map_position),
+    ("CheckCanTriggerLikeAttack", super::node::svash2::like_attack),
+    ("CheckContainsTargetsInRangeId", super::node::svash2::in_range),
+    ("CreateBuffToCardUidCharacter", super::node::svash2::to_card),
+    ("CreateDeckBuffWithSelectOrder", super::node::deck::create_by_select_order),
+    ("FilterByBlackboardStrIsValue", super::node::condition::same_text),
+    ("FilterCharacterAdvancedBuildStateMask", super::node::condition::advanced_build),
+    ("Svash2EmitProjectileFixedDirection", super::node::svash2::bird),
+    ("SortDeck", super::node::deck::sort),
+    ("CreateDeckCardBuffsWithSelectOrderList", card_buff::by_select_order_list),
+    ("FilterByCardUidInBlackboard", super::node::svash2::present),
+    ("CreateBuffUseCardUidAsSource", super::node::svash2::from_card),
     ("FinishDeckBuffByKey",super::node::deck::finish),
     ("Svash2LRCardPositionSwap",super::node::deck::swap),
     ("Svash2RemoveCardOverrideByCardUid",super::node::deck::remove),
@@ -1521,6 +1537,7 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("ProhibitBuildInRangeAbility", Ability(ability::prohibit)),
     ("PassiveOneOfBuffAbility", Ability(ability::one_of)),
     ("InstantActionToOwnerAbility", Ability(ability::instant)),
+    ("LockTargetAbility", Ability(ability::lock_target)),
     ("GloballUniqueBuffAbility", Ability(ability::unique)),
     (
         "GlobalUniqueBuffToTargetsBySelectorAbility",
@@ -1803,6 +1820,12 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     (
         "ChangeStateWithHighlandBehaviour",
         Acts(projectile::highland),
+    ),
+    // 2EC856C, 2EC89E0, 2EC92CC, 2EC9064: only effects.
+    ("Svash2ProjectileEffectBehaviour", Shown),
+    (
+        "FaceProjectileRotationToTargetDirection",
+        Acts(super::projectile::face_target::read),
     ),
     ("ChainLightningHitBehaviour", Acts(projectile::chain)),
     // 2E9D4A8, 2E9D2DC: the line is owned by the display part, not a second hit.
@@ -2090,6 +2113,7 @@ static SORTS: &[Sort] = &[
     kind(64, sort::linked_hp),
     kind(65, sort::sp_loss_hp),
     kind(66, sort::ammo_not_full),
+    kind(70, sort::exit_farthest),
     kind(73, sort::sleeping_last),
     kind(74, sort::hp_then_hatred),
     kind(75, sort::hp_fly_first),
