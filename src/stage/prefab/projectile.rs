@@ -653,6 +653,10 @@ impl ShotRow for Row<'_, '_, '_> {
             .check(turns.is_none() || !stays, "_bodyTransform", rule);
         Ok(turns)
     }
+    fn searches_on_body(&self) -> bool {
+        let mut parts = self.h.components.values();
+        self.body != 0 && parts.any(|c| modes::is_selector(c.name) && self.on_body(c))
+    }
     fn has_loose_body(&self) -> Checked<bool> {
         let mut found = false;
         for object in self.shapes() {

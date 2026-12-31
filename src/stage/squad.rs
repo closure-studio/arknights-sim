@@ -275,6 +275,7 @@ pub(super) struct Loader<'a> {
     pub prefabs: &'a PrefabData,
     pub templates: Templates<'a>,
     pub ranges: &'a RangeTable,
+    pub theme: Option<&'a str>,
 }
 
 impl Loader<'_> {
@@ -320,13 +321,15 @@ impl Loader<'_> {
                 .ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
+        let themed = || p.themed_skin(&m.character, self.theme);
+        let skin = row.skin.as_deref().or_else(themed);
         let (mut unit, plan) = Assembly::member(
             p,
             self.templates.buffs,
             m,
             row.parameters,
             &parts.talents,
-            row.skin.as_deref(),
+            skin,
         );
         let unresolved = std::mem::take(&mut unit.unresolved);
         let resolved = match unresolved.is_empty() {
@@ -509,6 +512,8 @@ pub(super) struct DeckInput<'a> {
     pub memory: bool,
     pub selectable_skills: bool,
     pub selectable_cards: bool,
+    /// Map.mapTheme 2965C2C.
+    pub theme: Option<&'a str>,
 }
 impl<'a> DeckInput<'a> {
     /// GenPredefinedCardsToInject 47339B8, 2BDB214/594/630. Preserve the original index across gaps.
@@ -571,6 +576,7 @@ pub(super) fn fighters(
 ) -> Result<Fighters> {
     let empty = Rules::default();
     let rules = input.rules.unwrap_or(&empty);
+    let theme = input.theme;
     let slots = input.slots();
     if slots.is_empty() && enemies.is_empty() {
         return Ok(Default::default());
@@ -807,6 +813,7 @@ pub(super) fn fighters(
             (&data.root, prefabs),
         ),
         ranges: &ranges,
+        theme,
     };
     for entry in enemies.iter_mut() {
         rules.enemy(entry);
@@ -1182,6 +1189,8 @@ impl Run {
             placed: None,
             initial: None,
         });
+        // shortcut: a level without a camera entry has the default skins, until its scene is exported.
+        let theme = data.cameras.get(log)?[&*scene]["_debug"]["theme"].as_str();
         let deck = DeckInput {
             members: slots,
             character_cards: presets.characters.iter().map(preset).collect(),
@@ -1196,6 +1205,7 @@ impl Run {
             selectable_skills: rules.skills,
             selectable_cards: rules.selectable,
             rules: Some(rules),
+            theme,
         };
         let npc_at = foes.len();
         for key in npc_keys {

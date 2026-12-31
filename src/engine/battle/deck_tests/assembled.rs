@@ -249,6 +249,61 @@ fn an_operator_about_to_overlap_shows_the_range_of_its_current_mode() {
     assert_eq!(own(&b), given);
 }
 
+/// 33420A8: the direction is drawn first, then a tile if there is one.
+#[test]
+fn a_rebuilt_character_leaves_and_comes_back_on_a_random_tile() {
+    use super::super::node_tests::shipped_act;
+    let node = || {
+        shipped_act("trap_smfrut_respawn", "RebuildCharacterOnRandomTile")
+            .but("_target", "BUFF_OWNER".into())
+            .but("_createBuff", false.into())
+    };
+    for buildable in [true, false] {
+        let mut b = start(two());
+        let id = deploy(&mut b, 1, ROAD);
+        let (uid, c) = (b.instance_uid(id), b.card_of(id).unwrap());
+        if !buildable {
+            let card = b.card_mut(c);
+            (card.condition.buildable, card.base.buildable) = (0, 0);
+        }
+        let mut dice = b.random_imp().clone();
+        let from = b.trace().unwrap().len();
+        assert_eq!(perform(&mut b, id, 0, &[node()]), buildable);
+        assert!(b.trace().unwrap()[from..].iter().any(|row| {
+            matches!(row.event, crate::trace::Event::CharRecycle { uid: old } if old == uid)
+        }));
+        let direction = dice.next_max(4) as u8;
+        let built: Vec<_> = b.operators().map(|(id, _)| id).collect();
+        if buildable {
+            let [new] = built[..] else {
+                panic!("{built:?}")
+            };
+            assert_ne!(b.instance_uid(new), uid);
+            assert_eq!(b.unit(new).direction, direction);
+            assert_eq!(b.random_imp().drawn, dice.drawn + 1);
+        } else {
+            assert!(built.is_empty());
+            assert_eq!(b.random_imp().drawn, dice.drawn);
+        }
+    }
+}
+
+/// 32BDEB0 → 299AF3C: whatever their keys, but only on the tile of the target.
+#[test]
+fn the_effects_held_on_the_root_tile_of_a_target_finish_together() {
+    use super::super::node_tests::shipped_act;
+    let mut b = start(two());
+    let id = deploy(&mut b, 1, ROAD);
+    let hold = [(ROAD, "one"), (ROAD, "two"), (WALL, "one")];
+    for (at, key) in hold {
+        b.hold_tile_effect(at, key.into(), "tile_end_special".into());
+    }
+    let node = shipped_act("dsblock_t_1", "FinishTargetRootTileHoldingEffect");
+    assert!(perform(&mut b, id, 0, &[node]));
+    let held = hold.map(|(at, key)| b.has_tile_effect(at, key));
+    assert_eq!(held, [false, false, true]);
+}
+
 #[test]
 fn live_skill_hook_consumes_input_without_queueing() {
     struct Intercept;

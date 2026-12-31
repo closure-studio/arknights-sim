@@ -413,11 +413,12 @@ impl Animations {
                 return None;
             }
         }
-        // A turn may skip the intro. A guarded front must still have every target mount.
+        // A turn may skip the intro. A guarded front must still have every mount of the target's front.
+        let shown = if front { 1 } else { targets };
         if (!looping || mixed || front || count == 1)
             && intro[..faces]
                 .iter()
-                .chain(&target[..targets])
+                .chain(&target[..shown])
                 .any(|f| !target[0].mounts.keys().eq(f.mounts.keys()))
         {
             return None;
@@ -1635,6 +1636,44 @@ fn a_missing_raw_intro_keeps_the_old_marker_and_returns_the_requested_duration()
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn b2_front_intro_needs_the_front_idles_mounts_even_when_the_back_has_fewer() {
+    let key = "char_416_zumama";
+    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
+    b.unit_mut(id).clips = shipped::Shipped::clips(key);
+    assert!(b.play_animation(id, "Skill_2_Idle", true));
+    assert!(b.play_animation(id, "Idle", true));
+    let playing = |b: &crate::engine::BattleController| {
+        b.unit(id).playback.as_ref().unwrap().face.name.clone()
+    };
+    assert_eq!(&*playing(&b), "Skill_2_End");
+    b.tick_animation(id, 0.7);
+    assert_eq!(&*playing(&b), "Idle");
+
+    let p = &*shipped::LEVEL_INPUTS;
+    let log = Log::default();
+    let record = p.entry(AssetKind::Character, key).unwrap();
+    let value = p.value(&log, AssetKind::Character, key).unwrap().unwrap();
+    let (Part::Unit(mut unit), _) = p
+        .decode(&log, AssetKind::Character, key, record, value, None)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let a = &mut unit.animations;
+    let check = |a: &Animations| {
+        Faults::read(|f| {
+            a.check_mixes(f, ["Skill_2_Idle", "Idle"].into_iter());
+            Ok(())
+        })
+    };
+    check(a).unwrap();
+    a.clips.get_mut("Skill_2_End").unwrap()[0]
+        .mounts
+        .remove(&MountKind(5));
+    assert!(check(a).is_err());
 }
 
 #[test]

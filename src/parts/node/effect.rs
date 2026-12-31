@@ -655,3 +655,32 @@ impl ActionNode for Create {
         }
     }
 }
+
+/// FinishTargetRootTileHoldingEffect 32BDEB0.
+#[derive(Debug)]
+struct FinishRoot(Target);
+pub(in crate::parts) fn finish_root(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(FinishRoot(target(o, "_targetType")?)))
+}
+impl ActionNode for FinishRoot {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(at) = b.action_target(s, self.0).and_then(|id| b.root_tile(id)) else {
+            return false;
+        };
+        b.finish_tile_effects(at);
+        true
+    }
+}

@@ -19,6 +19,8 @@ use std::sync::Arc;
 pub(in crate::stage) struct FighterData {
     pub(super) local_graphic: bool,
     pub(super) trap_skin: Option<String>,
+    /// MapDependentTrap._skins: the theme of the map and the skin that it selects.
+    pub(super) themes: Vec<(String, String)>,
     /// That of its root, if that is a [`Kind::BasicCharacter`], which every operator requires.
     pub(super) class: Option<(&'static str, Arc<dyn UnitClass>)>,
     /// What share of its price a withdrawal gives back.
@@ -768,6 +770,12 @@ impl FighterData {
             let local = token && (!c.data.empty("_animator") || own_animator(h).is_some());
             if token && !local && c.data.declares("_defaultSkin") {
                 self.trap_skin = Raw(f, &c.data).word("_defaultSkin")?;
+                Raw(f, &c.data).each("_skins", &mut |row| {
+                    let (theme, key) = (row.word("theme")?, row.word("skinKey")?);
+                    let theme = theme.unwrap_or_default();
+                    self.themes.push((theme, key.unwrap_or_default()));
+                    Ok(())
+                })?;
             }
             self.local_graphic =
                 token && (c.data.empty("_skinHolder") || local || self.trap_skin.is_some());
@@ -842,6 +850,9 @@ impl FighterData {
             Token => format!("{key}_default"),
             _ => key.to_owned(),
         };
+        // 2BB4FB0: the theme of the map changes the skin of a trap and not its bake.
+        let themed = selected.filter(|_| self.trap_skin.is_some());
+        let selected = selected.filter(|_| themed.is_none());
         let bake = selected.unwrap_or(&default);
         if let Some(data) = p.load(log, Bake, bake)? {
             let file = &p.entry(Bake, bake).unwrap().file;
@@ -851,6 +862,7 @@ impl FighterData {
         }
         let mut bundle = p.entry(kind, key).unwrap().bundle.as_deref();
         let skin = selected
+            .or(themed)
             .or(self.trap_skin.as_deref())
             .or((kind == Character).then_some(default.as_str()));
         if let Some(skin) = skin {
@@ -865,7 +877,7 @@ impl FighterData {
                 root.position = [0; 3];
                 root.rotation = [0, 0, 0, 1f32.to_bits()];
                 root.scale = [1f32.to_bits(); 3];
-                if selected.is_some() {
+                if selected.or(themed).is_some() {
                     // 27A00BC → 2BF9C94: only verified draw-free redirects can be elided.
                     self.check(|_, f| {
                         for hook in h
@@ -891,7 +903,7 @@ impl FighterData {
                     });
                 }
                 self.graphic(log, &h, kind == Character || selected.is_some(), p, bundle);
-            } else if selected.is_some() {
+            } else if selected.or(themed).is_some() {
                 return Err(p.reject(log, skin, "skin", Data("require the selected skin prefab")));
             }
         } else if kind == Enemy || self.local_graphic {
@@ -2160,6 +2172,14 @@ impl PrefabData {
         })?;
         combat.assigned.push((part, data));
         Ok(part)
+    }
+
+    /// MapDependentTrap._TryLoadSkin 2BB4F24: the first row of this theme, else `_defaultSkin`, which the shared
+    /// record has already.
+    pub(in crate::stage) fn themed_skin(&self, key: &str, theme: Option<&str>) -> Option<&str> {
+        let model = self.unit(&Log::default(), key).ok()??;
+        let (_, skin) = model.themes.iter().find(|(own, _)| Some(&**own) == theme)?;
+        Some(&**skin).filter(|skin| model.trap_skin.as_deref() != Some(skin))
     }
 
     fn missing_bake(&self, log: &Log, key: &str) -> Option<Reported> {

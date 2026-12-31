@@ -31,6 +31,8 @@ pub(crate) trait ShotRow: Fields {
     /// Of the colliders that turn with the body: whether one of them reaches beside its y axis, or None if no turn
     /// changes any of them.
     fn turned(&self) -> Result<Option<bool>>;
+    /// Whether a part searches with colliders that turn with the body.
+    fn searches_on_body(&self) -> bool;
     /// Whether its body is an object of its own that has colliders.
     fn has_loose_body(&self) -> Result<bool>;
     /// Whether one of its movements goes on to another target ([`ShotPart::Bounces`]).
@@ -176,7 +178,8 @@ impl Row<'_> {
             self.truth("_freezeRotationZ")?,
         );
         let exact = self.truth("_exactMatchCameraForward")?;
-        let turned = match self.truth("_rotateToTarget")? {
+        let rotates = self.truth("_rotateToTarget")?;
+        let turned = match rotates {
             true => self.turned()?,
             false => None,
         };
@@ -190,7 +193,8 @@ impl Row<'_> {
         let rule =
             Projectiles("require 1, or circles in the line of flight: no camera is modelled");
         self.check(known, "_freezeRotationXY", rule);
-        Ok(turned.map(|_| turn))
+        let searches = rotates && turn != Turn::Camera && self.searches_on_body();
+        Ok((turned.is_some() || searches).then_some(turn))
     }
     fn advanced(&mut self) -> Result<Advanced> {
         let way = match self.whole("_moveType")? {

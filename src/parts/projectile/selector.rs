@@ -53,6 +53,18 @@ impl Selecting {
         self.most > 0 && self.count >= self.most
     }
 }
+#[cfg(test)]
+pub(crate) fn range_of(
+    b: &BattleController,
+    projectile: InstanceId,
+    index: usize,
+) -> crate::engine::RangeRef {
+    let own = b.shot_part::<Selecting>(PartRef { projectile, index });
+    b.selector(own.selector.as_ref().unwrap())
+        .range
+        .clone()
+        .unwrap()
+}
 impl Selects {
     /// 2EBBF6C.
     fn init(&self, b: &mut BattleController, me: PartRef) {

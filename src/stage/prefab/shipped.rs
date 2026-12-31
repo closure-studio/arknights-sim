@@ -717,6 +717,40 @@ fn a_map_trap_with_a_holder_loads_its_own_still_mesh_skin() {
     assert!(err.to_string().contains("missing_trap_skin"));
 }
 
+/// 2BB4F24: every theme of every trap selects a skin that loads; another theme and `_defaultSkin` change nothing.
+#[test]
+fn every_theme_of_a_map_trap_selects_a_skin_that_loads() {
+    let p = &*LEVEL_INPUTS;
+    let skin = |key, theme| p.themed_skin(key, theme);
+    let blower = "trap_013_blower";
+    assert_eq!(
+        skin(blower, Some("ICEGARDEN")),
+        Some("skin_blower_blackforest")
+    );
+    assert_eq!([skin(blower, Some("CAVE")), skin(blower, None)], [None; 2]);
+    assert_eq!(skin("trap_057_wpnsts", Some("LATELAN")), None);
+    let mut errors = Vec::new();
+    let mut seen = 0;
+    let keys: Vec<_> = p.records[&AssetKind::Token].keys().cloned().collect();
+    for key in keys {
+        let Ok(Some(model)) = p.unit(&Log::default(), &key) else {
+            continue;
+        };
+        for (theme, _) in &model.themes {
+            if let Some(skin) = p.themed_skin(&key, Some(theme)) {
+                seen += 1;
+                let own = Log::load(|log| p.dressed(log, &key, skin).map(drop));
+                errors.extend(own.err().map(|e| format!("{key} {theme}: {e}")));
+            }
+        }
+    }
+    assert!(
+        errors.is_empty() && seen > 60,
+        "{seen}: {}",
+        errors.join("\n")
+    );
+}
+
 #[test]
 fn b6_treant_uses_its_child_mesh_without_a_separate_skin_or_bake() {
     let key = "trap_219_fttreant";

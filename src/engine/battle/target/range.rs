@@ -814,10 +814,27 @@ impl BattleController {
     pub(crate) fn overlap(&mut self, own: &Range, at: Vec2, ask: &Ask<'_>) -> Vec<InstanceId> {
         self.sync_search(own, at);
         let direction = self.range_direction(own);
-        let shapes = self.asked(own, direction);
+        let shapes = self.searched(own);
         self.overlap_by(shapes.into_iter(), ask, |battle, shape, id| {
             battle.touches(shape, at, direction, id)
         })
+    }
+    /// The shapes that a query of the range asks with. 2A9AA1C, 2A9AB60: that of a box takes its bounds in the world,
+    /// as the body of a projectile turns it.
+    pub(in crate::engine::battle) fn searched(&self, own: &Range) -> Vec<Shape> {
+        let mut shapes = self.asked(own, self.range_direction(own));
+        if let Some(id) = own.projectile.filter(|_| own.data.turns) {
+            let shot = self.shot(id);
+            let (c, s) = shot.facing;
+            let axes = [(c, s), (-s, c)];
+            for shape in &mut shapes {
+                *shape = shape.tilted((shot.across, shot.tilt)).in_frame(Frame {
+                    axes,
+                    ..Frame::BODY
+                });
+            }
+        }
+        shapes
     }
     /// The same of any colliders, by who touches one and who is taken.
     pub(crate) fn overlap_by(
