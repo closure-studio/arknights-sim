@@ -18,6 +18,7 @@ pub(crate) mod grouped;
 pub(in crate::parts) mod orbit;
 pub(super) mod sector;
 mod start;
+pub(super) mod wall;
 pub(super) use orbit::Orbit;
 pub(super) use start::{Amiya, Bombd};
 

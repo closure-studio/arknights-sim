@@ -8,7 +8,8 @@ use crate::engine::{
     wait_for_fixed_seconds_fp, wait_while_for_fixed_seconds_fp,
 };
 use crate::entity::{
-    AbilityEvent, AbilityRef, Aim, Effects, FinishReason, MountKind, ProjectileData, RANGED, States,
+    AbilityEvent, AbilityRef, Aim, Effects, FinishReason, Finished, MountKind, ProjectileData,
+    RANGED, States,
 };
 use crate::math::Vec2;
 use crate::parts::node::hit::DamageKind;
@@ -402,6 +403,72 @@ impl<T: AbilityClass + 'static> AbilityClass for WithActions<T> {
             }
         }
         self.base.purpose(b, a) | self.actions.purpose()
+    }
+}
+
+/// RangedAttackWithDoubleConfirm: the first cast only notes where the target is.
+#[derive(Debug)]
+pub(crate) struct DoubleConfirm {
+    pub base: Ranged<Plain>,
+    /// `_checkCanUseAbilityFlag`
+    pub checks: bool,
+    /// `_useCachedPositionForced`
+    pub forced: bool,
+}
+/// m_hasFirstConfirm and m_cachedPosition.
+#[derive(Clone, Copy, Default)]
+struct Confirmed {
+    first: bool,
+    at: Option<Vec2>,
+}
+impl AbilityClass for DoubleConfirm {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Confirmed::default());
+    }
+    /// 3036A40
+    fn casts_at(&self, b: &BattleController, a: &AbilityRef) -> Vec2 {
+        let at = b.ability(a).own.get::<Confirmed>().at;
+        at.unwrap_or_else(|| self.base.casts_at(b, a))
+    }
+    /// 3036AD8
+    fn reset(&self, b: &mut BattleController, a: &AbilityRef) {
+        self.base.reset(b, a);
+        *b.ability_mut(a).own.get_mut() = Confirmed::default();
+    }
+    /// 3036818
+    fn cast_on(
+        &self,
+        b: &mut BattleController,
+        a: &AbilityRef,
+        target: Option<InstanceId>,
+        once: Option<Finished>,
+        first: bool,
+    ) -> bool {
+        if self.checks && !b.unit(b.ability_owner(a)).can_attack() {
+            if let Some(done) = once {
+                done(b, a, FinishReason::Interrupted, false);
+            }
+            *b.ability_mut(a).own.get_mut() = Confirmed::default();
+            return false;
+        }
+        if b.ability(a).own.get::<Confirmed>().first {
+            let target = target.filter(|_| !self.forced);
+            let cast = self.base.cast_on(b, a, target, once, first);
+            *b.ability_mut(a).own.get_mut() = Confirmed::default();
+            return cast;
+        }
+        let at = target.map(|id| b.ability_position(id));
+        let own = b.ability_mut(a).own.get_mut::<Confirmed>();
+        own.first = true;
+        own.at = at.or(own.at);
+        if let Some(done) = once {
+            done(b, a, FinishReason::Normal, false);
+        }
+        true
     }
 }
 

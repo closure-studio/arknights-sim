@@ -96,7 +96,7 @@ impl Selects {
         own.clone().expect("loading asks for its selector")
     }
     /// _FindTargets_DISPOSE 2EBCC3C.
-    fn find(b: &mut BattleController, me: PartRef, at: Vec2) -> Vec<InstanceId> {
+    pub(super) fn find(b: &mut BattleController, me: PartRef, at: Vec2) -> Vec<InstanceId> {
         let found = b.find_targets_at(&Self::selector(b, me), at, None);
         let found = found.unwrap_or_default();
         b.shot_selects(me.projectile, found.len());
