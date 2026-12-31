@@ -1704,6 +1704,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
 pub(crate) const MOVE_CONTROLLERS: &[(&str, controller::Reader)] = &[
     ("MoveController", controller::plain),
     ("SeparateMoveController", controller::separate),
+    ("MarblesMoveController", controller::marbles),
 ];
 
 /// `Torappu.Battle.<class>` of the skills of enemies, and of what is beside them. ReadyEnemySkillEffect only shows
