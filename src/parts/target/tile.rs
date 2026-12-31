@@ -10,6 +10,7 @@ use crate::engine::{
 use crate::parts::tile_filters;
 use crate::read::Rule::{Levels, Scope};
 use crate::read::{Fields, Result, Unused};
+use crate::sort::legacy_sort;
 use crate::stage::{GridPosition, Tile};
 use std::sync::Arc;
 
@@ -171,6 +172,18 @@ pub(in crate::parts) fn with_character(
 ) {
     let selector = b.selector(s);
     tiles.retain(|&at| character(b, selector, at).is_some());
+}
+
+/// _FilterByKalts2Skill3 2B334A0: the tiles whose Character is one of the owner's own tokens.
+pub(in crate::parts) fn own_tokens(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let owner = selector.owner.lock(b).filter(|&id| b.is_character(id));
+    let tokens: Vec<_> = owner.into_iter().flat_map(|id| b.tokens(id)).collect();
+    tiles.retain(|&at| character(b, selector, at).is_some_and(|id| tokens.contains(&id)));
 }
 
 /// _DoFilter 2B300F0: GetCharacter without the options, and all that is left shuffled once.
@@ -410,6 +423,39 @@ fn farthest_first(b: &BattleController, owner: InstanceId, tiles: &mut [GridPosi
             std::cmp::Ordering::Equal
         }
     });
+}
+
+/// _DoFilter #19 NEAREST_TO_TRACETARGET 2B3084C: tiles as near to the trace target as the first of their group
+/// follow by their distance to the owner.
+pub(in crate::parts) fn nearest_to_trace_target(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut [GridPosition],
+) {
+    use crate::math::{EPS, Vec2};
+    let owner = b.selector(s).owner.lock(b).filter(|&id| b.is_enemy(id));
+    let Some(owner) = owner.filter(|_| !tiles.is_empty()) else {
+        return;
+    };
+    let Some(target) = crate::parts::ability::trace::current(b, owner) else {
+        return;
+    };
+    let (target, owner) = (b.ability_position(target), b.ability_position(owner));
+    let to = |at: Vec2, tile: &GridPosition| {
+        let (x, y) = tile.center();
+        (x - at.0) * (x - at.0) + (y - at.1) * (y - at.1)
+    };
+    let by = |at| move |a: &GridPosition, c: &GridPosition| to(at, a).total_cmp(&to(at, c));
+    // 2B3FC3C
+    legacy_sort(tiles, by(target));
+    let mut first = 0;
+    for i in 1..tiles.len() {
+        if (to(target, &tiles[first]) - to(target, &tiles[i])).abs() > EPS {
+            // 2B3FCF0. Nothing sorts the last group (2B35938).
+            legacy_sort(&mut tiles[first..i], by(owner));
+            first = i;
+        }
+    }
 }
 
 /// TileSelector._DoFilter #28 (2B2EFF8 / 2B33A2C).
@@ -1114,21 +1160,22 @@ fn read_tiles(
             false
         }
     };
-    let exclude_camouflaged = if matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26) {
+    let exclude_camouflaged = if matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26 | 43) {
         f.truth("_excludeCamouflagCharacter")?
     } else {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26 | 27 | 42).then(|| {
-        Arc::new(CharacterFilter {
-            all,
-            keys,
-            random,
-            by_distance,
-            exclude_camouflaged,
-        })
-    });
+    let characters =
+        matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26 | 27 | 42 | 43).then(|| {
+            Arc::new(CharacterFilter {
+                all,
+                keys,
+                random,
+                by_distance,
+                exclude_camouflaged,
+            })
+        });
     let fixed = if filter.number == 18 {
         let distance = f.whole("_fixedDistance")?;
         if !(0..i32::MAX).contains(&distance) {

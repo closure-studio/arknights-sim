@@ -1177,6 +1177,8 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
 const BUILT: &[(&str, &str)] = &[
     ("CacheAtkToBBBehaviour", "CacheAtk"),
     ("ScaleAtkScaleViaTimeRatioBehaviour", "TimeScale"),
+    ("Act43sideMoveScaleBehaviour", "ShootingScale"),
+    ("SummonEnemyBehaviour", "Summon"),
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -1185,6 +1187,11 @@ const BUILT: &[(&str, &str)] = &[
     ("LassoProjectile", "Lasso"),
     ("NetCatcherProjectile", "Net"),
     ("SimpleProjectile", "Simple"),
+    ("Thorn2ExtraProjectile", "Extra"),
+    ("Thorn2PolygonProjectile", "Polygon"),
+    ("PolygonSelectorHitBehaviour", "Selected/Enclosing"),
+    ("ProjectileBBIncreaseByTimeBehaviour", "Increase"),
+    ("Thorn2S3Renderer", "Shown"),
     ("ScanMovement", "Movement/Scan"),
     ("SelectorForScanHitBehaviour", "Scan"),
     ("AdvancedMovement", "Movement/Advanced"),
@@ -1429,8 +1436,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         (!matches!(part, TimeSwitch | TileSwitch | Curves)).then_some(*name)
     });
     let mut own = Shipped::open();
-    let known =
-        |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
+    let known = |name: &&str| *name != NEW && !PULLS.contains(name);
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
@@ -1478,7 +1484,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s2_logic",
+        "projectile_chr_thorn2_e003_s1",
         "projectile_chr_thorn2_s3",
+        "projectile_chr_thorn2_s3_polygon",
         "projectile_chr_yukari_s1",
         "projectile_chr_forcer_s2",
         "projectile_chr_cammou_funnel_s2",
@@ -1487,6 +1495,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_crossbow",
         "projectile_enemy_catapt",
         "projectile_enemy_csbln",
+        "projectile_enemy_crgun",
         "projectile_chr_electric_shock",
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",

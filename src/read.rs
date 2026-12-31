@@ -568,8 +568,12 @@ pub(crate) trait Fields {
     fn whole(&mut self, name: &'static str) -> Result<i32>;
     fn wide(&mut self, name: &'static str) -> Result<i64>;
     fn real(&mut self, name: &'static str) -> Result<f32>;
+    /// `None` for null.
+    fn nullable(&mut self, name: &'static str) -> Result<Option<String>>;
     /// `None` for an empty string or null.
-    fn word(&mut self, name: &'static str) -> Result<Option<String>>;
+    fn word(&mut self, name: &'static str) -> Result<Option<String>> {
+        Ok(self.nullable(name)?.filter(|word| !word.is_empty()))
+    }
     fn words(&mut self, name: &'static str) -> Result<Vec<String>>;
     fn numbers(&mut self, name: &'static str) -> Result<Vec<i32>>;
     /// The number of a member of an enum. One that `names` lacks breaks the `rule`.
@@ -631,9 +635,8 @@ impl Fields for Object<'_> {
     fn real(&mut self, name: &'static str) -> Result<f32> {
         self.float(name)
     }
-    fn word(&mut self, name: &'static str) -> Result<Option<String>> {
-        let word = self.get(name)?.nullable_string()?;
-        Ok(word.filter(|word| !word.is_empty()).map(str::to_owned))
+    fn nullable(&mut self, name: &'static str) -> Result<Option<String>> {
+        Ok(self.get(name)?.nullable_string()?.map(str::to_owned))
     }
     fn words(&mut self, name: &'static str) -> Result<Vec<String>> {
         let list = self.get(name)?;

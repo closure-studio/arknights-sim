@@ -53,26 +53,8 @@ struct Add {
     limit: bool,
     life: i32,
 }
-fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<Filter>) -> Node {
-    let (to, inherit) = if linked.is_some() || filter.is_some() {
-        (Target::BuffOwner, true)
-    } else {
-        (target(v, "_target")?, !v.bool("_donotInheritBlackboard")?)
-    };
-    // 31D0368 / 31CD6C4: the card-source overload reads the raw key, not the toggle.
-    let by_card = matches!(filter, Some(Filter::All { buff: false, .. }));
-    let key = if by_card {
-        v.ignore(
-            Unused::Native,
-            &["_useCardBuffKey", "_filterIsInHand", "_enableMaxStackCount"],
-        );
-        optional_key(v, "_cardBuffKey")?
-    } else if v.bool("_useCardBuffKey")? {
-        Some(v.string("_cardBuffKey")?.into())
-    } else {
-        v.ignore(Unused::Native, &["_cardBuffKey"]);
-        None
-    };
+/// A buff from a card has no source buff, so it cannot live as long as one.
+fn life(v: &mut Object<'_>, by_card: bool) -> Result<i32> {
     let life = one_of(
         v,
         "_lifeType",
@@ -93,6 +75,29 @@ fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<Filter>) -> Node
             Data("require a lifetime without a source buff"),
         ));
     }
+    Ok(life)
+}
+fn read(v: &mut Object<'_>, linked: Option<Kin>, filter: Option<Filter>) -> Node {
+    let (to, inherit) = if linked.is_some() || filter.is_some() {
+        (Target::BuffOwner, true)
+    } else {
+        (target(v, "_target")?, !v.bool("_donotInheritBlackboard")?)
+    };
+    // 31D0368 / 31CD6C4: the card-source overload reads the raw key, not the toggle.
+    let by_card = matches!(filter, Some(Filter::All { buff: false, .. }));
+    let key = if by_card {
+        v.ignore(
+            Unused::Native,
+            &["_useCardBuffKey", "_filterIsInHand", "_enableMaxStackCount"],
+        );
+        optional_key(v, "_cardBuffKey")?
+    } else if v.bool("_useCardBuffKey")? {
+        Some(v.string("_cardBuffKey")?.into())
+    } else {
+        v.ignore(Unused::Native, &["_cardBuffKey"]);
+        None
+    };
+    let life = life(v, by_card)?;
     Ok(Box::new(Add {
         target: to,
         linked,
@@ -382,8 +387,9 @@ impl Add {
             let buffs = &b.unit(source.target).buffs;
             let own = self.key.as_deref().is_some_and(|key| !key.is_empty());
             match buffs.data(source.uid) {
-                // 274419C: a respawn in the same list has recycled the buff that runs the node, and 31CA97C succeeds
-                // all the same. Its stack key is not known any more.
+                // The unit that respawned in the same list has the slot and the list of buffs now. The node still
+                // holds the finished buff (31CAA30), which goes to the pool in the next frame (275AB44). Its stack
+                // key is not known any more.
                 None if own && !self.limit => ("", "", ObjectPtr::NULL, None),
                 None => return false,
                 Some(data) => {
@@ -444,6 +450,96 @@ impl Add {
                 ratio: self.ratio,
             },
         );
+        true
+    }
+}
+/// CreateCardBuffBySourceCard 31D26D4: from the card of one character to that of another.
+#[derive(Debug)]
+struct FromCard {
+    source: Target,
+    add: Add,
+}
+pub(in crate::parts) fn by_source_card(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    v.ignore(Unused::Native, &["_enableMaxStackCount"]);
+    let key = if v.bool("_useCardBuffKey")? {
+        optional_key(v, "_cardBuffKey")?
+    } else {
+        v.ignore(Unused::Native, &["_cardBuffKey"]);
+        None
+    };
+    Ok(Box::new(FromCard {
+        source: target(v, "_sourceType")?,
+        add: Add {
+            target: target(v, "_targetType")?,
+            linked: None,
+            filter: None,
+            inherit: true,
+            ratio: v.bool("_isRatio")?,
+            hand: v.bool("_filterIsInHand")?,
+            key,
+            limit: false,
+            life: life(v, true)?,
+        },
+    }))
+}
+impl ActionNode for FromCard {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        given: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let card = |who| b.action_target(s, who).and_then(|id| b.card_of(id));
+        let (Some(to), Some(from), Some(buff)) = (card(self.add.target), card(self.source), s.buff)
+        else {
+            return false;
+        };
+        // 31D2958: unlike the other nodes, a card out of the hand fails this one.
+        if self.add.hand && !b.in_hand(to) {
+            return false;
+        }
+        self.add.add(b, to, given, buff, Some(from))
+    }
+}
+/// FinishCardBuffByCard 31CE190: what the card of the holder gave, in its own deck.
+#[derive(Debug)]
+struct FinishByCard {
+    except_owner: bool,
+}
+pub(in crate::parts) fn finish_by_card(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(FinishByCard {
+        except_owner: v.bool("_exceptOwner")?,
+    }))
+}
+impl ActionNode for FinishByCard {
+    fn allowed_source(&self) -> SourceType {
+        BUFF
+    }
+    fn execute(
+        &self,
+        b: &mut Battle,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(mine) = s.buff.and_then(|own| b.card_of(own.target)) else {
+            return false;
+        };
+        let uid = b.card_data(mine).member.card;
+        for c in b.hand(mine.side).collect::<Vec<_>>() {
+            // 2790F7C: a card without buffs is not computed again.
+            if self.except_owner && c == mine || b.card(c).buffs.is_empty() {
+                continue;
+            }
+            b.card_mut(c).buffs.retain(|item| item.uid != Some(uid));
+            b.recompute_card(c);
+        }
         true
     }
 }

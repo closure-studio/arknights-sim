@@ -288,16 +288,19 @@ struct Combo {
     unset: bool,
     strict: Option<bool>,
 }
-pub(in crate::parts) fn combo(v: &mut Object<'_>, immune: bool) -> Node {
+/// The bit of the `_abnormalCombo`.
+pub(super) fn combo_bit(v: &mut Object<'_>) -> Result<u64> {
     let field = v.get("_abnormalCombo")?;
     let key = field.string()?;
-    let index = COMBOS
-        .iter()
-        .position(|(name, _)| *name == key)
-        .ok_or_else(|| field.reject(Data("require an AbnormalCombo")))?;
+    let index = COMBOS.iter().position(|(name, _)| *name == key);
+    let index = index.ok_or_else(|| field.reject(Data("require an AbnormalCombo")))?;
+    Ok(1 << index)
+}
+pub(in crate::parts) fn combo(v: &mut Object<'_>, immune: bool) -> Node {
+    let mask = combo_bit(v)?;
     Ok(Box::new(Combo {
         target: target(v, "_targetType")?,
-        mask: 1 << index,
+        mask,
         unset: v.bool("_isUnset")?,
         strict: (!immune).then(|| v.bool("_strictCombo")).transpose()?,
     }))

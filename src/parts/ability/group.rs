@@ -124,11 +124,12 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
     fn reset(&self, _: &mut BattleController, _: &AbilityRef) {}
     fn start(self: &Arc<Self>, b: &mut BattleController, a: &AbilityRef) -> bool;
     fn started(&self, _: &mut BattleController, _: &AbilityRef) {}
+    /// The slot that was cast and the ability that says it is over, which can be one that the child has cast.
     fn done(
         self: &Arc<Self>,
         b: &mut BattleController,
         a: &AbilityRef,
-        _: usize,
+        _: (usize, &AbilityRef),
         reason: FinishReason,
         reset: bool,
     ) {
@@ -182,7 +183,7 @@ pub(crate) trait Plan: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'stati
 /// None of the five asks whether the group itself still casts; only FinishIfNot (268B800) does.
 fn callback<G: Plan>(plan: &Arc<G>, a: &AbilityRef, index: usize) -> Finished {
     let (plan, me) = (plan.clone(), a.clone());
-    Arc::new(move |b, _, reason, reset| plan.done(b, &me, index, reason, reset))
+    Arc::new(move |b, own, reason, reset| plan.done(b, &me, (index, own), reason, reset))
 }
 fn try_child<G: Plan>(plan: &Arc<G>, b: &mut BattleController, a: &AbilityRef, i: usize) -> bool {
     let c = child(b, a, i);
@@ -530,7 +531,7 @@ impl Plan for Sequence {
         self: &Arc<Self>,
         b: &mut BattleController,
         a: &AbilityRef,
-        _: usize,
+        _: (usize, &AbilityRef),
         reason: FinishReason,
         reset: bool,
     ) {
@@ -621,7 +622,7 @@ impl Plan for Parallel {
         self: &Arc<Self>,
         b: &mut BattleController,
         a: &AbilityRef,
-        i: usize,
+        (i, _): (usize, &AbilityRef),
         reason: FinishReason,
         reset: bool,
     ) {
@@ -750,15 +751,23 @@ impl Plan for Selectable {
         self.escape_index
             .map_or(Fp::from(0), |i| b.escape_time(&child(b, a, i)))
     }
+    /// 30AC574, and 30E5BBC of the burst, which asks nothing. 30AC658 compares with the ability at
+    /// m_curAbilityIndex: one after the other, that is already the next one (30AB6B4).
     fn done(
         self: &Arc<Self>,
         b: &mut BattleController,
         a: &AbilityRef,
-        i: usize,
+        (i, own): (usize, &AbilityRef),
         reason: FinishReason,
         reset: bool,
     ) {
-        if !self.current_only || jobs(b, a).selected == Some(i) {
+        let job = jobs(b, a);
+        let current = match self.sequential {
+            true => job.next,
+            false => job.selected.unwrap_or(0),
+        };
+        let burst = i == self.slots.len();
+        if !self.current_only || burst || *own == child(b, a, current) {
             b.finish_cast(a, reason, reset);
         }
     }

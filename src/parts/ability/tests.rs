@@ -38,6 +38,7 @@ mod hits;
 mod listeners;
 mod spells;
 mod steals;
+mod summons;
 mod traces;
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);

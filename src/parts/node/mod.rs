@@ -23,6 +23,7 @@ pub(super) mod durcar;
 pub(super) mod effect;
 pub(super) mod element;
 pub(super) mod enemy;
+pub(super) mod enemy_facing;
 pub(super) mod envs;
 #[cfg(test)]
 mod event_tests;
@@ -35,6 +36,7 @@ pub(super) mod give;
 pub(super) mod grants;
 pub(crate) mod hit;
 pub(super) mod impact;
+pub(super) mod kalts2;
 pub(super) mod lease;
 pub(crate) mod level;
 pub(super) mod live;
@@ -54,7 +56,9 @@ pub(super) mod skill;
 pub(super) mod spatial;
 pub(super) mod steal;
 pub(super) mod summon;
+pub(super) mod thorn2;
 pub(super) mod tile_range;
+pub(super) mod trace;
 pub(super) mod unit;
 pub(super) mod values;
 #[cfg(test)]
@@ -649,16 +653,20 @@ impl<'a> Templates<'a> {
 
     /// The forces of `kind` and the member with the index of the level 0 (2735E20, 2736124).
     pub(crate) fn forces(&self, log: &Log, kind: &str, zero: &str) -> Result<Forces> {
-        let table = log.json(&self.constants)?;
-        let mut table = Field::root(log, &self.constants, &table).object()?;
-        let (forces, zero) = (table.get(kind)?, table.get(zero)?);
-        let levels: Vec<f32> = every(forces.items()?.map(|force| force.float()))?;
-        forces.check(!levels.is_empty(), Data("require a force"));
-        Ok(Forces {
-            levels,
-            zero: zero.int()?,
-        })
+        forces(log, &self.constants, kind, zero)
     }
+}
+
+pub(crate) fn forces(log: &Log, constants: &Path, kind: &str, zero: &str) -> Result<Forces> {
+    let table = log.json(constants)?;
+    let mut table = Field::root(log, constants, &table).object()?;
+    let (forces, zero) = (table.get(kind)?, table.get(zero)?);
+    let levels: Vec<f32> = every(forces.items()?.map(|force| force.float()))?;
+    forces.check(!levels.is_empty(), Data("require a force"));
+    Ok(Forces {
+        levels,
+        zero: zero.int()?,
+    })
 }
 
 /// None is the same as an empty one (33772D4).

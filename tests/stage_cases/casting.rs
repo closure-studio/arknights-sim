@@ -50,7 +50,8 @@ fn a_skill_wrapper_cannot_leave_its_child_unreferenced() {
         .unwrap()
         .to_string();
     assert!(
-        error.contains("GlobalAuraAbility: require an ability referenced"),
+        error
+            .contains("ActiveAbilityWrapper._wrappedAbilities: require at least one child ability"),
         "{error}"
     );
 }

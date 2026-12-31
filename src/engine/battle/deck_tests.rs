@@ -236,6 +236,13 @@ fn period_and_remaining_use_distinct_passes() {
     b.recompute_card(c);
     b.update_deck(LOCAL, D);
     assert_eq!(b.card(c).state, CardState::Ready);
+    // 3E6EF08: the period is invalid with it, not the one that ran before.
+    let Some(crate::trace::Event::Card { from, period, .. }) =
+        b.trace().unwrap().last().map(|r| &r.event)
+    else {
+        panic!()
+    };
+    assert_eq!((*from, *period), (3, Fp::from(-1).raw_value()));
 }
 
 // 2788720: the deck-wide key must not clear the other player's copy.

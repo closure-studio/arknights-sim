@@ -153,6 +153,14 @@ impl BattleController {
         self.ward_off(id, flag.bit());
     }
 
+    /// BuffContainer.RemoveAllBuffsWithCertainAbnormalCombo 275032C: the same by the bit of a combination
+    /// (275055C), which the immunity of the unit does not hide.
+    pub(crate) fn remove_combo_buffs(&mut self, id: InstanceId, combo: u64) {
+        self.end_each(id, |battle, own| {
+            battle.unit(id).buffs.masks(own.uid).combos & combo != 0
+        });
+    }
+
     /// BuffContainer._FilterBuffAbnormalAnti 274E29C: every buff that gives any of these flags ends, whether or
     /// not it acts, and the new one too that brings the antis.
     pub(super) fn ward_off(&mut self, id: InstanceId, flags: u64) {

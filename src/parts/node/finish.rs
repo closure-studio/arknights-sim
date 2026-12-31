@@ -533,6 +533,46 @@ impl ActionNode for FinishAllBuffsWithCertainAbnormalFlag {
     }
 }
 
+/// FinishAllBuffsWithCertainAbnormalCombo 31C3B34 with the bit of its combination. E_NUM does nothing there
+/// (31C3C0C), and nobody has it.
+#[derive(Debug)]
+struct FinishAllBuffsWithCertainAbnormalCombo {
+    target: ActionTargetType,
+    combo: u64,
+}
+
+pub(in crate::parts) fn finish_combined(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let target = target(node, "_targetType");
+    let combo = super::buff::combo_bit(node)?;
+    Ok(Box::new(FinishAllBuffsWithCertainAbnormalCombo {
+        target: target?,
+        combo,
+    }))
+}
+
+impl ActionNode for FinishAllBuffsWithCertainAbnormalCombo {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// It never fails.
+    fn execute(
+        &self,
+        battle: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        snapshot: &mut Snapshot,
+    ) -> bool {
+        if let Some(target) = battle.action_target(snapshot, self.target) {
+            battle.remove_combo_buffs(target, self.combo);
+        }
+        true
+    }
+}
+
 /// FinishHostBuffsById 31AFE1C; Character::FetchHost 2B6171C.
 #[derive(Debug)]
 struct FinishHostBuffsById {

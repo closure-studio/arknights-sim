@@ -5,7 +5,7 @@ use crate::engine::{
     action::{ALL, ActionNode, BUFF, BoardRef, NodeRef, SourceType},
     context::{ActionTargetType as Target, Snapshot},
 };
-use crate::entity::{BattleSide, ELEMENTS, Element, FLAGS};
+use crate::entity::{BattleSide, Character, ELEMENTS, Element, FLAGS};
 use crate::parts::target::Comparison;
 use crate::parts::target::options::{PROFESSIONS, target_options};
 use crate::read::{Fields, Object, Result, Rule::Data, Unused};
@@ -21,6 +21,10 @@ type Node = Result<Box<dyn ActionNode>>;
 enum Condition {
     Motion(Target, bool),
     RouteMotion(Target, MotionMode),
+    RouteEnd(Target),
+    Hanging(Target),
+    /// A text of whom the target is, which only an enemy has.
+    Toast(Option<Target>),
     RootMask(Target, i32),
     Linked(Target, Target),
     OtherTokens(i32),
@@ -98,7 +102,10 @@ enum Condition {
     TriggerCount(Target, bool, Comparison, i32),
     SkillIndex(Target, i32, bool),
     HasSp(Target, Comparison, String, i32),
-    AttackState(Target, bool),
+    /// Of the state with this ID.
+    State(Target, i32, bool),
+    CharacterOnTile(Target, bool),
+    Chess,
     AttackCount(Target, bool, String, Comparison),
     HpTrigger(Target, Comparison, f32, Option<String>),
     EnemyId(Target, Option<Vec<String>>, bool),
@@ -139,6 +146,32 @@ enum Threshold {
     Board(String, f32),
 }
 
+pub(in crate::parts) fn route_end(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RouteEnd(target(o, "_targetType")?)))
+}
+pub(in crate::parts) fn hanging(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Hanging(target(o, "_ownerType")?)))
+}
+pub(in crate::parts) fn toast(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let shown = [
+        "_toastType",
+        "_seType",
+        "_lastTime",
+        "_descriptionUseStringTableKey",
+        "_priority",
+        "_toastKey",
+    ];
+    o.ignore(Unused::Battle, &shown);
+    let mut asks = false;
+    for name in ["_useTargetId", "_useTargetName", "_useTargetDescription"] {
+        asks |= o.bool(name)?;
+    }
+    if !asks {
+        o.ignore(Unused::Native, &["_target"]);
+        return Ok(Box::new(Condition::Toast(None)));
+    }
+    Ok(Box::new(Condition::Toast(Some(target(o, "_target")?))))
+}
 pub(in crate::parts) fn stay_still(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::StayStill(target(o, "_target")?)))
 }
@@ -703,11 +736,29 @@ pub(in crate::parts) fn attack_count(o: &mut Object<'_>, _: &mut Site<'_, '_>) -
         Comparison::read(o, "_condType")?,
     )))
 }
-pub(in crate::parts) fn attack_state(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
-    Ok(Box::new(Condition::AttackState(
+fn state(o: &mut Object<'_>, id: i32) -> Node {
+    Ok(Box::new(Condition::State(
         target(o, "_ownerType")?,
+        id,
         o.bool("_isUnset")?,
     )))
+}
+pub(in crate::parts) fn attack_state(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    state(o, Character::ATTACK)
+}
+pub(in crate::parts) fn combat_state(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    state(o, Character::COMBAT)
+}
+pub(in crate::parts) fn character_on_tile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::CharacterOnTile(
+        target(o, "_targetType")?,
+        o.bool("_checkProfessionCategories")?,
+    )))
+}
+pub(in crate::parts) fn chess(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    o.bool("_filterGolden")?;
+    target(o, "_targetType")?;
+    Ok(Box::new(Condition::Chess))
 }
 
 pub(in crate::parts) fn hp_trigger(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -946,7 +997,7 @@ impl ActionNode for Condition {
             | Self::SkillIndex(..)
             | Self::HasSp(..)
             | Self::AttackCount(..)
-            | Self::AttackState(..)
+            | Self::State(..)
             | Self::RemainTime(_) => BUFF,
             _ => ALL,
         }
@@ -965,6 +1016,20 @@ impl ActionNode for Condition {
             Self::RouteMotion(who, mode) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_enemy(id) && b.cursor(b.main_cursor(id)).data.mode == *mode),
+            // 32E041C: of the main route too, whatever the enemy follows now.
+            Self::RouteEnd(who) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_enemy(id) && b.cursor(b.main_cursor(id)).data.end == b.grid(id)
+            }),
+            // 32F2480 → 2B8AC90
+            Self::Hanging(who) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_enemy(id)
+                    && b.enemy(id).state() == Some(EnemyState::Move)
+                    && b.enemy(id).hanging
+            }),
+            // 3375E1C: the enemy table has every enemy of a stage.
+            Self::Toast(who) => {
+                who.is_none_or(|who| b.action_target(s, who).is_some_and(|id| b.is_enemy(id)))
+            }
             // 32F8774–32F88F0: every bit must be present in the live options.
             Self::RootMask(who, mask) => b
                 .action_target(s, *who)
@@ -1415,12 +1480,19 @@ impl ActionNode for Condition {
                     })
             }
             // 32F3FC4 / 2B5D9D8 / 2B7AE50
-            Self::AttackState(who, unset) => b
+            // 2B7AEDC / 2B5DA64 for COMBAT, which is not whether the unit is blocked.
+            Self::State(who, state, unset) => b
                 .action_target(s, *who)
                 .and_then(|id| b.any_unit(id))
-                .is_some_and(|u| {
-                    (u.machine.current() == crate::entity::Character::ATTACK) != *unset
-                }),
+                .is_some_and(|u| (u.machine.current() == *state) != *unset),
+            // 333DA50 with mask 0x27F of 333DBFC: neither a token nor a trap.
+            Self::CharacterOnTile(who, operators) => b
+                .action_target(s, *who)
+                .and_then(|id| b.root_tile(id))
+                .and_then(|at| b.bottom(at))
+                .is_some_and(|id| !operators || b.profession(id) & !0x27f == 0),
+            // 318BF68 → 2CDFFF0: only the auto chess modes, none of which `MODES` has, give an instance ID.
+            Self::Chess => false,
             // 32DF9FC / 2B868AC: Entity.id is data.key, not the level alias.
             Self::EnemyId(who, ids, unset) => b
                 .action_target(s, *who)

@@ -18,12 +18,14 @@ pub(crate) mod hit;
 mod keyframes;
 pub(crate) mod movement;
 pub(super) mod phenxi;
+pub(crate) mod polygon;
 pub(crate) mod pull;
 #[cfg(test)]
 mod r3_w3;
 pub(super) mod random_hit_effect_behaviour;
 pub(crate) mod read;
 pub(crate) mod selector;
+pub(super) mod shooting_scale;
 pub(super) mod time_scale;
 #[cfg(test)]
 mod w3_tests;
