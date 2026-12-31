@@ -655,6 +655,8 @@ nodes! {
     ("AssignCurSpToBB",super::node::calculation::sp),
     ("ShowRoutePreviewCursor", super::node::effect::preview),
     ("AssignPlayTimeToBB", live::time),
+    ("RecordDamageModifier", super::node::impact::record),
+    ("ClearFirstBuffBlackboardByKey", super::node::impact::clear),
     ("FilterEPBreakRecoveryType", super::node::impact::recovery_type),
     ("IsTargetInEPBreakRecovery", super::node::impact::recovering),
     ("IsIgnoreForSp", super::node::impact::ignore_sp),
@@ -1281,6 +1283,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("MeleeAttack", Scaled(ability::melee, "atk_scale")),
     (
+        "TargetCenteredAreaMeleeAttack",
+        Scaled(ability::centered, "atk_scale"),
+    ),
+    (
         "MeleeAttackWithSplashDmg",
         Scaled(ability::splash_melee, "atk_scale"),
     ),
@@ -1424,6 +1430,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("BuffDuringCastingFixed", ability::casting_fixed),
     ("BuffToOwner", ability::owner_buffs),
     ("BuffToOwnerDuringAbility", ability::during),
+    ("LinearDecayBuffToOwnerDuringAbility", ability::decay),
     ("AudioOnEventBehaviour", ability::audio_event),
     ("ChannelingEffectEmitter", ability::channeling_effect),
     ("MuzzleGroupEffectEmitter", ability::muzzle_group),

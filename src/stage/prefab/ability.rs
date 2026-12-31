@@ -720,6 +720,14 @@ impl AbilityRow for Row<'_, '_, '_> {
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]) {
         self.c.data.flags(self.f, topic, wants);
     }
+    fn serialized_fp(&self, name: &'static str) -> Checked<Fp> {
+        self.raw().take(name, |slot| {
+            slot.get("_serializedValue")?
+                .typed("SInt64")?
+                .i64()
+                .map(Fp::from_raw)
+        })
+    }
     fn seconds(&self, name: &'static str) -> Checked<Fp> {
         self.c.data.seconds(self.f, name)
     }

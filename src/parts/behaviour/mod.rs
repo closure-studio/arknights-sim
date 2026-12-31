@@ -2,6 +2,7 @@ pub(crate) mod action;
 pub(crate) mod animation;
 pub(crate) mod buff;
 pub(crate) mod counter;
+pub(crate) mod decay;
 pub(crate) mod effect;
 pub(crate) mod extra;
 pub(crate) mod scale;

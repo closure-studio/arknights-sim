@@ -302,6 +302,16 @@ fn shipped_component_readers() {
         ),
         ("RangedAttack", "char_126_shotst", 2408647912278258540),
         ("MeleeAttack", "char_143_ghost", -4191513391056215697),
+        (
+            "TargetCenteredAreaMeleeAttack",
+            "skchr_oxi_2",
+            -4408033345690884307,
+        ),
+        (
+            "LinearDecayBuffToOwnerDuringAbility",
+            "skchr_oxi_2",
+            7047882334104299309,
+        ),
         ("AuraAbility", "char_201_moeshd", -6038215527418810552),
         ("RangedHeal", "char_226_hmau", 4315002402244877747),
         (
