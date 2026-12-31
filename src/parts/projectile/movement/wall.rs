@@ -4,7 +4,7 @@ use crate::engine::BlackboardValue;
 use crate::stage::GridPosition;
 use crate::stage::map::FOUR;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct WallBottom {
     pub base: Paracurve,
     /// `_includeSourceGrid`
@@ -73,7 +73,7 @@ impl Moving for WallBottom {
         self.base.tick(b, c, dt);
     }
     fn check(&self, b: &mut BattleController, c: Call<'_>) {
-        self.base.check(b, c);
+        self.base.check(b, c, self.clone());
     }
     fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
         self.base.arrives(b, c)
