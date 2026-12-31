@@ -185,7 +185,7 @@ steps! {
         /// OnFinish 27C0148.
         on_finish(reason: Reason) = BattleController::leave;
         /// OnRecycle 2BCFB74.
-        recycle_unit() = BattleController::common_recycle;
+        on_recycle() = BattleController::common_recycle;
         /// FinishWithReachExit 27B955C. `switches` is whether the state changes too.
         reach_exit(switches: bool) = BattleController::common_reach_exit;
         /// OnDisappearChanged 27C0758.

@@ -232,7 +232,7 @@ fn crate_skill_data_survives_without_a_component_but_missing_assets_fail() {
     let mut rejects = |reason: &'static str, change: &dyn Fn(&mut SkillParameters)| {
         let mut bad = *p.clone();
         change(bad.skill.as_mut().unwrap());
-        let (row, _) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, bad, &[]);
+        let (row, _) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, bad, &[], None);
         if !row
             .unresolved
             .iter()
@@ -255,11 +255,12 @@ fn crate_skill_data_survives_without_a_component_but_missing_assets_fail() {
     let skill = zero.skill.as_mut().unwrap();
     skill.sp = sp;
     skill.sp.cost = 0;
-    let (row, _) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, zero, &[]);
+    let (row, _) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, zero, &[], None);
     assert!(row.unresolved.is_empty(), "{:?}", row.unresolved);
     for key in ["", "missing_skill_asset"] {
         p.skill.as_mut().unwrap().prefab_key = Some(key.into());
-        let (row, plan) = Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, *p.clone(), &[]);
+        let (row, plan) =
+            Assembly::member(&LEVEL_INPUTS, &data.buffs, &member, *p.clone(), &[], None);
         assert!(plan.selected.is_none() && row.skill.is_none());
         if key.is_empty() {
             assert!(row.unresolved.is_empty(), "{:?}", row.unresolved);

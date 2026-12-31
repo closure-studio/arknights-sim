@@ -320,8 +320,14 @@ impl Loader<'_> {
                 .ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
-        let (mut unit, plan) =
-            Assembly::member(p, self.templates.buffs, m, row.parameters, &parts.talents);
+        let (mut unit, plan) = Assembly::member(
+            p,
+            self.templates.buffs,
+            m,
+            row.parameters,
+            &parts.talents,
+            row.skin.as_deref(),
+        );
         let unresolved = std::mem::take(&mut unit.unresolved);
         let resolved = match unresolved.is_empty() {
             true => Ok(()),
@@ -340,7 +346,11 @@ impl Loader<'_> {
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!()
         };
-        self.templates.no_effect_pairs = p.no_effect_pairs(&m.character);
+        let model = plan
+            .skin
+            .as_deref()
+            .unwrap_or_else(|| p.fighter(&m.character));
+        self.templates.no_effect_pairs = model.no_effect_pairs;
         self.templates.instance_owner = token.then(|| m.clone());
         let (talents, combat) = Talents::read(self, m, parameters, &plan, &parts, &reaches, reach)?;
         let place = format!("squad[{}].default", m.card);
@@ -353,11 +363,13 @@ impl Loader<'_> {
             let rate = Attribute::SpRecovery;
             panel.set(rate, rate.clamp(s.config.increments[0]));
         }
-        self.templates
-            .animation
-            .take()
-            .unwrap()
-            .check(log, p, &m.character, &combat)?;
+        self.templates.animation.take().unwrap().check(
+            log,
+            p,
+            &m.character,
+            plan.skin.as_deref(),
+            &combat,
+        )?;
         let modes = std::mem::take(&mut self.templates.modes);
         for (place, mode) in modes {
             executes(log, &combat, mode, &place, file)?;
@@ -383,7 +395,7 @@ impl Loader<'_> {
                 Data("require an existing range key"),
             ));
         }
-        let replacements = p.replacements(&m.character);
+        let replacements = model.replacements.clone();
         let user = crate::parts::node::User {
             log,
             file,
@@ -620,6 +632,11 @@ pub(super) fn fighters(
             .and_then(|r| r.token_key.clone());
         let paired = if let Some(key) = key {
             let mut token = m.clone();
+            // 2BDBDD4: the token of an operator that the level has placed never has one.
+            token.skin = match slot.placed {
+                None => data.members.token_skin(log, &m, &key)?,
+                Some(_) => None,
+            };
             token.character = key;
             let inst = slot
                 .player_inst
@@ -1546,6 +1563,56 @@ mod tests {
         assert_eq!(rows[0].token.as_ref().unwrap().initial, 2);
     }
 
+    /// 2BDA630–72C: the skin of the operator names that of its token, with its own prefab and bake.
+    #[test]
+    fn a_token_wears_the_skin_that_its_operator_names() {
+        let data = GameData::open(Path::new("data")).unwrap();
+        let prefabs = &*super::super::prefab::shipped::LEVEL_INPUTS;
+        let load = |skin: Option<&str>| {
+            let member = Member {
+                character: "char_484_robrta".into(),
+                card: 1,
+                phase: 2,
+                level: 1,
+                favor: 0,
+                potential: 0,
+                skill: 0,
+                skill_level: 7,
+                skin: skin.map(Into::into),
+                module: None,
+            };
+            let slot = Slot {
+                predefined: None,
+                npc: false,
+                member: &member,
+                player_inst: Some(3),
+                side: PlayerSide::Default,
+                assignment: None,
+                conversion: Default::default(),
+                assist: false,
+                placed: None,
+                initial: None,
+            };
+            let input = DeckInput {
+                members: vec![slot],
+                ..Default::default()
+            };
+            let rows = Log::load(|log| {
+                let file = Path::new("member");
+                every(
+                    fighters(log, &data, prefabs, input, &mut vec![], file)?
+                        .squad
+                        .into_iter(),
+                )
+            });
+            let token = rows.unwrap().pop().unwrap();
+            assert_eq!(token.member.character, "token_10018_robrta_mach");
+            token.member.skin
+        };
+        assert_eq!(load(None), None);
+        let worn = "token_10018_robrta_mach_summer#10".to_owned();
+        assert_eq!(load(Some("char_484_robrta@summer#10")), Some(worn));
+    }
     #[test]
     fn player_uid_flags_and_preset_indices() {
         use PlayerSide::{Default as D, SideA as A};

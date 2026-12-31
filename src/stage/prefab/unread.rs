@@ -325,15 +325,7 @@ const UNREAD: &[(&str, Unused, &[&str])] = &[
         &["_data", "_injectEnvDmgFlagToBlackboard"],
     ),
     // The projectiles.
-    (
-        "_actionController",
-        Battle,
-        &[
-            "_clearMainEffectWhenReached",
-            "_overrideAudioSignal",
-            "_stopGraphicProjectileWhenClearMainEffect",
-        ],
-    ),
+    ("_actionController", Battle, &["_overrideAudioSignal"]),
     (
         "_forceReachedWhenTimeup",
         Battle,

@@ -834,6 +834,64 @@ fn extending_a_box_rebuilds_it_as_soon_as_its_size_changes() {
     assert_eq!(b.places.colliders(id, path), places);
 }
 
+/// CircleRange.UpdateExtend 2A9B880 writes the radius of the collider (2A9B9EC), whoever carries the range.
+#[test]
+fn extending_the_circle_of_a_projectile_rebuilds_it_and_not_the_tiles_of_its_source() {
+    use super::super::projectile_rule_tests::{field, fire_at};
+    use crate::{
+        engine::{BattleController, Fp},
+        entity::{Aim, ProjectileData},
+        stage::{AssetKind, prefab::shipped::Shipped},
+        trace::Event,
+    };
+    let key = "projectile_enemy_cadejo_blink";
+    let mut own = Shipped::open();
+    own.set(
+        AssetKind::Projectile,
+        key,
+        ("CircleRange", "_extendable"),
+        serde_json::json!(1),
+    );
+    // An edited record has no tree of colliders.
+    let shot = std::sync::Arc::new(ProjectileData {
+        tree: Shipped::open().projectile(key).unwrap().tree.clone(),
+        ..(*own.projectile(key).unwrap()).clone()
+    });
+    let (mut b, a, [one, ..]) = field(shot.clone());
+    let [x, y, z] = b.root_position(one);
+    let id = fire_at(&mut b, &a, &shot, Aim::Fixed([x, y, z]));
+    b.shot_mut(id).position = [x - 5., y, z];
+    let uid = b.instance_uid(id);
+    let range = b.shot(id).ranges[0].1.clone();
+    let source = b.shot_source(id).unwrap();
+    b.unit_mut(source).attack_tiles[0] = Some([].into());
+    let step = |b: &mut BattleController| {
+        let from = b.trace().unwrap().len();
+        b.enter_contacts();
+        let rows = b.trace().unwrap()[from..].iter();
+        rows.filter_map(|r| match r.event {
+            Event::Touch {
+                uid: own, target, ..
+            } if own == uid => Some((target, true)),
+            Event::Untouch {
+                uid: own, target, ..
+            } if own == uid => Some((target, false)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(step(&mut b), []);
+    let i = b.places.part(id, 0)[0].index;
+    let one = b.instance_uid(one);
+    for (extend, met) in [(4.5, true), (0., false)] {
+        assert!(b.places.stack.order().leaves[i].fat.is_some());
+        b.extend_range(&range, Fp::from_float(extend), false);
+        assert!(b.places.stack.order().leaves[i].fat.is_none(), "{extend}");
+        assert_eq!(step(&mut b), [(one, met)]);
+    }
+    assert!(b.unit(source).attack_tiles[0].is_some());
+}
+
 #[test]
 fn a_static_projectile_without_listeners_rebuilds_at_the_next_search() {
     use super::super::projectile_rule_tests::{enemies, field, fire_at};

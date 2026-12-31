@@ -182,7 +182,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread.json` 的 FNV-1a64（成员名 `unread`）；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。下表列全 13 种目录；键中可有空格，包含尾空格（如 `module/uniequip_002_vendla .json`），不能修剪。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、bundle、referencedBy）。Rust 还读取可选的 `zeroMixBundles`：含干员自定义过渡，且所导出骨架的 `defaultMix` 和逐对 `duration` 均为零的包名。旧清单无此字段时不启用下述过渡队列。 |
 | `schema.json` | 939 个类型，每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为安装包 MonoScript 中的 `命名空间.类名`，其中没有的写 `md4:<32 位十六进制>`。 |
 | `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：导出器写出的首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树；读取器不依赖行的位置。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
-| `character/`、`token/`、`skin/` | 干员 475、召唤物和装置 987、皮肤 544。编码同敌人记录，目录和键共同决定身份。只改外观且名带 `#` 的皮肤不在本次范围。 |
+| `character/`、`token/`、`skin/` | 干员 475、召唤物和装置 987、皮肤 1,174。编码同敌人记录，目录和键共同决定身份。非默认皮肤的键为 `<单位>_<skinOrPrefabId 小写>`，烘焙同键。 |
 | `skill/`、`module/`、`projectile/` | 技能 1,574、模组部件 2,289、弹道 3,236。技能取 `overridePrefabKey` 或各级 `prefabId`，模组部件取 `resKey`。 |
 | `dynamicability/`、`envsystem/`、`globalbuff/` | 动态能力 208、环境系统 91、全局 Buff 990。三类都从清单定位，通过同一套类型树、层级和引用检查。动态能力按自身的 pathID 空间绑定；环境按组件顺序读系统、管理器和执行器；全局 Buff 按脚本类读目标、增益、牌增益和来源。没有另一个关卡组件文件格式。 |
 | `bake/<键>.json` | 3,174 个 `GameData/BakeMuzzleData` 资源（`BakedSpineData` FlatBuffer，签名 `c02f39`）。干员用 `<键>_defaultskin`，召唤物和装置用 `<键>_default`，敌人按预制体键取。成员依次为 `asset`（TextAsset 名和 pathID）、`signature`、`faces`（每行 face、md5、skipZeroFrameUpdate）、`events`（每行 `[face,动画名,eventTime[],events[]]`）、`mountPoints`（每行 `[face,动画名,挂点类型,bakedStepInterval,frameCount,trsData[]]`）。字典按键排序，重复键、缺省的字符串、向量或表字段、eventTime 短于 events 时导出失败；缺省的标量取 FlatBuffers 默认值（0 或 false），与游戏自身的解包一致。时间和 trsData 为 binary32 位型。 |
@@ -326,7 +326,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **头中的输入。** `member` 按编队次序列出全部成员，包括未操作的干员；`op` 的时间是原始位型。开局的 `card` 行先按编队次序，再列配对卡。配对卡不写成成员。加载时的分配没有行，已计入编号的零点。
 
-**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（centurion、charger、corecaster、dollkeeper、duelist、fastshot、fearless、guardian、physician、protector、siegesniper）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、已解锁的天赋（见「天赋」；干员和模组的候选合为一份）、默认皮肤和正反两面的本地骨架与 Start 动画。只接受非负的时间戳（同一时刻的几条按 `ReplayController` 的 `LegacySort` 排，270B604）、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
+**运行准入。** [squad.rs](../src/stage/squad.rs) 在关卡准入之外核对最多 12 张不同卡、职业分支（centurion、charger、corecaster、dollkeeper、duelist、fastshot、fearless、guardian、physician、protector、siegesniper）、阶段、等级、潜能（0 至 `maxPotentialLevel`）、模组、已解锁的天赋（见「天赋」；干员和模组的候选合为一份）、皮肤和正反两面的本地骨架与 Start 动画。只接受非负的时间戳（同一时刻的几条按 `ReplayController` 的 `LegacySort` 排，270B604）、地图内坐标、方向 0–3、与位置类型相符的可部署地块。操作码为 SPAWN（0）、WITHDRAW（1）和 SKILL（2），见「时序」和「技能」；只有带手动技能的成员接受 SKILL（自动技能在客户端每次都被拒，2A541AC），被动技能的成员本身就不能加载，见「技能准入」。`skill_level` 是主技能等级与专精等级之和（`0x4238150`），须在 1 至该技能的等级数之间；`skill` 为 −1 时须为 0。所选技能须已解锁：等级不超过 7 时看 `unlockCond`，超过时看 `levelUpCostCond` 中对应的一项，该表为空仍看前者（`0x4429974`）；阶段和等级按先后顺序比较（`0x44289D4`）。未解锁时客户端转换阵容即抛出异常（`0x2BD89CC`、`0x2BD9C40`），这里按 `skill` 拒绝。
 
 **参数来源。** [parameters.rs](../src/stage/parameters.rs) 读取技能等级行、天赋和特性候选、敌人天赋与技能参数，每张黑板各带来源。规则均取自指令：
 
@@ -341,7 +341,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 键为 `null` 的行跳过（`0x4351BA0`，如 `enemy_10101_crgun` 的 `biu`）；空键拒绝，非空键保留原字符（包括换行）。空 `valueStr` 且省略 `value` 时数值为 0。仅大小写不同的重复键按原次序保留，查找取第一个（`0x4350038`、`0x4350C48`）。
 
-**皮肤。** `Member.skin` 为 `None`（默认皮肤）或 `skin_table.json` 中 `charSkins` 的键。录像的 `skin=` 在成员行末，独立于模组；旧录像不带此字段，仍用默认皮肤。
+**皮肤。** `Member.skin` 为 `None`（默认皮肤）或 `skin_table.json` 中 `charSkins` 的键。录像的 `skin=` 在成员行末，独立于模组；旧录像不带此字段，仍用默认皮肤。所选皮肤须属于该干员及其形态，预制体、烘焙和各面骨架齐全；特效替换的目标须在动作索引中且只有画面，否则在加载时拒绝。`_battleLogicConfig` 启用时，事件和枪口取自 `sourceBakePath`（27A7E3C）。
 
 **模组。** `Member.module` 为 `None` 或 `Module { id, level }`，`id` 是 `uniEquipId`，`level` 从 1 计。
 

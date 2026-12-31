@@ -608,10 +608,13 @@ impl BattleController {
         let shapes = own.origin.as_deref();
         if let Some(shapes) = shapes.and_then(|shapes| own.data.class.extended(shapes, extend)) {
             (own.shapes, own.extend) = (shapes, extend);
-            let owner = own.owner;
-            if let Some(id) = owner.lock(self) {
+            let (shot, unit) = (own.projectile, own.owner);
+            let unit = unit.lock(self).filter(|_| shot.is_none());
+            if let Some(id) = shot.or(unit) {
                 let r = self.ranges.get(range);
                 self.places.reshape(id, r, self.range_direction(r));
+            }
+            if let Some(id) = unit {
                 self.unit_mut(id).attack_tiles = [None, None];
             }
         }

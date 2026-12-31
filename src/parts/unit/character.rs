@@ -401,7 +401,7 @@ impl UnitClass for CharacterClass {
     }
 
     /// 2B686B0.
-    fn recycle_unit(&self, battle: &mut BattleController, id: InstanceId) {
+    fn on_recycle(&self, battle: &mut BattleController, id: InstanceId) {
         let uid = battle.instance_uid(id);
         battle.record(Event::CharRecycle { uid });
         battle.common_recycle(id);

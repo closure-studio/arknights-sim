@@ -1097,11 +1097,7 @@ impl ActionNode for Condition {
                     return false;
                 };
                 let unit = b.unit(src);
-                let mode_range = unit.modes.get(unit.mode).and_then(|mode| {
-                    mode.trigger.as_ref()?;
-                    let attack = mode.attack.as_ref()?;
-                    b.ability(attack).range.id.as_deref()
-                });
+                let mode_range = b.mode_range_id(src, unit.mode).map(|key| &**key);
                 let range = if *use_bb {
                     b.board(board).text("range_id").or(mode_range)
                 } else {

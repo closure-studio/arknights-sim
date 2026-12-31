@@ -538,6 +538,10 @@ impl<'a> Row<'_, 'a, '_> {
             main: effect.map(Into::into),
             fix_left: self.raw().truth("_fixDealHitTargetLeft")?,
             reached_event: self.raw().truth("_fireProjectileReachedEvent")?,
+            stops_graphic: self
+                .raw()
+                .truth("_stopGraphicProjectileWhenClearMainEffect")?,
+            clears_on_reach: self.raw().truth("_clearMainEffectWhenReached")?,
             eliminatable: self.outer("_eliminatableStatus")?,
             adjustable: self.outer("_movementAdjustableStatus")?,
             managed: self.raw().truth("_managedBySource")?,

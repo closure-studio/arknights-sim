@@ -889,6 +889,77 @@ impl Animations {
                     .values()
                     .all(|faces| faces[0].mounts.len() == sockets.len())
             });
+        self.fixed_points(faces.len());
+        Ok(())
+    }
+
+    // SkinBattleLogicConfig.TryCompose 27A7E3C–7FCC: keep the skin's tracks, add the source muzzle and events.
+    pub(super) fn inherit(
+        &mut self,
+        f: &Faults<'_>,
+        config: &mut dyn Fields,
+        source: &Self,
+    ) -> Checked<()> {
+        let muzzle = config.whole("logicalMuzzlePoint")?;
+        if muzzle != 0 && (!(5..=29).contains(&muzzle) || muzzle == 7) {
+            return Err(config.reject(
+                "logicalMuzzlePoint",
+                Data("require FOOT or a special mount"),
+            ));
+        }
+        let mut ignored = BTreeMap::new();
+        config.each("ignoredAttackAnimations", &mut |row| {
+            let face = row.word("faceKey")?.unwrap_or_default();
+            let name = row.word("animationName")?.unwrap_or_default();
+            ignored.insert((face, name), row.truth("missingAnimation")?);
+            Ok(())
+        })?;
+        let count = self.faces.unwrap_or_default();
+        if count == 0 || self.faces != source.faces {
+            return Err(f.reject("faces", Data("require matching inherited bake faces")));
+        }
+        for (name, clips) in &mut self.clips {
+            for (index, clip) in clips.iter_mut().take(count).enumerate() {
+                if clip.mounts.is_empty() {
+                    continue;
+                }
+                let face = if count == 1 {
+                    "Default"
+                } else {
+                    ["Front", "Back", "Down"][index]
+                };
+                let ignore = ignored.get(&(face.to_owned(), name.clone()));
+                if ignore == Some(&true) {
+                    *clip = Face::default();
+                    continue;
+                }
+                let original = source
+                    .clips
+                    .get(name)
+                    .map(|row| &row[index])
+                    .filter(|c| !c.mounts.is_empty())
+                    .ok_or_else(|| f.reject(name, Data("require the inherited animation")))?;
+                if muzzle != 0 {
+                    let track = original
+                        .mounts
+                        .get(&MountKind(2))
+                        .and_then(Option::as_ref)
+                        .ok_or_else(|| f.reject(name, Data("require an inherited MUZZLE track")))?;
+                    clip.mounts
+                        .insert(MountKind(muzzle as u8), Some(track.clone()));
+                }
+                clip.events.clear();
+                if ignore.is_none() {
+                    clip.events.clone_from(&original.events);
+                    clip.invalid = clip.invalid.or(original.invalid);
+                }
+            }
+        }
+        self.fixed_points(count);
+        Ok(())
+    }
+
+    fn fixed_points(&mut self, count: usize) {
         // Unit.GetMountPoint 2BC8BC4: only a point shared by all tracks is independent of playback.
         let still = |kind, i: usize| {
             let mut points = self.clips.values().filter_map(|faces| {
@@ -901,19 +972,11 @@ impl Animations {
         self.fixed = std::array::from_fn(|kind| {
             let kind = MountKind(kind as u8);
             let front = still(kind, 0)?;
-            if faces.len() == 3 && still(kind, 2)? != front {
+            if count == 3 && still(kind, 2)? != front {
                 return None;
             }
-            Some([
-                front,
-                if faces.len() > 1 {
-                    still(kind, 1)?
-                } else {
-                    front
-                },
-            ])
+            Some([front, if count > 1 { still(kind, 1)? } else { front }])
         });
-        Ok(())
     }
 }
 
@@ -1203,7 +1266,7 @@ fn direct_oneshot_down_mix_reads_component_face_to_target_and_equal_lengths() {
     tpo[2][face_idx] = json!(0);
     let record = owned.entry(Character, "char_4055_bgsnow").unwrap();
     let (Part::Unit(untargeted), _) = owned
-        .decode(&log, Character, "char_4055_bgsnow", record, &bgsnow)
+        .decode(&log, Character, "char_4055_bgsnow", record, &bgsnow, None)
         .unwrap()
     else {
         unreachable!()
@@ -1247,7 +1310,7 @@ fn direct_oneshot_down_mix_reads_component_face_to_target_and_equal_lengths() {
         .clone();
     let record = owned.entry(Character, "char_4055_bgsnow").unwrap();
     let (Part::Unit(bad), _) = owned
-        .decode(&log, Character, "char_4055_bgsnow", record, &bgsnow)
+        .decode(&log, Character, "char_4055_bgsnow", record, &bgsnow, None)
         .unwrap()
     else {
         unreachable!()
@@ -1274,7 +1337,9 @@ fn down_melee_requires_an_absent_back_and_matching_raw_tracks() {
     let character = p.value(&log, Character, key).unwrap().unwrap().clone();
     let admitted = |p: &PrefabData, character: &Value| {
         let record = p.entry(Character, key).unwrap();
-        let (Part::Unit(unit), _) = p.decode(&log, Character, key, record, character).unwrap()
+        let (Part::Unit(unit), _) = p
+            .decode(&log, Character, key, record, character, None)
+            .unwrap()
         else {
             unreachable!()
         };
@@ -1454,7 +1519,7 @@ fn a_missing_raw_intro_keeps_the_old_marker_and_returns_the_requested_duration()
     let record = p.entry(AssetKind::Character, key).unwrap();
     let value = p.value(&log, AssetKind::Character, key).unwrap().unwrap();
     let (Part::Unit(mut unit), _) = p
-        .decode(&log, AssetKind::Character, key, record, value)
+        .decode(&log, AssetKind::Character, key, record, value, None)
         .unwrap()
     else {
         unreachable!()
@@ -1502,7 +1567,7 @@ fn b2_weedy_idle_alias_keeps_the_requested_loop_and_requires_silent_faces() {
     let record = p.entry(AssetKind::Token, key).unwrap();
     let value = p.value(&log, AssetKind::Token, key).unwrap().unwrap();
     let (Part::Unit(mut unit), _) = p
-        .decode(&log, AssetKind::Token, key, record, value)
+        .decode(&log, AssetKind::Token, key, record, value, None)
         .unwrap()
     else {
         unreachable!()

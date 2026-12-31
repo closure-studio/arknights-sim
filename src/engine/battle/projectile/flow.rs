@@ -71,6 +71,18 @@ impl BattleController {
             return;
         }
         self.deal_reached(id);
+        // 29EB7E8.
+        if self.shot(id).data.base.clears_on_reach {
+            self.clear_main_effect(id);
+        }
+    }
+    /// ClearMainEffectIfNot 29EBBD0: without the flag the graphic half flies on and ends by itself.
+    fn clear_main_effect(&mut self, id: InstanceId) {
+        let shot = self.shot(id);
+        let graphic = shot.graphic.lock(self);
+        if let Some(graphic) = graphic.filter(|_| shot.data.base.stops_graphic) {
+            self.stop_shot(graphic);
+        }
     }
     /// DealProjectileReached 29EC590, by itself what a bounce does (TouchReached 29EE9E0).
     pub(crate) fn deal_reached(&mut self, id: InstanceId) {
@@ -103,10 +115,8 @@ impl BattleController {
         });
         let class = self.shot(id).data.class.clone();
         class.stopped(self, id);
-        // Stop the linked graphic while the logic pointer can still lock (29ECBF8).
-        if let Some(graphic) = self.shot(id).graphic.lock(self) {
-            self.stop_shot(graphic);
-        }
+        // Before the logic half is recycled, so its pointer can still lock.
+        self.clear_main_effect(id);
         self.recycle_shot(id);
     }
 

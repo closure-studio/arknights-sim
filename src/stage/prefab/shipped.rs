@@ -147,7 +147,7 @@ fn dynamic_ability_resolves_its_own_components_and_templates() {
             let mut combat = p.combat(
                 user.log,
                 "enemy_1002_nsabr",
-                false,
+                None,
                 |_| {
                     (
                         Arc::default(),
@@ -450,7 +450,7 @@ pub(crate) fn inline_buff(asset: &str, class: &str, key: &str) -> Arc<BuffData> 
 fn decode_part<'a>(p: &'a mut PrefabData, kind: AssetKind, key: &str) -> &'a mut Part {
     let record = p.entry(kind, key).unwrap();
     let value = p.value(&Log::default(), kind, key).unwrap().unwrap();
-    let (part, tree) = Log::load(|log| p.decode(log, kind, key, record, value)).unwrap();
+    let (part, tree) = Log::load(|log| p.decode(log, kind, key, record, value, None)).unwrap();
     let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
     let loaded = row.loaded.get_mut().unwrap().as_mut().unwrap();
     (loaded.part, loaded.tree) = (part, tree);
@@ -811,7 +811,7 @@ fn b6_lrthef_absent_attack_key_is_not_a_missing_bake() {
     let key = "enemy_1426_lrthef";
     let check = |p: &PrefabData| {
         let graph = p.graph(&Log::default(), key).unwrap();
-        p.check_modes(key, graph, false)
+        p.check_modes(key, graph, None)
     };
     let modes = check(&LEVEL_INPUTS);
     assert_eq!(modes.len(), 2);
@@ -844,7 +844,7 @@ fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
     let key = "enemy_1420_lrmm";
     let check = |p: &PrefabData| {
         let graph = p.graph(&Log::default(), key).unwrap();
-        p.check_modes(key, graph, false).remove(0)
+        p.check_modes(key, graph, None).remove(0)
     };
     assert!(check(&LEVEL_INPUTS).is_none());
     let mut own = Shipped::open();
@@ -863,12 +863,12 @@ fn b3_lrmm_empty_animator_needs_no_timing_only_for_never_trigger() {
 #[test]
 fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     let mut own = Shipped::open();
-    let check = |p: &PrefabData, key, character| {
+    let check = |p: &PrefabData, key| {
         let graph = p.graph(&Log::default(), key).unwrap();
-        p.check_modes(key, graph, character).remove(0)
+        p.check_modes(key, graph, None).remove(0)
     };
     let flame = "trap_021_flame";
-    assert!(check(&own.prefabs, flame, true).is_none());
+    assert!(check(&own.prefabs, flame).is_none());
     own.set(
         AssetKind::Token,
         flame,
@@ -909,9 +909,7 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
             .any(|(path, _)| path == "Die.duration")
     );
     for (key, state) in [("trap_440_xbalis", "Born"), (flame, "Die"), (enemy, "Die")] {
-        let err = check(&own.prefabs, key, key != enemy)
-            .expect(key)
-            .to_string();
+        let err = check(&own.prefabs, key).expect(key).to_string();
         assert!(err.contains(&format!("prefab_data/manifest.json: {key}.{state}.duration: require the legacy clip for timing")), "{err}");
     }
 }
@@ -1664,7 +1662,7 @@ fn a0_only_an_attack_that_never_starts_can_omit_its_projectile() {
     let why = |p: &PrefabData| {
         let log = Log::default();
         let graph = p.graph(&log, key).unwrap();
-        let mut modes = p.check_modes(key, graph, false);
+        let mut modes = p.check_modes(key, graph, None);
         modes.remove(0).map(|why| why.to_string())
     };
     assert_eq!(why(&LEVEL_INPUTS), None);
@@ -1890,7 +1888,7 @@ fn b1_projectile_effect_hook_requires_a_proven_empty_launcher_skin() {
     let board = Blackboard::default();
     let read = |unit, owned| {
         own.reads_with(vec![wanted(name)], &[], &board, |_, user, templates| {
-            templates.no_effect_pairs = own.prefabs.no_effect_pairs(unit);
+            templates.no_effect_pairs = own.prefabs.fighter(unit).no_effect_pairs;
             let to = crate::parts::node::Subject { own: owned };
             templates.read(&[(name, to)], &board, user)?;
             assert!(templates.shots.contains_key(key));
@@ -1908,7 +1906,7 @@ fn b1_projectile_effect_hook_requires_a_proven_empty_launcher_skin() {
     // Unmodified shipped heatwave loads end-to-end (ForEachTargetInRange + CheckSourceInHitRange + FilterEPBreakRecoveryType + nested cached atk).
     let full = Shipped::open();
     full.reads_with(vec![wanted(name)], &[], &board, |_, user, templates| {
-        templates.no_effect_pairs = full.prefabs.no_effect_pairs("char_4247_oxi");
+        templates.no_effect_pairs = full.prefabs.fighter("char_4247_oxi").no_effect_pairs;
         let to = crate::parts::node::Subject { own: true };
         templates.read(&[(name, to)], &board, user)?;
         assert!(templates.shots.contains_key(key));

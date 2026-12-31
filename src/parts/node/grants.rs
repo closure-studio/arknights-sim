@@ -1043,8 +1043,8 @@ impl ActionNode for InRange {
                 if !b.usable_mode(owner, mode) {
                     return false;
                 }
-                let id = super::unit::mode_range(b, owner, mode).filter(|id| !id.is_empty());
-                let Some(id) = id else {
+                let id = b.mode_range_id(owner, mode).filter(|id| !id.is_empty());
+                let Some(id) = id.cloned() else {
                     return false;
                 };
                 b.find_on_tiles(&id, b.grid(anchor), b.unit(anchor).direction, &options)
