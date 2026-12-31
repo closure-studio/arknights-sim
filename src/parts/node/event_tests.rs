@@ -42,11 +42,13 @@ mod durcar;
 mod enemy_facing;
 mod grants;
 mod impact;
+mod kalts2;
 mod next;
 mod spatial;
 mod thorn2;
 mod tiles_r4;
 pub(super) mod token_projectile;
+mod trace;
 mod values;
 mod w3_r3;
 

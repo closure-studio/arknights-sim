@@ -353,6 +353,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             }
         }
     }
+    let mut leftover = std::collections::BTreeSet::new();
     for (&k, c) in &h.components {
         if c.owner != 0
             && is_ability(c)
@@ -363,10 +364,16 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
                 .values()
                 .any(|t| t.owner == c.owner && t.data.declares("_overwriteTalentKey"))
         {
-            return Err(own.reject(
-                &format!("_abilities.{}", c.name),
-                Skills("require an ability referenced by the skill or its group"),
-            ));
+            // BasicSkill has its one m_ability (2A4EBF8) and its extra ones: a child object to which nothing
+            // refers is never assigned.
+            let mut others = h.components.values().filter(|other| other.id != c.id);
+            if others.any(|other| mentions(other.data.field.value, c.id)) {
+                return Err(own.reject(
+                    &format!("_abilities.{}", c.name),
+                    Skills("require an ability referenced by the skill or its group"),
+                ));
+            }
+            leftover.insert(c.owner);
         }
     }
     let mut tiles = Vec::new();
@@ -383,6 +390,9 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         &mut add,
     );
     for c in h.components.values() {
+        if h.chain(c.owner).any(|node| leftover.contains(&node)) {
+            continue;
+        }
         let start = requests.len();
         let class_name = short(c.name);
         if let Some(reader) = find(SKILL_BEHAVIOURS, class_name).filter(|_| c.owner == 0) {
@@ -437,9 +447,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         if ability::preview(c).0 && requests.len() > start {
             preview_buff.get_or_insert(start);
         }
-        if c.name.starts_with("Torappu.Battle.Skills.")
-            || c.name == "Torappu.Battle.Kalts2StatesRecorder"
-        {
+        if c.name.starts_with("Torappu.Battle.Skills.") {
             f.reject(c.name, Skills("no registered skill behaviour"));
         }
     }
@@ -466,31 +474,30 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     })
 }
 
-/// 3142200: the behaviour owns these children, not the skill's _extraAbilities.
+fn mentions(value: &serde_json::Value, id: i64) -> bool {
+    match value {
+        serde_json::Value::Array(items) => items.iter().any(|item| mentions(item, id)),
+        other => other.as_i64() == Some(id),
+    }
+}
+
+/// 3142200: the behaviour owns these children, not the skill's _extraAbilities. Without its reference a child
+/// brings nothing.
 #[test]
-fn skill_extra_abilities_require_their_child_references() {
-    for (key, child) in [
-        (
-            "skill/skchr_svash2_2",
-            "Torappu.Battle.Abilities.PassiveBuffAbility",
-        ),
-        ("skill/skchr_renatu_2", "Torappu.Battle.EmptyAbility"),
+fn skill_children_without_a_reference_are_left_out() {
+    for (key, fewer) in [
+        ("skill/skchr_svash2_2", true),
+        ("skill/skchr_renatu_2", false),
     ] {
         let load = |changes: &[(&str, Value)]| {
             super::shipped::Shipped::sample(key, changes, |file, _, h| {
                 SkillPrefab::read(file, h).unwrap().part
             })
         };
-        let why = load(&[("_abilities", serde_json::json!([]))])
-            .err()
-            .unwrap();
-        let orphan = format!("CastSkill._abilities.{child}");
-        assert!(
-            why.iter().any(|(path, _)| *path == orphan),
-            "{key}: {why:?}"
-        );
+        let left = load(&[("_abilities", serde_json::json!([]))]).unwrap();
         let part = load(&[]).unwrap_or_else(|e| panic!("{key}: {e:?}"));
         assert!(part.extra.is_empty());
+        assert_eq!(left.requests.len() < part.requests.len(), fewer, "{key}");
     }
 }
 
@@ -504,7 +511,14 @@ fn skill_abilities_of_a_selectable_group_are_referenced() {
     };
     for key in ["skchr_puzzle_1", "skchr_firwhl_1"] {
         assert!(load(key, &[]).is_ok(), "{key}");
-        let why = load(key, &[("_abilityConfigs", serde_json::json!([]))]);
+        // Nobody refers to it any more, so it is left out; an unread reference still refuses it.
+        let empty = ("_abilityConfigs", serde_json::json!([]));
+        assert!(load(key, &[empty.clone()]).is_ok(), "{key}");
+        let id = super::shipped::Shipped::sample(&format!("skill/{key}"), &[], |_, _, h| {
+            let mut all = h.components.values().filter(|c| c.owner != 0);
+            all.find(|c| c.name.ends_with(".MeleeAttack")).unwrap().id
+        });
+        let why = load(key, &[empty, ("_selector", serde_json::json!([0, id]))]);
         let why = why.err().unwrap();
         let orphan = "ReplacementSkillFixed._abilities.Torappu.Battle.Abilities.MeleeAttack";
         assert!(why.iter().any(|(path, _)| path == orphan), "{key}: {why:?}");
@@ -528,11 +542,6 @@ fn what_a_skill_behaviour_cannot_do_is_refused() {
     for (key, changes, field) in [
         ("skill/skchr_tmoris_1", &wrong[..], validator),
         ("skill/skchr_tmoris_2", &torn, validator),
-        (
-            "skill/skchr_kalts2_3",
-            &[],
-            "Torappu.Battle.Kalts2StatesRecorder",
-        ),
     ] {
         let why = load(key, changes).err().unwrap();
         assert!(why.iter().any(|(path, _)| path.ends_with(field)), "{why:?}");

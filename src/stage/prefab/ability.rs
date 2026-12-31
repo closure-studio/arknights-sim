@@ -1242,11 +1242,10 @@ impl AbilityRow for Row<'_, '_, '_> {
     }
     fn linked_counters(&self) -> Checked<Vec<i64>> {
         let h = self.sources.hierarchy;
-        let extra = class(self.c) == Some("TriggerExtraBehaviours");
-        let field = if extra {
-            "_behaviours"
-        } else {
-            "_linkedBehaviour"
+        let (field, expected, listed) = match class(self.c) {
+            Some("TriggerExtraBehaviours") => ("_behaviours", "BuffTriggerEventCounter", true),
+            Some("AbilityBehaviourEventLink") => ("_behavioursToLink", "AbilityEventCounter", true),
+            _ => ("_linkedBehaviour", "AbilityEventCounter", false),
         };
         let invalid = || {
             self.f.reject(
@@ -1254,7 +1253,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                 Data("require one local event counter per linked ability"),
             )
         };
-        let keys = if extra {
+        let keys = if listed {
             let list = self.c.data.get(field).map_err(|_| invalid())?;
             list.elements()
                 .map_err(|_| invalid())?
@@ -1264,11 +1263,6 @@ impl AbilityRow for Row<'_, '_, '_> {
             reference(self.f, h, &self.c.data, field)?
                 .into_iter()
                 .collect()
-        };
-        let expected = if extra {
-            "BuffTriggerEventCounter"
-        } else {
-            "AbilityEventCounter"
         };
         keys.into_iter()
             .map(|key| {

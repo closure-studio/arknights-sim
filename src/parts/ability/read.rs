@@ -1608,7 +1608,22 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(counter::Link(r.linked_counters()?)))
+    Ok(Arc::new(counter::Link {
+        counters: r.linked_counters()?,
+        only: None,
+    }))
+}
+pub(in crate::parts) fn event_link(r: &mut Row<'_>) -> Result<Behaviour> {
+    let key = "_eventToLink";
+    let events = r.numbers(key)?.into_iter().map(|n| {
+        let event = AbilityEvent::ALL.get(n as usize).copied();
+        event.ok_or_else(|| r.reject(key, Data("require AbilityStandard events from 0 to 8")))
+    });
+    let only = Some(events.collect::<Result<_>>()?);
+    Ok(Arc::new(counter::Link {
+        counters: r.linked_counters()?,
+        only,
+    }))
 }
 pub(in crate::parts) fn pulls_cast(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(crate::parts::projectile::pull::PullsCast {
