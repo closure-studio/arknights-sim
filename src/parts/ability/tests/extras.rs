@@ -704,6 +704,24 @@ fn a_toggle_searches_a_range_for_tiles() {
     }
 }
 
+#[test]
+fn a4_pepe_toggles_at_one_whole_charge() {
+    let mut b = funnels::posted("char_284_spot", 1, 0, ((2, 2), 1));
+    frames(&mut b, 30);
+    let id = b.operators().next().unwrap().0;
+    let cost = b.skill(id).config.cost;
+    assert!(cost > 0);
+    b.unit_mut(id).sp.max = cost;
+    let pepe = (Skill, "skchr_pepe_1", TOGGLE);
+    let shipped = changed(pepe, TOGGLE, &[("_buffs", json!([]))]);
+    let a = attach_of(&shipped, &mut b, id, pepe, &[]);
+    for sp in [cost - 1, cost] {
+        b.unit_mut(id).sp.set(Fp::from(sp));
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert_eq!(crate::parts::ability::toggle::toggled(&b, &a), sp == cost);
+    }
+}
+
 /// 30A48B8: char_422_aurora has its buff as long as its SP are at most `sp_ratio` of the whole, without which
 /// `_maxSpRatio` holds.
 #[test]
@@ -906,8 +924,6 @@ fn shared_extra_damage_can_force_the_cache_and_keep_the_source() {
         .find_map(|v| v[0].as_str().filter(|s| s.contains("AdvancedApplyDamage")))
         .unwrap();
     let mut list: Vec<Value> = serde_json::from_str(serialized).unwrap();
-    list.truncate(2); // Discard the unsupported $id / $ref alias pair.
-    list[1].as_object_mut().unwrap().remove("$id");
     list[1]["_forceUseProjectileCachedAtk"] = json!(true);
     for (from_board, with_source) in [(false, false), (true, false), (true, true)] {
         list[1]["_getCachedAtkFromBlackboard"] = json!(from_board);
@@ -947,25 +963,50 @@ fn shared_extra_damage_can_force_the_cache_and_keep_the_source() {
     }
 }
 
-/// What keeps these shipped ones from loading.
+/// 9303BEC: the last action reuses the damage node, not just its JSON.
 #[test]
-fn an_extra_part_names_what_its_shipped_users_lack() {
-    let bow = &[
-        "_actions.SerializedState[1].$id: expected known field",
-        "_actions.SerializedState[3].$type: expected required member",
-    ][..];
+fn bgsnow_shares_one_shot_hit_per_serialized_array() {
+    for key in ["skchr_bgsnow_2", "sktok_bgsnow_2"] {
+        let from = (Skill, key, ACTIONS);
+        let (mut b, owner, _) = both();
+        let a = attach(&mut b, owner, from, &[]);
+        let shots = b.shot_actions(&a, 0).unwrap();
+        let last = shots.len() - 1;
+        assert!(Arc::ptr_eq(&shots.shared(last - 2), &shots.shared(last)));
+        assert!(!Arc::ptr_eq(
+            &shots.shared(last - 3),
+            &shots.shared(last - 1)
+        ));
+
+        let rows: Vec<Value> =
+            serde_json::from_str(LEVEL_INPUTS.asset_record(Skill, key).unwrap()).unwrap();
+        let state = rows
+            .iter()
+            .flat_map(|r| r[2].as_array().unwrap())
+            .find_map(|v| v[0].as_str().filter(|s| s.contains("$ref")))
+            .unwrap();
+        for (index, field) in [(1, "$id"), (3, "$ref")] {
+            let mut list: Value = serde_json::from_str(state).unwrap();
+            list[index][field] = json!("2");
+            let edited = changed(
+                from,
+                ACTIONS,
+                &[("_actions", json!([list.to_string(), []]))],
+            );
+            let why = edited
+                .ability(Skill, key, ACTIONS)
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(why.contains("SerializedState[3].$ref"), "{why}");
+        }
+    }
+}
+
+#[test]
+fn other_shipped_extra_actions_and_projectiles_load() {
     for key in ["sktok_fcanon", "sktok_fxdtwr_1"] {
         SHIPPED.ability(Skill, key, ACTIONS).unwrap();
-    }
-    for ((kind, key, class), reasons) in [
-        ((Skill, "skchr_bgsnow_2", ACTIONS), bow),
-        ((Skill, "sktok_bgsnow_2", ACTIONS), bow),
-    ] {
-        let why = SHIPPED.ability(kind, key, class).err();
-        let why = why.unwrap_or_else(|| panic!("{key} loads")).to_string();
-        for reason in reasons {
-            assert!(why.contains(reason), "{key} {reason}: {why}");
-        }
     }
     for key in ["projectile_fcanon", "projectile_trap_fxdtwr"] {
         SHIPPED.projectile(key).unwrap();

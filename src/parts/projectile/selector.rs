@@ -299,6 +299,71 @@ impl ProjectilePart for Ray {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct Scan {
+    pub search: Option<Search>,
+    pub interval: f32,
+}
+#[derive(Clone, Default)]
+struct Scanning {
+    selector: Option<SelectorRef>,
+    timer: Option<crate::engine::PeriodicTimer>,
+    hits: Vec<crate::engine::ObjectPtr>,
+    limit: i32,
+}
+impl ProjectilePart for Scan {
+    fn init_state(&self, own: &mut States) {
+        own.add(Scanning::default());
+    }
+    // 2EBDA2C, 3E6EC4C: an immediate first search, with a new hit list for each launch.
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
+        let id = me.projectile;
+        let selector = self.search.as_ref().map(|search| {
+            let made = b.shot_part::<Scanning>(me).selector.clone();
+            b.reset_shot_selector(id, made, search)
+        });
+        let period = b.fp(Some(&b.shot(id).payload.board), "interval", self.interval);
+        let timer = period
+            .above(Fp::default())
+            .then(|| crate::engine::PeriodicTimer::new(period));
+        *b.shot_part_mut(me) = Scanning {
+            selector,
+            timer,
+            hits: Vec::new(),
+            limit: b.shot(id).limit,
+        };
+    }
+    // 2EBDCE4, 2EBDE5C, 2EBE27C: remember the allocation before hit callbacks, even on failure.
+    fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        let id = me.projectile;
+        if b.shot(id).reached {
+            return;
+        }
+        let state = b.shot_part_mut::<Scanning>(me);
+        let Some(selector) = state.selector.clone() else {
+            return;
+        };
+        if !state.timer.as_mut().is_some_and(|t| t.update(dt)) {
+            return;
+        }
+        let [x, y, _] = b.shot(id).position;
+        let found = b
+            .find_targets_at(&selector, (x, y), None)
+            .unwrap_or_default();
+        for target in found {
+            let ptr = crate::engine::ObjectPtr::new(b, target);
+            let state = b.shot_part_mut::<Scanning>(me);
+            if !state.hits.contains(&ptr) && (state.hits.len() as i32) < state.limit {
+                state.hits.push(ptr);
+                b.hit_with(id, target, false);
+            }
+        }
+        if let Some(timer) = &mut b.shot_part_mut::<Scanning>(me).timer {
+            timer.restart();
+        }
+    }
+}
+
 /// SelectorHitBehaviour itself.
 #[derive(Debug)]
 pub(crate) struct Plain;

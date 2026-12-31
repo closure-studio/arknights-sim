@@ -18,6 +18,54 @@ fn mark(b: &mut Battle, id: InstanceId, key: &str) -> crate::engine::BuffId {
 }
 
 #[test]
+fn a4_empgrd_records_character_damage_and_clears_only_the_named_board() {
+    use crate::engine::context::AttackInfo;
+    use crate::entity::DamageType;
+    let record = node(
+        "enemy_empgrd_damge_buffer",
+        "RecordDamageModifier",
+        "_filterModifierCancelled",
+    );
+    let clear = node(
+        "enemy_empgrd_blackfog_trigger",
+        "ClearFirstBuffBlackboardByKey",
+        "_buffKey",
+    );
+    let (mut b, id, attacker, mut s) = owner();
+    let buff = mark(&mut b, id, "record");
+    let h = b.unit(id).buffs.board(buff.uid).unwrap().clone();
+    let info = AttackInfo::new(Fp::from(100), DamageType::Pure, Fp::from(1));
+    let enemy = b.enemies().next().unwrap().0;
+    for source in [enemy, attacker, attacker] {
+        s.modifier = Modifier::damage(
+            Fp::from(7),
+            &info,
+            Some(ObjectPtr::new(&b, source)),
+            ObjectPtr::new(&b, id),
+        );
+        assert_eq!(
+            b.run_actions(&record, Some(&h), BUFF, &mut s),
+            source == attacker
+        );
+    }
+    let key = b.instance_uid(attacker).to_string();
+    assert_eq!(b.board(Some(&h)).number(&key), Some(14.));
+    let board = b.boards.insert(Blackboard::default());
+    for name in ["missing", "record"] {
+        b.write(
+            Some(&board),
+            "buff_key",
+            crate::engine::BlackboardValue::String(name.into()),
+        );
+        assert_eq!(
+            b.run_actions(&clear, Some(&board), BUFF, &mut s),
+            name == "record"
+        );
+        assert_eq!(b.board(Some(&h)).entries().is_empty(), name == "record");
+    }
+}
+
+#[test]
 fn minima_refresh_finishes_only_the_listed_shields_on_the_owner() {
     let list = node(
         "enemy_minima_shield[refresh]",

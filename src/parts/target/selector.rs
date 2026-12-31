@@ -390,6 +390,9 @@ struct Plain(Advanced, Filter);
 #[derive(Debug)]
 enum Filter {
     Basic,
+    ElementBreak(bool),
+    LastFirst,
+    CreatedTag(super::Comparison, bool, String),
     Sandbox(sandbox::Filter),
     OwnerTile(Option<(super::Comparison, i32)>),
     Enemy(EnemyOptions),
@@ -564,6 +567,37 @@ impl SelectorClass for StackCount {
     }
 }
 
+#[derive(Clone, Debug)]
+struct Created(Fp, Fp);
+
+pub(in crate::parts) fn created_tag(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::CreatedTag(
+            super::Comparison::read(f, "_compareWithOwnerCreatedTime")?,
+            f.truth("_tagExcluded")?,
+            f.word("_filterTag")?.unwrap_or_default(),
+        ),
+    )))
+}
+
+pub(in crate::parts) fn secondary_ex(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    if f.whole("_secondaryFilterEx")? != 0 {
+        return Err(f.reject(
+            "_secondaryFilterEx",
+            Scope("require INSERT_THE_LAST_AT_FRONT"),
+        ));
+    }
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::LastFirst)))
+}
+
+pub(in crate::parts) fn element_break(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(
+        Advanced::read(f)?,
+        Filter::ElementBreak(f.truth("_CheckNotInElementBreak")?),
+    )))
+}
+
 pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Basic)))
 }
@@ -673,6 +707,19 @@ impl SelectorClass for Plain {
     fn takes_camouflaged(&self) -> bool {
         self.0.takes_camouflaged
     }
+    // 2AC1E94: capture both keys at Reset, not when candidates arrive.
+    fn bound(&self, b: &mut BattleController, s: &SelectorRef) {
+        if matches!(self.1, Filter::CreatedTag(..)) {
+            let owner = b.selector(s).owner.lock(b).expect("created time owner");
+            let keys = Created(
+                b.unit(owner).created,
+                Fp::from(b.instance_uid(owner) as i32),
+            );
+            let state = &mut b.selector_mut(s).own;
+            *state = Default::default();
+            state.add(keys);
+        }
+    }
     /// 2AFEDC8: a current blocker is taken directly, even outside the range.
     fn find_targets(
         &self,
@@ -705,6 +752,27 @@ impl SelectorClass for Plain {
         own: &SelectorRef,
         found: &mut Vec<InstanceId>,
     ) {
+        // 2B1A038, 2B1A2E8: duplicate the last ranked candidate before the final limit.
+        if matches!(self.1, Filter::LastFirst) {
+            let selector = battle.selector(own);
+            let Some(owner) = battle.selector_owner(selector) else {
+                found.clear();
+                return;
+            };
+            let most = selector.given.most;
+            if self.0.excludes_owner && self.0.options.side == ALLY {
+                found.retain(|&id| Some(id) != owner.id);
+            }
+            battle.rank(found, self.0.sort, &owner, MOST as usize);
+            if self.0.taunt_last {
+                found.sort_by_key(|&id| -battle.unit(id).taunt());
+            }
+            if let Some(&last) = found.last() {
+                found.insert(0, last);
+            }
+            found.truncate(most);
+            return;
+        }
         // 2B209F0: the global additions pass TargetOptions, not the physical range.
         if let Filter::GlobalBuff(key) = &self.1 {
             let selector = battle.selector(own);
@@ -733,6 +801,19 @@ impl SelectorClass for Plain {
         }
         if let Filter::Sandbox(filter) = &self.1 {
             return filter.apply(&self.0, battle, own, found);
+        }
+        // 2ABA534, 2AC1F7C: both run before the ordinary limit.
+        if let Filter::ElementBreak(exclude) = self.1 {
+            found.retain(|&id| battle.unit(id).ep.recovering != exclude);
+        }
+        if let Filter::CreatedTag(op, exclude, tag) = &self.1 {
+            let Created(time, uid) = *battle.selector(own).own.get::<Created>();
+            found.retain(|&id| {
+                let t = battle.unit(id).created;
+                (op.test(t, time)
+                    || t.near(time) && op.test(Fp::from(battle.instance_uid(id) as i32), uid))
+                    && has_tag(battle, id, tag) != *exclude
+            });
         }
         // 2ABE14C: case-sensitive Object.name.Contains, before sorting or capping.
         if let Filter::Name(key) = &self.1 {

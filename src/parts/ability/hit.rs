@@ -237,6 +237,10 @@ impl ActionList {
     pub(in crate::parts) fn bind_hits(&self, b: &mut BattleController) -> Self {
         let mut bound = self.clone();
         for (i, node) in self.nodes().enumerate() {
+            // An earlier $id may already have rebound this $ref (92EEE34).
+            if !Arc::ptr_eq(&bound.shared(i), &self.shared(i)) {
+                continue;
+            }
             if let Some(hit) = node.bind_hit(b, &mut None) {
                 bound = bound.with(&self.shared(i), hit);
             }

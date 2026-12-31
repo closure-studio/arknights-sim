@@ -586,6 +586,72 @@ fn chen2_force_bypasses_the_count_limit_only_on_a_due_tick() {
 }
 
 #[test]
+fn a4_martyr_scans_from_the_left_and_only_while_flying() {
+    let mut shipped = Shipped::open();
+    let key = "projectile_enemy_martyr_scan";
+    let data = shipped.projectile(key).unwrap();
+    assert!(
+        !data
+            .parts
+            .iter()
+            .any(|(name, _)| *name == "SelectorTrigger")
+    );
+    let (mut b, _, owner) = edited_neighbours(|_| {});
+    let target = enemy(&b);
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let board = b.ability(&attack).board.clone();
+    b.write(
+        Some(&board),
+        "projectile_life_time",
+        BlackboardValue::Number(5.),
+    );
+    let y = b.stage().map.height as f32 * 0.5 - 0.5;
+    let at = Aim::Fixed([2., 1., 0.]);
+    let shot = b
+        .launch(Launch {
+            data: &data,
+            from: Origin::Ability(attack),
+            start: at,
+            target: at,
+        })
+        .unwrap();
+    assert_eq!(b.shot(shot).position, [-0.5, y, 0.]);
+    b.set_position(target, (2., y));
+    for reached in [true, false] {
+        let mut b = b.clone();
+        b.shot_mut(shot).position = [2.4, y, 0.];
+        b.shot_mut(shot).reached = reached;
+        let index = data
+            .parts
+            .iter()
+            .position(|(name, _)| *name == "SelectorForScanHitBehaviour")
+            .unwrap();
+        data.parts[index].1.tick(
+            &mut b,
+            crate::entity::PartRef {
+                projectile: shot,
+                index,
+            },
+            FIXED_DELTA_TIME_FP,
+        );
+        assert_eq!(b.was_hit(shot, target), !reached);
+    }
+    shipped.set(
+        AssetKind::Projectile,
+        key,
+        ("SelectorForScanHitBehaviour", "_scanSelector"),
+        json!([0, 8009823873481297506_i64]),
+    );
+    assert!(
+        shipped
+            .projectile(key)
+            .unwrap_err()
+            .to_string()
+            .contains("_scanSelector")
+    );
+}
+
+#[test]
 fn dwlock_uses_the_selector_not_its_never_trigger() {
     let mut shipped = Shipped::open();
     let key = "projectile_enemy_dwlock_charge";

@@ -121,6 +121,27 @@ pub(crate) struct Projectile {
     pub clear: bool,
     pub keep: bool,
 }
+#[derive(Debug)]
+pub(crate) struct Once(pub Projectile);
+#[derive(Clone, Default)]
+struct Visited(Vec<Grid>);
+impl AbilityClass for Once {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.0)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.0.init_state(own);
+        own.add(Visited::default());
+    }
+    // 3056B5C, 305704C: the instance remembers a tile only after the base shot, across Reset.
+    fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
+        if !b.ability(a).own.get::<Visited>().0.contains(&at) {
+            self.0.cast_on_tile(b, a, at, effects);
+            b.ability_mut(a).own.get_mut::<Visited>().0.push(at);
+        }
+    }
+}
+
 impl AbilityClass for Projectile {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.base)

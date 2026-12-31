@@ -81,7 +81,7 @@ fn a_projectile_child_box_may_swap_axes_but_not_project_a_diagonal() {
         let mut hierarchy = hierarchy(file, &loaded.value, &p.schema, &seen).unwrap();
         let angle = std::f32::consts::FRAC_PI_8;
         hierarchy.nodes[1].rotation = [0, 0, angle.sin().to_bits(), angle.cos().to_bits()];
-        let err = Tree::read(&hierarchy, key, kind, None).unwrap_err();
+        let err = Tree::read(p, &hierarchy, key, kind, None).unwrap_err();
         assert!(format!("{err:?}").contains("m_LocalRotation"));
     }
 }
@@ -97,8 +97,56 @@ fn real_check_inherits_aura_awake() {
     }
 }
 
+#[test]
+fn a0_shadow_pptr_is_local_to_the_bundle_not_the_prefab() {
+    use super::{Log, shipped::LEVEL_INPUTS};
+    let (kind, key) = (AssetKind::Token, "trap_221_ftshad");
+    let p = &*LEVEL_INPUTS;
+    assert!(p.tree(&Log::default(), kind, key).unwrap().shadow);
+    let mut other = super::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
+    other
+        .records
+        .get_mut(&kind)
+        .unwrap()
+        .get_mut("trap_400_xbfarm")
+        .unwrap()
+        .bundle = None;
+    let why = Log::load(|log| other.tree(log, kind, key)).unwrap_err();
+    assert!(
+        why.to_string()
+            .contains("_shadow: reference [0,-8463216380206801184]"),
+        "{why}"
+    );
+}
+
+impl super::PrefabData {
+    // FileID 0 addresses the serialized bundle. Do not recursively initialize sibling records.
+    fn sibling_shadow(&self, kind: AssetKind, key: &str, id: i64) -> Result<bool> {
+        let Some(bundle) = self.entry(kind, key).and_then(|r| r.bundle.as_ref()) else {
+            return Ok(false);
+        };
+        for (name, record) in &self.records[&kind] {
+            if name.as_ref() == key || record.bundle.as_ref() != Some(bundle) {
+                continue;
+            }
+            let log = super::Log::default();
+            let (_, value) = record
+                .contents(&log)
+                .map_err(|_| log.failures().remove(0))?;
+            let seen = super::Seen::default();
+            let objects =
+                super::Objects::read(&super::plain(&record.file, &value), &self.schema, &seen)?;
+            if let Some(&i) = objects.ids.get(&id) {
+                return Ok(objects.list[i].name == "Torappu.Battle.ShadowController");
+            }
+        }
+        Ok(false)
+    }
+}
+
 impl Tree {
     pub(super) fn read(
+        prefabs: &super::PrefabData,
         h: &Hierarchy<'_>,
         key: &str,
         kind: AssetKind,
@@ -141,6 +189,12 @@ impl Tree {
             if c.owner == 0 && c.data.declares("_shadow") {
                 let shadow = c.data.get("_shadow")?;
                 tree.shadow = match shadow.pointer()? {
+                    (0, id) if id != 0 && !h.ids.contains_key(&id) => {
+                        if !prefabs.sibling_shadow(kind, key, id)? {
+                            return Err(shadow.broken(super::ReferenceProblem::Missing));
+                        }
+                        true
+                    }
                     (0, _) => shadow
                         .component(h, "ShadowController", |c| {
                             c.name == "Torappu.Battle.ShadowController"

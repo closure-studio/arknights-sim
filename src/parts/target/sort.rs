@@ -9,6 +9,12 @@ fn plain(weight: Fp) -> Own {
     Some(Weights { prior, weight })
 }
 
+/// 2B084A8; WEIGHT_FOR_COL initialized at 2B0C5B8.
+pub(in crate::parts) fn grid_order(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    let grid = b.grid(id);
+    plain(Fp::from(1000 * grid.col - grid.row))
+}
+
 /// ALL 2B03E54 and CREATED_TIME_ASC 2B08484 use creation time; rank breaks ties by UID.
 pub(in crate::parts) fn oldest(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     plain(b.unit(id).created)

@@ -646,6 +646,16 @@ pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
     base.sharp = false;
     r.movement(super::movement::sector::Sector { base, direction })
 }
+pub(in crate::parts) fn scan(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::Scan(r.advanced()?);
+    r.movement(kind)
+}
+pub(in crate::parts) fn scan_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(selector::Scan {
+        search: r.search("_scanSelector", false)?,
+        interval: r.time("_interval")?,
+    }))
+}
 pub(in crate::parts) fn advanced(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let kind = r.advanced()?;
     r.movement(kind)
