@@ -292,6 +292,7 @@ fn read_selector(
             | "ChainedSelectorWithFilter"
             | "BlockedRandomSelector"
             | "RandomSelector"
+            | "EmpgrdTalentSelector"
     );
     let ranged = !d.declares("_rangeSelectorsList")
         && (d.declares("_limitTargetNum") || hides)

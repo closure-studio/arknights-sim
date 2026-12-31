@@ -206,3 +206,120 @@ fn b4_dsdevr_refreshes_the_attack_limit_only_on_addressed_modes() {
         assert_eq!(own.int("max_target"), Some(expected as i32));
     }
 }
+
+#[test]
+fn b4_clemnt_shot_takes_along_only_what_it_has_passed() {
+    use crate::engine::projectile::{Launch, Origin};
+    use crate::{entity::Aim, stage::prefab::shipped::Shipped};
+    let list = node(
+        "clemnt_s2[projectile_hit]",
+        "ForceSetToProjectilePosition",
+        "_checkTargetDelayToProjectile",
+    );
+    let data = Shipped::open()
+        .projectile("projectile_chr_clemnt_s2_lr")
+        .unwrap();
+    let loaded = templates(&["empty"], &Blackboard::default()).unwrap();
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(loaded));
+    let to = moving_enemy(&mut b);
+    b.set_position(to, (3., 2.));
+    // Nothing on its way may stop it.
+    for col in 0..=6 {
+        let tile = b.tile_mut(crate::stage::GridPosition { row: 2, col });
+        (tile.highland, tile.passable) = (false, 3);
+    }
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.buff = Some(attach(&mut b, to, id));
+    let attack = b.unit(id).modes[b.unit(id).mode].attack.clone().unwrap();
+    // It flies where its source looks: 1 is right, 3 is left.
+    for (from, look, taken) in [(3.3, 1, true), (3.3, 3, false), (2.7, 3, true)] {
+        let mut b = b.clone();
+        b.set_direction(id, look);
+        assert!(!b.run_actions(&list, None, BUFF, &mut s));
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Unit(id, attack.clone()),
+                start: Aim::Fixed([from, 2., 0.]),
+                target: Aim::Fixed([from, 2., 0.]),
+            })
+            .unwrap();
+        b.common_tick_shot(shot, crate::engine::FIXED_DELTA_TIME_FP);
+        let [now, ..] = b.shot(shot).position;
+        assert!(!b.run_actions(&list, None, BUFF, &mut s), "not managed");
+        let ptr = ObjectPtr::new(&b, shot);
+        b.managed_shots(id).push(ptr);
+        assert_eq!(b.run_actions(&list, None, BUFF, &mut s), taken);
+        let x = if taken { now } else { 3. };
+        assert_eq!(b.enemy(to).map_position(), (x, 2.));
+    }
+}
+
+#[test]
+fn b4_narant_explosion_asks_the_named_ability_who_is_around() {
+    use crate::entity::Family;
+    use crate::stage::{AssetKind::Character, prefab::shipped::Shipped};
+    let key = "narant_s_3[AOE]";
+    let root = Path::new("data");
+    let buffs = BuffTable::new(root);
+    let raw = BTreeMap::from([("empty".into(), template("empty"))]);
+    let breaks = BTreeMap::new();
+    let mut t = Templates::new(NODES, &raw, (&buffs, &breaks), (root, &LEVEL_INPUTS));
+    let mut real = row(key, "AOEDamage");
+    let mut read = |real: &Value| {
+        let nodes = json!([real]);
+        Log::load(|log| {
+            t.ability_actions(
+                Field::root(log, Path::new(FILE), &nodes),
+                &Blackboard::default(),
+                User {
+                    log,
+                    file: Path::new(FILE),
+                    path: "actions",
+                },
+            )
+        })
+        .unwrap()
+    };
+    let list = read(&real);
+    real["_abilityName"] = json!("missing");
+    let missing = read(&real);
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(t.read));
+    let to = moving_enemy(&mut b);
+    let (x, y) = b.grid(id).center();
+    b.set_position(to, (x, y));
+    let found = Shipped::open()
+        .ability(Character, "char_4138_narant", "EmptyAbility")
+        .unwrap();
+    b.unit_mut(id).searches = found.searches.into();
+    b.set_up_searches(id);
+    let a = b.make_abilities(id, &found.specs).pop().unwrap();
+    b.give_ability(
+        &a,
+        id,
+        &crate::entity::Assignment {
+            family: Family::General,
+            signal: None,
+            range: crate::engine::RangeOptions {
+                id: None,
+                radius: -1.,
+            },
+            board: Default::default(),
+        },
+    );
+    b.attach_ability(&a, id, false);
+    let mut s = b.snapshot();
+    s.source = Some(id);
+    s.buff = Some(attach(&mut b, id, id));
+    let board = b.boards.insert(Blackboard::default());
+    let hp = b.unit(to).hp;
+    assert!(!b.run_actions(&missing, Some(&board), BUFF, &mut s));
+    assert_eq!(b.unit(to).hp, hp);
+    let mut away = b.clone();
+    away.set_position(to, (x + 5., y));
+    away.run_actions(&list, Some(&board), BUFF, &mut s);
+    assert_eq!(away.unit(to).hp, hp);
+    assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
+    assert!(b.unit(to).hp < hp);
+}

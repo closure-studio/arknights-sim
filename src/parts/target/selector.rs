@@ -567,6 +567,64 @@ impl SelectorClass for StackCount {
     }
 }
 
+/// AdvancedSelectorClemnt: buffs that a candidate needs or must not have, and tiles that its shots leave alone.
+#[derive(Debug)]
+struct Clemnt {
+    base: Advanced,
+    /// `_buffKey` and `_excludeBuffKey`, each with whether only the owner's counts.
+    needs: (String, bool),
+    refuses: (String, bool),
+    shot: String,
+}
+pub(in crate::parts) fn clemnt(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Clemnt {
+        base: Advanced::read(f)?,
+        needs: (
+            f.word("_buffKey")?.unwrap_or_default(),
+            f.truth("_filterBuffSource")?,
+        ),
+        refuses: (
+            f.word("_excludeBuffKey")?.unwrap_or_default(),
+            f.truth("_filterExcludeBuffSource")?,
+        ),
+        shot: f.word("_sameGridBanProjectileKey")?.unwrap_or_default(),
+    }))
+}
+impl SelectorClass for Clemnt {
+    fn can_exclude(&self) -> bool {
+        true
+    }
+    fn ignores_hit_range(&self) -> bool {
+        self.base.ignores_hit_range
+    }
+    fn takes_camouflaged(&self) -> bool {
+        self.base.takes_camouflaged
+    }
+    fn read_board(&self, board: &Blackboard) -> Given {
+        self.base.given(board)
+    }
+    /// 2AB8134: 2AB81E4, 2AB8360 and 2AB84DC, each only with a key.
+    fn post_filter(&self, b: &mut BattleController, s: &SelectorRef, found: &mut Vec<InstanceId>) {
+        let owner = b.selector(s).owner.lock(b);
+        for ((key, own), held) in [(&self.needs, true), (&self.refuses, false)] {
+            if !key.is_empty() {
+                let by = if *own { By::Only(owner) } else { By::Anyone };
+                found.retain(|&id| b.enabled_buffs(id, key, by).next().is_some() == held);
+            }
+        }
+        if let Some(owner) = owner.filter(|_| !self.shot.is_empty()) {
+            for ptr in b.managed_shots(owner).clone() {
+                if let Some(id) = ptr.lock(b).filter(|&id| *b.shot(id).data.key == *self.shot) {
+                    let [x, y, _] = b.shot(id).position;
+                    let at = crate::stage::GridPosition::from_vector_position(x, y);
+                    found.retain(|&id| b.grid(id) != at);
+                }
+            }
+        }
+        self.base.post_filter(b, s, found);
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Created(Fp, Fp);
 

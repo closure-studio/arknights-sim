@@ -129,6 +129,17 @@ fn shipped_component_readers() {
             -7033500973103558131,
         ),
         (
+            "MergeableChargeRangeAttack",
+            "char_4226_veen",
+            -1877766588247063716,
+        ),
+        ("ChargeTimeListener", "char_4226_veen", -7815962122768891044),
+        (
+            "MultiChargeAbilityEventCounter",
+            "char_4226_veen",
+            -1505110877672062116,
+        ),
+        (
             "MultiChargeRangedAttack",
             "char_469_indigo",
             -2528835743334388222,

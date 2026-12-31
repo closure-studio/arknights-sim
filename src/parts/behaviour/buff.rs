@@ -194,6 +194,70 @@ impl BehaviourClass for ExtraPassive {
         }
     }
 }
+/// ChargeTimeListener: buffs of the owner while the reserve of the ability passes the comparison.
+#[derive(Debug)]
+pub(in crate::parts) struct ChargeTimes {
+    pub compare: crate::parts::target::Comparison,
+    pub key: String,
+    pub least: i32,
+    pub buffs: BuffList,
+}
+#[derive(Clone, Default)]
+struct Reached {
+    /// m_chargeTime.
+    least: i32,
+    /// m_reachTreshold, which a detach leaves as it is.
+    now: bool,
+    buffs: Vec<BuffId>,
+}
+impl ChargeTimes {
+    /// 311CA98
+    fn clear(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        if b.ability(a).owner.lock(b).is_some() {
+            for buff in std::mem::take(&mut b.behaviour_mut::<Reached>(a, i).buffs) {
+                b.remove_buff(buff);
+            }
+        }
+    }
+}
+impl BehaviourClass for ChargeTimes {
+    fn state(&self) -> Box<dyn PartState> {
+        Box::new(Reached::default())
+    }
+    /// 311C4C4
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let board = b.board(Some(&b.ability(a).board));
+        let least = board.int(&self.key).unwrap_or(self.least);
+        b.behaviour_mut::<Reached>(a, i).least = least;
+    }
+    /// 311C6C4, 311C77C: an ability without a reserve never passes.
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, _: Fp) {
+        let least = Fp::from(b.behaviour::<Reached>(a, i).least);
+        let now = crate::parts::ability::charge::charge_times(b, a, false)
+            .is_some_and(|times| self.compare.test(Fp::from(times), least));
+        if std::mem::replace(&mut b.behaviour_mut::<Reached>(a, i).now, now) == now {
+            return;
+        }
+        if !now {
+            return Self::clear(b, a, i);
+        }
+        // 311CBA8
+        let owner = b.ability(a).owner.lock(b);
+        if let Some(id) = owner.filter(|_| b.behaviour::<Reached>(a, i).buffs.is_empty()) {
+            for data in self.buffs.iter() {
+                if let Some(buff) = b.give_ability_buff(a, id, data) {
+                    b.behaviour_mut::<Reached>(a, i).buffs.push(buff);
+                }
+            }
+        }
+    }
+    /// 311C9F4
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        if event == AbilityEvent::Detached {
+            Self::clear(b, a, i);
+        }
+    }
+}
 impl BehaviourClass for During {
     fn state(&self) -> Box<dyn PartState> {
         Box::new(Owned::default())

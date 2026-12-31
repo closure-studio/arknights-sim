@@ -96,6 +96,15 @@ pub(crate) struct Motion {
     place: Option<Vec3>,
 }
 
+/// projectileDirection 29E2DF8: zero for one that does not move by itself.
+pub(in crate::parts) fn heading(b: &BattleController, id: InstanceId) -> crate::math::Vec2 {
+    let shot = b.shot(id);
+    let own = shot
+        .movement
+        .and_then(|i| shot.parts[i].own.find::<Motion>());
+    own.map_or((0., 0.), |own| (own.direction[0], own.direction[1]))
+}
+
 /// What a call of a virtual method knows: the class at its top, and the common fields.
 #[derive(Clone, Copy)]
 pub(crate) struct Call<'a> {

@@ -315,6 +315,8 @@ impl Slot<'_, '_> {
             "_timesBasedHitEffects",
             "_chargeEffectGroups",
             "_chargeCastGroups",
+            "_mergedChargeEffectGroups",
+            "_mergedChargeCastGroups",
             "effects",
             "castEffects",
             "_replaceGroup",
@@ -534,6 +536,7 @@ impl Components {
                     | "MultiHitUberEffectEmitter"
                     | "MultiChargeUberEffectEmitter"
                     | "MultiExChargeUberEffectEmitter"
+                    | "MergeableChargeUberEffectEmitter"
                     | "UberAnimationEffectEmitter" => part.data.effect_options(user, t),
                     "ChannelingEffectEmitter" => {
                         part.data.visual_keys(user, t, &["_effect", "_hitEffect"])
@@ -581,6 +584,7 @@ impl Components {
                 "UberEffectEmitter"
                     | "MultiChargeUberEffectEmitter"
                     | "MultiExChargeUberEffectEmitter" // 313392C / 3133B3C / 3133D84
+                    | "MergeableChargeUberEffectEmitter" // 3127BB8-3129DC4
                     | "SimpleEffectEmitter"
                     | "SoundEmitter"
                     | "ExtraAbilityPreloads"
@@ -1256,6 +1260,16 @@ impl AbilityRow for Row<'_, '_, '_> {
             })
             .collect()
     }
+    fn ability_path(&self, name: &'static str) -> Checked<Option<i64>> {
+        let h = self.sources.hierarchy;
+        let Some(key) = reference(self.f, h, &self.c.data, name)? else {
+            return Ok(None);
+        };
+        let ability = h.components.get(&key).filter(|c| modes::is_ability(c));
+        ability
+            .map(|c| Some(c.id))
+            .ok_or_else(|| self.f.reject(name, Data("require a local ability")))
+    }
     // 302BF84: modes point into the one trait assigned separately by Character, not copies of it.
     fn charge_slot(&mut self) -> Checked<Option<usize>> {
         let grouped = self.truth("_useChargeableGroup")?;
@@ -1274,7 +1288,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         let ability = reference(self.f, h, &self.c.data, "_chargeAbility")?
             .ok_or_else(|| self.f.reject("_chargeAbility", pending))?;
         let ex = match h.components.get(&ability).and_then(class) {
-            Some("ChargeRangedAttack") => false,
+            Some("ChargeRangedAttack" | "MergeableChargeRangeAttack") => false,
             Some("ExChargeRangedAttack") if !grouped => true,
             _ => {
                 return Err(self

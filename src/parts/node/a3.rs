@@ -31,6 +31,19 @@ enum Tiles {
     None,
 }
 
+/// The projectile of the snapshot, or with `managed` the first that its source looks after, if there is any.
+pub(super) fn shot_of(
+    b: &mut BattleController,
+    s: &Snapshot,
+    managed: bool,
+) -> Option<crate::engine::InstanceId> {
+    let source = s.source.filter(|_| managed);
+    match source.and_then(|id| b.managed_shots(id).first().copied()) {
+        Some(ptr) => ptr.lock(b),
+        None => s.projectile,
+    }
+}
+
 pub(in crate::parts) fn projectile(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Action::Projectile(
         o.string("_rowKey")?.into(),
@@ -204,15 +217,7 @@ impl ActionNode for Action {
             }
             // 31A6AB4: an expired first entry replaces the snapshot too.
             Self::Projectile(row, col, managed) => {
-                let mut shot = s.projectile;
-                if let Some(ptr) = s
-                    .source
-                    .filter(|_| *managed)
-                    .and_then(|id| b.managed_shots(id).first().copied())
-                {
-                    shot = ptr.lock(b);
-                }
-                let (Some(p), Some(_)) = (shot, board) else {
+                let (Some(p), Some(_)) = (shot_of(b, s, *managed), board) else {
                     return false;
                 };
                 let [x, y, _] = b.shot(p).position;
