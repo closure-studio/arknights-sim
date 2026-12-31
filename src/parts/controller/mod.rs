@@ -1,6 +1,6 @@
 //! What moves an enemy along its way. [`super::registry`] names each class: another one is an implementation
 //! here and a line there.
-use crate::engine::{BattleController, InstanceId};
+use crate::engine::{BattleController, Fp, InstanceId, PeriodicTicker};
 use crate::math::{Vec2, norm};
 use crate::read::{Fields, Result};
 use crate::stage::GridPosition;
@@ -16,6 +16,14 @@ pub(crate) trait MoveControllerClass:
     /// `_separationTickPeriod`.
     fn separation_period(&self) -> i32 {
         1
+    }
+    /// How often the obstacles around it are looked at (m_obstacleAvoidTicker).
+    fn obstacle_ticker(&self) -> PeriodicTicker {
+        PeriodicTicker::new(3)
+    }
+    /// `this as MarblesMoveController`.
+    fn marbles(&self) -> Option<&Marbles> {
+        None
     }
     /// CalculateMoveDelta: how far the enemy `id` goes in `dt` towards the `direction`.
     fn delta(
@@ -44,6 +52,9 @@ pub(crate) trait MoveControllerClass:
     }
 }
 
+mod marbles;
+pub(crate) use marbles::Marbles;
+
 pub(in crate::parts) type Reader = fn(&mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>>;
 
 pub(in crate::parts) fn plain(f: &mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>> {
@@ -51,6 +62,10 @@ pub(in crate::parts) fn plain(f: &mut dyn Fields) -> Result<Arc<dyn MoveControll
 }
 pub(in crate::parts) fn separate(f: &mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>> {
     Ok(Arc::new(Separate::read(f)?))
+}
+
+pub(in crate::parts) fn marbles(f: &mut dyn Fields) -> Result<Arc<dyn MoveControllerClass>> {
+    Ok(Arc::new(Marbles::read(f)?))
 }
 
 /// Torappu.Battle.MoveController.

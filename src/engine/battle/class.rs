@@ -127,8 +127,8 @@ steps! {
         /// hasTargetInRange of an enemy that follows others (IUseEnemyTrace), which nobody then keeps away from.
         follows_in_range() -> bool = |_: &BattleController, _| false;
         hatred() -> Fp = BattleController::common_hatred;
-        /// velocity of an enemy (slot 223).
-        velocity() -> Vec2 = |battle: &BattleController, id| battle.enemy(id).steering.velocity;
+        /// velocity of an enemy (slot 223), which is that of its body (2B7CDB0).
+        velocity() -> Vec2 = |battle: &BattleController, id| battle.enemy(id).forced.velocity;
         /// _sideTypeIndex of an enemy (slot 222): on which side it comes.
         side_type() -> BattleSide = |battle: &BattleController, id| battle.enemy(id).spec.side;
         /// cursor of an enemy (slot 225), along its route.

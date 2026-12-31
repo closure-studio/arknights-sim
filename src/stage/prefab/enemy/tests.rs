@@ -352,3 +352,33 @@ fn what_no_table_has_is_refused_at_the_root_too() {
         assert!(why.contains("no reader of this component"), "{node}: {why}");
     }
 }
+
+/// Unit.OnAwake 2BD030C-328: without a link it is the first animator below the root in their order there, also of an
+/// object that is off. A link that leads nowhere is another thing.
+#[test]
+fn an_enemy_without_a_link_takes_the_first_animator_below_it() {
+    let link = |r: &mut Vec<Value>, value| {
+        set_field(&PREFABS.schema, r, Some("Enemy"), "_animator", value);
+    };
+    let place = |r: Vec<Value>| within(r, read).map(|own| (own.holder, own.soles));
+    for key in ["enemy_1294_duchns", "enemy_1561_crzjdg_2"] {
+        let own = record(key);
+        let id = own.iter().find(|o| o[1] == "Torappu.Battle.EmptyAnimator");
+        let id = id.unwrap()[0].clone();
+        let mut linked = own.clone();
+        link(&mut linked, json!([0, id]));
+        assert_eq!(place(own).unwrap(), place(linked).unwrap(), "{key}");
+    }
+    let linked = place(record(SABER)).unwrap();
+    let without = |edit: fn(&mut Vec<Value>)| {
+        let mut own = record(SABER);
+        link(&mut own, json!([0, 0]));
+        edit(&mut own);
+        place(own).unwrap()
+    };
+    assert_eq!(without(|_| {}), linked);
+    let mut lost = record(SABER);
+    link(&mut lost, json!([0, 7]));
+    let why = place(lost).unwrap_err().to_string();
+    assert!(why.contains("_animator"), "{why}");
+}
