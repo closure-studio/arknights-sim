@@ -149201,6 +149201,14 @@
       ],
       "children": []
     },
+    "svash2_eagle_flyToHand_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "ProjectileEffect",
+        "Svash2FlyToPredefinedTokenCard"
+      ],
+      "children": []
+    },
     "svash2_eagle_fly_01": {
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
       "scripts": [
@@ -149322,6 +149330,15 @@
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "svash2_skill_01_shield_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "OnFinishAnime"
       ],
       "children": []
     },
@@ -149513,6 +149530,15 @@
       ],
       "children": []
     },
+    "svash2_skill_03_buff_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "ParticleEffect",
+        "TriggerAnimatorWhenFinish",
+        "FollowDirection"
+      ],
+      "children": []
+    },
     "svash2_skill_03_buff_weapon_01_sale#20": {
       "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
       "scripts": [
@@ -149626,6 +149652,17 @@
       "scripts": [
         "FxDelay",
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "svash2_skill_03_range_01": {
+      "bundle": "battle/prefabs/effects/svash2.d0c9c4.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnFinishAnime",
+        "FollowTileHeight",
+        "FxUVRotation",
+        "FxUVRotation"
       ],
       "children": []
     },
