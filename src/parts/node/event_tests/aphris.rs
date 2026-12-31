@@ -158,6 +158,12 @@ fn aphris_the_place_on_her_path_says_how_often_it_grew() {
     // 325CD88: beside the path.
     let off = put(&mut b, NBLADE, ON, 0);
     assert_eq!(told(&mut b, &list, off), (true, [None; 3]));
+    // 2A97C10: the cell under an enemy, not the tile that it came onto last. One that has just died has no such tile.
+    let enemy = target(&mut b, ON, None);
+    assert_eq!(told(&mut b, &list, enemy), (true, [None; 3]));
+    b.set_position(enemy, UP.center());
+    assert_eq!(b.root_tile(enemy), Some(ON));
+    assert_eq!(told(&mut b, &list, enemy), (true, place));
 }
 
 /// 3074ADC, 30752A4, 3076680, 307689C, 3077E20 and 3075640: her second talent, for all on her path.

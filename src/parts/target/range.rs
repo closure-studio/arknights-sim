@@ -679,8 +679,8 @@ pub(in crate::parts) fn aphris_place(
 /// Where CheckTargetIn 2A9588C and TryGetGridIndex look for a target.
 fn tiles_of(b: &BattleController, target: InstanceId) -> Vec<GridPosition> {
     if b.is_enemy(target) {
-        let root = b.root_tile(target);
-        root.into_iter()
+        // 2A95A88, 2A97C10: gridPosition, which one that has just died still has.
+        std::iter::once(b.grid(target))
             .chain(b.enemy(target).sub_tiles.iter().copied())
             .collect()
     } else if b.character(target).build_condition.extra_range.is_some() {
