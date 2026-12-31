@@ -21,6 +21,10 @@ type Node = Result<Box<dyn ActionNode>>;
 enum Condition {
     Motion(Target, bool),
     RouteMotion(Target, MotionMode),
+    RouteEnd(Target),
+    Hanging(Target),
+    /// A text of whom the target is, which only an enemy has.
+    Toast(Option<Target>),
     RootMask(Target, i32),
     Linked(Target, Target),
     OtherTokens(i32),
@@ -142,6 +146,32 @@ enum Threshold {
     Board(String, f32),
 }
 
+pub(in crate::parts) fn route_end(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::RouteEnd(target(o, "_targetType")?)))
+}
+pub(in crate::parts) fn hanging(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::Hanging(target(o, "_ownerType")?)))
+}
+pub(in crate::parts) fn toast(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let shown = [
+        "_toastType",
+        "_seType",
+        "_lastTime",
+        "_descriptionUseStringTableKey",
+        "_priority",
+        "_toastKey",
+    ];
+    o.ignore(Unused::Battle, &shown);
+    let mut asks = false;
+    for name in ["_useTargetId", "_useTargetName", "_useTargetDescription"] {
+        asks |= o.bool(name)?;
+    }
+    if !asks {
+        o.ignore(Unused::Native, &["_target"]);
+        return Ok(Box::new(Condition::Toast(None)));
+    }
+    Ok(Box::new(Condition::Toast(Some(target(o, "_target")?))))
+}
 pub(in crate::parts) fn stay_still(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::StayStill(target(o, "_target")?)))
 }
@@ -986,6 +1016,20 @@ impl ActionNode for Condition {
             Self::RouteMotion(who, mode) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_enemy(id) && b.cursor(b.main_cursor(id)).data.mode == *mode),
+            // 32E041C: of the main route too, whatever the enemy follows now.
+            Self::RouteEnd(who) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_enemy(id) && b.cursor(b.main_cursor(id)).data.end == b.grid(id)
+            }),
+            // 32F2480 → 2B8AC90
+            Self::Hanging(who) => b.action_target(s, *who).is_some_and(|id| {
+                b.is_enemy(id)
+                    && b.enemy(id).state() == Some(EnemyState::Move)
+                    && b.enemy(id).hanging
+            }),
+            // 3375E1C: the enemy table has every enemy of a stage.
+            Self::Toast(who) => {
+                who.is_none_or(|who| b.action_target(s, who).is_some_and(|id| b.is_enemy(id)))
+            }
             // 32F8774–32F88F0: every bit must be present in the live options.
             Self::RootMask(who, mask) => b
                 .action_target(s, *who)

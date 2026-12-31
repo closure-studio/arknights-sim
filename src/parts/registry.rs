@@ -64,6 +64,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act38SideBattleManager", env::carnival::read),
     ("Act35SideBattleManager", env::gems::gems),
     ("Act42SideBattleManager", env::sleep),
+    ("Act46SideBattleManager", env::avalanche::read),
     ("Act55SideManager", env::trench::read),
     ("Act43SideBattleManager", env::shooting::read),
 ];
@@ -88,6 +89,8 @@ pub(crate) const VISUAL_ENV: &[&str] = &[
     "EnvEffectToGridPosition", // 27FE734: one effect for each cell of the extended map.
     // 2805E10
     "EnvPolluteTileExecutor",
+    // 27FDD98: only the effect of a tile.
+    "Act46SideEnvEffectToGridPosition",
 ];
 use super::target::range::{self, RangeReader};
 use super::target::selector::{self, SelectorReader};
@@ -416,6 +419,16 @@ nodes! {
     ("AddTileBlackboard",live::add_tile),
     ("FilterTileBlackboard", super::node::filter_tile_blackboard::read),
     ("RewriteTileOptions",live::rewrite),
+    ("Act46SideAddAreaSP", super::node::envs::avalanche::charge),
+    ("Act46SideAssignAvalancheAreaIndexToBB", super::node::envs::avalanche::index),
+    ("Act46SideAvalancheForCharacterFromOutside", super::node::envs::avalanche::sweep),
+    ("Act46SideBanAreaSkill", super::node::envs::avalanche::ban),
+    ("Act46SideCreateAreaGridFx", |o, _| super::node::envs::avalanche::shown(o, "_active")),
+    ("Act46SideOnBlockChanged", super::node::envs::avalanche::block),
+    ("Act46SideOnEnemyInteractWithAvalancheArea", super::node::envs::avalanche::cross),
+    ("Act46SideRebuildNpcRoute", super::node::envs::avalanche::lead),
+    ("Act46SideSwitchAreaAnimatorState", |o, _| super::node::envs::avalanche::shown(o, "_state")),
+    ("Act46SideTriggerAvalanche", super::node::envs::avalanche::start),
     ("Main16CheckTargetInShadowStateTile", super::node::envs::shadow::check),
     ("Main16ChangeTileShadowViaRange", super::node::envs::shadow::change),
     ("SwitchDynamicBuffTileModeInRange",super::node::tile_range::switch),
@@ -510,6 +523,7 @@ nodes! {
     ("CheckBuffAttributeModifierChanged", super::node::query::terms_changed),
     ("AddBuffBlackboard",super::node::query::add_board),
     ("AssignBuffExistingTimeIntoBlackboard", super::node::values::existing),
+    ("AssignBuffRemainingTimeIntoBlackboard", super::node::values::left),
     ("AssignBuffLifeTimeToBB", super::node::a2::lifetime),
     ("CheckIfDurationBuff", super::node::a2::duration),
     ("CheckBuffAbnormalFlags", super::node::a2::abnormal),
@@ -650,6 +664,7 @@ nodes! {
     ("CheckBlockMode", super::node::unit::block_mode),
     ("CheckMotionMode", super::node::condition::motion),
     ("CheckRouteMotionMode", super::node::condition::route_motion),
+    ("CheckEnemyReachRouteEndPosition", super::node::condition::route_end),
     ("CheckRootTileAdvBuildableMask", super::node::condition::root_mask),
     ("FilterDistanceToRootTile", super::node::spatial::root_distance),
     ("AssignGridPositionToBlackboard", super::node::spatial::assign),
@@ -693,6 +708,7 @@ nodes! {
     ("CheckCharSkillAffecting", super::node::condition::affecting),
     ("CheckHasCharacterInRange", super::node::query::character_in_range),
     ("CheckHasUnitInRange", super::node::query::unit_in_range),
+    ("CheckOtherCharacterInRange", super::node::query::other_in_range),
     ("CheckHasEnemyInRange",super::node::query::in_range),
     ("FilterByTargetEpRatio", super::node::condition::ep_ratio),
     ("FilterByTargetSpRatio",super::node::condition::sp_ratio),
@@ -903,6 +919,8 @@ nodes! {
     ("CheckTraitAbilityBlackboard", super::node::calculation::check_trait),
     ("CheckTargetEpIsFull", super::node::condition::ep_full),
     ("CheckEnemyIsStayStill", super::node::condition::stay_still),
+    ("CheckEnemyIsHanging", super::node::condition::hanging),
+    ("ShowToast", super::node::condition::toast),
     ("CheckBlackboardHasKey",super::node::calculation::has_key),
     ("CheckBlackboardContainsKey",super::node::calculation::contains_key),
     ("AssignCharacterSkillRangeToBlackboard", super::node::a3::skill_range),
@@ -1008,6 +1026,8 @@ nodes! {
     ("CreateCardBuffToMyHost", card_buff::host),
     ("CreateCardBuffWithDeckSelector", card_buff::by_selector),
     ("CreateCardBuffByDeckSequenceOrder", card_buff::by_sequence_order),
+    ("CreateCardBuffBySourceCard", card_buff::by_source_card),
+    ("FinishCardBuffByCard", card_buff::finish_by_card),
     ("FinishCardBuff", card_buff::finish),
     ("FinishCardBuffsByKey", card_buff::finish_by_key),
     ("CheckContainsDeckBuff", super::node::deck::contains),
@@ -1418,6 +1438,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("EmptyAnimatedAbility", Ability(ability::empty_animated)),
     ("ReloadAnimatedAbility", Ability(ability::reload_animated)),
     (
+        "SummonEnemyToTargetAbility",
+        Ability(ability::summon_enemy_to_tile::to_target),
+    ),
+    (
         "SummonEnemyToTileAbility",
         Ability(ability::summon_enemy_to_tile::read),
     ),
@@ -1613,6 +1637,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
         ability::emitters::channel_group,
     ),
     ("RangeEffectEmitter", ability::emitters::area),
+    ("ScreenEffectEmitter", ability::emitters::screen),
     ("UberEffectEmitterInCertainMode", ability::emitters::in_mode),
     ("GlazeTalentAbilityTrigger", ability::far_hit),
     ("MultiHitUberEffectEmitter", ability::multi_hit_effects),
