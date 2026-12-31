@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_199_yak_summer#1_SkeletonData","pathID":2561121553779757024},
+"skeletonJSON":{"name":"char_199_yak_summer#1.skel","pathID":8126317699524613788},
+"hash":"qWJ8IpWHiohiftgICYkU4/THXHM",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

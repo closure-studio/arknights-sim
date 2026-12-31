@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_208_melan_epoque#1_SkeletonData","pathID":-6177038978730467706},
+"skeletonJSON":{"name":"char_208_melan_epoque#1.skel","pathID":5178962218778259286},
+"hash":"1EqRGriwcV+nl+4dpjwUjOKxY7A",
+"version":"3.8.99",
+"animations":[
+["Attack_End","3f000000",[]],
+["Attack_Loop","3f800000",[["3eeeeeef","OnAttack"]]],
+["Attack_Start","3f000000",[]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f555555",[["3ebbbbbc","OnStart"]]]
+]
+}

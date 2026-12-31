@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_174_slbell_snow#1_SkeletonData","pathID":-3895747995421471206},
+"skeletonJSON":{"name":"char_174_slbell_snow#1.skel","pathID":1468820383935094093},
+"hash":"oPrEz88IMO1L+UYrQnib3sbdhHY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

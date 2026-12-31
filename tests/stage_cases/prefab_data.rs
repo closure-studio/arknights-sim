@@ -527,7 +527,7 @@ const SLIME_SPINE: &str = "CAB-4cdaf31e669f8d5caa552cc11103c0ac_-296117516619458
 
 // (kind, manifest kind and directory, one real key, manifest count)
 const ASSETS: [(AssetKind, &str, &str, usize); 13] = [
-    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 3598),
+    (AssetKind::Bake, "bake", "char_284_spot_defaultskin", 3802),
     (AssetKind::Character, "character", "char_284_spot", 475),
     (
         AssetKind::DynamicAbility,
@@ -556,8 +556,8 @@ const ASSETS: [(AssetKind, &str, &str, usize); 13] = [
         3237,
     ),
     (AssetKind::Skill, "skill", "skchr_spot_1", 1574),
-    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 968),
-    (AssetKind::Spine, "spine", SPOT_SPINE, 4044),
+    (AssetKind::Skin, "skin", "char_284_spot_defaultskin", 1174),
+    (AssetKind::Spine, "spine", SPOT_SPINE, 4417),
     (AssetKind::Tile, "tile", "tile_floor", 124),
     (AssetKind::Token, "token", "trap_007_ballis", 987),
 ];

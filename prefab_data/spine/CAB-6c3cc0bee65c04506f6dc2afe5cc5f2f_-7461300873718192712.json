@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_485_pallas_epoque#12_SkeletonData","pathID":-7461300873718192712},
+"skeletonJSON":{"name":"char_485_pallas_epoque#12.skel","pathID":-8508683558062777683},
+"hash":"7YKwFWciHxtDeUYHL/gQIo4a7m0",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill_02","3faaaaab",[["3f000000","OnAttack"]]],
+["Skill_03_Begin","3f000000",[]],
+["Skill_03_End","3f000000",[]],
+["Skill_03_Idle","3faaaaab",[]],
+["Skill_03_Loop","3faaaaab",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

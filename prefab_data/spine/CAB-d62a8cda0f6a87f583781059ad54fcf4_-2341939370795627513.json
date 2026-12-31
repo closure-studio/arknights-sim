@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_163_hpsts_boc#10_SkeletonData","pathID":-2341939370795627513},
+"skeletonJSON":{"name":"char_163_hpsts_boc#10.skel","pathID":-3916880239509387238},
+"hash":"yqAHw4K0OGquFhGrRamF3B+5i94",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3feaaaab",[["3f777777","OnAttack"]]],
+["Start","3f555555",[["3e6eeeef","OnStart"]]]
+]
+}

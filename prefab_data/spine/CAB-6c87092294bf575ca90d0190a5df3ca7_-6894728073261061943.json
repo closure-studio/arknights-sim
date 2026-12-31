@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10005_mgllan_drone2_kitchen#1_SkeletonData","pathID":-6894728073261061943},
+"skeletonJSON":{"name":"token_10005_mgllan_drone2_kitchen#1.skel","pathID":711828455069831962},
+"hash":"sLKBYnX4f3U3DxZl0mJipn/aHx4",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f000000",[]],
+["Idle","3f800000",[]],
+["Start","3f000000",[["3e2aaaab","OnStart"]]]
+]
+}

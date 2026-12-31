@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_220_grani_epoque#6_SkeletonData","pathID":7634784357935135456},
+"skeletonJSON":{"name":"char_220_grani_epoque#6.skel","pathID":-852332142879632314},
+"hash":"Znf9BrxA08GOtUs2G9pGgiAXZRM",
+"version":"3.8.99",
+"animations":[
+["Attack_Up","3f555555",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill_Begin","3eaaaaab",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Loop","3f555555",[["3e99999a","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}
