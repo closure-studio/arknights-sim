@@ -392,7 +392,8 @@ pub(super) fn root_enemy(h: &Hierarchy<'_>) -> bool {
     let mut root = h.components.values().filter(|c| c.owner == 0);
     root.any(|c| matches!(c.kind, Kind::Enemy(_)))
 }
-/// Unit.animator 2BC4B04 follows the component link. A separate skin has no unit root.
+/// Unit.animator 2BC4B04 follows the component link. Without one, Unit.OnAwake takes the first below the root in
+/// their order there, also one that is off (2BD0328). A separate skin has no unit root.
 pub(super) fn own_animator<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
     let unit = h
         .components

@@ -151,7 +151,7 @@ pub struct Enemy {
     /// m_traceTargetAbility.
     pub(crate) tracer: Option<AbilityRef>,
     /// By [`Slot`].
-    pub(crate) cursors: [Option<Cursor>; 5],
+    pub(crate) cursors: [Option<Cursor>; 6],
     pub(crate) original_end: GridPosition,
     pub(crate) cached_route: Option<crate::stage::route::RouteRef>,
     pub(crate) cached_index: Option<usize>,

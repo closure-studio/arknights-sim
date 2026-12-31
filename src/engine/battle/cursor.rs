@@ -192,26 +192,38 @@ impl BattleController {
         if !by_node && !cursor.points.is_empty() {
             return None;
         }
-        if grid != cursor.next_grid {
+        if !by_node {
+            return self.node_first(at, grid, STABLY);
+        }
+        let next = self.near_node(at, grid);
+        if self.cursor(at).visited.contains(&key(next)) {
+            return None;
+        }
+        if !within(locator, next.center(), REACH) {
+            return Some(next.center());
+        }
+        self.cursor_mut(at).visited.insert(key(next));
+        let next = self.next_grid(at, next);
+        self.cursor_mut(at).next_grid = next;
+        None
+    }
+
+    /// m_nextGrid, which starts again from `grid` once it is there no more.
+    fn near_node(&mut self, at: At, grid: GridPosition) -> GridPosition {
+        if grid != self.cursor(at).next_grid {
             let next = self.next_grid(at, grid);
             self.cursor_mut(at).next_grid = next;
         }
-        let next = self.cursor(at).next_grid;
-        if by_node {
-            if self.cursor(at).visited.contains(&key(next)) {
-                return None;
-            }
-            if !within(locator, next.center(), REACH) {
-                return Some(next.center());
-            }
-            self.cursor_mut(at).visited.insert(key(next));
-        } else {
-            if !self.map().passable(next, self.cursor(at).data.mode) {
-                return None;
-            }
-            if !within(locator, next.center(), STABLY) {
-                return Some(next.center());
-            }
+        self.cursor(at).next_grid
+    }
+    /// From node to node (visitEveryNodeStably): each until it is `reach` away.
+    pub(crate) fn node_first(&mut self, at: At, grid: GridPosition, reach: f32) -> Option<Vec2> {
+        let next = self.near_node(at, grid);
+        if !self.map().passable(next, self.cursor(at).data.mode) {
+            return None;
+        }
+        if !within(self.locator(at), next.center(), reach) {
+            return Some(next.center());
         }
         let next = self.next_grid(at, next);
         self.cursor_mut(at).next_grid = next;
@@ -226,7 +238,8 @@ impl BattleController {
             let (x, y) = self.go_back(locator);
             return (locator.0 + x, locator.1 + y);
         };
-        if let Some(center) = self.center_first(at, grid) {
+        let class = Arc::clone(&self.cursor(at).class);
+        if let Some(center) = class.first(self, at, grid, false) {
             return center;
         }
         let cursor = self.cursor_mut(at);

@@ -65,7 +65,10 @@ impl BattleController {
         let value = |attribute| unit.get(attribute).raw_value();
         let [x, y, _] = self.root_position(id);
         let (cursor, (vx, vy)) = if self.is_enemy(id) {
-            (self.enemy(id).cursor_index(), self.velocity(id))
+            {
+                let enemy = self.enemy(id);
+                (enemy.cursor_index(), enemy.steering.velocity)
+            }
         } else {
             (-1, (0., 0.))
         };

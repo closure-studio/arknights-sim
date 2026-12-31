@@ -533,6 +533,20 @@ impl BattleController {
         let played = self.play_clip(id, None, key, ClipRate::Multiplier(speed), false);
         Some(if played { seconds / speed } else { 0. })
     }
+    /// SpineAnimator.UpdateTimeScale 26B8798: the clip that has been asked for goes on at `speed`.
+    pub(crate) fn update_time_scale(&mut self, id: InstanceId, speed: f32) {
+        let unit = self.unit_mut(id);
+        let Some((key, multiplier)) = &mut unit.animator_state else {
+            return;
+        };
+        let Some(clip) = unit.clips.0.get(key) else {
+            return;
+        };
+        *multiplier = speed;
+        if let Some(play) = &mut unit.playback {
+            play.speed = clip.speed * speed;
+        }
+    }
     /// Unit.PlayAnimation 2BC8374, at the clip's own speed.
     pub(crate) fn play_animation(&mut self, id: InstanceId, key: &str, force: bool) -> bool {
         self.play_clip(id, None, key, ClipRate::Multiplier(1.), force)
