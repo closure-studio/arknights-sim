@@ -78,6 +78,9 @@ def inspect(bundle, path, key):
         # A delay is a coroutine of Unity on its clock (33807E0, 33818AC, 339859C) and a random one draws from
         # UnityEngine.Random (3380770, 9A1EA44): no stream and no coroutine of the battle hears of either.
         # ProjectileEffect also rotates only its own transform (33B7FD8 → 9A1EA44 → 9C8D2C8, 33B8004).
+        # 33B91EC: the disabled source only initializes two transform lists, not an effect behaviour.
+        if root and name == 'Torappu.Battle.Effects.Data.EffectData_Projectile' and not tree['m_Enabled']:
+            continue
         if not tree['m_Enabled']:
             raise ValueError(f'{key}: disabled {name}')
         if root and name in {f'Torappu.Battle.Effects.{r}' for r in ROOTS}:
@@ -112,6 +115,12 @@ def inspect(bundle, path, key):
             if delayed or not isinstance(tree['_effects'], list) or not tree['_effects']:
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
+        elif root and name == 'Torappu.Battle.Effects.SwitchableWhenContainsBuff':
+            # 33AFEAC/33AFF64/33B0038: a buff gates the single gathered child; closure checks its draws.
+            hook = tree['_hookEffect']
+            if not isinstance(hook, str) or not hook:
+                raise ValueError(f'{key}: require a named hook effect')
+            children.append(hook)
         elif root and name == 'Torappu.Battle.Effects.SwitchableBackEffect':
             # Both creation paths (33A8B8C, 33A8EC0) use the single child of GatherEffects (33A8F74).
             back = tree['_backEffect']
@@ -140,9 +149,12 @@ def inspect(bundle, path, key):
             children.extend(tree[f] for f in ('_startEffect', '_midEffect', '_endEffect', '_effectGeneratedOnTargetIfFinish',
                                               '_effectGeneratedOnSourceIfFinish') if tree[f])
         elif not (root and name in ('Torappu.Battle.Effects.FollowMountPoint',
+                                    'Torappu.Battle.Effects.FollowTileHeight',  # 33913C0/339171C: visual offset only.
                                     'Torappu.Battle.Effects.SyncEffectScaleWithAuraRangeRadius',
                                     'Torappu.Battle.Effects.OnPlayAudioPlayer')):
             raise ValueError(f'{key}: unsupported component or placement: {name}')
+    if 'EffectData_Projectile' in scripts and 'ProjectileEffect' not in scripts:
+        raise ValueError(f'{key}: require a projectile effect for projectile data')
     if roots != 1:
         raise ValueError(f'{key}: require one enabled root effect')
     row = dict(bundle=bundle.name, scripts=scripts, children=children)

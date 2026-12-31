@@ -97,6 +97,7 @@ pub(super) struct Components {
     pub in_mode: bool,
     pub played: BTreeSet<String>,
     common_keys: BTreeMap<i64, Arc<str>>,
+    selector_holders: BTreeSet<i64>,
     visiting: BTreeSet<usize>,
 }
 struct Row<'r, 'a, 't> {
@@ -361,6 +362,21 @@ impl Components {
     // 2BCADEC: a common ability and its children can play before any mode switch.
     pub(super) fn unit(h: &Hierarchy<'_>, graph: &Graph) -> Self {
         let mut parts = Self::default();
+        // 2BD5DFC/2BCAE60 attach these separately from the combat and attack channels.
+        let general = graph.modes.iter().flat_map(|m| &m.general);
+        let common = graph
+            .abilities
+            .iter()
+            .filter(|a| a.field.starts_with("_commonAbilities"))
+            .map(|a| &a.ability);
+        for a in general.chain(common) {
+            let c = &h.components[&h.ids[&a.path_id]];
+            if class(c) == Some("RangedAttack")
+                && c.data.value("_projectileKey").is_some_and(|v| v == "")
+            {
+                parts.selector_holders.insert(c.id);
+            }
+        }
         let roots: BTreeSet<_> = graph
             .abilities
             .iter()
@@ -720,6 +736,14 @@ impl AbilityRow for Row<'_, '_, '_> {
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]) {
         self.c.data.flags(self.f, topic, wants);
     }
+    fn serialized_fp(&self, name: &'static str) -> Checked<Fp> {
+        self.raw().take(name, |slot| {
+            slot.get("_serializedValue")?
+                .typed("SInt64")?
+                .i64()
+                .map(Fp::from_raw)
+        })
+    }
     fn seconds(&self, name: &'static str) -> Checked<Fp> {
         self.c.data.seconds(self.f, name)
     }
@@ -747,6 +771,35 @@ impl AbilityRow for Row<'_, '_, '_> {
             crate::parts::buff::number(self.f, board, key, 0.)?;
         }
         Ok(())
+    }
+    fn selector_only(&self) -> Checked<bool> {
+        if !self.graph.selector_holders.contains(&self.c.id) {
+            return Ok(false);
+        }
+        let h = self.sources.hierarchy;
+        if reference(self.f, h, &self.c.data, "_selector")?.is_none() {
+            return Ok(false);
+        }
+        // A second serialized use can cast the same PPtr (including through an ability group).
+        fn links(v: &Value, id: i64) -> usize {
+            match v.as_array() {
+                Some(pair) if pair.len() == 2 && pair[0] == 0 && pair[1] == id => 1,
+                Some(items) => items.iter().map(|v| links(v, id)).sum(),
+                None => 0,
+            }
+        }
+        let uses: usize = h
+            .components
+            .values()
+            .map(|c| links(c.data.field.value, self.c.id))
+            .sum();
+        let meta = self.metadata(h.nodes[self.c.owner].name)?;
+        Ok(uses == 1
+            && self
+                .sources
+                .templates
+                .as_ref()
+                .is_none_or(|t| t.selector_only(&meta.name)))
     }
     fn animation_key(&self) -> Checked<Arc<str>> {
         if let Some(key) = self.graph.common_keys.get(&self.c.id) {

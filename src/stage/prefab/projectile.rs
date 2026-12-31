@@ -95,6 +95,8 @@ fn read_elsewhere(name: &str) -> bool {
         || name == "CircleColliderOverlapFixed"
         // 2B49374: a disabled search, not a behaviour of the projectile (29E8D20).
         || name == "Torappu.Battle.NeverTrigger"
+        // 29E8D20, 2B49758, 2B4A46C: not a projectile behaviour; hit parts read the selector.
+        || name == "Torappu.Battle.SelectorTrigger"
         || !name.starts_with(PARTS) && (modes::is_range(name) || modes::is_selector(name))
         || name.strip_prefix("Torappu.Battle.").is_some_and(validates)
 }

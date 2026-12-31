@@ -450,6 +450,62 @@ impl HpRatio {
             }
     }
 }
+#[derive(Debug)]
+pub(super) struct AvailableCount {
+    pub count: Fp,
+    pub delay: Fp,
+    pub waits: bool,
+    pub op: crate::parts::target::Comparison,
+}
+#[derive(Clone, Debug, Default)]
+struct ChargeThreshold {
+    count: Fp,
+    delay: Fp,
+}
+impl Checker for AvailableCount {
+    fn init(&self, state: &mut States) {
+        state.add(ChargeThreshold::default());
+    }
+    // 30A4E5C
+    fn load(&self, b: &mut BattleController, a: &AbilityRef) {
+        let board = b.board(Some(&b.ability(a).board));
+        let state = ChargeThreshold {
+            count: board.number("cnt").map_or(self.count, Fp::from_float),
+            delay: board.number("delay").map_or(self.delay, Fp::from_float),
+        };
+        *b.ability_mut(a).own.get_mut() = state;
+    }
+    // 30A4F40, 30A4FA8, BasicSkill.get_availableCnt 2A555F0.
+    fn initial(&self, b: &BattleController, a: &AbilityRef) -> bool {
+        let Some(id) = b.ability(a).owner.lock(b).filter(|&id| b.has_skill(id)) else {
+            return false;
+        };
+        if self.waits && b.skill_affecting(id) {
+            return true;
+        }
+        let cost = b.skill(id).config.cost;
+        let count = if cost < 1 {
+            0
+        } else {
+            (b.unit(id).sp.value() / Fp::from(cost)).as_int()
+        };
+        b.alive(id)
+            && self.op.test(
+                Fp::from(count),
+                b.ability(a).own.get::<ChargeThreshold>().count,
+            )
+    }
+    fn attached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    fn detached(&self, _: &mut BattleController, _: &AbilityRef) {}
+    // 30A522C
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, _: Fp) -> Option<bool> {
+        Some(self.initial(b, a))
+    }
+    fn restore_delay(&self, b: &BattleController, a: &AbilityRef) -> Fp {
+        b.ability(a).own.get::<ChargeThreshold>().delay
+    }
+}
+
 /// SpRatioToggleChecker (30A48B8)
 #[derive(Debug)]
 pub(crate) struct SpRatio {

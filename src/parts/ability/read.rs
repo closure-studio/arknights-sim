@@ -49,6 +49,7 @@ pub(crate) trait AbilityRow: Fields {
     fn check(&self, holds: bool, name: &'static str, rule: Rule);
     /// Fields that a run executes with one number only.
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
+    fn serialized_fp(&self, name: &'static str) -> Result<Fp>;
     fn seconds(&self, name: &'static str) -> Result<Fp>;
     fn check_fp_override(&self, key: &str) -> Result<()> {
         self.check_fp_override_if(key, |_| true)
@@ -57,6 +58,7 @@ pub(crate) trait AbilityRow: Fields {
     fn trap_owner(&self) -> Option<&crate::stage::Member>;
     fn instance(&mut self, member: &crate::stage::Member);
     fn element_break(&mut self, element: crate::entity::Element, ratio: f32) -> Result<()>;
+    fn selector_only(&self) -> Result<bool>;
     fn animation_key(&self) -> Result<Arc<str>>;
     /// The clips it plays, each with its field, and the ones after them that need no timing.
     fn animation_keys(
@@ -543,6 +545,22 @@ fn read_tile_projectile(r: &mut Row<'_>) -> Result<tile::Projectile> {
         clear: r.truth("_finishProjectileWhenCastStart")?,
     })
 }
+pub(in crate::parts) fn tile_once(r: &mut Row<'_>) -> Result<Class> {
+    // 3056AD8, 3056F2C: switching selectors is a separate direct cast.
+    if r.selector("_subTileSelector", true)?.is_some() {
+        return Err(r.reject(
+            "_subTileSelector",
+            Abilities("require no secondary direct cast"),
+        ));
+    }
+    let projectile = read_tile_projectile(r)?;
+    tiles(
+        r,
+        projectile.base.base.base.force_face,
+        tile::Once(projectile),
+    )
+}
+
 pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
     let projectile = read_tile_projectile(r)?;
     tiles(r, projectile.base.base.base.force_face, projectile)
@@ -679,6 +697,20 @@ pub(in crate::parts) fn host_on_cast(r: &mut Row<'_>) -> Result<Behaviour> {
     r.check_fp_override("atk_scale")?;
     Ok(Arc::new(scale::HostAttack::<true>))
 }
+pub(in crate::parts) fn centered(r: &mut Row<'_>) -> Result<Class> {
+    let mut base = melee_attack(r)?;
+    // 301ED24–301EEBC override the serialized settings.
+    let animated = &mut base.base.base;
+    animated.source = TargetSource::Point;
+    animated.timing = TargetTiming::Each;
+    animated.empty = true;
+    animated.include = false;
+    Ok(Arc::new(super::centered::Centered {
+        base,
+        validator: r.selector("_inputTargetValidator", false)?,
+        fallback: r.selector("_fallbackSelector", false)?,
+    }))
+}
 pub(in crate::parts) fn melee(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(melee_attack(r)?))
 }
@@ -785,6 +817,45 @@ pub(in crate::parts) fn cross_ranged(r: &mut Row<'_>) -> Result<Class> {
 }
 
 pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
+    // 302D198: only CreateProjectile needs the key, not assignment or selector searches.
+    if r.selector_only()? {
+        let base = r.basic()?;
+        r.check(
+            base.base
+                .keys
+                .iter()
+                .chain(&base.base.ends)
+                .all(|key| key.is_empty()),
+            "_animKey",
+            Abilities("require no cast animation on a selector-only attack"),
+        );
+        r.flags(
+            Abilities,
+            &[
+                ("_useCachedAtkOnly", 0),
+                ("_emitToInputPosWhenTargetIsInvalid", 0),
+                ("_emitToInputRootTileWhenTargetIsInvalid", 0),
+            ],
+        );
+        r.ignore(
+            Unused::Native,
+            &[
+                "_mountPointType",
+                "_useMountGroup",
+                "_mountGroup",
+                "_transferSource",
+                "_waitForProjectileInvalid",
+                "_notClearProjectileWhenCastEnd",
+                "_fireAttackFinishWhenProjectileInvalid",
+                "_minPostDelayWhenProjectileInvalid",
+                "_waitForAnimEndWhenProjectileInvalid",
+                "_projectileDestination",
+                "_extraProjectileKeys",
+                "_fireCreateProjectileEvent",
+            ],
+        );
+        return Ok(Arc::new(ranged::SelectorOnly(base)));
+    }
     shooting(r, Ok(ranged::Plain))
 }
 fn several(r: &mut Row<'_>) -> Result<Class> {
@@ -1925,6 +1996,21 @@ pub(in crate::parts) fn default_board(r: &mut Row<'_>) -> Result<Behaviour> {
         pairs,
     )))
 }
+pub(in crate::parts) fn decay(r: &mut Row<'_>) -> Result<Behaviour> {
+    let mut parameter = |key, value| {
+        let key = r.text(key)?;
+        r.check_fp_override(&key)?;
+        Ok::<_, crate::read::Reported>((key, r.serialized_fp(value)?))
+    };
+    Ok(Arc::new(crate::parts::behaviour::decay::Decay {
+        max: parameter("_maxValueKey", "_maxValue")?,
+        total: parameter("_totalDurationKey", "_totalDuration")?,
+        hold: parameter("_holdDurationKey", "_holdDuration")?,
+        key: r.text("_valueBlackboardKey")?,
+        start: r.event("_startEvent")?,
+        buffs: r.buffs("_buffs")?,
+    }))
+}
 pub(in crate::parts) fn during(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(hook::During {
         start: r.event("_startEvent")?,
@@ -2154,6 +2240,16 @@ pub(in crate::parts) fn hp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
         delay: r.seconds("_restoreDelay")?,
         once: r.truth("_toggleOnce")?,
         initial: r.truth("_setInitialToggle")?.then_some(initial),
+    }))
+}
+pub(in crate::parts) fn available_count(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    r.check_fp_override("delay")?;
+    r.check_fp_override("cnt")?;
+    Ok(Arc::new(checker::AvailableCount {
+        count: Fp::from_float(r.fp_number("_compCnt")?),
+        delay: r.seconds("_restoreDelay")?,
+        waits: r.truth("_waitForSkillFinished")?,
+        op: crate::parts::target::Comparison::read(r, "_condType")?,
     }))
 }
 pub(in crate::parts) fn sp_ratio(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
