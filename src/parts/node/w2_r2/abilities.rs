@@ -37,6 +37,7 @@ fn mounted(
 }
 
 mod a6;
+mod b4;
 mod b5;
 
 #[path = "w2_r3.rs"]

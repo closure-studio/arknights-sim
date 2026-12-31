@@ -23,6 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 mod a6;
+mod angel2;
 mod around;
 mod b1;
 mod b2;

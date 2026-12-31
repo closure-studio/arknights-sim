@@ -587,7 +587,11 @@ struct InRange {
     area: Search,
     options: Arc<OptionsData>,
     exclude: bool,
+    /// `_removeExcludeTargetBeforeShrink`
+    exclude_first: bool,
     exclude_attack: bool,
+    /// `_limitMaxTarget`
+    limited: bool,
     grants: Vec<Grant>,
 }
 
@@ -618,7 +622,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             "_useHostAsSource": "false", "_useCentainSide": "false",
             "_randomTarget": "false",
             "_alwaysIncudeCurAtkTarget": "false", "_alwaysIncludeSourceBlocker": "false",
-            "_filterByBuildableType": "false", "_filterTargets": "false", "_limitMaxTarget": "false",
+            "_filterByBuildableType": "false", "_filterTargets": "false",
         },
     );
     n.ignore(
@@ -630,7 +634,6 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             "_allowFilterTags",
             "_filterType",
             "_maxTargetKey",
-            "_removeExcludeTargetBeforeShrink",
         ],
     );
     let area = if n.bool("_useRadius")? {
@@ -712,7 +715,9 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         anchor: target(n, "_targetType")?,
         options: options(n)?,
         exclude: n.bool("_excludeTarget")?,
+        exclude_first: n.bool("_removeExcludeTargetBeforeShrink")?,
         exclude_attack: n.bool("_excludeCurAtkTarget")?,
+        limited: n.bool("_limitMaxTarget")?,
         area,
         grants,
     }))
@@ -1076,6 +1081,12 @@ impl ActionNode for InRange {
         ) {
             found
                 .retain(|&id| source.is_none_or(|by| b.unit(id).map_layer == b.unit(by).map_layer));
+        }
+        // 31B8D08: whoever is excluded still counts, except the target that goes before (31B8588).
+        if self.limited {
+            found.retain(|&id| !(self.exclude && self.exclude_first && id == anchor));
+            let most = b.board(board).int("max_target").unwrap_or(0);
+            found.truncate(usize::try_from(most).unwrap_or(0));
         }
         // 31B8410–8454, 31B8D78: exclude the cast list after selection, before any grant can change it.
         if self.exclude_attack {

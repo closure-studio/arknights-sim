@@ -29,6 +29,7 @@ mod a4;
 mod a5;
 mod a6;
 mod aim;
+mod angel2;
 mod b1;
 mod b1_nodes;
 mod b2;

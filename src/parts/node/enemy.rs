@@ -40,6 +40,7 @@ enum Action {
     CheckAbility(String),
     PropLike(bool),
     StopTrace,
+    HeightAtOnce,
     ForceTrace(enemy_force_trace_position::Trace),
     Release,
     Passengers(Option<String>, PassengerAction),
@@ -271,6 +272,11 @@ pub(in crate::parts) fn check_tracing(v: &mut Object<'_>, _: &mut Site<'_, '_>) 
 
 pub(in crate::parts) fn stop_trace(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(target(v, "_target")?, Action::StopTrace)))
+}
+
+pub(in crate::parts) fn height_at_once(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let who = target(v, "_target")?;
+    Ok(Box::new(Command(who, Action::HeightAtOnce)))
 }
 
 // ClearTraceIfExist 2B8357C → MarkReached 297D884, without allocating a trace cursor.
@@ -525,6 +531,8 @@ impl ActionNode for Command {
             Action::CheckTracing => return b.uses_trace_cursor(id),
             // 3364A44: a missing cursor is still success.
             Action::StopTrace => clear_trace(b, id),
+            // 3351800 → 2BA169C: the next tick takes the height without steps.
+            Action::HeightAtOnce => b.enemy_mut(id).height.at_once = true,
             Action::ForceTrace(trace) => return trace.execute(b, id, s),
             // 3346694 → 2B78BB0: replaces the condition until enemy reset, not buff end.
             Action::Block(condition) => b.enemy_mut(id).block_condition.clone_from(condition),

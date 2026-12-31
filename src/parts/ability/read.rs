@@ -39,7 +39,7 @@ pub(in crate::parts) mod lrwzrd;
 pub(in crate::parts) mod rotating;
 pub(in crate::parts) mod summon_enemy_to_tile;
 
-type Class = Arc<dyn AbilityClass>;
+pub(super) type Class = Arc<dyn AbilityClass>;
 type Behaviour = Arc<dyn BehaviourClass>;
 pub(crate) type ItemReader<'r> =
     &'r mut dyn FnMut(&mut dyn Fields, Option<Validator>) -> Result<()>;
@@ -1199,6 +1199,25 @@ pub(in crate::parts) fn passive(r: &mut Row<'_>) -> Result<Class> {
     r.passive(buffs);
     Ok(Arc::new(passive::Passive))
 }
+/// Angel2CharacterMenuRelativeAbility: beside its buffs only the menu of its owner reads it.
+pub(in crate::parts) fn angel2_menu(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_cardEffectPluginName",
+            "_interval",
+            "_onlyWorkWhenSelectedCharacterIsOwner",
+            "_limitationBlackboardKey",
+            "_cntSharedBlackboardKey",
+            "_selectorAbilityNameEnemyWithin",
+            "_selectorAbilityNameWithoutEnemy",
+            "_selectorFallback",
+            "_secondarySelectorAbilityName",
+            "_excludeCardBuffKey",
+        ],
+    );
+    passive(r)
+}
 pub(in crate::parts) fn auto_trigger_skill(r: &mut Row<'_>) -> Result<Class> {
     passive(r)?;
     Ok(Arc::new(passive::AutoTriggerSkill))
@@ -1951,6 +1970,9 @@ pub(in crate::parts) fn no_target(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn multi_ranged(r: &mut Row<'_>) -> Result<Class> {
     let attack = repeated(r, several, true)?;
     split_attack(r, attack)
+}
+pub(in crate::parts) fn multi_ranged_reset(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(attack::ResetSpells(multi_ranged(r)?)))
 }
 pub(in crate::parts) fn fuze_s2_ranged(r: &mut Row<'_>) -> Result<Class> {
     let offset = r.real("_offset")?;

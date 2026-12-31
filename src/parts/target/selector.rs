@@ -494,6 +494,9 @@ enum Filter {
         immune: bool,
     },
     Name(String),
+    /// The board key with the only instance UID that stays.
+    Uid(String),
+    OwnerPosition,
     GlobalBuff(String),
     Healable(String),
     Caused {
@@ -756,6 +759,13 @@ pub(in crate::parts) fn element_break(f: &mut dyn Fields) -> Result<Arc<dyn Sele
 pub(in crate::parts) fn advanced(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Basic)))
 }
+pub(in crate::parts) fn from_owner(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::OwnerPosition)))
+}
+pub(in crate::parts) fn by_uid(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
+    let key = f.word("_blackboardKey")?.unwrap_or_default();
+    Ok(Arc::new(Plain(Advanced::read(f)?, Filter::Uid(key))))
+}
 /// 2B1D0A8 overrides the getter, not the serialized field.
 pub(in crate::parts) fn ignore_hit_range(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     Ok(Arc::new(Plain(
@@ -909,6 +919,11 @@ impl SelectorClass for Plain {
         if matches!(self.1, Filter::Blocker) && most <= usize::from(first.is_some()) {
             return Some(first.into_iter().collect());
         }
+        // 2AB91E4: whatever place is asked for.
+        let at = match self.1 {
+            Filter::OwnerPosition => b.ability_position(b.selector(s).owner.lock(b)?),
+            _ => at,
+        };
         let mut found = b.search_range(s, at)?;
         // 2B0E870: whatever the options say of heal-free targets.
         if let Filter::Healable(spared) = &self.1 {
@@ -992,6 +1007,15 @@ impl SelectorClass for Plain {
                     || t.near(time) && op.test(Fp::from(battle.instance_uid(id) as i32), uid))
                     && has_tag(battle, id, tag) != *exclude
             });
+        }
+        // 2ABEBC8: without a number in the board of its ability nobody goes.
+        if let Filter::Uid(key) = &self.1 {
+            let ability = battle.selector(own).ability.as_ref();
+            let board = ability.map(|a| battle.board(Some(&battle.ability(a).board)));
+            let uid = board.and_then(|board| board.text(key)?.trim().parse::<u32>().ok());
+            if let Some(uid) = uid.filter(|_| !key.is_empty()) {
+                found.retain(|&id| battle.instance_uid(id) == uid);
+            }
         }
         // 2ABE14C: case-sensitive Object.name.Contains, before sorting or capping.
         if let Filter::Name(key) = &self.1 {

@@ -773,6 +773,21 @@ fn shipped_component_readers() {
             "char_4195_radian",
             -7494231062172046021,
         ),
+        (
+            "ListenAmmoConsumeAbility",
+            "char_1041_angel2",
+            4674012643549766895,
+        ),
+        (
+            "Angel2CharacterMenuRelativeAbility",
+            "char_1041_angel2",
+            -473707941537520401,
+        ),
+        (
+            "MultiRangedAttackWithResetSpellCnt",
+            "char_1035_wisdel",
+            2275143083200507359,
+        ),
     ] {
         assert!(names.remove(name), "{name}");
         let skill = key.starts_with("skchr_") || key.starts_with("sktok_");
@@ -818,6 +833,8 @@ fn shipped_component_readers() {
             "TimedTileLeaseAbility" => record[72][2][68] = json!(""),
             // The effect of its template is no matter of the component.
             "CachedBuffToCastTargetsBehaviour" => record[62][2][5][0][11] = json!("empty"),
+            // The template of its second buff asks for the range of the target, which is no matter of the component.
+            "ListenAmmoConsumeAbility" => record[198][2][13][0][11] = json!("empty"),
             // One of its buffs replaces animations, which only the loader of a unit prepares.
             "UlpiaS3Ability" => record[134][2][11] = json!([]),
             // Every shipped one has a selector of P6: the order by damage and the kind of tiles here.

@@ -8,14 +8,16 @@ use crate::entity::{
     SkillBehaviour, SkillClass, SkillEvent,
 };
 mod ammo;
+mod chen3;
 pub(in crate::parts) mod kalts2;
 mod ulpia;
 use crate::read::{Fields, Log, Result, Rule::Skills, Unused};
 use crate::stage::SkillType;
 pub(crate) use ammo::Ammunition;
 pub(super) use ammo::{AmmoChange, ammo, burst};
+pub(super) use chen3::chen3;
 use std::sync::Arc;
-pub(super) use ulpia::{leaving, ulpia};
+pub(super) use ulpia::{demetr, leaving, ulpia};
 
 type Class = Arc<dyn SkillClass>;
 type Behaviour = Arc<dyn SkillBehaviour>;
@@ -36,6 +38,21 @@ fn auto(b: &mut Battle, id: Id) {
     if b.skill(id).kind == SkillType::Auto {
         b.automatic_skill(id);
     }
+}
+/// The path of an ability to which a skill refers; the loader has checked that it is one of the extra ones.
+fn extra(d: &mut dyn Fields, name: &'static str) -> Result<i64> {
+    let mut path = 0;
+    d.below(name, &mut |link| {
+        path = link.wide("m_PathID")?;
+        Ok(())
+    })?;
+    Ok(path)
+}
+fn extra_ability(b: &Battle, id: Id, path: i64) -> Option<AbilityRef> {
+    let own = b.skill(id).extra.iter().map(|key| &b.unit(id).parts[key.0]);
+    own.into_iter()
+        .find(|&a| b.ability(a).path == path)
+        .cloned()
 }
 #[derive(Debug)]
 struct Cast;

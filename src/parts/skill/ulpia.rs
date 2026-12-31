@@ -1,4 +1,4 @@
-//! UlpiaS3CastSkill: a skill that goes on after its owner has moved like a respawn, until it brings the owner back.
+//! UlpiaS3CastSkill and DemetrS3CastSkill: a skill that goes on after its owner has moved like a respawn, until it brings the owner back.
 use super::*;
 use crate::engine::{BlackboardValue as Value, By, PeriodicTimer, Reason};
 use crate::stage::GridPosition;
@@ -16,9 +16,14 @@ struct Keys {
 }
 #[derive(Debug)]
 struct Ulpia {
-    base: Suspend,
-    /// `_isManuallyDiscardable`
+    base: Class,
+    /// Path of `_restoreAbility`
+    ability: i64,
+    /// Whether another use of the skill brings the owner back (2A74830), and `_isManuallyDiscardable`.
+    again: bool,
     manual: bool,
+    /// `_interruptLockKeys` of Demetr
+    lock: String,
     keys: Keys,
     /// `_respawnPlaceTokenBuffKey`
     token_buff: Option<String>,
@@ -37,7 +42,20 @@ struct Moved {
 struct Respawning(Arc<Ulpia>);
 
 pub(in crate::parts) fn ulpia(d: &mut dyn Fields) -> Result<Class> {
-    let (base, manual) = (Suspend::read(d)?, d.truth("_isManuallyDiscardable")?);
+    let base = Arc::new(Suspend::read(d)?);
+    let mut own = read(d, base)?;
+    own.again = true;
+    own.manual = d.truth("_isManuallyDiscardable")?;
+    own.token_buff = d.word("_respawnPlaceTokenBuffKey")?;
+    Ok(Arc::new(Respawning(Arc::new(own))))
+}
+/// Without a use of its own, and with a key that keeps an interruption from doing anything.
+pub(in crate::parts) fn demetr(d: &mut dyn Fields) -> Result<Class> {
+    let mut own = read(d, Arc::new(Cast))?;
+    own.lock = d.word("_interruptLockKeys")?.unwrap_or_default();
+    Ok(Arc::new(Respawning(Arc::new(own))))
+}
+fn read(d: &mut dyn Fields, base: Class) -> Result<Ulpia> {
     let mut key = |name| Ok(d.word(name)?.unwrap_or_default());
     let keys = Keys {
         respawn: key("_respawnBBKey")?,
@@ -55,15 +73,18 @@ pub(in crate::parts) fn ulpia(d: &mut dyn Fields) -> Result<Class> {
         pairs("_addRespawnBlackboard")?,
         pairs("_removeRespawnBlackboard")?,
     );
-    Ok(Arc::new(Respawning(Arc::new(Ulpia {
+    Ok(Ulpia {
         base,
-        manual,
+        ability: super::extra(d, "_restoreAbility")?,
+        again: false,
+        manual: true,
+        lock: String::new(),
         keys,
-        token_buff: d.word("_respawnPlaceTokenBuffKey")?,
+        token_buff: None,
         reset,
         add,
         remove,
-    }))))
+    })
 }
 
 fn put(b: &mut Battle, id: Id, key: &str, value: f32) {
@@ -81,7 +102,7 @@ fn take(b: &mut Battle, id: Id) -> bool {
 }
 
 impl Ulpia {
-    /// 2A7416C
+    /// 2A7416C, 2A6A644
     fn reset_shared(&self, b: &mut Battle, id: Id) {
         let keys = &self.keys;
         for (key, value) in [
@@ -97,7 +118,7 @@ impl Ulpia {
         }
         b.shared_data(id).assign(&self.reset);
     }
-    /// 2A7454C
+    /// 2A7454C, 2A6AA6C
     fn respawn(&self, b: &mut Battle, id: Id) -> bool {
         let keys = &self.keys;
         put(b, id, &keys.respawn, 0.);
@@ -109,9 +130,9 @@ impl Ulpia {
         let free = at.is_some_and(|at| b.root_tile(id) == Some(at) || self.held(b, id, at));
         if free {
             put(b, id, &keys.restore, 1.);
-            // 2A75148: the loader has checked that `_restoreAbility` is the first extra ability.
-            let a = b.unit(id).parts[b.skill(id).extra[0].0].clone();
-            if b.ability(&a).attached {
+            // 2A75148, 2A6B574
+            let a = super::extra_ability(b, id, self.ability);
+            if let Some(a) = a.filter(|a| b.ability(a).attached) {
                 b.cast_direct(&a, None, true);
                 return true;
             }
@@ -130,7 +151,7 @@ impl Ulpia {
                     .is_some_and(|key| b.enabled_buffs(other, key, By::Anyone).next().is_some())
         })
     }
-    /// 2A74BC4 and 2A74D4C
+    /// 2A74BC4 and 2A74D4C, 2A6AFF0 and 2A6B178
     fn keep_tile(&self, b: &mut Battle, id: Id, keep: bool) {
         let pairs = if keep { &self.add } else { &self.remove };
         b.shared_data(id).assign(pairs);
@@ -138,7 +159,7 @@ impl Ulpia {
     }
 }
 
-/// UlpiaS3CastSkill.OnOwnerFinish 2A74A24 up to the base, which interrupts the skill (2A512AC).
+/// UlpiaS3CastSkill.OnOwnerFinish 2A74A24 and that of Demetr 2A6AE50 up to the base, which interrupts the skill (2A512AC).
 pub(in crate::parts) fn leaving(b: &mut Battle, id: Id, reason: Reason) {
     if !b.has_skill(id) || b.unit(id).dummy {
         return;
@@ -153,7 +174,7 @@ pub(in crate::parts) fn leaving(b: &mut Battle, id: Id, reason: Reason) {
         class.keep_tile(b, id, !back);
         return;
     }
-    // 2A74ED4
+    // 2A74ED4, 2A6B300
     let tokens: Vec<_> = b.token_or_host(id).take(128).collect();
     for token in tokens {
         class.keep_tile(b, token, false);
@@ -163,16 +184,16 @@ pub(in crate::parts) fn leaving(b: &mut Battle, id: Id, reason: Reason) {
 }
 
 impl SkillClass for Respawning {
-    // 2A73DB4
+    // 2A73DB4, 2A6A284
     fn progress(&self, b: &Battle, id: Id) -> Option<Fp> {
         let done = respawned(b, id)?.timer.map(|timer| timer.progress());
         Some(Fp::from(1) - done.unwrap_or(Fp::from(1)))
     }
-    // 2A73E8C
+    // 2A73E8C, 2A6A360
     fn affecting(&self, b: &Battle, id: Id) -> bool {
         respawned(b, id).is_some() || self.0.base.affecting(b, id)
     }
-    /// AssignData 2A73F10, of which nothing between it and this step reads what it leaves.
+    /// AssignData 2A73F10 and 2A6A3E8, of which nothing between it and this step reads what it leaves.
     fn init(&self, b: &mut Battle, id: Id) {
         let mut timer = PeriodicTimer::new(b.cooldown(&b.main_skill(id)));
         timer.restart();
@@ -196,7 +217,7 @@ impl SkillClass for Respawning {
         });
         self.0.base.init(b, id);
     }
-    // 2A742CC
+    // 2A742CC, 2A6A7A4
     fn born(&self, b: &mut Battle, id: Id) {
         let keys = &self.0.keys;
         if respawned(b, id).is_some() {
@@ -222,21 +243,22 @@ impl SkillClass for Respawning {
     fn protected(&self, b: &Battle, id: Id) -> bool {
         self.0.base.protected(b, id)
     }
-    // 2A744C0
+    // 2A744C0, 2A6A99C
     fn interrupted(&self, b: &mut Battle, id: Id) {
-        if take(b, id) {
+        let locked = b.shared(id).board.truth(&self.0.lock).unwrap_or(false);
+        if !locked && take(b, id) {
             self.0.respawn(b, id);
         }
     }
     // 2A74830
     fn use_skill(&self, b: &mut Battle, id: Id) -> bool {
-        if !take(b, id) {
+        if !self.0.again || !take(b, id) {
             return self.0.base.use_skill(b, id);
         }
         b.stop_skill(id);
         self.0.respawn(b, id)
     }
-    // 2A74904
+    // 2A74904, 2A6AD2C
     fn tick(&self, b: &mut Battle, id: Id, dt: Fp) {
         self.0.base.tick(b, id, dt);
         let Some(moved) = moved(b, id).filter(|moved| moved.respawned) else {
