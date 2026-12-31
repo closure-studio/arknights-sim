@@ -345,6 +345,48 @@ fn sbell2_leaves_a_token_on_a_full_end_tile_only() {
 }
 
 #[test]
+fn sbell2_snow_token_resets_its_respawn_period_without_card_buffs() {
+    use crate::entity::card::{CardBuff, Lifetime};
+    let mut end = row(
+        "sbell2_t1[snow_trigger]",
+        "ManageSbell2AttachListenerAbility",
+    );
+    end["_triggerS2SnowOutward"] = json!(false);
+    end["_tryCreateTokenEndTile"] = json!(true);
+    let end = load(json!([end])).unwrap();
+    let (mut b, id, a) = listening("char_1046_sbell2", 1, 4, "SnowAccumulation");
+    let card = b.token_card(id).unwrap();
+    let plain = b.card(card).period;
+    let board = [("respawn_time".to_owned(), V::Number(2.))];
+    b.add_card_buff(
+        card,
+        CardBuff {
+            checker: None,
+            key: "fog".into(),
+            board: board.into_iter().collect(),
+            ratio: true,
+            owner: ObjectPtr::NULL,
+            stack_key: String::new(),
+            advance: 0,
+            uid: None,
+            source: None,
+            life: Lifetime::Permanent,
+        },
+    );
+    assert!(b.card(card).period > plain);
+    let mut s = b.snapshot();
+    s.buff = Some(attach(&mut b, id, id));
+    lay(&mut b, &a, &[(at(3, 8), 5)]);
+    assert!(b.run_actions(&end, None, BUFF, &mut s));
+    assert!(b.bottom(at(3, 8)).is_some());
+    let card = b.card(card);
+    assert_eq!(
+        (card.timer_period, card.remaining),
+        (plain, Some(Fp::default()))
+    );
+}
+
+#[test]
 fn an_enemy_takes_the_snow_off_its_tile_and_reads_its_count() {
     let list = node(
         "sbell2_t1[enemy_leave]",
