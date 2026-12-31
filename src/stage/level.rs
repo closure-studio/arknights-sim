@@ -892,6 +892,14 @@ impl Stage {
         }
         let effects = effects?;
         let enemies = enemies?;
+        // CheckStoryWithoutConsiderTrigger, which an auto replay skips (283B564-61C, 283CEF8-CFAC, 283CBC4-CC88).
+        for key in effects.stories.iter().filter(|_| !input.auto_replay) {
+            let story = data.story(log, key)?;
+            if story.is_none_or(|story| story.allows(input.story)) {
+                let rule = Levels("require no interactive carnival story");
+                log.refuse(file, format!("story.{key}"), rule);
+            }
+        }
         for env in effects.env.iter().chain(effects.on_demand.values()) {
             // 2935954: Mainline16Manager indexes the escape timer with [row][row].
             if env.key == crate::parts::env::shadow::KEY && map.height > map.width {

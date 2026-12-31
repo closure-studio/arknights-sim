@@ -53,6 +53,8 @@ pub(crate) struct Effects {
     pub switches: Vec<Switch>,
     pub env: Vec<Arc<Env>>,
     pub firework: Option<crate::parts::env::carnival::Preset>,
+    /// Stories that an environment starts by itself in the middle of the battle.
+    pub stories: Vec<String>,
     pub on_demand: BTreeMap<String, Arc<Env>>,
     pub required: std::collections::BTreeSet<String>,
     pub globals: Vec<Arc<Global>>,

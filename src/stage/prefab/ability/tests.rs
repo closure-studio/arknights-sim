@@ -253,6 +253,11 @@ fn shipped_component_readers() {
             "char_2025_shu",
             -3350176013360532189,
         ),
+        (
+            "KingdomZoneAbility",
+            "enemy_1603_hlystp",
+            -1313471228769139135,
+        ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
         (
             "Sbell2AttachListenerToTileAbility",
@@ -896,6 +901,7 @@ fn shipped_component_readers() {
                     if matches!(
                         name,
                         "AttachListenerToTileAbility"
+                            | "KingdomZoneAbility"
                             | "TimedTileLeaseAbility"
                             | "Sbell2AttachListenerToTileAbility"
                             | "TriggerTileAbility"

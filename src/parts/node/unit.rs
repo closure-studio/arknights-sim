@@ -420,6 +420,8 @@ enum Push {
         key: Option<String>,
         from_source: bool,
         force: i32,
+        /// It takes speed from a MarblesLikeEnemy as well.
+        rolls: bool,
     },
 }
 
@@ -475,6 +477,22 @@ pub(in crate::parts) fn cardinal_knockback(
         key,
         from_source: node.bool("_useSourceDirection")?,
         force: node.int("_defaultForceLevel")?,
+        rolls: false,
+    };
+    push(node, site, kind)
+}
+/// YmgpckKnockBackWithDirection 316B2F4
+pub(in crate::parts) fn marbles_knockback(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    node.ignore(Unused::Native, &["needUpdateVelocity"]);
+    let kind = Push::Cardinal {
+        direction: super::spatial::cardinal(node, true)?,
+        key: None,
+        from_source: node.bool("_useSourceDirection")?,
+        force: node.int("_defaultForceLevel")?,
+        rolls: true,
     };
     push(node, site, kind)
 }
@@ -577,7 +595,12 @@ impl ActionNode for Knockback {
         if force <= EPS {
             return matches!(self.push, Push::Toward);
         }
+        let mass = battle.unit(target).mass_level();
         battle.knock_back(target, to, force, turns);
+        if matches!(self.push, Push::Cardinal { rolls: true, .. }) {
+            // 316B6D4: the level before the mass is taken off.
+            crate::parts::unit::bounce::lose_speed(battle, target, level + mass);
+        }
         true
     }
 }

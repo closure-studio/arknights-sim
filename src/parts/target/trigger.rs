@@ -287,6 +287,50 @@ impl TriggerClass for Conditional {
     }
 }
 
+/// BuffTrigger: CheckBuffs 2B42C3C, which Search 2B42E84 only repeats. It has no target.
+#[derive(Debug)]
+struct Buffs {
+    keys: Vec<String>,
+    check: i32,
+}
+
+pub(in crate::parts) fn buffs(f: &mut dyn Fields) -> Result<Arc<dyn TriggerClass>> {
+    Ok(Arc::new(Buffs {
+        keys: f.words("_buffKeys")?,
+        check: f.member(
+            "_checkType",
+            &[("No", 0), ("Any", 1), ("All", 2)],
+            Data("require a CheckType"),
+        )?,
+    }))
+}
+impl TriggerClass for Buffs {
+    fn ready(&self, b: &BattleController, t: &Trigger) -> bool {
+        let Some(id) = t.owner.lock(b) else {
+            return false;
+        };
+        let has = |key: &String| {
+            b.enabled_buffs(id, key, crate::engine::By::Anyone)
+                .next()
+                .is_some()
+        };
+        match self.check {
+            0 => !self.keys.iter().any(has),
+            1 => self.keys.iter().any(has),
+            _ => self.keys.iter().all(has),
+        }
+    }
+    fn target(&self, _: &BattleController, _: &Trigger) -> Option<InstanceId> {
+        None
+    }
+    fn contains(&self, b: &BattleController, t: &Trigger, _: crate::math::Vec2) -> bool {
+        self.ready(b, t)
+    }
+    fn search(&self, b: &mut BattleController, t: &TriggerRef, _: bool) -> bool {
+        self.ready(b, b.trigger(t))
+    }
+}
+
 /// AlwaysTrigger 2B424CC, which has no target (2B42400).
 #[derive(Debug)]
 struct Always;

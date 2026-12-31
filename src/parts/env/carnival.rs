@@ -46,8 +46,12 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, load: &mut Load<'_>) -> Result<
     let boss = o
         .word("_bossId")?
         .ok_or_else(|| o.reject("_bossId", Data("require the carnival boss id")))?;
+    // 283A7C4: without a story the two dialogs do not play either (283CF04, 283CBD0).
     if load.bb.text("story").is_some_and(|s| !s.is_empty()) {
-        return Err(o.reject("story", Data("require no interactive carnival story")));
+        for key in ["story", "dialog_before_battle", "dialog_after_battle"] {
+            let story = load.bb.text(key).filter(|s| !s.is_empty());
+            load.effects.stories.extend(story.map(str::to_owned));
+        }
     }
     let preset = Preset {
         env: load.key.into(),

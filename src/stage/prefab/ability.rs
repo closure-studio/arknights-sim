@@ -29,8 +29,8 @@ impl PrefabData {
         user: User<'_>,
         board: &Blackboard,
         o: &mut read::Object<'_>,
+        field: &'static str,
     ) -> Checked<(usize, AbilitySpec)> {
-        let field = "_projectileAbility";
         let mut reference = o.get(field)?.object()?;
         let local = reference.int("m_FileID")? == 0;
         let path = reference.get("m_PathID")?.i64()?;
@@ -59,7 +59,7 @@ impl PrefabData {
                 skill: None,
             };
             let mut graph = Components::default();
-            o.judge(|f| graph.read(&f.below("_projectileAbility."), &mut sources, index))?;
+            o.judge(|f| graph.read(&f.below(&format!("{field}.")), &mut sources, index))?;
             let spec = graph.specs.pop().ok_or_else(missing)?;
             if !graph.specs.is_empty() || spec.selector.is_some() || spec.range.is_some() {
                 return Err(missing());

@@ -37,7 +37,11 @@ const MOUNTS: [&str; 15] = [
 ];
 
 /// `_projectileKey`, with every projectile read that it can come to mean.
-fn key(node: &mut Object<'_>, site: &mut Site<'_, '_>, owned: bool) -> Result<Option<String>> {
+pub(super) fn key(
+    node: &mut Object<'_>,
+    site: &mut Site<'_, '_>,
+    owned: bool,
+) -> Result<Option<String>> {
     let own = optional_key(node, "_projectileKey")?;
     let given = site.board.text(KEY).filter(|key| !key.is_empty());
     let given = given.map(str::to_owned);
@@ -53,7 +57,7 @@ fn key(node: &mut Object<'_>, site: &mut Site<'_, '_>, owned: bool) -> Result<Op
     )?;
     Ok(own)
 }
-fn data(
+pub(super) fn data(
     b: &BattleController,
     board: Option<&BoardRef>,
     own: Option<&String>,
@@ -302,7 +306,7 @@ impl Emit {
     }
 }
 /// 327C47C, 3283778: resolve the ability of the object running the action.
-fn ability(
+pub(super) fn ability(
     b: &BattleController,
     by: SourceType,
     snapshot: &Snapshot,
