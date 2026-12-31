@@ -35,7 +35,7 @@ ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'Simp
 # What gives an effect its children.
 EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect',
             'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableEffectByBuffStackCnt',
-            'SwitchableMultiEffectByBuffStackCnt'}
+            'SwitchableMultiEffectByBuffStackCnt', 'SwitchableWhenContainsBuff'}
 
 
 def fnv1a64(data):
@@ -266,7 +266,9 @@ class Check:
             expect(key and isinstance(children, list) and all(k in rows and not rows[k].get('steps') for k in children)
                    and named <= len(children) and bool(children) <= bool(EMITTERS & set(scripts))
                    and sum(s in ROOTS for s in scripts) == 1
+                   and ('EffectData_Projectile' not in scripts or 'ProjectileEffect' in scripts)
                    and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer',
+                                                                       'FollowTileHeight', 'EffectData_Projectile',
                                                                        'SyncEffectScaleWithAuraRangeRadius',
                                                                        'EffectRandomRotate'},
                    f'actions: unverified component or missing child of {key}')

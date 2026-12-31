@@ -30768,6 +30768,16 @@
       ],
       "children": []
     },
+    "enemy_dirctr_A_hit_01": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableWhenContainsBuff"
+      ],
+      "children": [
+        "enemy_dirctr_hit_01"
+      ]
+    },
     "enemy_dirctr_A_hit_02": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
       "scripts": [
@@ -30852,6 +30862,13 @@
       "children": []
     },
     "enemy_dirctr_buff_02": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "ParticleEffect"
+      ],
+      "children": []
+    },
+    "enemy_dirctr_hit_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
       "scripts": [
         "ParticleEffect"
@@ -98994,6 +99011,17 @@
       ],
       "children": []
     },
+    "shu_talent_buff_01": {
+      "bundle": "battle/prefabs/effects/shu.e17683.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance",
+        "FxUVTweenerAdvance"
+      ],
+      "children": []
+    },
     "shu_talent_buff_03": {
       "bundle": "battle/prefabs/effects/shu.e17683.ab",
       "scripts": [
@@ -104893,6 +104921,14 @@
       "bundle": "battle/prefabs/effects/tocka.ee54e5.ab",
       "scripts": [
         "ParticleEffect"
+      ],
+      "children": []
+    },
+    "tocka_attack_02_trail_01": {
+      "bundle": "battle/prefabs/effects/tocka.ee54e5.ab",
+      "scripts": [
+        "EffectData_Projectile",
+        "ProjectileEffect"
       ],
       "children": []
     },
