@@ -239,7 +239,7 @@ fn entry<'a>(item: Field<'a>, last: (&str, &str)) -> Checked<Entry<'a>> {
     let key = name.string()?;
     if key.is_empty()
         || !key.bytes().enumerate().all(|(i, b)| {
-            b.is_ascii_alphanumeric() || b"_-".contains(&b) || i > 0 && b".[]& ".contains(&b)
+            b.is_ascii_alphanumeric() || b"_-".contains(&b) || i > 0 && b".[]& #".contains(&b)
         })
     {
         return Err(name.shape("a prefab key matching the exporter"));
