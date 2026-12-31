@@ -278,7 +278,7 @@ class Check:
                    and sum(s in ROOTS for s in scripts) == 1
                    and ('EffectData_Projectile' not in scripts or 'ProjectileEffect' in scripts)
                    and set(scripts) <= COSMETIC | ROOTS | EMITTERS | {'FollowMountPoint', 'OnPlayAudioPlayer',
-                                                                       'FollowTileHeight', 'EffectData_Projectile',
+                                                                       'FollowTileHeight', 'EffectData_Projectile', 'EffectData_Advanced',
                                                                        'SyncEffectScaleWithAuraRangeRadius',
                                                                        'EffectRandomRotate'},
                    f'actions: unverified component or missing child of {key}')

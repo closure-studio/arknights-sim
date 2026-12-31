@@ -29,6 +29,12 @@ class ActionEffects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsupported component'):
             inspect(bundle, 'path', 'key')
 
+    def test_only_disabled_advanced_data(self):
+        bundle = self.of('Data.EffectData_Advanced', m_Enabled=0)
+        self.assertEqual(inspect(bundle, 'path', 'key')['children'], [])
+        bundle.trees[3]['m_Enabled'] = 1
+        with self.assertRaisesRegex(ValueError, 'unsupported component'):
+            inspect(bundle, 'path', 'key')
 
     def of(self, name, **fields):
         root = dict(m_GameObject={'m_PathID': 1}, m_Enabled=1)

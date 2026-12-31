@@ -84,7 +84,9 @@ def inspect(bundle, path, key):
         # UnityEngine.Random (3380770, 9A1EA44): no stream and no coroutine of the battle hears of either.
         # ProjectileEffect also rotates only its own transform (33B7FD8 → 9A1EA44 → 9C8D2C8, 33B8004).
         # 33B91EC: the disabled source only initializes two transform lists, not an effect behaviour.
-        if root and name == 'Torappu.Battle.Effects.Data.EffectData_Projectile' and not tree['m_Enabled']:
+        # 33B91DC: the advanced one is a height and a list of transforms, without a method of its own.
+        data = [f'Torappu.Battle.Effects.Data.EffectData_{kind}' for kind in ('Projectile', 'Advanced')]
+        if root and name in data and not tree['m_Enabled']:
             continue
         if not tree['m_Enabled']:
             raise ValueError(f'{key}: disabled {name}')
