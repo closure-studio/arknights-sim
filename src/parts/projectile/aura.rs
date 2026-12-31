@@ -228,6 +228,96 @@ impl ProjectilePart for Forcer {
     }
 }
 
+/// ScalableAuraHitBehaviour: for a while its circle grows with the time. Its effect draws nothing.
+#[derive(Debug)]
+pub(crate) struct Growing {
+    pub base: AuraHit,
+    pub per_second: f32,
+    /// Whether `_effectKey` names one: without it no time runs (2EBA7C0, 2EBA9FC).
+    pub shown: bool,
+}
+#[derive(Clone, Default)]
+struct Growth {
+    /// m_startRadius, which stays without a `projectile_range`.
+    radius: Fp,
+    per_second: Fp,
+    time: Fp,
+    /// m_moveTimer, while it is valid.
+    left: Option<Fp>,
+    by: Fp,
+}
+impl Growing {
+    fn start(b: &mut BattleController, me: PartRef) {
+        let own = b.shot_part_mut::<Growth>(me);
+        own.left = Some(own.time).filter(|time| time.above(Fp::from(0)));
+    }
+    fn extend(b: &mut BattleController, me: PartRef, by: Fp) {
+        if let Some(range) = b.shot_part::<Waiting>(me).range.clone() {
+            b.extend_range(&range, by, false);
+        }
+    }
+}
+impl ProjectilePart for Growing {
+    fn base(&self) -> Option<&dyn ProjectilePart> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Growth::default());
+    }
+    /// 2EBA38C. The timer goes on.
+    fn init(&self, b: &mut BattleController, me: PartRef, start: &Aim, target: &Aim) {
+        self.base.init(b, me, start, target);
+        let board = b.board(Some(&b.shot(me.projectile).payload.board));
+        // A text has a range, and counts as 1.
+        let radius = board
+            .has("projectile_range")
+            .then(|| Fp::from_float(board.number("projectile_range").unwrap_or(1.)));
+        let rate = Fp::from_float(board.number("value").unwrap_or(self.per_second));
+        let time = Fp::from_float(board.number("remaining_time").unwrap_or(0.));
+        let own = b.shot_part_mut::<Growth>(me);
+        own.radius = radius.unwrap_or(own.radius);
+        own.per_second = own.radius * rate;
+        (own.time, own.by) = (time, Fp::from(0));
+    }
+    fn born(&self, b: &mut BattleController, me: PartRef) {
+        self.base.born(b, me);
+        if self.shown && self.base.enable_on_reach.is_none() {
+            Self::start(b, me);
+        }
+    }
+    fn reached(&self, b: &mut BattleController, me: PartRef) {
+        self.base.reached(b, me);
+        if self.shown && self.base.enable_on_reach.is_some() {
+            Self::start(b, me);
+        }
+    }
+    /// 2EBAD80.
+    fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        self.base.tick(b, me, dt);
+        let shot = b.shot(me.projectile);
+        if shot.stopped || self.base.enable_on_reach.is_some() && !shot.reached {
+            return;
+        }
+        let own = b.shot_part_mut::<Growth>(me);
+        let Some(left) = own.left.map(|left| left - dt) else {
+            return;
+        };
+        own.left = Some(left).filter(|left| *left > Fp::from(0));
+        if own.left.is_some() {
+            own.by = own.by + own.per_second * dt;
+            let by = own.by;
+            Self::extend(b, me, by);
+        }
+    }
+    /// 2EBAB8C.
+    fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        self.base.stopped(b, me);
+        b.shot_part_mut::<Growth>(me).left = None;
+        Self::extend(b, me, Fp::from(0));
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AuraHit {
     pub options: Arc<OptionsData>,

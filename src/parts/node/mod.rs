@@ -8,6 +8,7 @@ pub(super) mod a5;
 pub(super) mod ability_board;
 pub(super) mod b1;
 pub(super) mod aoe_from_projectile;
+pub(super) mod b5;
 pub(super) mod buff;
 pub(super) mod calculation;
 pub(super) mod card;

@@ -124,6 +124,8 @@ pub(crate) trait Moving: Debug + Send + Sync + UnwindSafe + RefUnwindSafe + 'sta
         c.set_up(b, start, target).map(|_| ())
     }
     fn born(&self, _: &mut BattleController, _: Call<'_>) {}
+    /// What Init does after the common part of it.
+    fn ready(&self, _: &mut BattleController, _: Call<'_>) {}
     /// v21 OnInitPose.
     fn pose(&self, b: &mut BattleController, c: Call<'_>) {
         self.tick(b, c, Fp::from(0));
@@ -197,6 +199,7 @@ impl<K: Moving> ProjectilePart for Movement<K> {
         }
         self.kind.pose(b, c);
         b.shot_mut(me.projectile).movement = Some(me.index);
+        self.kind.ready(b, c);
     }
     fn born(&self, b: &mut BattleController, me: PartRef) {
         self.kind.born(b, self.call(me));
@@ -1187,6 +1190,104 @@ impl Moving for TokenRelay {
     }
     fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
         self.base.stopped(b, c);
+    }
+}
+
+/// Thorn2S2AdvancedMovement: once it is there, it drifts on for a while, away from its source.
+#[derive(Debug)]
+pub(crate) struct Thorn2S2 {
+    pub base: Advanced,
+    pub speed: f32,
+}
+#[derive(Clone, Default)]
+struct Drift {
+    speed: Fp,
+    time: Fp,
+    /// m_cachedOwnerPos.
+    source: Vec3,
+    direction: Vec3,
+    /// m_moveTimer, while it is valid.
+    left: Option<Fp>,
+}
+impl Moving for Thorn2S2 {
+    fn state(&self, own: &mut States) {
+        self.base.state(own);
+        own.add(Drift::default());
+    }
+    fn reset(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.reset(b, c);
+    }
+    fn set_up(
+        &self,
+        b: &mut BattleController,
+        c: Call<'_>,
+        start: &Aim,
+        target: &Aim,
+    ) -> Result<(), ()> {
+        self.base.set_up(b, c, start, target)
+    }
+    /// The end of Init 2EF3B90, behind that of the base.
+    fn ready(&self, b: &mut BattleController, c: Call<'_>) {
+        let speed = Fp::from_float(c.number(b, "projectile_move_speed", self.speed));
+        let time = Fp::from_float(c.number(b, "remaining_time", 0.));
+        // 2EF3D88: the tile below the source, not the source itself.
+        let tile = b
+            .shot_source(c.me.projectile)
+            .and_then(|id| b.root_tile(id));
+        let source = tile.map_or(c.position(b), |tile| b.tile_point(tile));
+        let own = b.shot_part_mut::<Drift>(c.me);
+        (own.speed, own.time, own.source) = (speed, time, source);
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        self.base.tick(b, c, dt);
+        // 2EF4088: the time runs before it is there as well.
+        let own = b.shot_part_mut::<Drift>(c.me);
+        let Some(left) = own.left.map(|left| left - dt) else {
+            return;
+        };
+        own.left = Some(left).filter(|left| *left > Fp::from(0));
+        if own.left.is_none() {
+            return;
+        }
+        let (direction, speed) = (own.direction, own.speed.as_float());
+        if b.shot(c.me.projectile).reached {
+            let mut at = c.position(b);
+            for (at, way) in at.iter_mut().zip(direction) {
+                *at += way * dt.as_float() * speed;
+            }
+            c.place(b, at);
+            let at = c.position(b);
+            c.own_mut(b).target = at;
+        }
+    }
+    fn commit(&self, b: &mut BattleController, c: Call<'_>, next: Vec3) -> bool {
+        self.base.commit(b, c, next)
+    }
+    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.check(b, c);
+    }
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        self.base.arrives(b, c)
+    }
+    /// 2EF3DC4.
+    fn arrive(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.arrive(b, c);
+        let motion = c.own(b);
+        let from = if matches!(self.base.way, MoveType::Line | MoveType::Distance) {
+            motion.origin
+        } else {
+            b.shot_part::<Drift>(c.me).source
+        };
+        let mut direction = normalized(difference(motion.target, from)).0;
+        direction[2] = 0.;
+        let own = b.shot_part_mut::<Drift>(c.me);
+        own.direction = direction;
+        own.left = Some(own.time).filter(|time| time.above(Fp::from(0)));
+    }
+    /// 2EF4008.
+    fn stopped(&self, b: &mut BattleController, c: Call<'_>) {
+        self.base.stopped(b, c);
+        b.shot_part_mut::<Drift>(c.me).left = None;
     }
 }
 

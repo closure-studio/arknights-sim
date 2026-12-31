@@ -1933,6 +1933,46 @@ pub(in crate::parts) fn real_check(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn hosted_aura(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(aura::Hosted(contact(r, false)?)))
 }
+fn shown_effects(r: &mut Row<'_>, fields: &[&'static str]) -> Result<()> {
+    for &field in fields {
+        if let Some(key) = r.word(field)? {
+            if !r.unit_effect(field, &key)?.visual_on_any_unit(&key) {
+                return Err(r.reject(field, Abilities("require a visual-only effect")));
+            }
+        }
+    }
+    Ok(())
+}
+/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing.
+pub(in crate::parts) fn shared_tiles(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(
+        Unused::Battle,
+        &["_showEffectWhenAttach", "_effectInterval"],
+    );
+    shown_effects(r, &["_tileEffectKey"])?;
+    Ok(Arc::new(aura::tiles::Shared(contact(r, false)?)))
+}
+/// FoamSpreadAuraAbility, whose effects on its tiles (307BAE4) draw nothing.
+pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(
+        Unused::Battle,
+        &["_tileAttachAudioSignal", "_tileEffectsPerTick"],
+    );
+    let field = "_excludeUnbuildableTilesExceptOwner";
+    if r.truth(field)? {
+        // VerifyTarget 307C544 would ask for the tile of each target too.
+        return Err(r.reject(field, Abilities("require a foam on every tile")));
+    }
+    shown_effects(
+        r,
+        &[
+            "_tileLoopEffectKey",
+            "_tileStartEffectKey",
+            "_tileEndEffectKey",
+        ],
+    )?;
+    Ok(Arc::new(aura::tiles::Foam(contact(r, true)?)))
+}
 pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(aura::Random {
         aura: contact(r, false)?,
@@ -2221,6 +2261,36 @@ fn visual_marker(r: &mut Row<'_>, field: &'static str) -> Result<()> {
         return Err(r.reject(field, Abilities("require a purely visual tile marker")));
     }
     Ok(())
+}
+fn range_display(r: &mut Row<'_>, field: &'static str) -> Result<Behaviour> {
+    shown_effects(r, &[field])?;
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+/// RangeLineEffectEmitter 312D980, 312DEEC: its handler (27A557C, 27A4A24) lays one effect along each edge of the
+/// attack range of its owner and draws nothing itself.
+pub(in crate::parts) fn range_line(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_disableBlackboardKey",
+            "_heightOffset",
+            "_onlyUpdateOnceOnAttach",
+            "_lineOffsetToMapCenter",
+        ],
+    );
+    range_display(r, "_edgeLineRendererEffectKey")
+}
+/// TileEffectFollowRangeBehaviour 31350C8, 3135264, 3135B7C: one effect on each tile of that range.
+pub(in crate::parts) fn followed_tiles(r: &mut Row<'_>) -> Result<Behaviour> {
+    r.ignore(
+        Unused::Battle,
+        &[
+            "_holdByOwner",
+            "_skipDummy",
+            "_recycleImmediatelyExceptDying",
+        ],
+    );
+    range_display(r, "_tileEffectKey")
 }
 /// 312FD30/312FF48/313026C/3130354: only create and finish the exit marker.
 pub(in crate::parts) fn air_lock(r: &mut Row<'_>) -> Result<Behaviour> {

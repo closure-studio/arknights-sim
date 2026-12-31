@@ -707,6 +707,16 @@ pub(in crate::parts) fn token_relay(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     };
     r.movement(kind)
 }
+pub(in crate::parts) fn thorn2_s2(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let mut base = r.advanced()?;
+    // get_comeBack 2EF3B2C is always false.
+    base.comes_back = false;
+    let kind = super::movement::Thorn2S2 {
+        base,
+        speed: r.real("_extraMoveSpeed")?,
+    };
+    r.movement(kind)
+}
 fn curve(r: &mut Row<'_>) -> Result<Paracurve> {
     let (waits, delay) = (r.truth("_delayAfterReached")?, r.time("_delayTime")?);
     let raise = r.truth("_useRandomHeight")?;
@@ -1215,6 +1225,26 @@ impl ProjectilePart for Summon {
 
 pub(in crate::parts) fn forcer(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(super::aura::Forcer(plain_aura(r)?)))
+}
+pub(in crate::parts) fn growing(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // OnTick 2EBAE64 grows a CircleRange alone.
+    let circle = |radius| Shape::Circle {
+        center: (0., 0.),
+        radius,
+    };
+    let grows = r.range("_rangeToLoad")?.is_some_and(|range| {
+        range.class.extended(&[circle(1.)], Fp::from(1)) == Some(vec![circle(2.)])
+    });
+    r.check(
+        grows,
+        "_rangeToLoad",
+        Projectiles("require an extendable CircleRange"),
+    );
+    Ok(Arc::new(super::aura::Growing {
+        base: plain_aura(r)?,
+        per_second: r.real("_scalePerSecond")?,
+        shown: r.word("_effectKey")?.is_some(),
+    }))
 }
 pub(in crate::parts) fn aura(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(plain_aura(r)?))

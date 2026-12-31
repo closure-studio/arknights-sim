@@ -546,3 +546,37 @@ pub(in crate::parts) fn mass_des(
 ) -> Own {
     by_hatred(battle, id, -Fp::from(battle.unit(id).mass_level()))
 }
+
+/// 2B0B9D0: a unit without a skill comes after everyone with SP.
+pub(in crate::parts) fn sp_ratio_then_newest(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    let prior = if b.unit(id).sp.max < 1 {
+        Fp::from(1)
+    } else {
+        -b.sp_ratio(id)
+    };
+    Some(Weights {
+        prior,
+        ..newest(b, id, source)?
+    })
+}
+
+/// 2B07494.
+pub(in crate::parts) fn nightmare_then_sleeping(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    const NIGHTMARE: u64 = 1 << 3;
+    let prior = if b.unit(id).attributes.flags.combo(NIGHTMARE, false) {
+        0
+    } else if sleeping(b, id) {
+        1
+    } else {
+        2
+    };
+    by_hatred(b, id, Fp::from(prior))
+}

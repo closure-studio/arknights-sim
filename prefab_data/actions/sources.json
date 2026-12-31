@@ -29673,6 +29673,14 @@
       ],
       "children": []
     },
+    "dminon_talent_range_01": {
+      "bundle": "battle/prefabs/effects/dminon.826219.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight"
+      ],
+      "children": []
+    },
     "dminon_talent_range_hit_01": {
       "bundle": "battle/prefabs/effects/dminon.826219.ab",
       "scripts": [
@@ -151367,6 +151375,31 @@
         "FxDelay",
         "ParticleEffect",
         "FxUVRotation"
+      ],
+      "children": []
+    },
+    "thumpy_skill_02_trap_01": {
+      "bundle": "battle/prefabs/effects/thumpy.df6a95.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight"
+      ],
+      "children": []
+    },
+    "thumpy_skill_02_trap_01_end": {
+      "bundle": "battle/prefabs/effects/thumpy.df6a95.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight"
+      ],
+      "children": []
+    },
+    "thumpy_skill_02_trap_01_start": {
+      "bundle": "battle/prefabs/effects/thumpy.df6a95.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowTileHeight",
+        "FxUVTweener"
       ],
       "children": []
     },

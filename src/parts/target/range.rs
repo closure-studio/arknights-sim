@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 mod cross_tile_range;
 pub(in crate::parts) use cross_tile_range::{cross, cross_distance};
+mod foam;
+pub(in crate::parts) use foam::foam;
 
 #[derive(Debug)]
 struct Dminon(bool);
@@ -536,11 +538,11 @@ impl RangeClass for Global {
 struct Grid(Vec<GridPosition>);
 
 pub(in crate::parts) fn grid(f: &mut dyn Fields, _: Colliders) -> Result<Arc<dyn RangeClass>> {
-    Ok(Arc::new(Grid(offsets(f)?)))
+    Ok(Arc::new(Grid(offsets(f, "_gridPositions")?)))
 }
-fn offsets(f: &mut dyn Fields) -> Result<Vec<GridPosition>> {
+fn offsets(f: &mut dyn Fields, list: &'static str) -> Result<Vec<GridPosition>> {
     let mut tiles = Vec::new();
-    f.each("_gridPositions", &mut |tile| {
+    f.each(list, &mut |tile| {
         let (row, col) = (tile.whole("row"), tile.whole("col"));
         tiles.push(GridPosition {
             row: row?,
@@ -572,7 +574,7 @@ pub(in crate::parts) fn demetr(f: &mut dyn Fields, _: Colliders) -> Result<Arc<d
         f.ignore(crate::read::Unused::Native, &["_options"]);
     }
     Ok(Arc::new(Demetr {
-        offsets: Grid(offsets(f)?),
+        offsets: Grid(offsets(f, "_gridPositions")?),
         options,
         reachable: f.truth("_checkReachability")?,
         empty: f.truth("_checkTileEmptyExceptOwnerAndToken")?,
