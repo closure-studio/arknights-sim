@@ -1619,6 +1619,55 @@ fn a0_only_an_unshared_selector_lender_can_omit_its_projectile() {
 }
 
 #[test]
+fn a0_only_an_attack_that_never_starts_can_omit_its_projectile() {
+    let key = "enemy_1285_sgwlf";
+    let why = |p: &PrefabData| {
+        let log = Log::default();
+        let graph = p.graph(&log, key).unwrap();
+        let mut modes = p.check_modes(key, graph, false);
+        modes.remove(0).map(|why| why.to_string())
+    };
+    assert_eq!(why(&LEVEL_INPUTS), None);
+
+    // Any other trigger can start it.
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |_, rows| {
+        let mut rows = rows.iter_mut();
+        let trigger = rows.find(|r| r[1] == "Torappu.Battle.NeverTrigger");
+        trigger.unwrap()[1] = json!("Torappu.Battle.AlwaysTrigger");
+    });
+    decode_unit(&mut own.prefabs, key);
+    let text = why(&own.prefabs).unwrap();
+    assert!(text.contains("_attack._projectileKey"), "{text}");
+
+    // The combat slot starts it without the trigger.
+    let mut own = Shipped::open();
+    own.change(AssetKind::Enemy, key, |own, rows| {
+        let class = "Torappu.Battle.Abilities.RangedAttack";
+        let attack = rows.iter().find(|r| r[1] == class).unwrap()[0].clone();
+        let to = json!([0, attack]);
+        set_field(&own.prefabs.schema, rows, Some("UnitMode"), "_combat", to);
+    });
+    decode_unit(&mut own.prefabs, key);
+    let text = why(&own.prefabs).unwrap();
+    assert!(text.contains("_projectileKey"), "{text}");
+}
+
+#[test]
+fn a0_only_a_casting_node_makes_a_named_attack_fire() {
+    let own = Shipped::open();
+    let casts = |kind, key| {
+        let record = own.prefabs.value(&Log::default(), kind, key).unwrap();
+        own.reads(&[record.unwrap()], &Blackboard::default(), |_, _, t| {
+            Ok(t.casts("Attack"))
+        })
+        .unwrap()
+    };
+    assert!(casts(AssetKind::Skill, "sktok_bqmlee"));
+    assert!(!casts(AssetKind::Enemy, "enemy_1285_sgwlf"));
+}
+
+#[test]
 fn a0_draw_free_tile_and_delayed_projectile_effects() {
     let mut own = Shipped::open();
     let from = (

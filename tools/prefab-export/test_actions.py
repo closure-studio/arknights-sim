@@ -30,6 +30,17 @@ class ActionEffects(unittest.TestCase):
             inspect(bundle, 'path', 'key')
 
 
+    def test_only_a_finish_emitter_can_be_empty(self):
+        root = dict(m_GameObject={'m_PathID': 1}, m_Enabled=1)
+        types = {2: 'Torappu.Battle.Effects.EmptyEffect', 3: 'Torappu.Battle.Effects.OnFinishEmitter'}
+        bundle = SimpleNamespace(name='test', roots={'path': 1}, hierarchy=lambda _: [2, 3], script=lambda _: True,
+                                 types=types, trees={2: root, 3: dict(root, _effects=[], _preDelay=0)})
+        self.assertEqual(inspect(bundle, 'path', 'key')['children'], [])
+        types[3] = 'Torappu.Battle.Effects.OnPlayEmitter'
+        with self.assertRaisesRegex(ValueError, 'immediate emitter'):
+            inspect(bundle, 'path', 'key')
+
+
 class StackEffects(unittest.TestCase):
     def test_switch_and_every_stack_candidate_are_checked_in_gather_order(self):
         root = dict(m_GameObject={'m_PathID': 1}, m_Enabled=1)

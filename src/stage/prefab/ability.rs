@@ -12,7 +12,7 @@ use crate::parts::ability::group;
 use crate::parts::ability::listener::gift::GIVERS;
 use crate::parts::ability::listener::{LISTENERS, Part};
 use crate::parts::ability::read::Entry::{Buff, Plain, Scaled};
-use crate::parts::ability::read::{AbilityRow, ItemReader};
+use crate::parts::ability::read::{AbilityRow, ItemReader, Unfired};
 use crate::parts::checker::Checker;
 use crate::parts::node::{Preprocess, Subject, Templates, User};
 use crate::parts::{ABILITIES, BEHAVIOURS, CHECKERS, VALIDATORS, find};
@@ -98,6 +98,7 @@ pub(super) struct Components {
     pub played: BTreeSet<String>,
     common_keys: BTreeMap<i64, Arc<str>>,
     selector_holders: BTreeSet<i64>,
+    never_attacks: BTreeSet<i64>,
     visiting: BTreeSet<usize>,
 }
 struct Row<'r, 'a, 't> {
@@ -375,6 +376,27 @@ impl Components {
                 && c.data.value("_projectileKey").is_some_and(|v| v == "")
             {
                 parts.selector_holders.insert(c.id);
+            }
+        }
+        // 2B9E378: the enemy picks its main attack only after its trigger has hit (2B49374 never does).
+        if super::combat::root_enemy(h) {
+            let held = |m: &&modes::UnitMode| {
+                m.trigger
+                    .as_ref()
+                    .is_some_and(|t| t.class == "Torappu.Battle.NeverTrigger")
+            };
+            for a in graph
+                .modes
+                .iter()
+                .filter(held)
+                .filter_map(|m| m.attack.as_ref())
+            {
+                let c = &h.components[&h.ids[&a.path_id]];
+                if class(c) == Some("RangedAttack")
+                    && c.data.value("_projectileKey").is_some_and(|v| v == "")
+                {
+                    parts.never_attacks.insert(c.id);
+                }
             }
         }
         let roots: BTreeSet<_> = graph
@@ -772,13 +794,19 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(())
     }
-    fn selector_only(&self) -> Checked<bool> {
-        if !self.graph.selector_holders.contains(&self.c.id) {
-            return Ok(false);
-        }
+    fn unfired(&self) -> Checked<Option<Unfired>> {
+        let why = if self.graph.never_attacks.contains(&self.c.id) {
+            Unfired::NeverTriggered
+        } else if self.graph.selector_holders.contains(&self.c.id) {
+            Unfired::SelectorOnly
+        } else {
+            return Ok(None);
+        };
         let h = self.sources.hierarchy;
-        if reference(self.f, h, &self.c.data, "_selector")?.is_none() {
-            return Ok(false);
+        if why == Unfired::SelectorOnly
+            && reference(self.f, h, &self.c.data, "_selector")?.is_none()
+        {
+            return Ok(None);
         }
         // A second serialized use can cast the same PPtr (including through an ability group).
         fn links(v: &Value, id: i64) -> usize {
@@ -794,12 +822,11 @@ impl AbilityRow for Row<'_, '_, '_> {
             .map(|c| links(c.data.field.value, self.c.id))
             .sum();
         let meta = self.metadata(h.nodes[self.c.owner].name)?;
-        Ok(uses == 1
-            && self
-                .sources
-                .templates
-                .as_ref()
-                .is_none_or(|t| t.selector_only(&meta.name)))
+        let kept = self.sources.templates.as_ref().is_none_or(|t| match why {
+            Unfired::SelectorOnly => t.selector_only(&meta.name),
+            Unfired::NeverTriggered => !t.casts(&meta.name),
+        });
+        Ok((uses == 1 && kept).then_some(why))
     }
     fn animation_key(&self) -> Checked<Arc<str>> {
         if let Some(key) = self.graph.common_keys.get(&self.c.id) {

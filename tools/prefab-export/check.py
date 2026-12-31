@@ -242,8 +242,8 @@ class Check:
             expect(type(size) is int and size > 0 and re.fullmatch('[0-9a-f]{64}', digest), f'actions: bad pin {name}')
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
-            # Only a LineEffectEmitterDynamic can be without a child.
-            named = sum(s in EMITTERS and s != 'LineEffectEmitterDynamic' for s in scripts)
+            # Only these can be without a child: an empty OnFinishEmitter creates nothing (3398264, 26E2BC0).
+            named = sum(s in EMITTERS and s not in ('LineEffectEmitterDynamic', 'OnFinishEmitter') for s in scripts)
             steps = row.get('steps', [])
             expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
                    [s for s in scripts if s in ('EffectRandomRotate', 'EmitterRandomGroup')]
