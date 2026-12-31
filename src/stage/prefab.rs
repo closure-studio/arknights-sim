@@ -27,6 +27,11 @@ struct Record {
 }
 
 impl Record {
+    fn contents(&self, log: &Log) -> Checked<(String, Value)> {
+        let path = format!("prefabs[{}].fnv1a64", self.index);
+        checked(log, &self.file, &self.manifest, path, &self.digest)
+    }
+
     /// The same one, not yet read: what a unit makes of its record depends on others.
     fn unread(&self) -> Self {
         Self {
@@ -546,9 +551,7 @@ impl PrefabData {
         };
         let loaded = record.loaded.get_or_init(|| {
             Log::load(|log| {
-                let path = format!("prefabs[{}].fnv1a64", record.index);
-                let (text, value) =
-                    checked(log, &record.file, &record.manifest, path, &record.digest)?;
+                let (text, value) = record.contents(log)?;
                 let (part, tree) = self.decode(log, kind, key, record, &value)?;
                 Ok(Box::new(Loaded {
                     text,
@@ -623,7 +626,7 @@ impl PrefabData {
                         fighter.bake(&h, Field::root(log, file, &data.value))?;
                     }
                     let mut bundle = record.bundle.as_deref();
-                    tree = colliders::Tree::read(&h, key, kind, Some(&graph)).map_err(fail)?;
+                    tree = colliders::Tree::read(self, &h, key, kind, Some(&graph)).map_err(fail)?;
                     fighter.unit(&h, &graph, kind);
                     if kind == Enemy || fighter.local_graphic && fighter.trap_skin.is_none() {
                         fighter.graphic(&h, false, self, bundle);
@@ -657,7 +660,7 @@ impl PrefabData {
             return Ok((Part::Unit(fighter), tree));
         }
         let h = h().map_err(fail)?;
-        let tree = colliders::Tree::read(&h, key, kind, None).map_err(fail)?;
+        let tree = colliders::Tree::read(self, &h, key, kind, None).map_err(fail)?;
         let part = match kind {
             EnvSystem | GlobalBuff => {
                 let mut scripts = Vec::new();

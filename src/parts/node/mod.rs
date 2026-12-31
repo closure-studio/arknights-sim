@@ -379,6 +379,38 @@ impl<'a> Templates<'a> {
             names: &[],
             t: self,
         };
+        // JsonSerializerInternalReader 93038FC/9303A98: references are local to one SerializedState.
+        if field.value.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|v| v.get("$id").is_some() || v.get("$ref").is_some())
+        }) {
+            let mut ids = BTreeMap::new();
+            let mut actions = ActionList::default();
+            for item in field.indexed()? {
+                let mut object = item.object()?;
+                if let Some(reference) = object.optional("$ref") {
+                    // 9303BA8, 92EEE34: a reference stands alone and returns the very same node.
+                    let target = ids
+                        .get(reference.string()?)
+                        .ok_or_else(|| reference.reject(Data("require a preceding action id")))?;
+                    object.close();
+                    actions = actions.joined(target);
+                } else {
+                    let id = object.optional("$id");
+                    let action = ActionList::new(vec![read_node(object, &mut site)?]);
+                    if let Some(id) = id {
+                        let key = id.string()?;
+                        id.require(
+                            !key.is_empty() && ids.insert(key, action.clone()).is_none(),
+                            Data("require a unique nonempty action id"),
+                        )?;
+                    }
+                    actions = actions.joined(&action);
+                }
+            }
+            return Ok(actions);
+        }
         list(field, &mut site)
     }
 
@@ -591,7 +623,10 @@ fn node(field: Field<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>
         !field.value.is_null(),
         Data("null action has no allowed source"),
     )?;
-    let mut node = field.object()?;
+    read_node(field.object()?, site)
+}
+
+fn read_node(mut node: Object<'_>, site: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
     let class = node.get("$type")?;
     let short = node_name(class.string()?);
     let read = find(site.t.nodes, short).ok_or_else(|| class.unregistered(short))?;
