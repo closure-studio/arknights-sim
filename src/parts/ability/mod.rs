@@ -3,7 +3,7 @@ pub(crate) mod attack;
 pub(crate) mod aura;
 pub(crate) mod boomberang;
 pub(crate) mod buff;
-mod charge;
+pub(crate) mod charge;
 pub(in crate::parts) mod energy;
 pub(crate) mod fallen;
 pub(crate) mod funnel;

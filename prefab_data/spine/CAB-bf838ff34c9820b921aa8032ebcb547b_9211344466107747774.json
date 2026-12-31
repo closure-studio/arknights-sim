@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_1011_lava2_nian#6_SkeletonData","pathID":9211344466107747774},
+"skeletonJSON":{"name":"char_1011_lava2_nian#6.skel","pathID":-3417636458190391036},
+"hash":"ascuM/faWmXtJPnIgGoyUgGnPaA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_1","3fb33333",[["3eddddde","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[["00000000","OnAttack"]]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Loop","3faaaaab",[]],
+["Start","3f666666",[]]
+]
+}

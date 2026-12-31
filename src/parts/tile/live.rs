@@ -62,6 +62,14 @@ struct ResetState {
     origin: Option<usize>,
     excluded: std::collections::HashSet<InstanceId>,
 }
+/// ResetTileWhenCharacterLeave.AddExcludeCharacter (29851CC), returning whether the tile has the component.
+pub(crate) fn add_exclude_character(b: &mut B, g: Grid, id: InstanceId) -> bool {
+    let Some(state) = b.cell_state(g).find_mut::<ResetState>() else {
+        return false;
+    };
+    state.excluded.insert(id);
+    true
+}
 impl TileClass for Reset {
     // 2984D48 / 298ADE4: remember the initial mode, not the board on departure.
     fn init(&self, b: &mut B, g: Grid) {

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_344_beewax_epoque#9_SkeletonData","pathID":3376054280049902661},
+"skeletonJSON":{"name":"char_344_beewax_epoque#9.skel","pathID":1093488850745311823},
+"hash":"mblatYccBZ61iJhdsHXt+5tS4rI",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill_Begin","3f2aaaab",[]],
+["Skill_End","3f2aaaab",[]],
+["Skill_Idle","40000000",[]],
+["Skill_Loop","3f800000",[["3e088889","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

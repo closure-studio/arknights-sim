@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10012_rosmon_shield_sale#16_SkeletonData","pathID":6716001144131514255},
+"skeletonJSON":{"name":"token_10012_rosmon_shield_sale#16.skel","pathID":-6490825917907370402},
+"hash":"eopYYtk1320iKkpEJbTR5mbgNQ0",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3e888889",[]],
+["Idle","00000000",[]],
+["Start","3e088889",[]]
+]
+}

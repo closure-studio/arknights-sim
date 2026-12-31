@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10018_robrta_mach_summer#10_SkeletonData","pathID":-1641510518010879249},
+"skeletonJSON":{"name":"token_10018_robrta_mach_summer#10.skel","pathID":-4972576033457110813},
+"hash":"pWyXuXmDI/D8XsBVSLmM3P9IsXo",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[["00000000","OnStart"]]],
+["End","3f2aaaab",[["00000000","OnStart"]]],
+["Idle","3e888889",[["00000000","OnAttack"]]],
+["Start","3eaaaaab",[["3e2aaaab","OnStart"]]]
+]
+}

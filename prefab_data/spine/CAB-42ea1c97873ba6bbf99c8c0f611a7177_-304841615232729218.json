@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"token_10040_siege2_vlion_epoque#50_SkeletonData","pathID":-304841615232729218},
+"skeletonJSON":{"name":"token_10040_siege2_vlion_epoque#50.skel","pathID":5033220543197086373},
+"hash":"X50zGlIE+iTDYjrOvLMsDSxPi8k",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa22222",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die_1","3f800000",[]],
+["Die_2","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f000000",[["3e2aaaab","OnStart"]]],
+["Stun","3f555555",[]]
+]
+}

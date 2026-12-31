@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_423_blemsh_littlePony#1_SkeletonData","pathID":-449396403741156638},
+"skeletonJSON":{"name":"char_423_blemsh_littlePony#1.skel","pathID":4672159052131508829},
+"hash":"eugBK7A2ONcrskS9tyicHYARFsY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3f99999a",[["3f000000","OnAttack"]]],
+["Skill_2","3f800000",[["3f000000","OnAttack"]]],
+["Skill_3","3f99999a",[["3f111111","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

@@ -1,0 +1,10 @@
+{
+"skeletonDataAsset":{"name":"token_10000_silent_healrb_SkeletonData","pathID":-8242930132806606067},
+"skeletonJSON":{"name":"token_10000_silent_healrb.skel","pathID":-6437862538916376820},
+"hash":"REdqjN8G2ZK0gB6N87nHimndr88",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f800000",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_355_ethan_epoque#7_SkeletonData","pathID":6876043722392915727},
+"skeletonJSON":{"name":"char_355_ethan_epoque#7.skel","pathID":7719869296218092387},
+"hash":"GnuCTiUO4rYY7Ja1YTWFlF24sjE",
+"version":"3.8.99",
+"animations":[
+["Attack","40600000",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[]]
+]
+}

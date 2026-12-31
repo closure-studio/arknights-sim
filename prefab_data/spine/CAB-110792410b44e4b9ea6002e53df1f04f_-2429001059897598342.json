@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4196_reckpr_yun#12_SkeletonData","pathID":-2429001059897598342},
+"skeletonJSON":{"name":"char_4196_reckpr_yun#12.skel","pathID":8705834484301616311},
+"hash":"+HgUIAH7dmRMl9V7TqTEBi42YW4",
+"version":"3.8.99",
+"animations":[
+["Attack","40377777",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40c00000",[]],
+["Skill_Begin","3f000000",[]],
+["Skill_End","3e2aaaab",[]],
+["Skill_Idle","40400000",[]],
+["Skill_Loop","40355555",[["3f111111","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_215_mantic_epoque#4_SkeletonData","pathID":-4393668483283202834},
+"skeletonJSON":{"name":"char_215_mantic_epoque#4.skel","pathID":520162591558116771},
+"hash":"GV9yK/S3jGCe8YhV5DMsf1MhFQI",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f844444",[]],
+["Idle","40800000",[]],
+["Skill","3ff77777",[["3f955555","OnAttack"]]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_134_ifrit_kfc#1_SkeletonData","pathID":-3036459762084481447},
+"skeletonJSON":{"name":"char_134_ifrit_kfc#1.skel","pathID":-1594963567485637606},
+"hash":"Q4mhrZuxCm9BQeG3QASgp3tvVOM",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3eaaaaab","OnAttack"]]],
+["Default","3f800000",[]],
+["Idle","3f800000",[]],
+["Skill_2_Begin","3f333333",[["3eaaaaab","OnAttack"]]],
+["Skill_2_End","3f000000",[]],
+["Skill_2_Loop","3ecccccd",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

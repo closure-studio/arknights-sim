@@ -362,7 +362,7 @@ pub(super) fn way(node: &mut Object<'_>, name: &str) -> Result<u8> {
         Data("require a SourceApplyWay"),
     )
 }
-fn way_mask(node: &mut Object<'_>) -> Result<u8> {
+pub(super) fn way_mask(node: &mut Object<'_>) -> Result<u8> {
     if node.bool("_filterApplyWay")? {
         way(node, "_applyWayFilter")
     } else {

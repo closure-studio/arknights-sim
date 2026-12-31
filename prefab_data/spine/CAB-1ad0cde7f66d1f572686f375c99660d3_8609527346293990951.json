@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_301_cutter_marthe#8_SkeletonData","pathID":8609527346293990951},
+"skeletonJSON":{"name":"char_301_cutter_marthe#8.skel","pathID":-6763933826553983491},
+"hash":"zTtoyOzNxx+GHWk4IWi2DqWHb4I",
+"version":"3.8.99",
+"animations":[
+["Attack","3faeeeef",[["3f19999a","OnAttack"],["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Skill_1","3f800000",[["3eeeeeef","OnAttack"]]],
+["Skill_2","3f800000",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

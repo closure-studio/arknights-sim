@@ -1381,7 +1381,7 @@ mod tests {
                 "char_249_mlyss",
                 0,
                 Some("token_10030_mlyss_wtrman"),
-                Some("FinishTokenBuffsById"),
+                None,
             ),
         ] {
             let operator = pair.is_some();

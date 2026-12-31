@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10018_robrta_mach_ambienceSynesthesia#3_SkeletonData","pathID":8947792501372614562},
+"skeletonJSON":{"name":"token_10018_robrta_mach_ambienceSynesthesia#3.skel","pathID":7068224728186506749},
+"hash":"wQYXeG1P75E0s1FwBSUCZKyq9KA",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["End","3f2aaaab",[]],
+["Idle","3e888889",[["00000000","OnAttack"]]],
+["Start","3eaaaaab",[]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_143_ghost_winter#1_SkeletonData","pathID":-1286770763690133061},
+"skeletonJSON":{"name":"char_143_ghost_winter#1.skel","pathID":7051071492648774486},
+"hash":"BvTYYJ8Ps6q9YGL33bJtZJV/Myk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

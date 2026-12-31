@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_4036_forcer_epoque#20_SkeletonData","pathID":-5304571315071486564},
+"skeletonJSON":{"name":"char_4036_forcer_epoque#20.skel","pathID":-6879814869443171394},
+"hash":"oNHeg0zO3NSXZRLGOtqQNQLzoRE",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3e2aaaab",[]],
+["Attack_End","3e2aaaab",[]],
+["Attack_Loop","3f99999a",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40400000",[]],
+["Skill","3f99999a",[["3ecccccd","OnAttack"]]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

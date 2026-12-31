@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_172_svrash_snow#1_SkeletonData","pathID":-6255766894298057527},
+"skeletonJSON":{"name":"char_172_svrash_snow#1.skel","pathID":-4752544790819255885},
+"hash":"3LQAGUbHgQ/iFPLo4YIC4OR9AoQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Combat","3faaaaab",[["3f3bbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3faaaaab",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

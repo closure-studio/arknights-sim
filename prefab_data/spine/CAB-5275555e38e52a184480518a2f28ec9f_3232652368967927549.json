@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4137_udflow_epoque#46_SkeletonData","pathID":3232652368967927549},
+"skeletonJSON":{"name":"char_4137_udflow_epoque#46.skel","pathID":-1100286491405079776},
+"hash":"GkSJqomyZ9Iy8XaVpsl3J0w3F18",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3e4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_2_Begin","3e2aaaab",[]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Idle","3faaaaab",[]],
+["Skill_2_Loop","3f99999a",[["3d088889","OnAttack"]]],
+["Start","3f800000",[["3e99999a","OnStart"]]]
+]
+}

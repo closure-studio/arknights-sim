@@ -80,6 +80,29 @@ pub(super) fn consume_charge_times(b: &mut Battle, a: &AbilityRef) -> bool {
     }
     true
 }
+/// ChargeRangedAttack::GetChargeTimes (3022B84), ExChargeRangedAttack::GetExChargeTimes (302693C),
+/// MultiChargeRangedAttack::GetChargeTimes (302D5EC), AbilityChargeableGroup::GetChargeTimes (305F30C),
+/// AbilityExChargeGroup::GetChargeTimes (3060A10) / GetExChargeTimes (3060C28).
+pub(crate) fn charge_times(b: &Battle, a: &AbilityRef, ex: bool) -> Option<i32> {
+    let own = &b.ability(a).own;
+    if own.find::<Saved>().is_some() {
+        let Some(child) = children(b, a).into_iter().find(|c| b.ability(c).attached) else {
+            return Some(0);
+        };
+        return charge_times(b, &child, ex);
+    }
+    if let Some(state) = own.find::<Counter>() {
+        return if ex {
+            state.extra.as_ref().map(|e| e.times)
+        } else {
+            Some(state.times)
+        };
+    }
+    if !ex && own.find::<Charging>().is_some() {
+        return Some(-1);
+    }
+    None
+}
 fn counter<'a>(b: &'a Battle, a: &AbilityRef) -> &'a Counter {
     b.ability(a).own.get()
 }

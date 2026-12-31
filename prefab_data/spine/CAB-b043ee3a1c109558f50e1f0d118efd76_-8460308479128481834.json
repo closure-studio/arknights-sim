@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_180_amgoat_sanrio#2_SkeletonData","pathID":-8460308479128481834},
+"skeletonJSON":{"name":"char_180_amgoat_sanrio#2.skel","pathID":-9109381715449506823},
+"hash":"t4dT3+BFRPf2kuRDnHi1Kl78FUY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40955555",[]],
+["Start","3f800000",[["3f555555","OnStart"]]]
+]
+}

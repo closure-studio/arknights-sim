@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10027_ironmn_pile1_ambienceSynesthesia#5_SkeletonData","pathID":8180313398227969518},
+"skeletonJSON":{"name":"token_10027_ironmn_pile1_ambienceSynesthesia#5.skel","pathID":1701684947700887090},
+"hash":"VQTBWasn1w35JqBnqsCqkOfr/q8",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["End","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[["00000000","OnStart"]]]
+]
+}

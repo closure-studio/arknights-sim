@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_107_liskam_nian#2_SkeletonData","pathID":-1677712625625556454},
+"skeletonJSON":{"name":"char_107_liskam_nian#2.skel","pathID":-7303471211214538947},
+"hash":"gnvkotba0EboBwxy7BuN9wW3VfY",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3eaaaaab",[]],
+["Attack_End","3eaaaaab",[]],
+["Attack_Loop","3f99999a",[["3d088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3f5dddde",[["3e4ccccd","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

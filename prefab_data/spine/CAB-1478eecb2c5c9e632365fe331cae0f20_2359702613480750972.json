@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_1020_reed2_snow#8_SkeletonData","pathID":2359702613480750972},
+"skeletonJSON":{"name":"char_1020_reed2_snow#8.skel","pathID":-6632638691074568802},
+"hash":"wUCs3ODEz7mqeGLWRcZ5RM8zSd8",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41200000",[]],
+["Skill_2","3f000000",[]],
+["Skill_3_Attack","3fcccccd",[["3eeeeeef","OnAttack"]]],
+["Skill_3_Begin","3eaaaaab",[]],
+["Skill_3_End","3f800000",[]],
+["Skill_3_Loop","40400000",[]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

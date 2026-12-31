@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_248_mgllan_kitchen#1_SkeletonData","pathID":-8184086390522456711},
+"skeletonJSON":{"name":"char_248_mgllan_kitchen#1.skel","pathID":-2579066104035072813},
+"hash":"PcSdEEe5C+lrJJM5IdHpWXo4U+8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f8ccccd",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40a00000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_151_myrtle_epoque#12_SkeletonData","pathID":7673514833513207958},
+"skeletonJSON":{"name":"char_151_myrtle_epoque#12.skel","pathID":3947489276374795812},
+"hash":"r29lteOrufnqNgCy0JbcFeyB8AI",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Skill_Begin","3f19999a",[]],
+["Skill_End","3e6eeeef",[]],
+["Skill_Loop","40555555",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

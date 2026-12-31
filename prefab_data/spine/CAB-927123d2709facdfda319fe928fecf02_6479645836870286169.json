@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_338_iris_witch#3_SkeletonData","pathID":6479645836870286169},
+"skeletonJSON":{"name":"char_338_iris_witch#3.skel","pathID":-7487083147705256925},
+"hash":"6inIiyXOMkKlawRbB2DZBExTgeg",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f088889","OnAttack"]]],
+["Attack_Charge","3fd55555",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1_Begin","3eaaaaab",[]],
+["Skill_1_End","3f000000",[]],
+["Skill_1_Loop","3f800000",[]],
+["Skill_2","3f4ccccd",[["3ebbbbbc","OnAttack"]]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

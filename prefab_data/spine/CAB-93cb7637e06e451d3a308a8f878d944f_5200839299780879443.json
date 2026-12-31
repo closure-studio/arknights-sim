@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_151_myrtle_summer#12_SkeletonData","pathID":5200839299780879443},
+"skeletonJSON":{"name":"char_151_myrtle_summer#12.skel","pathID":-7836144855299656357},
+"hash":"Pxb9xQSqwUAjxAbdk6YlkK6skHg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3fd55555",[]],
+["Skill_Begin","3f19999a",[]],
+["Skill_End","3e6eeeef",[]],
+["Skill_Loop","40555555",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}
