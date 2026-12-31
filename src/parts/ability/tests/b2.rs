@@ -184,7 +184,7 @@ fn closur_keeps_her_buff_on_repeated_targets_for_a_second() {
     let from = (Character, "char_4228_closur", "RangedAttack");
     let class = "CachedBuffToCastTargetsBehaviour";
     let key = "closur_s_3[eff_airplane]";
-    // Her own buff but for its template, whose effect the export does not have yet.
+    // Her own buff but for its template, whose effect this does not ask about.
     let buffs_field = json!([[
         [[], [], [], [], [], []],
         key,
