@@ -118,6 +118,7 @@ fn agoat2_multi_melee_heal_is_bound_to_s3_mode_two() {
             potential: 2,
             skill: 2,
             skill_level: 10,
+            skin: None,
             module: Some(crate::stage::Module {
                 id: "uniequip_002_agoat2".into(),
                 level: 3,

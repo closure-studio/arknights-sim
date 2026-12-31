@@ -181,6 +181,7 @@ fn siege_global_aura_only_rechecks_with_a_positive_period() {
             potential: 0,
             skill: 0,
             skill_level: 7,
+            skin: None,
             module: None,
         }],
         operations: vec![crate::stage::Operation {

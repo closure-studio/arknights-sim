@@ -37,6 +37,7 @@ pub(super) fn input(squad: &[Deploy<'_>]) -> Input {
         potential: 0,
         skill: -1,
         skill_level: 0,
+        skin: None,
         module: None,
     };
     let deploy = |(card, &(_, frame, (row, col), direction)): (u32, &Deploy<'_>)| Operation {

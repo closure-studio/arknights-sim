@@ -1174,6 +1174,7 @@ fn ice_shield_replaces_an_occupant_and_seals_empty_ground_without_a_card() {
             potential: 0,
             skill: -1,
             skill_level: 0,
+            skin: None,
             module: None,
         }],
         ..Default::default()
@@ -1471,6 +1472,7 @@ fn a_trait_without_an_ability_scales_a_heal() {
             potential: 0,
             skill: 0,
             skill_level: 1,
+            skin: None,
             module: None,
         }],
         ..Default::default()

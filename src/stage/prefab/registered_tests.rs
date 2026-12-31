@@ -146,6 +146,7 @@ fn a_mode_and_a_subtalent_resolve_ranges_by_usage_before_projecting_the_board() 
         potential: 0,
         skill: 0,
         skill_level: 1,
+        skin: None,
         module: None,
     };
     let p = tables

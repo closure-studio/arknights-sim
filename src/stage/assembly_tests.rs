@@ -23,6 +23,7 @@ fn a_renamed_module_talent_moves_behind_the_new_one() {
         potential: 0,
         skill: -1,
         skill_level: 0,
+        skin: None,
         module: Some(super::Module {
             id: "uniequip_003_mostma".into(),
             level: 2,
@@ -56,6 +57,7 @@ fn master_copy_is_exact_then_overrides_run_in_input_order() {
         potential: 0,
         skill: 0,
         skill_level: 1,
+        skin: None,
         module: None,
     };
     let skill = numbers(&[("x", 42.)]);

@@ -19,6 +19,7 @@ pub(super) fn deployed(key: &str, skill: i32, row: i32) -> (Battle, InstanceId, 
             potential: 0,
             skill,
             skill_level: 7,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {

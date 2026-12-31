@@ -778,6 +778,9 @@ impl fmt::Display for Trace {
             if let Some(Module { id, level }) = &m.module {
                 write!(f, " {id} {level}")?;
             }
+            if let Some(skin) = &m.skin {
+                write!(f, " skin={}", token(skin).ok_or(fmt::Error)?)?;
+            }
             writeln!(f)?;
         }
         for o in &input.operations {
@@ -836,9 +839,9 @@ impl<'a> Lines<'a> {
         let mut input = Input::default();
         while self.rest.starts_with("member ") {
             input.squad.push(self.take(
-                "member card character phase level favor potential skill skill_level [module module_level], with skill_level 0 for skill -1 and positive for a skill index",
+                "member card character phase level favor potential skill skill_level [module module_level] [skin=<skinId>], with optional skin and skill_level 0 for skill -1 and positive for a skill index",
                 |s| {
-                    let mut w = s.strip_prefix("member ")?.split(' ');
+                    let mut w = s.strip_prefix("member ")?.split(' ').peekable();
                     let m = Member {
                         card: decimal(w.next()?)?,
                         character: token(w.next()?)?.into(),
@@ -848,11 +851,15 @@ impl<'a> Lines<'a> {
                         potential: decimal(w.next()?)?,
                         skill: decimal(w.next()?)?,
                         skill_level: decimal(w.next()?)?,
-                        module: match w.next() {
+                        module: match w.next_if(|id| !id.starts_with("skin=")) {
                             Some(id) => Some(Module {
                                 id: token(id)?.into(),
                                 level: decimal(w.next()?)?,
                             }),
+                            None => None,
+                        },
+                        skin: match w.next() {
+                            Some(s) => Some(token(s.strip_prefix("skin=")?)?.into()),
                             None => None,
                         },
                     };

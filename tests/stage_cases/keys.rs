@@ -37,6 +37,7 @@ fn build(line: &str) -> Member {
         potential: after(potential, "P") as u32,
         skill: number(skill),
         skill_level: number(skill_level),
+        skin: None,
         module: match module {
             ["None"] => None,
             ["Some", id, level] => Some(Module {

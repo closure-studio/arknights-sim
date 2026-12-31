@@ -67,6 +67,7 @@ pub(super) fn posted(
             potential: 0,
             skill,
             skill_level: 7,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {
