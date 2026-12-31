@@ -139,6 +139,28 @@ fn units_hear_when_they_are_in_the_light_and_rally_events_ask_again() {
 }
 
 #[test]
+fn a_refresh_visits_the_side_of_the_characters_from_its_last_entry() {
+    let (mut b, a, other) = battle(&[]);
+    b.unit_mut(a).direction = 1;
+    b.unit_mut(other).direction = 3;
+    b.character_mut(other).tile = at(0, 6);
+    assert!(film(&mut b, a, true) && film(&mut b, other, true));
+    assert!(!has(&b, a, LIT) && !has(&b, other, LIT));
+    // Now each stands in the light of the other.
+    b.character_mut(other).tile = at(3, 6);
+    let mut neutral = b.clone();
+    refresh(&mut b);
+    let given = |b: &B, id| b.enabled_buffs(id, LIT, By::Anyone).next().unwrap().uid;
+    assert_eq!(b.tables().of_side(BattleSide::Ally), [a, other]);
+    assert!(given(&b, other) < given(&b, a));
+    neutral.unregister_unit(a);
+    neutral.unit_mut(a).side = BattleSide::Neutral;
+    neutral.register_unit(a);
+    refresh(&mut neutral);
+    assert!(has(&neutral, other, LIT) && !has(&neutral, a, LIT));
+}
+
+#[test]
 fn an_enemy_on_another_tile_enters_or_leaves_by_the_nodes_of_its_buff() {
     let (mut b, a, _) = battle(&[]);
     let e = enemy(&mut b);

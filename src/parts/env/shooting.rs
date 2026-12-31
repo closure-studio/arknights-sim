@@ -232,11 +232,16 @@ fn refresh(b: &mut B) {
             );
         }
     }
-    // 288C0B0: both lists of a kind are complete before the first status.
-    for (enemy, names) in [(true, &film.enemies), (false, &film.characters)] {
-        let units = b.tables().of_type(enemy).to_vec();
+    // 288C0B0: both lists of a kind are complete before the first status. UnitManager.enemies / characters are
+    // the tables of a side, and their enumerator counts down (8DB7CC4).
+    for (side, names) in [
+        (BattleSide::Enemy, &film.enemies),
+        (BattleSide::Ally, &film.characters),
+    ] {
+        let units = b.tables().of_side(side).to_vec();
         let (on, off): (Vec<_>, Vec<_>) = units
             .into_iter()
+            .rev()
             .filter(|&id| b.alive(id))
             .map(|id| (ObjectPtr::new(b, id), lit(b, b.grid(id))))
             .partition(|&(_, on)| on);
