@@ -1404,12 +1404,7 @@ mod tests {
                 Some("token_10000_silent_healrb"),
                 None,
             ),
-            (
-                "char_249_mlyss",
-                0,
-                Some("token_10030_mlyss_wtrman"),
-                Some("_mixSettings"),
-            ),
+            ("char_249_mlyss", 0, Some("token_10030_mlyss_wtrman"), None),
         ] {
             let operator = pair.is_some();
             let member = Member {
@@ -1511,15 +1506,8 @@ mod tests {
                 }
                 (Err(why), Some(expected)) => {
                     let message = why.to_string();
-                    let accepted = if operator {
-                        message.contains(expected)
-                            && message.lines().all(|line| {
-                                line.contains(expected) || line.contains("_modeIndex mode 5:")
-                            })
-                    } else {
-                        message.lines().next().unwrap().contains(expected)
-                            && !message.contains("expected known field")
-                    };
+                    let accepted = message.lines().next().unwrap().contains(expected)
+                        && !message.contains("expected known field");
                     if !accepted {
                         errors.push(format!("{key}: {message}"));
                     }

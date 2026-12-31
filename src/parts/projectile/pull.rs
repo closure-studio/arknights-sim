@@ -284,8 +284,8 @@ impl BehaviourClass for PullsCast {
                     link = Some((pull, left.len() - 1));
                     true
                 }
-                // 31487B8: its time is over.
-                Some((_, at)) if b.behaviour::<Casts>(&a, i).left[*at] <= Fp::from(0) => {
+                // 31487B0: its time is over.
+                Some((_, at)) if b.behaviour::<Casts>(&a, i).left[*at].at_most(Fp::from(0)) => {
                     b.stop_pull_early(whom, by);
                     false
                 }
