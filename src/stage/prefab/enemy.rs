@@ -215,15 +215,9 @@ fn body(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<BodySpec> {
 
 /// Where its animator is from its root, and where its foot is from there: that of the skeleton while its graphic looks
 /// right, and left, or the foot of an animator without one as far as the prefab tells.
-fn stand(
-    f: &Faults<'_>,
-    h: &Hierarchy<'_>,
-    unit: &Component<'_>,
-) -> Checked<(Vec2, Option<[Vec2; 2]>)> {
+fn stand(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(Vec2, Option<[Vec2; 2]>)> {
     let shape = || f.reject("_animator", Enemies("no reader of this animator"));
-    let animator = unit.data.get("_animator").and_then(|a| a.target(&h.ids));
-    let animator = animator.ok().flatten().and_then(|a| h.components.get(&a));
-    let animator = animator.ok_or_else(shape)?;
+    let animator = super::combat::own_animator(h).ok_or_else(shape)?;
     let [x, y, _] = animator::holder(f, h, animator.owner)?;
     if animator::is_still(animator) {
         return Ok(((x, y), None));
@@ -301,7 +295,7 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         f.check(marbles == read.marbles().is_some(), class, rule);
         Ok(read)
     });
-    let (stand, body) = (stand(f, h, unit), body(f, h));
+    let (stand, body) = (stand(f, h), body(f, h));
     let block = block(f, &unit.data);
     // No export has another. The mode that a blocker is asked for is its own with it (2B800C8).
     unit.data.flags(f, Enemies, &[("_ignoreBlockMode", 0)]);
