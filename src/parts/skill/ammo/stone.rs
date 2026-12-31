@@ -108,7 +108,7 @@ mod tests {
         }
     }
     /// 2A75720 with the shipped third skill of 望: it goes on while her card has a token, or while a stone still
-    /// comes after the last one, and what it has left of its 8 stones goes to the card (2A75870).
+    /// comes after the last one, and what it has left of its `trigger_time` 20 goes to the card (2A75870).
     #[test]
     fn the_skill_ends_with_the_last_token_and_the_last_stone() {
         let (mut b, id, how) = deploy("char_2027_wang", 2);
@@ -124,9 +124,12 @@ mod tests {
         // The counter is spent in this tick, and the next one finds that.
         advance(&mut idle, 2);
         assert!(!idle.skill_affecting(id));
-        assert_eq!(idle.skill(id).board.int("ammo_cnt"), Some(8));
+        assert_eq!(idle.skill(id).board.int("ammo_cnt"), Some(20));
 
-        // A token in her range lets four stones come, a free one first.
+        // The first stones of the skill go, so that the cells beside the token are free. 望 is on the fourth.
+        for cell in b.all_tiles() {
+            (0..3).for_each(|kind| b.clear_stone(kind, cell));
+        }
         let at = GridPosition { row: 3, col: 5 };
         let spawned = b.spawn_card(card, at, 1, how);
         assert!(matches!(
@@ -149,7 +152,10 @@ mod tests {
         }
         advance(&mut b, 2);
         assert!(!b.skill_affecting(id));
-        // Three of them count: the first is free (3121454).
-        assert_eq!(b.skill(id).board.int("ammo_cnt"), Some(5));
+        for (row, col) in [(3, 5), (3, 6), (2, 5), (3, 4)] {
+            assert!(!b.stone_markable(GridPosition { row, col }));
+        }
+        // Two of the three marks count: the first is free (3121454).
+        assert_eq!(b.skill(id).board.int("ammo_cnt"), Some(18));
     }
 }

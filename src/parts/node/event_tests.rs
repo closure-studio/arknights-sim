@@ -52,6 +52,7 @@ mod kalts2;
 mod mcgraf;
 mod next;
 mod spatial;
+mod stands;
 mod svash2;
 mod thorn2;
 mod tile_lookup;

@@ -20,6 +20,7 @@ pub(crate) mod ranged;
 pub(crate) mod read;
 pub(crate) mod reload;
 pub(crate) mod stack;
+pub(in crate::parts) mod stand;
 pub(crate) mod steal;
 pub(crate) mod stone;
 #[cfg(test)]

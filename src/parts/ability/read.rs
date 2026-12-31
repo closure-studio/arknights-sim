@@ -1954,6 +1954,9 @@ pub(in crate::parts) fn creep_log(r: &mut Row<'_>) -> Result<Class> {
 pub(in crate::parts) fn empty(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::EmptyAbility(false)))
 }
+pub(in crate::parts) fn stand(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(super::stand::Stand(r.truth("_isHost")?)))
+}
 pub(in crate::parts) fn dummy_range(_: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(action::DummyRange))
 }
