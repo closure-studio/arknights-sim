@@ -320,8 +320,14 @@ impl Loader<'_> {
                 .ok_or_else(|| fail("rangeId", Data("require nonempty grids")))
         };
         let parts = row.prefabs;
-        let (mut unit, plan) =
-            Assembly::member(p, self.templates.buffs, m, row.parameters, &parts.talents);
+        let (mut unit, plan) = Assembly::member(
+            p,
+            self.templates.buffs,
+            m,
+            row.parameters,
+            &parts.talents,
+            row.skin.as_deref(),
+        );
         let unresolved = std::mem::take(&mut unit.unresolved);
         let resolved = match unresolved.is_empty() {
             true => Ok(()),
@@ -340,7 +346,11 @@ impl Loader<'_> {
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!()
         };
-        self.templates.no_effect_pairs = p.no_effect_pairs(&m.character);
+        let model = plan
+            .skin
+            .as_deref()
+            .unwrap_or_else(|| p.fighter(&m.character));
+        self.templates.no_effect_pairs = model.no_effect_pairs;
         self.templates.instance_owner = token.then(|| m.clone());
         let (talents, combat) = Talents::read(self, m, parameters, &plan, &parts, &reaches, reach)?;
         let place = format!("squad[{}].default", m.card);
@@ -353,11 +363,13 @@ impl Loader<'_> {
             let rate = Attribute::SpRecovery;
             panel.set(rate, rate.clamp(s.config.increments[0]));
         }
-        self.templates
-            .animation
-            .take()
-            .unwrap()
-            .check(log, p, &m.character, &combat)?;
+        self.templates.animation.take().unwrap().check(
+            log,
+            p,
+            &m.character,
+            plan.skin.as_deref(),
+            &combat,
+        )?;
         let modes = std::mem::take(&mut self.templates.modes);
         for (place, mode) in modes {
             executes(log, &combat, mode, &place, file)?;
@@ -383,7 +395,7 @@ impl Loader<'_> {
                 Data("require an existing range key"),
             ));
         }
-        let replacements = p.replacements(&m.character);
+        let replacements = model.replacements.clone();
         let user = crate::parts::node::User {
             log,
             file,
@@ -620,6 +632,7 @@ pub(super) fn fighters(
             .and_then(|r| r.token_key.clone());
         let paired = if let Some(key) = key {
             let mut token = m.clone();
+            token.skin = None;
             token.character = key;
             let inst = slot
                 .player_inst

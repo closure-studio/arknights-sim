@@ -459,6 +459,7 @@ pub(super) struct CharacterRow<'a> {
     /// BattleCharacterData.id, which every form of an operator shares.
     pub(super) id: String,
     pub token_key: Option<String>,
+    pub skin: Option<String>,
     pub sub_profession: &'a str,
     pub(super) profession: &'a str,
     pub(super) position: i32,
@@ -517,6 +518,7 @@ impl Conversion<'_> {
 /// The tables that describe squad members.
 pub(super) struct MemberTables {
     pub(super) character_file: PathBuf,
+    skins: crate::read::Whole,
     characters: Rows,
     token_file: PathBuf,
     tokens: Rows,
@@ -561,6 +563,7 @@ impl MemberTables {
         let module_levels = log.json(&module_level_file);
         let mut patches = patches?;
         Ok(Self {
+            skins: crate::read::Whole::new(data_root.join("excel/skin_table.json")),
             characters: Rows::new(characters?),
             tokens: Rows::new(log.json(&token_file)?),
             token_file,
@@ -575,6 +578,34 @@ impl MemberTables {
             module_file,
             module_level_file,
         })
+    }
+
+    // 2BD8DC8–E70, 414A464: an explicit ID is a charSkins key, not a prefab name.
+    fn skin(&self, log: &Log, m: &Member) -> Result<Option<String>> {
+        let Some(id) = &m.skin else { return Ok(None) };
+        let table = Field::root(log, &self.skins.file, self.skins.get(log)?);
+        let mut skins = table.object()?.get("charSkins")?.object()?;
+        let row = skins.get(id)?;
+        let mut data = row.clone().object()?;
+        let owner = data.string("charId")?;
+        let form = data
+            .get("tmplId")?
+            .nullable_string()?
+            .filter(|s| !s.is_empty());
+        row.require(
+            form.unwrap_or(owner) == m.character,
+            Data("require a skin of this character and form"),
+        )?;
+        let mut battle = data.get("battleSkin")?.object()?;
+        let overwrite = battle.get("overwritePrefab")?;
+        overwrite.require(
+            !overwrite.bool()?,
+            Data("require a skin without a prefab override"),
+        )?;
+        let key = battle.get("skinOrPrefabId")?;
+        let name = key.string()?;
+        key.require(!name.is_empty(), Data("require a battle skin ID"))?;
+        Ok((name != "DefaultSkin").then(|| format!("{}_{name}", m.character).to_ascii_lowercase()))
     }
 
     /// BattleCharacterData.id of a character or of the form of one, the file of its row, and the row
@@ -833,6 +864,7 @@ impl MemberTables {
         };
         options.override_boards(&mut parameters);
         Ok(CharacterRow {
+            skin: self.skin(log, m)?,
             id,
             token_key,
             sub_profession,

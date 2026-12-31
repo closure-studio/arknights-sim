@@ -459,6 +459,37 @@ fn member_skin_is_an_optional_final_token_with_or_without_a_module() {
 }
 
 #[test]
+fn simulation_checks_the_selected_skin_before_frame_zero() {
+    let data = GameData::open(Path::new("data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let load = |id: &str, prefabs: &PrefabData| {
+        let source = format!(
+            "trace 4 test\nstage main_00-01\nrun seed=0\nmember 7 char_212_ansel 1 55 0 0 0 1 skin={id}\nF 0\n- state 0 1 0 0\n"
+        );
+        let header = Trace::parse(&source).unwrap().header;
+        simulate(&header, &data, prefabs, 0, true).map_err(|e| e.to_string())
+    };
+    load("char_212_ansel#1", &prefabs).unwrap();
+    for id in ["missing", "char_284_spot#1"] {
+        let error = load(id, &prefabs).err().unwrap();
+        assert!(
+            error.contains("skin_table.json") && error.contains(id),
+            "{error}"
+        );
+    }
+    let error = load(
+        "char_212_ansel@summer#1",
+        &prefabs.without(arknights_sim::stage::AssetKind::Skin),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error.contains("char_212_ansel_char_212_ansel_summer#1"),
+        "{error}"
+    );
+}
+
+#[test]
 fn member_lines_carry_a_skill_level_that_matches_the_skill() {
     let text =
         |member: &str| FULL.replacen("F 0", &format!("member 7 ant 1 55 0 0 {member}\nF 0"), 1);
