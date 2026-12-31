@@ -150,7 +150,7 @@ impl TileClass for Hole {
 
 pub(crate) use live::Fire;
 pub(crate) mod ice;
-mod live;
+pub(crate) mod live;
 pub(crate) mod trigger;
 #[cfg(test)]
 mod w2_r3;
