@@ -756,6 +756,12 @@ impl AbilityRow for Row<'_, '_, '_> {
         }
         Ok(())
     }
+    fn pull_forces(&self) -> Checked<crate::engine::Forces> {
+        let rule = Abilities("require the constants of the battle");
+        let missing = || self.f.reject("pullForces", rule);
+        let templates = self.sources.templates.as_ref().ok_or_else(missing)?;
+        templates.forces(self.sources.user.log, "pullForces", "pullForceZeroIndex")
+    }
     fn check(&self, holds: bool, name: &'static str, rule: Rule) {
         self.f.check(holds, name, rule);
     }

@@ -21,7 +21,7 @@ struct Spawn {
 }
 
 pub(in crate::parts) fn read(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Part {
-    let member = crate::parts::unit::token(o, "favorPoint")?;
+    let member = crate::parts::unit::token(o, super::favor(o))?;
     if let Some(m) = &member {
         site.t.instances.push((m.clone(), site.user.file.into()));
     }

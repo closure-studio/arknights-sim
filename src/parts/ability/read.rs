@@ -70,6 +70,7 @@ pub(crate) trait AbilityRow: Fields {
     fn element_break(&mut self, element: crate::entity::Element, ratio: f32) -> Result<()>;
     /// Why this attack never needs its projectile, if so.
     fn unfired(&self) -> Result<Option<Unfired>>;
+    fn pull_forces(&self) -> Result<crate::engine::Forces>;
     fn animation_key(&self) -> Result<Arc<str>>;
     /// The clips it plays, each with its field, and the ones after them that need no timing.
     fn animation_keys(
@@ -1608,6 +1609,14 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
 }
 pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(counter::Link(r.linked_counters()?)))
+}
+pub(in crate::parts) fn pulls_cast(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(crate::parts::projectile::pull::PullsCast {
+        offset: r.real("_pullSourceOffset")?,
+        duration: r.fp_number("_pullDuration")?,
+        key: r.word("_forceKey")?.unwrap_or_default().into(),
+        forces: r.pull_forces()?,
+    }))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(event_counter(r)?))
