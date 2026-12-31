@@ -380,27 +380,33 @@ impl Add {
             )
         } else {
             let buffs = &b.unit(source.target).buffs;
-            let Some(data) = buffs.data(source.uid) else {
-                return false;
-            };
-            let stack_key = buffs.group(source.uid).unwrap_or(&data.key);
-            if self.limit {
-                let Some(board) = buffs.board(source.uid) else {
-                    return true;
-                };
-                let max = b.board(Some(board)).int("max_stack_cnt").unwrap_or(1);
-                if stack_key.is_empty()
-                    || b.card(c)
-                        .buffs
-                        .iter()
-                        .filter(|item| item.stack_key == stack_key)
-                        .count() as i32
-                        >= max
-                {
-                    return true;
+            let own = self.key.as_deref().is_some_and(|key| !key.is_empty());
+            match buffs.data(source.uid) {
+                // 274419C: a respawn in the same list has recycled the buff that runs the node, and 31CA97C succeeds
+                // all the same. Its stack key is not known any more.
+                None if own && !self.limit => ("", "", ObjectPtr::NULL, None),
+                None => return false,
+                Some(data) => {
+                    let stack_key = buffs.group(source.uid).unwrap_or(&data.key);
+                    if self.limit {
+                        let Some(board) = buffs.board(source.uid) else {
+                            return true;
+                        };
+                        let max = b.board(Some(board)).int("max_stack_cnt").unwrap_or(1);
+                        if stack_key.is_empty()
+                            || b.card(c)
+                                .buffs
+                                .iter()
+                                .filter(|item| item.stack_key == stack_key)
+                                .count() as i32
+                                >= max
+                        {
+                            return true;
+                        }
+                    }
+                    (&data.key, stack_key, ObjectPtr::new(b, source.target), None)
                 }
             }
-            (&data.key, stack_key, ObjectPtr::new(b, source.target), None)
         };
         let key = self
             .key
