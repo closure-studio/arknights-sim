@@ -1,6 +1,8 @@
 use super::{BuffTable, Field, Log, Path, Subject, Templates, User};
 use crate::engine::{
-    BattleController, Blackboard, BuffEvent, By, Fp, InstanceId, Modifier, ObjectPtr,
+    BattleController, Blackboard, BlackboardValue, BuffEvent, By, Fp, InstanceId, Modifier,
+    ObjectPtr,
+    ability::Channel,
     action::{ActionList, BUFF, FROM_ABILITY},
     context::{AttackInfo, Snapshot},
     edited_neighbours,
@@ -365,17 +367,44 @@ fn boundary_ulika_turns_the_givers_range_with_the_owner_and_excludes_the_owner()
     assert!(!list.node(0).execute(&mut b, Some(&h), BUFF, &mut s));
 }
 
+/// 31B66E0-31B7520, 31B75B0-31B7700: only the attack of a character names the range. Without one, and without a range
+/// ID, the node fails (31B5E88).
 #[test]
 fn boundary_the_target_range_needs_a_character_provider() {
+    let mut board = Blackboard::default();
+    board.put("atk_scale", BlackboardValue::Number(0.3));
     let keys = [
         "rogue_5_extra_aoe_damage[skill_start]",
         "rogue_5_extra_aoe_damage[damage]",
+        "empty",
     ];
-    let why = templates(&keys, &Blackboard::default())
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(why.contains("._useTargetRangeInsteadOfSource"), "{why}");
+    let (mut b, id, _, list) = load(&keys, BuffEvent::SkillStart, &board);
+    let enemy = first_enemy(&mut b);
+    let at = b.ability_position(id);
+    b.enemy_mut(enemy).place(at);
+    b.on_tick(|_, _| {});
+    let own = b.channel(id, Channel::Attack).unwrap();
+    assert!(b.ability(&own).range.id.is_some());
+    // The enemy gets the same attack, so that only its class decides.
+    b.unit_mut(enemy).attack_override = Some(own.clone());
+    assert!(b.channel(enemy, Channel::Attack).is_some());
+    // What the enemy and the operator lose.
+    let run = |mut b: BattleController, owner| {
+        let mut s = slow_from(&mut b, owner, owner);
+        let h = b.boards.insert(board.clone());
+        let before = [enemy, id].map(|id| b.unit(id).hp);
+        let done = b.run_actions(&list, Some(&h), BUFF, &mut s);
+        let after = [enemy, id].map(|id| b.unit(id).hp);
+        (done, [before[0] - after[0], before[1] - after[1]])
+    };
+    let zero = Fp::from(0);
+    let info = AttackInfo::new(b.unit(id).atk(), DamageType::Arts, Fp::from_float(0.3));
+    let hit = b.unit(enemy).calculate(&info, None);
+    assert!(hit > zero);
+    assert_eq!(run(b.clone(), id), (true, [hit, zero]));
+    assert_eq!(run(b.clone(), enemy), (false, [zero, zero]));
+    b.ability_mut(&own).range.id = None;
+    assert_eq!(run(b, id), (false, [zero, zero]));
 }
 
 #[test]

@@ -1941,6 +1941,7 @@ impl PrefabData {
                 let (board, range) = options(i);
                 // A refused mode never launches its shots or contributes earlier effect draws.
                 let first = parts.specs.len();
+                let played = parts.played.clone();
                 let mut pending = templates.as_deref_mut().filter(|_| i != 0).map(|t| {
                     let mut pending = t.pending();
                     pending.animation = t.animation.take();
@@ -1994,6 +1995,10 @@ impl PrefabData {
                         },
                     })
                 };
+                if mode.refusal.is_some() {
+                    // Nor does it play a clip from which, or to which, another mode could mix.
+                    parts.played = played;
+                }
                 if let (Some(t), Some(mut pending)) = (templates.as_deref_mut(), pending) {
                     t.animation = pending.animation.take();
                     if mode.refusal.is_some()
