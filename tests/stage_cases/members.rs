@@ -56,6 +56,7 @@ fn croissant(potential: u32, module: Option<(&str, i32)>) -> Member {
         potential,
         skill: -1,
         skill_level: 0,
+        skin: None,
         module: module.map(|(id, level)| Module {
             id: id.into(),
             level,

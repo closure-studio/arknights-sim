@@ -19,6 +19,7 @@ fn reed_switch_keeps_the_old_grant_if_the_occupant_is_refused() {
             potential: 0,
             skill: 0,
             skill_level: 1,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {

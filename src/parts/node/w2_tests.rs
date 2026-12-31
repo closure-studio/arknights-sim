@@ -657,6 +657,7 @@ fn muwork_marks_the_giver_only_when_attack_finds_a_recipient() {
             potential: 0,
             skill: -1,
             skill_level: 0,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {

@@ -49,6 +49,7 @@ fn a6_dsjhye_refreshes_a_live_tile_grant_but_not_a_dead_owner() {
             potential: 0,
             skill: 0,
             skill_level: 1,
+            skin: None,
             module: None,
         }],
         operations: vec![Operation {

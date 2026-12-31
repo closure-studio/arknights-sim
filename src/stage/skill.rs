@@ -204,6 +204,7 @@ fn crate_skill_data_survives_without_a_component_but_missing_assets_fail() {
         potential: 0,
         skill: 0,
         skill_level: 1,
+        skin: None,
         module: None,
     };
     let row = data

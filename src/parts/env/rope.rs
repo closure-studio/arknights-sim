@@ -499,6 +499,7 @@ mod tests {
                 potential: 5,
                 skill: 0,
                 skill_level: 7,
+                skin: None,
                 module: None,
             })
             .collect();

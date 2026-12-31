@@ -64,6 +64,7 @@ fn a_mark_goes_where_the_captured_one_did() {
         potential: 0,
         skill: 0,
         skill_level,
+        skin: None,
         module: None,
     };
     let (first, own) = (2147483784, 2147483804);
