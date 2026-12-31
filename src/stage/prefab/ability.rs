@@ -948,6 +948,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                     Some(
                         "AuraAbility"
                             | "GlobalAuraAbility"
+                            | "CharacterNonPhysicsAuraAbility"
                             | "AuraAbilityRealCheck"
                             | "RandomAuraAbility"
                             | "AuraWithHostAsSourceAbility"

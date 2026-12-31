@@ -603,6 +603,26 @@ fn shipped_component_readers() {
             -8972178697481518183,
         ),
         (
+            "AphrisMeleeAttack",
+            "char_4229_aphris",
+            -4640825836822405026,
+        ),
+        (
+            "AphrisAudioBehaviour",
+            "char_4229_aphris",
+            8827411950672732254,
+        ),
+        (
+            "AphrisEffectEmitter",
+            "char_4229_aphris",
+            -299953386691895202,
+        ),
+        (
+            "CharacterNonPhysicsAuraAbility",
+            "char_4229_aphris",
+            3491600395291648094,
+        ),
+        (
             "RangeLineEffectEmitter",
             "char_1043_leizi2",
             -488822022301362162,
