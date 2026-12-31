@@ -426,3 +426,92 @@ fn snsant_net_catcher_aims_at_first_pull_destination_and_stops_when_no_hit() {
     assert!(!hit.shot(shot).stopped);
     assert_eq!(hit.shot(shot).position, [dest.0, dest.1, 0.]);
 }
+
+/// 2E9FB5C: Gladiia's harpoon gains `delta_force` on a target outside `range_radius` and pulls with the sum.
+#[test]
+fn b3_glady_pulls_harder_only_from_outside_the_radius() {
+    let data = Shipped::open()
+        .projectile("projectile_chr_glady_s1_logic")
+        .unwrap();
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    b.release_from_blocker(enemy);
+    b.overwrite_raw(
+        enemy,
+        crate::engine::Attribute::MassLevel,
+        Fp::from(3),
+        true,
+    );
+    let [x, y, _] = b.root_position(owner);
+    b.set_position(enemy, (x + 2., y));
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let board = b.ability(&attack).board.clone();
+    // The prefab alone has the radius -1 and no gain (2E9FC9C).
+    for (radius, pulled) in [(Some(1.5), true), (Some(2.), false), (None, false)] {
+        let mut b = b.clone();
+        b.write(Some(&board), "force", BlackboardValue::Number(-1.));
+        b.write(Some(&board), "delta_force", BlackboardValue::Number(3.));
+        if let Some(radius) = radius {
+            b.write(
+                Some(&board),
+                "range_radius",
+                BlackboardValue::Number(radius),
+            );
+        }
+        let shot = b
+            .launch(Launch {
+                data: &data,
+                from: Origin::Ability(attack.clone()),
+                start: Aim::Fixed(b.root_position(enemy)),
+                target: Aim::Unit(ObjectPtr::new(&b, enemy)),
+            })
+            .unwrap();
+        assert!(b.hit_with(shot, enemy, false));
+        for _ in 0..3 {
+            b.on_tick(|_, _| {});
+        }
+        assert_eq!(b.is_pulled(enemy), pulled, "{radius:?}");
+    }
+}
+
+/// 2ECC5A4: the vortex of Gladiia pulls whom it hits for `_pullDuration`, unless its force is no more than their mass.
+#[test]
+fn b3_glady_vortex_pulls_for_half_a_second_by_force() {
+    let mut shipped = Shipped::open();
+    let key = "projectile_chr_glady_s3_2";
+    let data = shipped.projectile(key).unwrap();
+    let field = ("VortexMultiHitBehaviour", "_pullDuration");
+    shipped.set(AssetKind::Projectile, key, field, json!("3e800000"));
+    let short = shipped.projectile(key).unwrap();
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    b.release_from_blocker(enemy);
+    let mass = crate::engine::Attribute::MassLevel;
+    b.overwrite_raw(enemy, mass, Fp::from(2), true);
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let board = b.ability(&attack).board.clone();
+    let [x, y, z] = b.root_position(enemy);
+    let pulled = |data: &std::sync::Arc<crate::entity::ProjectileData>, force: f32| {
+        let mut b = b.clone();
+        for (key, value) in [("force", force), ("interval", 5.), ("max_target", 3.)] {
+            b.write(Some(&board), key, BlackboardValue::Number(value));
+        }
+        b.launch(Launch {
+            data,
+            from: Origin::Ability(attack.clone()),
+            start: Aim::Fixed([x + 0.8, y, z]),
+            target: Aim::Fixed([x + 0.8, y, z]),
+        })
+        .unwrap();
+        let mut frames = 0;
+        for _ in 0..40 {
+            b.on_tick(|_, _| {});
+            frames += u32::from(b.is_pulled(enemy));
+        }
+        frames
+    };
+    // Its own ticks count down 15 frames, and the tick that begins it is the first of them.
+    assert_eq!(pulled(&data, 3.), 14);
+    assert_eq!(pulled(&short, 3.), 7);
+    assert_eq!(pulled(&data, -3.), 0);
+}

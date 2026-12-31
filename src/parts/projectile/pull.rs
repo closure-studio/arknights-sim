@@ -1,5 +1,6 @@
 //! Pulling projectiles and the behaviour that pulls on hit.
 use super::class::Link;
+use super::selector::{Choosing, Selected, Selects};
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
 use crate::engine::{BattleController, Forces, Fp, InstanceId, ObjectPtr, Routine, Step};
 use crate::entity::{Aim, PartRef, States};
@@ -197,6 +198,119 @@ impl ProjectilePart for PullsTarget {
     }
 }
 
+/// VortexMultiHitBehaviour: a SelectorHitBehaviour that pulls whom it hits to the projectile, wherever that is now.
+#[derive(Debug)]
+pub(crate) struct Vortex {
+    pub base: Selected<Swirl>,
+}
+#[derive(Debug)]
+pub(crate) struct Swirl {
+    /// `_pullDuration`
+    pub duration: f32,
+    pub forces: Forces,
+}
+/// m_pullForceLevel and m_pullRemainingTimeList.
+#[derive(Clone, Default)]
+struct Swirling {
+    level: i32,
+    left: Vec<Fp>,
+}
+impl Choosing for Swirl {
+    fn state(&self, own: &mut States) {
+        own.add(Swirling::default());
+    }
+    /// 2ECC274.
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim) {
+        let board = b.board(Some(&b.shot(me.projectile).payload.board));
+        let level = board.int("force").unwrap_or(0);
+        *b.shot_part_mut(me) = Swirling {
+            level,
+            left: Vec::new(),
+        };
+    }
+    /// DealHitTarget 2ECC0DC: always by force.
+    fn choose(&self, b: &mut BattleController, own: &Selects, me: PartRef, at: Vec2) {
+        for target in Selects::find(b, me, at) {
+            if own.deal(b, me, target, true) && b.is_enemy(target) {
+                self.pull(b, me, target);
+            }
+        }
+    }
+}
+impl Swirl {
+    /// _DoPull 2ECC5A4: the time runs out in ticks of the projectile, the pull goes by fixed steps.
+    fn pull(&self, b: &mut BattleController, me: PartRef, target: InstanceId) {
+        let host = b.shot(me.projectile).host;
+        let place = |b: &BattleController, id| {
+            let [x, y, _] = b.shot(id).position;
+            (x, y)
+        };
+        let level = b.shot_part::<Swirling>(me).level;
+        let to = place(b, me.projectile);
+        let Some(mut pull) = Pull::new(b, &self.forces, level, me.projectile, target, to)
+            .filter(|pull| pull.force > crate::math::EPS)
+        else {
+            return;
+        };
+        let times = &mut b.shot_part_mut::<Swirling>(me).left;
+        let index = times.len();
+        times.push(Fp::from_float(self.duration));
+        let (shot, target) = (pull.by, pull.target);
+        let mut waited = false;
+        let routine = Routine::new(move |b: &mut BattleController| {
+            let Some(whom) = target.lock(b) else {
+                return Step::Done;
+            };
+            let holds = |b: &BattleController| shot.lock(b).is_some() && b.alive(whom);
+            if std::mem::replace(&mut waited, true) {
+                if let Some(id) = shot.lock(b) {
+                    let left = b.shot_part::<Swirling>(me).left.get(index);
+                    // 2ECC760.
+                    if left.is_none_or(|left| left.at_most(Fp::from(0))) {
+                        b.stop_pull_early(whom, shot);
+                        b.end_pull(whom, shot);
+                        return Step::Done;
+                    }
+                    pull.place = place(b, id);
+                    let rests = pull.has_it(b, whom, 0., true);
+                    if rests {
+                        b.stop_pull_early(whom, shot);
+                    }
+                    if pull.go(b, whom, rests) && holds(b) {
+                        return Step::Yield;
+                    }
+                }
+            } else if holds(b) {
+                return Step::Yield;
+            }
+            b.end_pull(whom, shot);
+            Step::Done
+        });
+        b.start_battle_coroutine(Some(host), routine);
+    }
+}
+impl ProjectilePart for Vortex {
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+    }
+    fn init(&self, b: &mut BattleController, me: PartRef, start: &Aim, target: &Aim) {
+        self.base.init(b, me, start, target);
+    }
+    /// 2ECBDF4: also the pulls that this very tick has begun.
+    fn tick(&self, b: &mut BattleController, me: PartRef, dt: Fp) {
+        self.base.tick(b, me, dt);
+        for left in &mut b.shot_part_mut::<Swirling>(me).left {
+            *left = (*left - dt).max(Fp::from(0));
+        }
+    }
+    fn reached(&self, b: &mut BattleController, me: PartRef) {
+        self.base.reached(b, me);
+    }
+    fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        self.base.stopped(b, me);
+    }
+}
+
 /// SnsantChangeForceBehaviour.Init 2EC2220, after the projectile sets its base force.
 #[derive(Debug)]
 pub(crate) struct ChangeForce(pub String);
@@ -218,12 +332,55 @@ impl ProjectilePart for ChangeForce {
         if !crate::parts::target::selector::has_tag(b, id, &self.0) {
             return;
         }
-        // SetPullForceLevel 29DF660 / 29D88DC writes the sum without clamping.
-        let own = &mut b.shot_mut(me.projectile).own;
-        if let Some(net) = own.find_mut::<Netted>() {
-            net.level = net.level.wrapping_add(delta);
-        } else if let Some(harpoon) = own.find_mut::<Destination>() {
-            harpoon.level = harpoon.level.wrapping_add(delta);
+        add_force(b, me.projectile, delta);
+    }
+}
+
+/// SetPullForceLevel 29DF660 / 29D88DC writes the sum without clamping.
+fn add_force(b: &mut BattleController, me: InstanceId, delta: i32) {
+    let own = &mut b.shot_mut(me).own;
+    if let Some(net) = own.find_mut::<Netted>() {
+        net.level = net.level.wrapping_add(delta);
+    } else if let Some(harpoon) = own.find_mut::<Destination>() {
+        harpoon.level = harpoon.level.wrapping_add(delta);
+    }
+}
+
+/// ChangeForceWhenHitTgtBehaviour: more force on a target outside the radius around the source.
+#[derive(Debug)]
+pub(crate) struct ChangeForceOnHit {
+    pub radius: f32,
+    pub delta: i32,
+}
+/// m_radius and m_deltaForceLevel.
+#[derive(Clone, Copy, Default)]
+struct Outside {
+    radius: f32,
+    delta: i32,
+}
+impl ProjectilePart for ChangeForceOnHit {
+    fn init_state(&self, own: &mut States) {
+        own.add(Outside::default());
+    }
+    /// 2E9F988.
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
+        let board = b.board(Some(&b.shot(me.projectile).payload.board));
+        *b.shot_part_mut(me) = Outside {
+            radius: board.number("range_radius").unwrap_or(self.radius),
+            delta: board.int("delta_force").unwrap_or(self.delta),
+        };
+    }
+    /// 2E9FACC, 2E9FB5C: the pull reads the level a fixed step after the hit.
+    fn hit(&self, b: &mut BattleController, me: PartRef, target: InstanceId) {
+        let Outside { radius, delta } = *b.shot_part(me);
+        let Some(source) = b.shot_source(me.projectile) else {
+            return;
+        };
+        let ([x, y, _], [u, v, _]) = (b.root_position(source), b.root_position(target));
+        let (dx, dy) = (x - u, y - v);
+        let unset = radius < -crate::math::EPS;
+        if !unset && dx * dx + dy * dy > radius * radius {
+            add_force(b, me.projectile, delta);
         }
     }
 }

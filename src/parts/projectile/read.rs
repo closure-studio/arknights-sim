@@ -419,6 +419,23 @@ pub(in crate::parts) fn net(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>>
 pub(in crate::parts) fn change_force(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(super::pull::ChangeForce(r.text("_tag")?)))
 }
+pub(in crate::parts) fn vortex(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let own = r.choice(false)?;
+    // 2ECBFBC: `_castEffect` only shows.
+    r.ignore(Unused::Battle, &["_castEffect"]);
+    let kind = super::pull::Swirl {
+        duration: r.time("_pullDuration")?,
+        forces: r.pull_forces()?,
+    };
+    let base = Selected { own, kind };
+    Ok(Arc::new(super::pull::Vortex { base }))
+}
+pub(in crate::parts) fn change_force_on_hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::pull::ChangeForceOnHit {
+        radius: r.real("_radius")?,
+        delta: r.whole("_deltaForceLevel")?,
+    }))
+}
 pub(in crate::parts) fn pulls(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     Ok(Arc::new(PullsTarget {
         offset: r.real("_pullSourceOffset")?,
@@ -605,6 +622,13 @@ fn constant_direction(r: &mut Row<'_>) -> Result<Option<u8>> {
     Ok(Some(d as u8))
 }
 
+pub(in crate::parts) fn wall_bottom(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::wall::WallBottom {
+        base: curve(r)?,
+        own_grid: r.truth("_includeSourceGrid")?,
+    };
+    r.movement(kind)
+}
 pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.flags(Projectiles, &[("_useEightWaysDirection", 0)]);
     let height = if r.truth("_withinAbilityRange")? {

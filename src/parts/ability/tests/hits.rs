@@ -55,7 +55,7 @@ fn b3_ftshad_attack_deals_element_damage_to_hp() {
 
 const BROWNB: (AssetKind, &str, &str) = (Character, "char_137_brownb", "BrownbTalent_1");
 
-fn give(b: &mut BattleController, id: InstanceId, key: &str, flags: Vec<Flag>) {
+pub(super) fn give(b: &mut BattleController, id: InstanceId, key: &str, flags: Vec<Flag>) {
     let own = Buff {
         key: key.into(),
         lifetime: None,

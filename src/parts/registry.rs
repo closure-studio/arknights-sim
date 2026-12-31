@@ -862,6 +862,10 @@ nodes! {
     ("InverseDamage", super::node::damage::inverse),
     ("CopyHealth", super::node::damage::copy_health),
     ("SplashDamage", super::node::damage::splash),
+    (
+        "AOEDamageFromProjectile",
+        super::node::aoe_from_projectile::read,
+    ),
     ("DamageViaCurHpRatio", super::node::damage::current_hp),
     ("AdvancedApplyDamage", super::node::damage::advanced),
     ("DamageViaAttr", super::node::damage::via_attr),
@@ -1435,6 +1439,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ),
     ("RangedAttack", Scaled(ability::ranged, "atk_scale")),
     (
+        "RangedAttackWithDoubleConfirm",
+        Scaled(ability::double_confirm, "atk_scale"),
+    ),
+    (
         "RangedAttackWithControllProjectile",
         Scaled(ability::ranged_controlled, "atk_scale"),
     ),
@@ -1617,6 +1625,10 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("GroupedMovement", ShotPart::Group),
     ("MovementSwitchControllerBasedOnTime", ShotPart::TimeSwitch),
     ("FarthestPointMovement", Acts(projectile::farthest)),
+    (
+        "NearestHighlandWallBottomMovement",
+        Acts(projectile::wall_bottom),
+    ),
     ("SectorFarthestPointMovement", Acts(projectile::sector)),
     ("ConditionalGridStopMovement", Acts(projectile::grid_stop)),
     (
@@ -1643,6 +1655,10 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("NetCatcherMovement", Acts(projectile::net_catcher)),
     ("SnsantChangeForceBehaviour", Acts(projectile::change_force)),
     ("SnsantSkill2ProjectileEffectBehaviour", Shown),
+    (
+        "ChangeForceWhenHitTgtBehaviour",
+        Acts(projectile::change_force_on_hit),
+    ),
     (
         "ChangeStateWithHighlandBehaviour",
         Acts(projectile::highland),
@@ -1707,6 +1723,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("SelectorForScanHitBehaviour", Acts(projectile::scan_hits)),
     ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
+    ("VortexMultiHitBehaviour", Acts(projectile::vortex)),
     ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
     ("TokenRelayAdvancedMovement", Acts(projectile::token_relay)),
     ("TokenRelayAudioBehaviour", Shown),
@@ -1850,6 +1867,7 @@ static SORTS: &[Sort] = &[
     kind(30, sort::resistable_first),
     kind(31, sort::exclude_sleep_immune),
     kind(32, sort::sanity_des),
+    kind(33, sort::blocked_first),
     kind(34, sort::newest),
     kind(35, sort::oldest),
     kind(37, sort::hp_then_ep),

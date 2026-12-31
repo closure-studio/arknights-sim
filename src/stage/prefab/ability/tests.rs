@@ -709,6 +709,11 @@ fn shipped_component_readers() {
             8031359943629071614,
         ),
         (
+            "RangedAttackWithDoubleConfirm",
+            "skchr_glady_3",
+            -5091373855863291267,
+        ),
+        (
             "RangedAttackWithExtraActions",
             "enemy_1128_spmage",
             -2922029948206872328,

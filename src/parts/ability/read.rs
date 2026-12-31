@@ -2545,6 +2545,13 @@ pub(in crate::parts) fn ranged_controlled(r: &mut Row<'_>) -> Result<Class> {
         Ok(ranged::Waiting),
     )?)))
 }
+pub(in crate::parts) fn double_confirm(r: &mut Row<'_>) -> Result<Class> {
+    Ok(Arc::new(ranged::DoubleConfirm {
+        checks: r.truth("_checkCanUseAbilityFlag")?,
+        forced: r.truth("_useCachedPositionForced")?,
+        base: shooter(r, Ok(ranged::Plain))?,
+    }))
+}
 pub(in crate::parts) fn single_funnel(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(funnel::Single(shooter(r, Ok(ranged::Plain))?)))
 }
