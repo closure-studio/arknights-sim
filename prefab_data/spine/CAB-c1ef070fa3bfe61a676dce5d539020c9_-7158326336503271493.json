@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"token_10022_kazema_shadow_witch#3_SkeletonData","pathID":-7158326336503271493},
+"skeletonJSON":{"name":"token_10022_kazema_shadow_witch#3.skel","pathID":-3498640951915672337},
+"hash":"ZXV3KKh3+uNiWpfACsug/oN/L3A",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3e888889","OnAttack"]]]
+]
+}

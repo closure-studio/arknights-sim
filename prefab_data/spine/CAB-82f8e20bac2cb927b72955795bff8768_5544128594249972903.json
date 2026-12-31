@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_347_jaksel_whirlwind#2_SkeletonData","pathID":5544128594249972903},
+"skeletonJSON":{"name":"char_347_jaksel_whirlwind#2.skel","pathID":-5426142707326769160},
+"hash":"WF/i9nwOPSDC1jASztpAjclJwGc",
+"version":"3.8.99",
+"animations":[
+["Attack_A","3f3bbbbc",[["3eaaaaab","OnAttack"]]],
+["Attack_B","3f3bbbbc",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41100000",[]],
+["Skill_End","3eaaaaab",[]],
+["Skill_Idle","40800000",[]],
+["Skill_Loop","3f2aaaab",[["3eaaaaab","OnAttack"]]],
+["Skill_Start","3eaaaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

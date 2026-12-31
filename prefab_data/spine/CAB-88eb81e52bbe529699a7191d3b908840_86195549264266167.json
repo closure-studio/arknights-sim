@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4106_bryota_epoque#34_SkeletonData","pathID":86195549264266167},
+"skeletonJSON":{"name":"char_4106_bryota_epoque#34.skel","pathID":5353750467351851341},
+"hash":"9CtBrM8bh/VBx53FizUTBH5nV4Q",
+"version":"3.8.99",
+"animations":[
+["Attack","3f888889",[["3eddddde","OnAttack"]]],
+["Attack_Down","3f888889",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f777777",[]],
+["Idle","40900000",[]],
+["Skill","3f888889",[["3eddddde","OnAttack"]]],
+["Skill_Down","3f888889",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

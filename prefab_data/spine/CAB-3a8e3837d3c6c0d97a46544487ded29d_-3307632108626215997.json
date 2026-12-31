@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_171_bldsk_summer#7_SkeletonData","pathID":-3307632108626215997},
+"skeletonJSON":{"name":"char_171_bldsk_summer#7.skel","pathID":3736703566329850679},
+"hash":"b7tWZSWUyA08PPf1FGj51SZjY5Q",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

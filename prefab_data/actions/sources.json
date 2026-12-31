@@ -14696,6 +14696,37 @@
       ],
       "children": []
     },
+    "common_061_numb_01": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "SwitchableMultiEffectByBuffStackCnt",
+        "FollowMountPoint",
+        "PauseEffectIf"
+      ],
+      "children": [
+        "common_061_numb_02",
+        "common_061_numb_03"
+      ]
+    },
+    "common_061_numb_02": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "PauseEffectIf"
+      ],
+      "children": []
+    },
+    "common_061_numb_03": {
+      "bundle": "battle/prefabs/effects/common.c97675.ab",
+      "scripts": [
+        "ParticleEffect",
+        "FollowMountPoint",
+        "PauseEffectIf"
+      ],
+      "children": []
+    },
     "common_061_numb_hit_01": {
       "bundle": "battle/prefabs/effects/common.c97675.ab",
       "scripts": [

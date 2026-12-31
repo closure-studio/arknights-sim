@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"token_10005_mgllan_drone2_epoque#60_SkeletonData","pathID":860145945038339445},
+"skeletonJSON":{"name":"token_10005_mgllan_drone2_epoque#60.skel","pathID":3977640592208557137},
+"hash":"0Z75HEdG1Ne7c0zvqrNBPjjsC2s",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f000000",[["3e2aaaab","OnStart"]]]
+]
+}

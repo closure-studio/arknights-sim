@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_193_frostl_boc#4_SkeletonData","pathID":1409425020689560624},
+"skeletonJSON":{"name":"char_193_frostl_boc#4.skel","pathID":5252506980867852475},
+"hash":"VcgT6RKHlFxpsfm2rrwwUyeKpH8",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f111111","OnAttack"]]],
+["Combat","3f955555",[["3f000000","OnAttack"]]],
+["Combat_Up","3f955555",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3eeeeeef","OnStart"]]]
+]
+}

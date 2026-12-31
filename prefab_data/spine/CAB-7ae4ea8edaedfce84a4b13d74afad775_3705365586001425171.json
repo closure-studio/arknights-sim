@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_237_gravel_winter#2_SkeletonData","pathID":3705365586001425171},
+"skeletonJSON":{"name":"char_237_gravel_winter#2.skel","pathID":3853730941032186809},
+"hash":"X3UgM52mQ3K/SMoX351aNNXk8ig",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"],["3f19999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[]]
+]
+}

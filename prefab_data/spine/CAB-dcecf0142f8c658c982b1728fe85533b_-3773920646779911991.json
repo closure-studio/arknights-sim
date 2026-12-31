@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_282_catap_summer#17_SkeletonData","pathID":-3773920646779911991},
+"skeletonJSON":{"name":"char_282_catap_summer#17.skel","pathID":3144263360859507393},
+"hash":"taRAht0E4ZlZxf+Y8tPJYTO5bH0",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_358_lisa_wild#3_SkeletonData","pathID":585229201515445590},
+"skeletonJSON":{"name":"char_358_lisa_wild#3.skel","pathID":-4791539890970189056},
+"hash":"iLbvLtnU1SjbrGbVIBZ7wwev940",
+"version":"3.8.99",
+"animations":[
+["Attack","3fb77777",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill2","3fddddde",[["3f4ccccd","OnAttack"]]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

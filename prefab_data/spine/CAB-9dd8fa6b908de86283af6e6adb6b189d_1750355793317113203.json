@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4139_papyrs_game#8_SkeletonData","pathID":1750355793317113203},
+"skeletonJSON":{"name":"char_4139_papyrs_game#8.skel","pathID":501734737998776989},
+"hash":"VGOazOBBGSTQFTIAUO3E866Q31k",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc88889",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40aaaaab",[]],
+["Skill_1","3fc88889",[["3f000000","OnAttack"]]],
+["Skill_2_Begin","3f5dddde",[]],
+["Skill_2_End","3eeeeeef",[]],
+["Skill_2_Loop","40aaaaab",[]],
+["Start","3f800000",[]]
+]
+}

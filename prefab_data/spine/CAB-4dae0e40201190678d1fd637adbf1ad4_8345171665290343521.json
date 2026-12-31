@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_491_humus_marthe#10_SkeletonData","pathID":8345171665290343521},
+"skeletonJSON":{"name":"char_491_humus_marthe#10.skel","pathID":3085850024332046845},
+"hash":"Ki3+LhsNkGSMICQYLIssvUj++zc",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Idle","40000000",[]],
+["Skill_2_Loop","3fa66666",[["3ebbbbbc","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

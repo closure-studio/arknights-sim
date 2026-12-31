@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_137_brownb_kitchen#1_SkeletonData","pathID":-7212122914335863300},
+"skeletonJSON":{"name":"char_137_brownb_kitchen#1.skel","pathID":-3053458234923661166},
+"hash":"OXIeLQSKulO+ltfleFZrXhg+Xqc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"],["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_Begin","3dcccccd",[]],
+["Skill_End","3dcccccd",[]],
+["Skill_Loop","3e888889",[["3dcccccd","OnAttack"],["3e6eeeef","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

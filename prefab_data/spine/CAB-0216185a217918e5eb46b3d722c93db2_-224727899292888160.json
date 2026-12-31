@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_350_surtr_summer#9_SkeletonData","pathID":-224727899292888160},
+"skeletonJSON":{"name":"char_350_surtr_summer#9.skel","pathID":8597782365982976788},
+"hash":"jsG/8ol3IJzzC+2guaZfr8EwBcw",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_2","3fa66666",[["3eddddde","OnAttack"]]],
+["Skill_3_Begin","3f19999a",[]],
+["Skill_3_Idle","402aaaab",[]],
+["Skill_3_Loop","3faaaaab",[["3ecccccd","OnAttack"]]],
+["Start","3f800000",[["3f000000","OnStart"]]]
+]
+}

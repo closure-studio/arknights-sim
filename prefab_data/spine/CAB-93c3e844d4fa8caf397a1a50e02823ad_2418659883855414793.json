@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_4171_wulfen_marthe#14_SkeletonData","pathID":2418659883855414793},
+"skeletonJSON":{"name":"char_4171_wulfen_marthe#14.skel","pathID":-7154542591849700996},
+"hash":"Xi1oN1rx/W3Np4i9gzsGaH6ojeA",
+"version":"3.8.99",
+"animations":[
+["Attack","3f555555",[["3e99999a","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill","3f555555",[["3eaaaaab","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

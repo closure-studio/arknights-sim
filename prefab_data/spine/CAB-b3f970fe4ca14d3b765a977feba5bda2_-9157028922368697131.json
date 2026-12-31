@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_426_billro_snow#3_SkeletonData","pathID":-9157028922368697131},
+"skeletonJSON":{"name":"char_426_billro_snow#3.skel","pathID":-4549097651369835101},
+"hash":"6yRPWfPetyDXcdenlVAZqLhtC5A",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_2_End","3f000000",[]],
+["Skill_2_Idle","3f800000",[]],
+["Skill_2_Loop","3f888889",[["3eaaaaab","OnAttack"]]],
+["Skill_End","3f000000",[]],
+["Skill_Idle","3f800000",[]],
+["Skill_Loop","3f888889",[["3eaaaaab","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

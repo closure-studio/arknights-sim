@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_333_sidero_summer#6_SkeletonData","pathID":4142576128798044087},
+"skeletonJSON":{"name":"char_333_sidero_summer#6.skel","pathID":-1740537680054577479},
+"hash":"N5GyFwcV8ZBlKmD/V4uX5KP1tzo",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Start","3f800000",[]]
+]
+}

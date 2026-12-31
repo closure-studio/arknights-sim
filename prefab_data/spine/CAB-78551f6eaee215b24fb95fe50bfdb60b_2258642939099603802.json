@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_4077_palico_mh#1_SkeletonData","pathID":2258642939099603802},
+"skeletonJSON":{"name":"char_4077_palico_mh#1.skel","pathID":8889088284616322710},
+"hash":"p7Nl0WIQlndNAwVy494cjhJFngE",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3f955555",[["00000000","OnDeactivateEffect"],["3f2aaaab","OnActivateEffect"]]],
+["Attack_End","3f3bbbbc",[["00000000","OnActivateEffect"],["3eddddde","OnDeactivateEffect"]]],
+["Attack_Loop","40066666",[["3e4ccccd","OnAttack"],["3e4ccccd","OnDeactivateEffect"],["3fd55555","OnActivateEffect"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[]]
+]
+}

@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_478_kirara_epoque#57_SkeletonData","pathID":-1148780492868173656},
+"skeletonJSON":{"name":"char_478_kirara_epoque#57.skel","pathID":7802144919363059562},
+"hash":"8p7fY1YoZW/wI7tvgHLOndE0xHc",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40555555",[]],
+["Skill_End","3f000000",[]],
+["Skill_Loop","40000000",[["3eddddde","OnAttack"],["3fb77777","OnAttack"]]],
+["Skill_Start","3eddddde",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

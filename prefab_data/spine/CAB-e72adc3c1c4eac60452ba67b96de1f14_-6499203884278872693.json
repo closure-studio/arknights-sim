@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_260_durnar_epoque#42_SkeletonData","pathID":-6499203884278872693},
+"skeletonJSON":{"name":"char_260_durnar_epoque#42.skel","pathID":-4337250767706154581},
+"hash":"QZCpoex5mr+azf2La/MtHOSIFUc",
+"version":"3.8.99",
+"animations":[
+["Attack","3fddddde",[["3f333333","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","402aaaab",[]],
+["Skill_End","3ebbbbbc",[]],
+["Skill_Loop","3f800000",[["3f000000","OnAttack"]]],
+["Skill_Start","3f000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

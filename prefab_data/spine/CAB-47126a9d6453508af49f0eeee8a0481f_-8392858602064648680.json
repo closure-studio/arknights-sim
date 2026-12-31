@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_250_phatom_sale#4_SkeletonData","pathID":-8392858602064648680},
+"skeletonJSON":{"name":"char_250_phatom_sale#4.skel","pathID":7854463426640286121},
+"hash":"79xq08KEykdz7e027TNI3tAGzvU",
+"version":"3.8.99",
+"animations":[
+["Attack","3f5dddde",[["3e888889","OnAttack"]]],
+["Attack_2","3f666666",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","402aaaab",[]],
+["Skill","3f800000",[["3e888889","OnStart"],["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

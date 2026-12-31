@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4006_melnte_epoque#33_SkeletonData","pathID":6226313903791196555},
+"skeletonJSON":{"name":"char_4006_melnte_epoque#33.skel","pathID":1901397110110687694},
+"hash":"MEzKCPqgUaNogjycKrjHm+Diqn0",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40caaaab",[]],
+["Skill_1_Begin","3eaaaaab",[]],
+["Skill_1_End","3eaaaaab",[]],
+["Skill_1_Idle","3faaaaab",[]],
+["Skill_1_Loop","3fcccccd",[["3eeeeeef","OnAttack"]]],
+["Skill_2","3fd9999a",[["3f088889","OnAttack"]]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

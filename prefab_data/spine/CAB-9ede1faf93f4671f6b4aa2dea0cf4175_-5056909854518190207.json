@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4051_akkord_summer#23_SkeletonData","pathID":-5056909854518190207},
+"skeletonJSON":{"name":"char_4051_akkord_summer#23.skel","pathID":6073376342284034496},
+"hash":"FQnPliemrSpiyoRiWz15WTNzRaY",
+"version":"3.8.99",
+"animations":[
+["Attack","4039999a",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40900000",[]],
+["Skill_2_Begin","3e888889",[]],
+["Skill_2_End","3e6eeeef",[]],
+["Skill_2_Idle","40900000",[]],
+["Skill_2_Loop","4039999a",[["3f2aaaab","OnAttack"]]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

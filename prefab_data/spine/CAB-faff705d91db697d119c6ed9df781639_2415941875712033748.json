@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_215_mantic_epoque#4_SkeletonData","pathID":2415941875712033748},
+"skeletonJSON":{"name":"char_215_mantic_epoque#4.skel","pathID":622883046799033393},
+"hash":"zJPik24tct27+5Ov7O8jxkzApJU",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f222222","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

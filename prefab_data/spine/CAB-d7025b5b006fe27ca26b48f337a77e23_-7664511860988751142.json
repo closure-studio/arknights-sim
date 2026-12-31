@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_484_robrta_summer#10_SkeletonData","pathID":-7664511860988751142},
+"skeletonJSON":{"name":"char_484_robrta_summer#10.skel","pathID":-5823643605774508958},
+"hash":"34DMsGJHLCKPNzHbT6I+6Cbdors",
+"version":"3.8.99",
+"animations":[
+["Attack","3fc44444",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Skill2_Begin","3e2aaaab",[]],
+["Skill2_Die","3f844444",[]],
+["Skill2_End","3f2aaaab",[]],
+["Skill2_Loop","409aaaab",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}
