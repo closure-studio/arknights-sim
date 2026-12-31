@@ -128,6 +128,13 @@ def inspect(bundle, path, key):
             if not isinstance(tree['_effect'], str) or not tree['_effect']:
                 raise ValueError(f'{key}: require a named emitter child')
             children.append(tree['_effect'])
+        elif root and name == 'Torappu.Battle.Effects.SwitchableMultiEffectByBuffStackCnt':
+            # 33ADB4C–33ADD2C: first matching stack count, not RNG. GatherEffects (33AE01C) includes
+            # the optional transition (33AE790) before every nonempty candidate; closure checks all of them.
+            keys = [tree['_switchEffect'], *(item['effect'] for item in tree['_effects'])]
+            if not all(isinstance(k, str) for k in keys) or not any(keys):
+                raise ValueError(f'{key}: require named stack effects')
+            children.extend(k for k in keys if k)
         elif root and name == 'Torappu.Battle.Effects.LineEffectEmitterDynamic':
             # 3394200, 33949CC: every frame of Unity it lays these (3396B7C) between two units.
             children.extend(tree[f] for f in ('_startEffect', '_midEffect', '_endEffect', '_effectGeneratedOnTargetIfFinish',
