@@ -2,6 +2,8 @@
 //! line for each.
 pub(crate) mod action;
 pub(crate) mod aura;
+#[cfg(test)]
+mod b5_tests;
 pub(crate) mod bounce;
 pub(crate) mod cache_atk;
 pub(crate) mod class;
