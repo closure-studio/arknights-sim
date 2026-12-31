@@ -18,7 +18,8 @@ use std::sync::Arc;
 /// The most without a limit (2B2C8E8).
 const MOST: i32 = 256;
 /// SharedConsts.SPAWN_ON_TILE_BLACKLIST (99E0FD0).
-const BLACKLIST: [&str; 4] = ["tile_start", "tile_end", "tile_telin", "tile_telout"];
+pub(in crate::parts) const BLACKLIST: [&str; 4] =
+    ["tile_start", "tile_end", "tile_telin", "tile_telout"];
 
 /// ALL: it leaves the tiles as they are (2B2EA14).
 pub(in crate::parts) fn all(_: &mut BattleController, _: &SelectorRef, _: &mut Vec<GridPosition>) {}
@@ -930,6 +931,16 @@ pub(in crate::parts) struct Options {
     kinds: Option<(i32, bool)>,
 }
 
+/// TileTypesMask, cs 1111449.
+const KINDS: &[(&str, i32)] = &[
+    ("NONE", 0),
+    ("DEFAULT", 1),
+    ("HOLE", 2),
+    ("END", 4),
+    ("START", 8),
+    ("FAKE_HIGHLAND", 16),
+    ("RESPAWN_ABNORMAL", 32),
+];
 impl Options {
     pub(in crate::parts) fn read(f: &mut dyn Fields) -> Result<Self> {
         let buildable = (
@@ -947,7 +958,7 @@ impl Options {
         let asks_height = f.truth("checkHeightType");
         let height = f.number("heightType", &[("LOWLAND", 0), ("HIGHLAND", 1)]);
         let asks_kinds = f.truth("checkTileTypes");
-        let kinds = f.number("tileTypesMask", &[("NONE", 0)]);
+        let kinds = f.number("tileTypesMask", KINDS);
         let except_kinds = f.truth("exceptTileTypes");
         let cost = if f.truth("checkTileMoveCost")? {
             Some((

@@ -253,6 +253,11 @@ fn shipped_component_readers() {
             "char_2025_shu",
             -3350176013360532189,
         ),
+        (
+            "KingdomZoneAbility",
+            "enemy_1603_hlystp",
+            -1313471228769139135,
+        ),
         ("TimedTileLeaseAbility", "char_4247_oxi", 376015325854065303),
         (
             "Sbell2AttachListenerToTileAbility",
@@ -603,6 +608,26 @@ fn shipped_component_readers() {
             -8972178697481518183,
         ),
         (
+            "AphrisMeleeAttack",
+            "char_4229_aphris",
+            -4640825836822405026,
+        ),
+        (
+            "AphrisAudioBehaviour",
+            "char_4229_aphris",
+            8827411950672732254,
+        ),
+        (
+            "AphrisEffectEmitter",
+            "char_4229_aphris",
+            -299953386691895202,
+        ),
+        (
+            "CharacterNonPhysicsAuraAbility",
+            "char_4229_aphris",
+            3491600395291648094,
+        ),
+        (
             "RangeLineEffectEmitter",
             "char_1043_leizi2",
             -488822022301362162,
@@ -911,6 +936,7 @@ fn shipped_component_readers() {
                     if matches!(
                         name,
                         "AttachListenerToTileAbility"
+                            | "KingdomZoneAbility"
                             | "TimedTileLeaseAbility"
                             | "Sbell2AttachListenerToTileAbility"
                             | "TriggerTileAbility"

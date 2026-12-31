@@ -1,6 +1,7 @@
 //! Reads the abilities, their behaviours and the checkers of a toggle. What only the prefab knows they ask an
 //! [`AbilityRow`] for.
 use super::hit::BasicAttack;
+use super::listener::kingdom::Kingdom;
 use super::listener::lease::Lease;
 use super::listener::snow::Snow;
 use super::listener::{Attach, Part, Setting};
@@ -503,6 +504,16 @@ pub(in crate::parts) fn listen(r: &mut Row<'_>) -> Result<Class> {
     let part = attach(r)?;
     tiles(r, part.base.force_face, part)
 }
+pub(in crate::parts) fn kingdom(r: &mut Row<'_>) -> Result<Class> {
+    let base = attach(r)?;
+    let force = base.base.force_face;
+    let mut effect = r.text("_zoneAnchorEffectKey")?;
+    if !effect.is_empty() {
+        r.shared_effect("_zoneAnchorEffectKey", &mut effect)?;
+    }
+    let (most, range) = (r.whole("_maxZoneCount")?, r.text("_zoneRangeId")?);
+    tiles(r, force, Kingdom::new(base, most, range, effect))
+}
 pub(in crate::parts) fn snow(r: &mut Row<'_>) -> Result<Class> {
     let base = attach(r)?;
     // 305261C and 3053968 give the tiles that they add no timer.
@@ -797,6 +808,14 @@ fn melee_attack(r: &mut Row<'_>) -> Result<attack::MeleeAttack> {
         base: r.basic()?,
         input_first: r.truth("_alwaysPutIncludeTargetFirst")?,
     })
+}
+/// AphrisMeleeAttack
+pub(in crate::parts) fn aphris(r: &mut Row<'_>) -> Result<Class> {
+    r.ignore(Unused::Battle, &["_onlyTrigAudioSignalForFirstSpell"]);
+    Ok(Arc::new(super::aphris::Aphris {
+        base: melee_attack(r)?,
+        interval: r.real("_hitInterval")?,
+    }))
 }
 pub(in crate::parts) fn splash_melee(r: &mut Row<'_>) -> Result<Class> {
     let needs_input = r.truth("_interruptSpellIfInputTargetDead")?;
@@ -1444,14 +1463,33 @@ pub(in crate::parts) fn projectiles(r: &mut Row<'_>) -> Result<Class> {
     let check = check.expect("it has been read");
     Ok(Arc::new(projectile_aura::ProjectileAura(check)))
 }
+/// The period of `_forceTick`, if it has one.
+fn forced(r: &mut Row<'_>) -> Result<Option<Fp>> {
+    let period = Fp::from_float(r.real("_interval")?);
+    let ticks = r.truth("_forceTick")? && period.above(Fp::from(0));
+    Ok(ticks.then_some(period))
+}
+/// CharacterNonPhysicsAuraAbility
+pub(in crate::parts) fn non_physics(r: &mut Row<'_>) -> Result<Class> {
+    let owned = r.truth("_useOwnerAttackRange")?;
+    r.check(
+        owned,
+        "_useOwnerAttackRange",
+        Abilities("require the attack range of the owner"),
+    );
+    Ok(Arc::new(aura::non_physics::NonPhysics {
+        grants: grants(r)?,
+        interval: forced(r)?,
+        listen_reborn: r.truth("_listenUnitRebornEvent")?,
+        remove_first: r.truth("_tryRemoveBuffFirstWhenReborn")?,
+        durable: r.truth("_useDurableRallyPointLikeSwitch")?,
+        by_key: r.truth("_forceRemoveAllBuffsByKey")?,
+        include_reborn: r.truth("_removeBuffIncludeReborning")?,
+        exclude_reborn: r.truth("_excludeReborningEntity")?,
+    }))
+}
 pub(in crate::parts) fn global(r: &mut Row<'_>) -> Result<Class> {
-    let seconds = r.real("_interval")?;
-    let interval = if r.truth("_forceTick")? {
-        let period = Fp::from_float(seconds);
-        period.above(Fp::from(0)).then_some(period)
-    } else {
-        None
-    };
+    let interval = forced(r)?;
     r.ignore(Unused::Battle, &["_onlyDetectCurrentMapLayer"]);
     Ok(Arc::new(aura::GlobalAura {
         grants: grants(r)?,
@@ -2962,6 +3000,40 @@ pub(in crate::parts) fn funnel_effect(r: &mut Row<'_>) -> Result<Behaviour> {
 pub(in crate::parts) fn audio_event(r: &mut Row<'_>) -> Result<Behaviour> {
     r.event("_triggerEvent")?;
     r.ignore(Unused::Battle, &["_audioSubSignal", "_onlyRunOnce"]);
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+/// AphrisEffectEmitter 3130D38: lines and points along the path (3131398, 31316B0, 3131EB8), which its base creates
+/// (312346C, 31238DC, 3123B40) and takes away (3122DC8). Neither draws.
+pub(in crate::parts) fn aphris_line(r: &mut Row<'_>) -> Result<Behaviour> {
+    let fields = [
+        "_emitOnEvent",
+        "_progressiveDraw",
+        "_effectReuse",
+        "_startMountType",
+        "_waypointUseFixedHeight",
+        "_waypointFixedHeight",
+        "_waypointMountType",
+        "_alwaysUseNewRange",
+    ];
+    r.ignore(Unused::Battle, &fields);
+    let effects = [
+        "_lineEffectKey",
+        "_startPointEffectKey",
+        "_waypointEffectKey",
+        "_endPointEffectKey",
+    ];
+    shown_effects(r, &effects)?;
+    Ok(Arc::new(effect::Shown { random: 0 }))
+}
+/// AphrisAudioBehaviour 313D37C, 313DE6C, 313E130: sounds on the tiles where the path turns, and nothing else.
+pub(in crate::parts) fn aphris_audio(r: &mut Row<'_>) -> Result<Behaviour> {
+    let fields = [
+        "_progressiveDraw",
+        "_waypointMountType",
+        "_waypointAudioSignals",
+        "_skipDuplicateWaypointsInSingleCast",
+    ];
+    r.ignore(Unused::Battle, &fields);
     Ok(Arc::new(effect::Shown { random: 0 }))
 }
 pub(in crate::parts) fn input_emitter(r: &mut Row<'_>) -> Result<Behaviour> {

@@ -66,6 +66,10 @@ struct Spawn {
     ignore_source: bool,
     ignore_target: bool,
     snapshot: bool,
+    /// `_tileFromBlackboardFixed`: the tile of the board, whatever the others say.
+    fixed: bool,
+    /// `_useDirectionFromSharedData`
+    turned: bool,
     instance: Instance,
     side: Option<BattleSide>,
     check: bool,
@@ -79,9 +83,7 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Par
         o,
         Scope,
         wants!(
-            "_tileFromBlackboard": "false",
-            "_tileFromBlackboardFixed": "false",
-            "_useDirectionFromSharedData": "false"
+            "_tileFromBlackboard": "false"
         ),
     );
     o.ignore(Unused::Native, &["_specifierPlayerSideType"]);
@@ -150,6 +152,8 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Par
         ignore_source: o.bool("_ignoreSourceType")?,
         ignore_target: o.bool("_ignoreTargetType")?,
         snapshot: o.bool("_tileFromSnapshot")?,
+        fixed: o.bool("_tileFromBlackboardFixed")?,
+        turned: o.bool("_useDirectionFromSharedData")?,
         instance,
         side,
         check: o.bool("_checkBuildableType")?,
@@ -200,6 +204,8 @@ fn from_card(o: &mut Object<'_>, site: &mut Site<'_, '_>, shared: Option<[String
         ignore_source: o.bool("_ignoreSourceType")?,
         ignore_target: o.bool("_ignoreTargetType")?,
         snapshot: o.bool("_tileFromSnapshot")?,
+        fixed: o.bool("_tileFromBlackboardFixed")?,
+        turned: o.bool("_useDirectionFromSharedData")?,
         instance,
         side: None,
         check: false,
@@ -215,6 +221,7 @@ impl FromCard {
         b: &mut BattleController,
         source: Option<InstanceId>,
         at: GridPosition,
+        direction: Option<u8>,
     ) -> Option<Option<InstanceId>> {
         let host = source.filter(|&id| b.is_character(id))?;
         let options = Placed {
@@ -223,7 +230,7 @@ impl FromCard {
             ignore_advanced: self.ignore_advanced,
             ..Placed::default()
         };
-        let direction = b.unit(host).direction;
+        let direction = direction.unwrap_or(b.unit(host).direction); // 3371BF0
         // 2787FE4: a token has no card to give.
         let card = Some(host).filter(|&id| !b.character_data(id).is_token());
         let card = card.and_then(|id| b.token_card(id));
@@ -291,6 +298,8 @@ pub(in crate::parts) fn conditional(o: &mut Object<'_>, site: &mut Site<'_, '_>)
         ignore_source: false,
         ignore_target: false,
         snapshot: false,
+        fixed: false,
+        turned: false,
         instance,
         side,
         check: o.bool("_checkBuildableType")?,
@@ -350,7 +359,25 @@ impl ActionNode for Spawn {
         } else {
             target.and_then(|id| b.root_tile(id))
         };
+        let tile = if self.fixed && (self.shared.is_none() || tile.is_some()) {
+            // 337146C–3371504
+            let own = b.board(board);
+            let at = own.int("row").zip(own.int("col"));
+            let at = at.map(|(row, col)| GridPosition { row, col });
+            at.filter(|&at| b.on_map(at))
+        } else {
+            tile
+        };
         let Some(mut tile) = tile else { return false };
+        let direction = if self.turned {
+            // 33715F8–3371AD8
+            let Some(id) = source.filter(|&id| b.is_character(id)) else {
+                return false;
+            };
+            Some(b.shared(id).board.int("direction").unwrap_or(3) as u8)
+        } else {
+            None
+        };
         if let Some(c) = &self.condition {
             let bb = b.board(board);
             if c.offset {
@@ -367,7 +394,7 @@ impl ActionNode for Spawn {
             }
         }
         if let Some(card) = &self.card {
-            let Some(id) = card.spawn(b, source, tile) else {
+            let Some(id) = card.spawn(b, source, tile, direction) else {
                 return false;
             };
             if let Some(id) = id {
@@ -404,7 +431,9 @@ impl ActionNode for Spawn {
             ..Default::default()
         };
         // 3371938/1A08: a failed runtime placement skips the grants but still succeeds.
-        if let Some(id) = b.create_runtime_instance(index, tile, 3, player, options) {
+        if let Some(id) =
+            b.create_runtime_instance(index, tile, direction.unwrap_or(3), player, options)
+        {
             self.grant(b, id, source, board, s);
         }
         true

@@ -166,6 +166,36 @@ fn a_global_aura_leaves_its_unit_before_it_clears_the_others() {
     assert_eq!(buffs(&b, id, given), 0);
 }
 
+/// 307F804: whichever birth it hears, `_tryRemoveBuffFirstWhenReborn` lets it give its buffs once more.
+#[test]
+fn a_global_aura_gives_again_at_every_birth_only_if_it_removes_first() {
+    let wolf = (Enemy, "enemy_1319_wdfmpm", "GlobalAuraAbility");
+    let given = "enemy_wdfmpm[blockFree]";
+    for (first, again) in [(true, 1), (false, 0)] {
+        let edits = [("_tryRemoveBuffFirstWhenReborn", json!(u8::from(first)))];
+        let edited = changed(wolf, wolf.2, &edits);
+        for event in [BattleEvent::UnitBorn, BattleEvent::RallypointReborn] {
+            let (mut b, _, id) = both();
+            let detecting = Buff {
+                key: "unit_mainline12[detecting]".into(),
+                lifetime: None,
+                modifiers: Vec::new(),
+                flags: Vec::new(),
+            };
+            b.add_buff(id, None, detecting).unwrap().unwrap();
+            attach_of(&edited, &mut b, id, wolf, &[]);
+            assert_eq!(buffs(&b, id, given), 1);
+            let start = b.trace().unwrap().len();
+            b.emit(event, id, Arg::Nothing);
+            let rows = b.trace().unwrap()[start..].iter();
+            let new =
+                rows.filter(|row| matches!(&row.event, Event::BuffNew { key, .. } if key == given));
+            assert_eq!(new.count(), again);
+            assert_eq!(buffs(&b, id, given), 1);
+        }
+    }
+}
+
 /// 307D57C, 308039C: the interval gates refresh, not the initial grant.
 #[test]
 fn siege_global_aura_only_rechecks_with_a_positive_period() {

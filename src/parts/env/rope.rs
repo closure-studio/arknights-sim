@@ -30,7 +30,9 @@ pub(in crate::parts) fn ropes(o: &mut Object<'_>, load: &mut Load<'_>) -> Result
         file: o.field.file,
         path: load.key,
     };
-    let (index, ability) = load.p.environment_ability(load.key, user, load.bb, o)?;
+    let (index, ability) =
+        load.p
+            .environment_ability(load.key, user, load.bb, o, "_projectileAbility")?;
     load.ability = Some(index);
     let range = o.string("_rangeId")?.to_owned();
     let limit = o.int("_ropeMaxCnt")?;
