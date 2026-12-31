@@ -112,7 +112,9 @@ def inspect(bundle, path, key):
             # OnFinish 33981B4/824C/82D8/8310 only varies placement, not selection or battle RNG.
             # GatherEffects 33983BC takes every child; closure rejects children with battle steps.
             delayed = scripts[-1] == 'OnPlayEmitter' and tree['_preDelay'] != 0
-            if delayed or not isinstance(tree['_effects'], list) or not tree['_effects']:
+            # An empty OnFinishEmitter creates nothing on any path (3398264, 26E2BC0, 26E2FF4, 26E3220).
+            empty = not tree['_effects'] and scripts[-1] == 'OnPlayEmitter'
+            if delayed or not isinstance(tree['_effects'], list) or empty:
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
         elif root and name == 'Torappu.Battle.Effects.SwitchableWhenContainsBuff':

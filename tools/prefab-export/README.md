@@ -66,6 +66,9 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
   archet_skill_03_trail archet_skill_01_start_02 enemy_lrmm_center_01 enemy_lrmm_range_01
 # 按增益层数切换的多子特效，自动递归核验切换特效和每个候选。
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data common_061_numb_01
+# 对局 15、62、63 的连线和高台范围特效。
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
+  enemy_dsbish_C1_line_02 token_closur_ourbase_range_02 token_closur_ourbase_range_03
 /tmp/prefab-venv/bin/python tools/prefab-export/test_actions.py
 python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/actions <新目录>/prefab_data/actions
@@ -77,7 +80,7 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --all data
 ```
 
-只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或 `ProjectileEffect`（随机转角取自 `UnityEngine.Random`，33B7FD8）。根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、`SyncEffectScaleWithAuraRangeRadius`（只读光环半径，缩放特效）、`SwitchableBackEffect`（检查 `_backEffect` 子键）、即时的 `OnPlayEmitter`、结束时发出全部子特效的 `OnFinishEmitter`、`RandomEmitter`、`LineEffectEmitterDynamic`、即时粒子根上的单个 `EmitterRandomGroup`（按原顺序保留候选，所有子键必须无战斗随机步骤）和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、弹道特效、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的默认皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
+只在查包时转小写，键本身保留大小写和空格。白名单回退键 `common_empty` 和发射组件的子键自动加入，包括 `tuye_talent_01_end_02`。每项必须有唯一启用的根 `ParticleEffect`、`EmptyEffect`、`MapEffect`、`SimpleEffect` 或 `ProjectileEffect`（随机转角取自 `UnityEngine.Random`，33B7FD8）。根上另只允许 `FollowMountPoint`、`OnPlayAudioPlayer`、`SyncEffectScaleWithAuraRangeRadius`（只读光环半径，缩放特效）、`SwitchableBackEffect`（检查 `_backEffect` 子键）、即时的 `OnPlayEmitter`、结束时发出全部子特效的 `OnFinishEmitter`（列表为空时什么都不创建，3398264、26E2BC0）、`RandomEmitter`、`LineEffectEmitterDynamic`、即时粒子根上的单个 `EmitterRandomGroup`（按原顺序保留候选，所有子键必须无战斗随机步骤）和 `Act38sideSwitchableEffect`（按类型和等级选择，导出全部候选子键）。`check.py` 的 `COSMETIC` 列出的组件只改画面，放在哪里都不影响结果。粒子、弹道特效、子特效和音效的延迟是 Unity 自己的协程（33807E0、33818AC、339859C），随机延迟和随机位置取自 `UnityEngine.Random`（9A1EA44、9A1EA6C），都不碰战斗的协程和随机数，所以允许。缺包、停用或未知的组件、环及闭包内的默认皮肤替换都拒绝。`[]` 表示整条链不消耗战斗随机数，不是资源缺失。`check.py` 对照来源键、组件、子键闭包和预制体路由；复核包摘要和组件位置须重跑导出。
 
 `SwitchableMultiEffectByBuffStackCnt` 按层数取第一个满足比较条件的候选（33ADB4C–33ADC20），没有随机选择。索引按 `GatherEffects`（33AE01C）顺序收录非空的 `_switchEffect` 和 `_effects[].effect`；任一子键有战斗随机步骤就拒绝。
 

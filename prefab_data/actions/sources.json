@@ -31170,6 +31170,16 @@
       ],
       "children": []
     },
+    "enemy_dsbish_C1_line_02": {
+      "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
+      "scripts": [
+        "EmptyEffect",
+        "LineEffectEmitterDynamic",
+        "FinishEffectViaOwnerBuff",
+        "OnFinishEmitter"
+      ],
+      "children": []
+    },
     "enemy_dsbish_C1_skill02_buff_01": {
       "bundle": "pkgrps/btl_pfb_fx_enemy_3.ffe380.ab",
       "scripts": [
@@ -105786,6 +105796,24 @@
       "scripts": [
         "ParticleEffect",
         "FxUVRotation"
+      ],
+      "children": []
+    },
+    "token_closur_ourbase_range_02": {
+      "bundle": "pkgrps/btl_pfb_fx_token_3.cf3a7d.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayAudioPlayer",
+        "FollowTileHeight"
+      ],
+      "children": []
+    },
+    "token_closur_ourbase_range_03": {
+      "bundle": "pkgrps/btl_pfb_fx_token_3.cf3a7d.ab",
+      "scripts": [
+        "ParticleEffect",
+        "OnPlayAudioPlayer",
+        "FollowTileHeight"
       ],
       "children": []
     },
