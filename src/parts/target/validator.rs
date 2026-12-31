@@ -194,12 +194,7 @@ impl ValidatorClass for InAttackRange {
             return false;
         };
         let unit = b.unit(owner);
-        let key = unit
-            .modes
-            .first()
-            .filter(|m| m.trigger.is_some())
-            .and_then(|m| m.attack.as_ref())
-            .and_then(|a| b.ability(a).range.id.as_deref());
+        let key = b.mode_range_id(owner, 0).map(|key| &**key);
         let Some(key) = key.filter(|k| b.game().is_some_and(|g| g.run.ranges.contains_key(*k)))
         else {
             return false;

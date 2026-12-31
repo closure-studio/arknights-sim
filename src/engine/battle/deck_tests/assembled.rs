@@ -213,6 +213,42 @@ fn overlap_events_straddle_build_and_direct_skips_64() {
     }
 }
 
+/// 332E5E4 → 2BD1D88: the node runs before Unit.OnInit of the operator that comes. Its object still has the range
+/// that its last use got.
+#[test]
+fn an_operator_about_to_overlap_shows_the_range_of_its_current_mode() {
+    use super::super::node_tests::{act, give, new};
+    let mut r = two();
+    for d in &mut r.squad {
+        d.deployment.try_overlap = true;
+    }
+    let mut b = start(r);
+    let host = deploy(&mut b, 1, ROAD);
+    let taken = serde_json::json!({"_target":"BUFF_OWNER","_source":"TARGET","_modes":[0],
+        "_useSpecifiedModeRangeId":false,"_sourceMode":0,"_useCurrentModeRangeId":true});
+    let node = act("ModifyCharacterAttackTriggerRangeId", taken);
+    let taken = new(
+        "taken",
+        crate::engine::BuffEvent::EntityWillOverlap,
+        vec![node],
+    );
+    assert!(perform(&mut b, host, 0, &[give("BUFF_OWNER", taken)]));
+    let own = |b: &BattleController| b.mode_range_id(host, 0).cloned();
+    let before = own(&b);
+    let c = b.find_card(LOCAL, 2).unwrap();
+    let options = Spawn {
+        force: true,
+        free: true,
+        ..Default::default()
+    };
+    let SpawnResult::Succeeded(Some(guest)) = b.spawn_card(c, ROAD, 3, options) else {
+        panic!("not built")
+    };
+    let given = b.mode_range_id(guest, 0).cloned();
+    assert!(given.is_some() && given != before);
+    assert_eq!(own(&b), given);
+}
+
 #[test]
 fn live_skill_hook_consumes_input_without_queueing() {
     struct Intercept;

@@ -1009,12 +1009,7 @@ impl ActionNode for ModifyRange {
             return false;
         }
         let key = if let Some(mode) = mode {
-            b.unit(from)
-                .modes
-                .get(mode)
-                .filter(|m| m.trigger.is_some())
-                .and_then(|m| m.attack.as_ref())
-                .and_then(|a| b.ability(a).range.id.clone())
+            b.mode_range_id(from, mode).cloned()
         } else {
             b.character_data(from).base_range.clone()
         };
