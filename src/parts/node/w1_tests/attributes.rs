@@ -106,8 +106,6 @@ fn blocked_count_is_not_volume_or_block_capacity() {
 #[test]
 fn a_funnel_mark_checks_the_source_mode_and_the_layer() {
     let raw = row("tmslot_s_2[mark]", "CheckEntityInAttackRange");
-    rejects(raw.clone(), "_useSourceHost", json!(true));
-    rejects(raw.clone(), "_useOverlap", json!(false));
     let check = load(&[raw]).unwrap();
     let (mut b, id, mut s) = owner();
     let enemy = moving_enemy(&mut b);

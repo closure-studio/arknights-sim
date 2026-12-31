@@ -3,7 +3,7 @@ use super::super::BattleController;
 use super::{SelectorRef, TargetOptions};
 use crate::engine::heap::Handle;
 use crate::engine::{Blackboard, Fp, InstanceId, ObjectPtr};
-use crate::entity::{Attribute, Frame, PartPath};
+use crate::entity::{Attribute, Frame, PartPath, Toucher};
 use crate::math::{EPS, Vec2, within};
 use crate::stage::GridPosition;
 use std::collections::BTreeMap;
@@ -79,22 +79,23 @@ impl Shape {
             },
         }
     }
-    /// Project the body's local axes onto the physics plane.
-    pub(crate) fn tilted(self, (across, along): Vec2) -> Self {
+    /// Project the body's local axes onto the physics plane, where the x axis can go up by `slant`. A box does not
+    /// tell its slope.
+    pub(crate) fn tilted(self, (across, along): Vec2, slant: f32) -> Self {
         match self {
             Self::Circle {
                 center: (x, y),
                 radius,
             } => Self::Circle {
-                center: (x * across, y * along),
+                center: (x * across, x * slant + y * along),
                 radius,
             },
             Self::Box {
                 center: (x, y),
                 size: (width, height),
             } => Self::Box {
-                center: (x * across, y * along),
-                size: (width * across, height * along),
+                center: (x * across, x * slant + y * along),
+                size: (width * across.abs(), height * along),
             },
         }
     }
@@ -423,8 +424,31 @@ impl BattleController {
         range
             .shapes
             .extend_from_slice(&RangeRow::new(offsets).boxes);
+        self.install_boxes(r);
         self.range_changed(id);
         self.retire_after_physics(r, id);
+    }
+    /// _CollectColliders 3149A24: AddComponent on a live object, so the boxes take their numbers now and not with
+    /// the next step.
+    fn install_boxes(&mut self, r: &RangeRef) {
+        let range = self.ranges.get(r);
+        let loaded = range.origin.as_ref().unwrap().len();
+        let first = loaded + range.pending.len();
+        let slots = first..first + range.shapes.len() - loaded;
+        for watch in self.contacts.iter().filter(|w| w.range() == Some(r)) {
+            let (active, serial) = match &watch.owner {
+                Toucher::Aura(a, _) => {
+                    let owner = self.ability(a).owner.lock(self);
+                    let active = owner.is_some_and(|id| self.unit_object_active(id));
+                    (active, watch.index)
+                }
+                Toucher::Part(me) => (true, self.instance_uid(me.projectile)),
+            };
+            if active {
+                let slots = slots.clone();
+                self.places.install_boxes(&watch.owner, serial, slots);
+            }
+        }
     }
     /// 314D53C, 2EB9D48 → 314A270: one yield, not a whole frame from now.
     pub(crate) fn retire_after_physics(&mut self, r: &RangeRef, id: InstanceId) {
@@ -520,6 +544,7 @@ impl BattleController {
                 });
             }
         }
+        self.install_boxes(r);
     }
     pub(crate) fn range_shapes(&self, range: &RangeRef) -> Vec<Shape> {
         self.ranges.get(range).mounted(0).collect()
@@ -563,12 +588,23 @@ impl BattleController {
                 let events = [
                     BattleEvent::UnitBorn,
                     BattleEvent::UnitFinish,
-                    BattleEvent::RallypointReborn,
+                    BattleEvent::UnitReborn,
+                    // 2A9612C: OnEnable adds this one.
+                    BattleEvent::CharacterDirectionChanged,
                 ];
                 let r = range.clone();
-                let update: Listener = Arc::new(move |b, _| {
-                    let ext = b.ranges.get(&r).extend;
-                    class.refresh(b, &r, owner, ext);
+                // 2A97344: a character on the path, a dummy never.
+                let update: Listener = Arc::new(move |b, (who, _)| {
+                    let own = b.ranges.get(&r);
+                    let on_path = who
+                        .filter(|&id| b.is_character(id) && !b.unit(id).dummy)
+                        .and_then(|id| b.root_tile(id))
+                        .is_some_and(|tile| own.grids.contains(&tile));
+                    let extend = own.extend;
+                    if on_path {
+                        class.refresh(b, &r, owner, extend);
+                        b.range_changed(owner);
+                    }
                 });
                 for event in events {
                     self.events.listen(event, false, &update);
@@ -819,19 +855,12 @@ impl BattleController {
             battle.touches(shape, at, direction, id)
         })
     }
-    /// The shapes that a query of the range asks with. 2A9AA1C, 2A9AB60: that of a box takes its bounds in the world,
-    /// as the body of a projectile turns it.
+    /// The shapes that a query of the range asks with.
     pub(in crate::engine::battle) fn searched(&self, own: &Range) -> Vec<Shape> {
         let mut shapes = self.asked(own, self.range_direction(own));
         if let Some(id) = own.projectile.filter(|_| own.data.turns) {
-            let shot = self.shot(id);
-            let (c, s) = shot.facing;
-            let axes = [(c, s), (-s, c)];
             for shape in &mut shapes {
-                *shape = shape.tilted((shot.across, shot.tilt)).in_frame(Frame {
-                    axes,
-                    ..Frame::BODY
-                });
+                *shape = self.shot_bounds(id, *shape);
             }
         }
         shapes

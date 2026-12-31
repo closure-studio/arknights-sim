@@ -68,7 +68,7 @@ fn read(p: &PrefabData, v: Value) -> Result<ActionList, crate::stage::LoadError>
         )
     })
 }
-fn action(key: &str, path: &str) -> ActionList {
+pub(super) fn action(key: &str, path: &str) -> ActionList {
     read(&DATA.1, json!([node(key, path)])).unwrap()
 }
 fn snapshot(b: &B, id: crate::engine::InstanceId) -> Snapshot {

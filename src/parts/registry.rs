@@ -68,6 +68,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act46SideBattleManager", env::avalanche::read),
     ("Act55SideManager", env::trench::read),
     ("Act43SideBattleManager", env::shooting::read),
+    ("WangStoneTriggerManager", env::stone::stones),
     ("Act55SideBossManager", env::kingdom::read),
     ("Act44SideBattleManager", env::rush::read),
 ];
@@ -217,6 +218,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("RetriggerableCastSkillWithCost", skill::retrigger),
     ("CastSkillWithLimitTimes", skill::ammo),
     ("BurstCastSkill", skill::burst),
+    ("WangS3CastSkillWithLimitTimes", skill::stones),
     ("CastSkillWithSuspendable", skill::suspend),
     ("AutoCastablePassiveSkill", skill::auto_passive),
     ("PassiveSkill", skill::passive),
@@ -229,6 +231,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("NextAtkAdditionSkill", skill::addition),
     ("ReplacementSkill", skill::replace),
     ("ReplacementSkillFixed", skill::fixed),
+    ("ReplacementSkillAsAttack", skill::fixed),
 ];
 use skill::BehaviourReader::{Plain, Singles, Stages};
 pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
@@ -607,6 +610,9 @@ nodes! {
     ("CheckCharacterInIdleState", super::node::r3_w3::state::idle),
     ("PlayUnitAnimation", super::node::r3_w3::state::play),
     ("CheckCharSkillAvailable", super::node::r3_w3::state::available),
+    ("CheckTargetGridPositionRowOrColWithBB", super::node::b3::grid_axis),
+    ("AddAttractToTargetRootTile", super::node::b3::attract_to_root),
+    ("AssignTokenCardCntToBB", super::node::b3::card_count),
     ("CheckTileOptions",live::tile_options),
     ("CheckTileInRange", super::node::tile_lookup::in_range),
     ("CheckCurrentTileEnemyRouteSpecificPoint", super::node::tile_lookup::route_end),
@@ -1141,6 +1147,8 @@ nodes! {
     ("SetDisappear", set_disappear),
     ("SpShowBuff", sp_show_buff),
     ("SwitchMode", switch_mode),
+    ("SwitchSubSpineConfig", super::node::unit::switch_spine),
+    ("AssignSubSpineConfigIndexToBB", super::node::unit::assign_spine),
     ("SwitchSide", switch_side),
     ("UpdateAbilityCoolDown", super::node::unit::cooldown),
     ("InterruptAbility", super::node::unit::interrupt),
@@ -1220,11 +1228,12 @@ category! {RANGES, RangeReader, is_range, [
     ("CrossTileRange", range::cross),
     ("CrossTileRangeWithDist", range::cross_distance),
     ("GridPositionRange", range::grid),
+    ("InfiniteLineRange", range::line),
     ("LiteCircleRange", range::lite_circle),
     ("PhysicsRange", range::physics),
     ("Thorn2PolygonRange", range::polygon),
 ] unbound [
-    "ArcCircleRange", "HollowInfiniteLineRange", "InfiniteLineRange",
+    "ArcCircleRange", "HollowInfiniteLineRange",
 ]}
 
 category! {SELECTORS, SelectorReader, is_selector, [
@@ -1307,6 +1316,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("BobbTileSelector", tile::bobb),
     ("TargetRootTileSelector", tile::target_root),
     ("TileSelector", tile::tiles),
+    ("WangTileSelector", tile::stone::read),
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
     "AdvancedSelectorForSandboxV3Gather",
@@ -1325,7 +1335,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector",
     "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
     "SmdeerTileSelector", "TargetOffsetTileSelector",
-    "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector", "WangTileSelector",
+    "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector",
 ]}
 
 /// `Torappu.Battle.<class>` of the triggers.
@@ -1458,6 +1468,11 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "ProjectileToTileWithExtraActionsAbility",
         Ability(ability::tile_projectile_actions),
     ),
+    (
+        "WangVisualStoneCtrlAbility",
+        Ability(ability::stone_control),
+    ),
+    ("WangVisualStoneMarkAbility", Ability(ability::stone_mark)),
     ("SpawnTokenOnTileAbility", Ability(ability::tile_instance)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("EbnhlzS2SpawnTokenAbility", Ability(ability::charged_token)),
@@ -1954,6 +1969,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("ShpkgBurstHitBehaviour", Acts(projectile::shpkg_burst)),
     ("ShpkgRayHitBehaviour", Acts(projectile::shpkg_ray)),
     ("SelectorHitBehaviour", Acts(projectile::selects)),
+    ("WangStoneHitBehaviour", Acts(projectile::stone)),
     (
         "DistanceSelectorHitBehaviour",
         Acts(projectile::distance_hits),
@@ -1994,6 +2010,12 @@ pub(super) const SECONDARY: &[(i32, selector::PreferenceReader)] = &[
     (5, |_, _, _, _| selector::Preference::Way(selector::MELEE)),
 ];
 static TILE_FILTERS: &[TileFilter] = &[
+    // 2B31650: 30 asks SandboxCatchedAnimalManager first and leaves the tiles alone without one (2B31698); a stage
+    // that has it is refused.
+    TileFilter {
+        number: 30,
+        shorten: tile::all,
+    },
     TileFilter {
         number: 0,
         shorten: tile::all,
@@ -2091,6 +2113,10 @@ static TILE_FILTERS: &[TileFilter] = &[
         shorten: tile::enemy_with_buff,
     },
     TileFilter {
+        number: 34,
+        shorten: tile::without_own_root,
+    },
+    TileFilter {
         number: 42,
         shorten: tile::matching_keys,
     },
@@ -2151,6 +2177,7 @@ static SORTS: &[Sort] = &[
     kind(37, sort::hp_then_ep),
     kind(38, sort::ep_then_hp),
     kind(39, sort::hp_then_newest),
+    kind(40, sort::frozen_last),
     kind(41, sort::grid_order),
     kind(42, sort::block_count),
     kind(43, sort::resistable),

@@ -82,7 +82,7 @@ impl Talents {
             }
             let data = Assignment {
                 board: board.clone(),
-                family: Family::Skill,
+                family: part.family,
                 signal: Some("".into()),
                 range: reach(
                     plan.skill_range.as_deref().filter(|s| !s.is_empty()),

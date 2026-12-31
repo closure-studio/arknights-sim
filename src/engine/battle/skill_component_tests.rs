@@ -305,7 +305,10 @@ fn chant_buffs_follow_two_independent_timers_and_interrupt_cleanup() {
     cut.stop_skill(id);
     assert!(!cut.skill(id).state.chanting() && keyed(&cut, id, "start").is_empty());
     assert_eq!(keyed(&b, id, "start").len(), 1);
-    b.skill_event(id, SkillEvent::Tick(Fp::from(1)));
+    let rest = Fp::from_raw(40);
+    b.skill_event(id, SkillEvent::Tick(Fp::from(1) - rest));
+    assert!(keyed(&b, id, "main").is_empty());
+    b.skill_event(id, SkillEvent::Tick(rest));
     assert_eq!(keyed(&b, id, "main").len(), 1);
     assert_eq!(b.skill(id).state.chant[1].unwrap().remaining, Fp::from(2));
     assert!(b.skill(id).behaviours[i].0.chant().unwrap().suspend[1]);
