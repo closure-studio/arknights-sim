@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4114_harold_snow#7_SkeletonData","pathID":-2263478552747991457},
+"skeletonJSON":{"name":"char_4114_harold_snow#7.skel","pathID":-4840391998133732291},
+"hash":"k/jXN0VwhAmaBzZf9/BHrKhdt4w",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3eaaaaab",[]],
+["Skill_2_Idle","40800000",[]],
+["Skill_2_Loop","3fd55555",[["3f19999a","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

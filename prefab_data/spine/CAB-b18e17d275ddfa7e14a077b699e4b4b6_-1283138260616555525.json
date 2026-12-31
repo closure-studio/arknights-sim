@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4081_warmy_winter#4_SkeletonData","pathID":-1283138260616555525},
+"skeletonJSON":{"name":"char_4081_warmy_winter#4.skel","pathID":-7463232001152281469},
+"hash":"/ipnYLEBd3NQp77R/PMdugGpfos",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill_1","3fcccccd",[["3ecccccd","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3f000000",[]],
+["Skill_2_Idle","402aaaab",[]],
+["Skill_2_Loop","40200000",[["3e4ccccd","OnAttack"]]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

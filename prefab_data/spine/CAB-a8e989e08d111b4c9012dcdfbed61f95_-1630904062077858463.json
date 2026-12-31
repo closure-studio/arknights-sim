@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_489_serum_epoque#31_SkeletonData","pathID":-1630904062077858463},
+"skeletonJSON":{"name":"char_489_serum_epoque#31.skel","pathID":-4224138319230088223},
+"hash":"cSHAXbc9fxkae1NL4oOwy+Fl14A",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa22222",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_Begin","3e888889",[]],
+["Skill_End","3e888889",[]],
+["Skill_Idle","3faaaaab",[]],
+["Skill_Loop","3f9dddde",[["3f3bbbbc","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

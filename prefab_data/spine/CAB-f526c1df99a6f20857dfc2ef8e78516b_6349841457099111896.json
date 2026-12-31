@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4066_highmo_epoque#45_SkeletonData","pathID":6349841457099111896},
+"skeletonJSON":{"name":"char_4066_highmo_epoque#45.skel","pathID":-969204149601283695},
+"hash":"cWAjEgI8BSHrZjqB0RDvgR7xeDQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill_1","3fa66666",[["3f000000","OnAttack"]]],
+["Skill_2_Attack","3fa66666",[["3eaaaaab","OnAttack"]]],
+["Skill_2_Begin","3eaaaaab",[]],
+["Skill_2_End","3f2aaaab",[]],
+["Skill_2_Idle","40000000",[]],
+["Start","3f800000",[["3e6eeeef","OnStart"]]]
+]
+}

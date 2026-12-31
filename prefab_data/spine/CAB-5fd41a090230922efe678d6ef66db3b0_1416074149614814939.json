@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_172_svrash_ambienceSynesthesia#4_SkeletonData","pathID":1416074149614814939},
+"skeletonJSON":{"name":"char_172_svrash_ambienceSynesthesia#4.skel","pathID":-5465298433944111652},
+"hash":"TtiOXu6OaRTkwSt+An0MYXtvrNE",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f000000","OnAttack"]]],
+["Combat","3faaaaab",[["3f3bbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill","3faaaaab",[["3eddddde","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

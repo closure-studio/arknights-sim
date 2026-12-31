@@ -1,0 +1,14 @@
+{
+"skeletonDataAsset":{"name":"char_130_doberm_epoque#7_SkeletonData","pathID":-233062468095812255},
+"skeletonJSON":{"name":"char_130_doberm_epoque#7.skel","pathID":5824639706840584324},
+"hash":"zbt86J9phrSN8R/s/1brJjy5hEM",
+"version":"3.8.99",
+"animations":[
+["Attack","3fd55555",[["3f000000","OnAttack"]]],
+["Attack_Down","3fd55555",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["00000000","OnStart"],["3e088889","OnStart"]]]
+]
+}

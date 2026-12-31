@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4040_rockr_lxh#1_SkeletonData","pathID":4627530202215323643},
+"skeletonJSON":{"name":"char_4040_rockr_lxh#1.skel","pathID":-873883763744025323},
+"hash":"8wZHUJPMmgNX77Vgm2bnO1/3tSc",
+"version":"3.8.99",
+"animations":[
+["Attack","3fa66666",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41200000",[]],
+["Skill_Begin","3f000000",[]],
+["Skill_End","3f800000",[]],
+["Skill_Idle","3faaaaab",[]],
+["Skill_Loop","3fa66666",[["3f000000","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

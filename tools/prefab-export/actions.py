@@ -30,7 +30,7 @@ def referenced(root, data, holder):
     files += [data / 'buff_table.json', *data.glob('battle/**/*.json'), *data.glob('levels/**/*.json')]
     words = set()
     for file in files:
-        words.update(re.findall(rb'"([\w-][\w.\[\]& -]*)"', file.read_bytes()))
+        words.update(re.findall(rb'"([\w-][\w.\[\]&# -]*)"', file.read_bytes()))
     return {key for key in map(bytes.decode, words) if prefab(key) in holder}
 
 
@@ -49,7 +49,8 @@ def routing(root, manifest):
         if fnv1a64(data) != row['fnv1a64']:
             raise ValueError(f'{key}: prefab digest differs from the manifest')
         for _, name, values in json.loads(data):
-            if name == 'Torappu.Battle.CharacterSkinHooker':
+            # The index verifies literal keys. An alternate skin may redirect the same key only when equipped.
+            if name == 'Torappu.Battle.CharacterSkinHooker' and not (kind == 'skin' and '#' in key):
                 pairs = values[fields[name].index('_replaceEffectPairs')]
                 replaced.update(old for old, new in pairs if old != new)
             elif name == 'Torappu.Battle.EmptyAnimator':

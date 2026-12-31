@@ -1,0 +1,17 @@
+{
+"skeletonDataAsset":{"name":"char_4146_nymph_epoque#42_SkeletonData","pathID":-8910853348888259456},
+"skeletonJSON":{"name":"char_4146_nymph_epoque#42.skel","pathID":-1468881711891914406},
+"hash":"nfKcwXTBXqwomDSc+2io6/Dglhw",
+"version":"3.8.99",
+"animations":[
+["Attack","3fcccccd",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3fd55555",[]],
+["Skill_2","3f8ccccd",[["3e888889","OnAttack"],["3eeeeeef","OnAttack"]]],
+["Skill_3_Attack","3fcccccd",[["3f088889","OnAttack"]]],
+["Skill_3_Begin","3e888889",[]],
+["Skill_3_End","3e2aaaab",[]],
+["Skill_3_Idle","3fd55555",[]],
+["Start","3f800000",[["3f000000","OnStart"]]]
+]
+}

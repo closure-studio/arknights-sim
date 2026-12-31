@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_366_acdrop_whirlwind#4_SkeletonData","pathID":4383661336327442203},
+"skeletonJSON":{"name":"char_366_acdrop_whirlwind#4.skel","pathID":-5578534745359671392},
+"hash":"C0ZyQgeOrxJ2OFaT72Omx3bxL+U",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40555555",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

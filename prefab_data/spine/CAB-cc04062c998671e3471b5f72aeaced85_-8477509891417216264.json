@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_201_moeshd_kfc#1_SkeletonData","pathID":-8477509891417216264},
+"skeletonJSON":{"name":"char_201_moeshd_kfc#1.skel","pathID":5967393133983617708},
+"hash":"szuN1o16R2H3VpHfUG7yarihgoQ",
+"version":"3.8.99",
+"animations":[
+["Attack","3faaaaab",[["3f4ccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f555555",[["3e4ccccd","OnStart"]]]
+]
+}

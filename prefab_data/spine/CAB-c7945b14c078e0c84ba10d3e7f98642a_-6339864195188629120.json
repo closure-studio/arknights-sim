@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_277_sqrrel_ghost#1_SkeletonData","pathID":-6339864195188629120},
+"skeletonJSON":{"name":"char_277_sqrrel_ghost#1.skel","pathID":-3745747365235951726},
+"hash":"PcdnZQbjue76LeWb5olEnf8l6co",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3e2aaaab",[]],
+["Attack_End","3e2aaaab",[]],
+["Attack_Loop","3f555555",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40d55555",[]],
+["Skill_Right","3faaaaab",[["3f19999a","OnAttack"]]],
+["Skill_Up","3faaaaab",[["3f19999a","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

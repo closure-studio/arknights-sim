@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_148_nearl_summer#2_SkeletonData","pathID":8901557567436797614},
+"skeletonJSON":{"name":"char_148_nearl_summer#2.skel","pathID":-5280989695289741877},
+"hash":"0Xae0ZgFJnqvweqE6Xdohz4Aaps",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41500000",[]],
+["Start","3f555555",[["3ebbbbbc","OnStart"]]]
+]
+}

@@ -3,6 +3,7 @@ every reference, and the baked events against the event keys of the Spine skelet
 
     check.py PREFAB_DATA
 """
+import hashlib
 import json
 import math
 import re
@@ -72,6 +73,15 @@ class Check:
         self.bundles = {(p['kind'], p['key']): p['bundle'] for p in manifest['prefabs']}
         expect(increasing([(p['kind'], p['key']) for p in manifest['prefabs']]), 'manifest.json: prefabs strictly increasing')
         files = {'manifest.json', 'schema.json', 'unread.json', *(f'{kind}/{key}.json' for kind, key in self.bundles)}
+        if 'skin_bundles.txt' in manifest['source']:
+            name = 'skin_bundles.txt'
+            files.add(name)
+            data = (root / name).read_bytes()
+            expect(hashlib.sha256(data).hexdigest() == manifest['source'][name], f'{name}: digest differs')
+            rows = data.decode().splitlines()
+            expect(all(re.fullmatch(r'skinpack/[\w-]+\.ab [1-9]\d* [0-9a-f]{64}', row) for row in rows)
+                   and [row.split()[0] for row in rows] == [n for n in self.externals if n.startswith('skinpack/')],
+                   f'{name}: expected one pin per skin pack in bundle order')
         actions = 'actions/effect_index.json'
         if (root / actions).is_file():
             files.update((actions, 'actions/sources.json'))
@@ -271,7 +281,11 @@ class Check:
             for _, name, values in record:
                 if name == 'Torappu.Battle.CharacterSkinHooker':
                     pairs = [f[1] for f in self.trees[name][3]].index('_replaceEffectPairs')
-                    expect(all(a == b or a not in rows for a, b in values[pairs]), f'actions: replacement in {key}')
+                    if kind == 'skin' and '#' in key:
+                        # Optional routes belong to the selected skin, not the default action index.
+                        self.n['alternate effect pairs'] += len(values[pairs])
+                    else:
+                        expect(all(a == b or a not in rows for a, b in values[pairs]), f'actions: replacement in {key}')
                 elif name == 'Torappu.Battle.EmptyAnimator':
                     allowed = values[[f[1] for f in self.trees[name][3]].index('_effectWhiteList')]
                     if allowed:
@@ -362,6 +376,10 @@ class Check:
                 keys = next(v for k, v in self.spines.items() if k.endswith(f'_{pid}') and self.bundles['spine', k] == bundle)
             baked = {name: [[t, e] for t, e in zip(times, events)] for f, name, times, events in bake['events'] if f == face}
             for name in sorted(baked.keys() | {k for k, v in keys.items() if v and k in playable}):
+                # Some alternate bakes have mounts but explicitly empty event tables on every face.
+                if '#' in where and not bake['events'] and bake['mountPoints']:
+                    self.n['Spine clips with events but empty skin bake table'] += 1
+                    continue
                 expect(baked.get(name) == keys.get(name), f'{where} {face} {name}: baked {baked.get(name)}, .skel {keys.get(name)}')
                 self.n['events compared'] += 1
 

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_451_robin_epoque#13_SkeletonData","pathID":5146611465095107145},
+"skeletonJSON":{"name":"char_451_robin_epoque#13.skel","pathID":5679952194453226367},
+"hash":"yhY2S7pqio9Zngys05FDZdFrk6E",
+"version":"3.8.99",
+"animations":[
+["Attack","3f6eeeef",[["3e888889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40aaaaab",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

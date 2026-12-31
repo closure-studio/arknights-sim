@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_459_tachak_rainbow6#1_SkeletonData","pathID":3357291152800973333},
+"skeletonJSON":{"name":"char_459_tachak_rainbow6#1.skel","pathID":-6029634753388433107},
+"hash":"dgwu0qTHR6haXA8ljUzVDCOAE4k",
+"version":"3.8.99",
+"animations":[
+["Attack_A","3f666666",[["3eaaaaab","OnAttack"]]],
+["Attack_B","3f666666",[["3eaaaaab","OnAttack"]]],
+["Attack_C","3f666666",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41000000",[]],
+["Skill","40177777",[["3f5dddde","OnAttack"]]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}

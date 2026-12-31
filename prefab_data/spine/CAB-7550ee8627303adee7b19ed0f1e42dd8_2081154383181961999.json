@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_136_hsguma_summer#16_SkeletonData","pathID":2081154383181961999},
+"skeletonJSON":{"name":"char_136_hsguma_summer#16.skel","pathID":-3264308248363427186},
+"hash":"fhZWO8+Y07Co9BPs0SRmjjx3i80",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3eaaaaab",[]],
+["Skill_Begin","3f444444",[["3eaaaaab","OnAttack"]]],
+["Skill_End","3ecccccd",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

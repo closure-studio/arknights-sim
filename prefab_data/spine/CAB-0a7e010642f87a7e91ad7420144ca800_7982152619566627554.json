@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_242_otter_ghost#1_SkeletonData","pathID":7982152619566627554},
+"skeletonJSON":{"name":"char_242_otter_ghost#1.skel","pathID":8629878514997037246},
+"hash":"anVFsgusP9Nz/j0GEn8/FurfdFk",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","41000000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

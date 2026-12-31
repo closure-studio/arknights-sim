@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"token_10014_bstalk_crab_snow#4_SkeletonData","pathID":2548101745194900729},
+"skeletonJSON":{"name":"token_10014_bstalk_crab_snow#4.skel","pathID":244513253011328579},
+"hash":"Tzm9A4ZUmamzKPe0axWS7bIiZOU",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["P_Die","3f800000",[]],
+["P_Idle","40155555",[]],
+["Y_Attack","3f2aaaab",[["3ebbbbbc","OnAttack"]]],
+["Y_Die","3ffbbbbc",[]],
+["Y_Idle","3f800000",[]],
+["Y_Start","3f4ccccd",[]],
+["Y_stun","3fc00000",[]]
+]
+}

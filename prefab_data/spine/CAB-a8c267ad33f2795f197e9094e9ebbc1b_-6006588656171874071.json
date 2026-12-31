@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_4000_jnight_boc#7_SkeletonData","pathID":-6006588656171874071},
+"skeletonJSON":{"name":"char_4000_jnight_boc#7.skel","pathID":-1263728904298042142},
+"hash":"gzKgJLoxCNSkJhj7BA98jQSzR9M",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3e6eeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f2aaaab",[]],
+["Start","3f800000",[["3eaaaaab","OnStart"]]]
+]
+}
