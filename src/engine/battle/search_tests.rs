@@ -823,6 +823,42 @@ fn stack_filter_resets_per_selector_not_on_board_assignment() {
     fork.reset_selector(&select, &opts, None);
     assert_eq!(count(&fork, &select), 0);
 }
+/// CheckBuffs 2B42C3C, first with the trigger of the second skill of enemy_1603_hlystp.
+#[test]
+fn b1_buff_trigger_asks_for_none_any_or_all_of_its_buffs() {
+    let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);
+    let mark = |b: &mut BattleController, key: &str| {
+        let buff = crate::engine::Buff {
+            key: key.into(),
+            lifetime: None,
+            modifiers: vec![],
+            flags: vec![],
+        };
+        b.add_buff(id, None, buff).unwrap().unwrap()
+    };
+    let (path, key) = (5963825689503270465, "enemy_hlystp[s2_can_trigger]");
+    let shipped = triggers(&mut b, id, |data| {
+        crate::stage::prefab::shipped::shipped_trigger("enemy/enemy_1603_hlystp", path, data)
+    });
+    assert!(!b.search_trigger(&shipped, true));
+    mark(&mut b, key);
+    assert!(b.search_trigger(&shipped, false));
+    assert!(b.trigger_contains(&shipped, (99., 99.)) && b.trigger_target(&shipped).is_none());
+    let mut says = |check: &str, keys: &[&str]| {
+        let raw = json!({"_checkType": check, "_buffKeys": keys});
+        let own = triggers(&mut b, id, |data| {
+            trigger(data, "BuffTrigger", raw, None, vec![])
+        });
+        b.search_trigger(&own, false)
+    };
+    let answers = |says: &mut dyn FnMut(&str, &[&str]) -> bool, keys: &[&str]| {
+        ["No", "Any", "All"].map(|check| says(check, keys))
+    };
+    assert_eq!(answers(&mut says, &[]), [true, false, true]);
+    assert_eq!(answers(&mut says, &[key]), [false, true, true]);
+    assert_eq!(answers(&mut says, &[key, "absent"]), [false, true, false]);
+    assert_eq!(answers(&mut says, &["absent"]), [true, false, false]);
+}
 #[test]
 fn hp_ratio_locks_on_its_second_comparison_until_reset() {
     let (mut b, id, _) = field([(5., 4.), (5., 3.5)]);

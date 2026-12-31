@@ -37,13 +37,6 @@ fn set_speed(b: &mut BattleController, id: InstanceId, speed: Fp) {
 }
 
 /// DoCollisionSpeedLoss 2BB64B8 with _UpdateMoveVelocity 2BB6740: it has met something with `force`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "31697BC and 316B6D4: the nodes of act44side call it"
-    )
-)]
 pub(crate) fn lose_speed(b: &mut BattleController, id: InstanceId, force: i32) {
     let class = Arc::clone(&b.enemy(id).steering.class);
     let Some(own) = class.marbles() else {

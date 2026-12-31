@@ -14,6 +14,7 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
 pub(crate) mod gift;
+pub(crate) mod kingdom;
 pub(crate) mod lease;
 pub(crate) mod snow;
 
