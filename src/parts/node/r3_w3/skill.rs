@@ -13,6 +13,7 @@ enum Skill {
     Restart(bool),
     Spare,
     Remaining(String),
+    Maximum(String, bool),
 }
 #[derive(Debug)]
 struct OnSkill(Target, Skill);
@@ -45,6 +46,16 @@ pub(in crate::parts) fn remaining(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> N
     Ok(Box::new(OnSkill(
         target(o, "_targetType")?,
         Skill::Remaining(o.string("_blackboardKey")?.into()),
+    )))
+}
+
+pub(in crate::parts) fn maximum(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnSkill(
+        target(o, "_targetType")?,
+        Skill::Maximum(
+            o.string("_blackboardKey")?.into(),
+            o.bool("originalMaxCount")?,
+        ),
     )))
 }
 
@@ -105,14 +116,19 @@ impl ActionNode for OnSkill {
                 true
             }
             // 31A7EB0: a missing progress source and a missing skill are distinct.
-            Skill::Remaining(key) => {
+            Skill::Remaining(key) | Skill::Maximum(key, _) => {
                 let Some(ammo) = b.skill(id).state.own.find::<Ammunition>() else {
                     return false;
                 };
                 if key.is_empty() || board.is_none() {
                     return false;
                 }
-                b.write(board, key, Value::Number(ammo.remaining(b) as f32));
+                let count = match self.1 {
+                    // 31A93C0
+                    Skill::Maximum(_, original) => ammo.maximum(b, original),
+                    _ => ammo.remaining(b),
+                };
+                b.write(board, key, Value::Number(count as f32));
                 true
             }
             // 3259940: recharge from snapshot.source, then call CastSkill.UseSkill directly.

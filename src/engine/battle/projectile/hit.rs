@@ -44,13 +44,16 @@ impl BattleController {
 
     /// OnHitTarget 29EBD24.
     pub(crate) fn common_shot_hit(&mut self, id: InstanceId, target: InstanceId) {
+        self.dispatch_shot_hit(id, target, true);
+    }
+    pub(crate) fn dispatch_shot_hit(&mut self, id: InstanceId, target: InstanceId, notify: bool) {
         self.remember_hit(id, target);
         self.each_part(id, |battle, class, me| class.hit(battle, me, target));
         // 29EBE04, 29EC288.
         if self.shot(id).only_graphic {
             return;
         }
-        if let Some(source) = self.shot_source(id) {
+        if let Some(source) = self.shot_source(id).filter(|_| notify) {
             let given = Layer {
                 projectile: Some(ObjectPtr::new(self, id)),
                 target: Some(ObjectPtr::new(self, target)),
@@ -101,7 +104,7 @@ impl BattleController {
             .is_some_and(|&(_, until)| until < Fp::from(0) || until > self.fixed_play_time())
     }
     /// UpdateAlreadyHit 29EBFC0.
-    fn remember_hit(&mut self, id: InstanceId, target: InstanceId) {
+    pub(crate) fn remember_hit(&mut self, id: InstanceId, target: InstanceId) {
         let own = ObjectPtr::new(self, target);
         let now = self.fixed_play_time();
         let shot = self.shot_mut(id);

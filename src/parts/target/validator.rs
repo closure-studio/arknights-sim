@@ -29,6 +29,29 @@ fn options(f: &mut dyn Fields, class: Arc<dyn ValidatorClass>) -> Result<Validat
     })
 }
 
+/// SelfValidator 2B53230 bypasses TargetValidator.Validate.
+#[derive(Debug)]
+struct SelfOnly;
+
+impl ValidatorClass for SelfOnly {
+    fn uses_options(&self) -> bool {
+        false
+    }
+    fn check(
+        &self,
+        _: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        owner == Some(id)
+    }
+}
+
+pub(in crate::parts) fn self_only(f: &mut dyn Fields) -> Result<Validator> {
+    options(f, Arc::new(SelfOnly))
+}
+
 #[derive(Debug)]
 struct FilterBuff {
     keys: Vec<String>,

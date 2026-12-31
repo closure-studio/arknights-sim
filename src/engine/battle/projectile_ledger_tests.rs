@@ -333,6 +333,45 @@ fn a_birth_runs_its_list_before_the_source_and_the_parts_hear() {
 
 /// ActionController.OnHitTarget 29EC244 with its four switches, and 29EEDE8 for a miss.
 #[test]
+fn electric_laser_links_once_then_dispatches_without_a_source_hit() {
+    let mut shipped = Shipped::open();
+    for (key, immediate) in [
+        ("projectile_chr_electric_shock", false),
+        ("projectile_enemy_mpprme_ray", true),
+    ] {
+        if immediate {
+            // Isolate the class from the ray's unsupported tracking and periodic box resize.
+            for part in ["HarpoonMovement", "LaserHitBehaviour"] {
+                shipped.drop(crate::stage::AssetKind::Projectile, key, part);
+            }
+        }
+        let real = shipped.projectile(key).unwrap();
+        let log = Log::default();
+        let mut data = made(key, piercing(9.), vec![Spy::quiet(&log)]);
+        data.class = real.class.clone();
+        data.base = real.base.clone();
+        let shot = Arc::new(data);
+        let (mut b, a, [one, two, _]) = field(shot.clone());
+        let own = owner(&b);
+        let hears = log.clone();
+        does(&mut b, own, BuffEvent::ProjectileHitTarget, move |_, _| {
+            hears.say("source".into());
+        });
+        let id = fire(&mut b, &a, &shot, one);
+        tells(&mut b, id, &log);
+        log.take();
+        assert_eq!(b.shot(id).limit, 128);
+        assert!(b.hit_with(id, one, false));
+        assert_eq!(class::Link::own(&b, id).attached, !immediate);
+        assert_eq!(log.take(), if immediate { "hit HIT" } else { "" });
+        assert!(b.hit_with(id, two, false));
+        assert_eq!(log.take(), "hit HIT");
+        assert_eq!(b.hit_with(id, two, false), immediate);
+        assert_eq!(log.take(), if immediate { "hit HIT" } else { "" });
+    }
+}
+
+#[test]
 fn a_hit_tells_its_source_and_then_gives_buffs_before_its_list_runs() {
     let log = Log::default();
     let given = |b: &mut BattleController, a: &AbilityRef, log: &Log| {

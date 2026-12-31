@@ -249,9 +249,13 @@ struct Waiting {
     ticks: u32,
     /// m_invalidTarget: they are within and not taken.
     refused: Vec<ObjectPtr>,
+    valid: Vec<InstanceId>,
     checks: Checks,
 }
 impl AuraHit {
+    pub(super) fn occupied(b: &BattleController, me: PartRef) -> bool {
+        !b.shot_part::<Waiting>(me).valid.is_empty()
+    }
     fn options(b: &BattleController, me: PartRef) -> &TargetOptions {
         let own = &b.shot_part::<Waiting>(me).options;
         own.as_ref().expect("Init has bound it")
@@ -275,6 +279,11 @@ impl AuraHit {
         if !takes {
             return false;
         }
+        // 2E982C8: validTargets is a set, independent of the hit history.
+        let valid = &mut b.shot_part_mut::<Waiting>(me).valid;
+        if !valid.contains(&target) {
+            valid.push(target);
+        }
         if self.harmless {
             b.scale_damage(id, Fp::from(0), Scaling::default());
         }
@@ -285,9 +294,9 @@ impl AuraHit {
     fn leave(b: &mut BattleController, me: PartRef, id: InstanceId) {
         if !b.shot(me.projectile).stopped {
             let ptr = ObjectPtr::new(b, id);
-            b.shot_part_mut::<Waiting>(me)
-                .refused
-                .retain(|own| *own != ptr);
+            let own = b.shot_part_mut::<Waiting>(me);
+            own.valid.retain(|&target| target != id);
+            own.refused.retain(|own| *own != ptr);
             b.hit_target_left(me.projectile, id);
         }
     }
@@ -349,7 +358,9 @@ impl ProjectilePart for AuraHit {
     /// 2E994DC: nobody leaves it after its end.
     fn stopped(&self, b: &mut BattleController, me: PartRef) {
         b.clear_part(me);
-        b.shot_part_mut::<Waiting>(me).refused.clear();
+        let own = b.shot_part_mut::<Waiting>(me);
+        own.valid.clear();
+        own.refused.clear();
     }
     fn colliders(&self, b: &BattleController, me: PartRef) -> Vec<Shape> {
         self.around

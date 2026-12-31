@@ -426,6 +426,15 @@ pub(in crate::parts) fn pulls(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
         forces: r.pull_forces()?,
     }))
 }
+pub(in crate::parts) fn laser_projectile(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(super::class::Laser {
+        base: link(r)?,
+        unlimited: r.truth("_unlimitedAlreadyHit")?,
+        ignore_dead: r.truth("_ignoreTargetDead")?,
+        immediate: r.truth("_hitIgnoreAttached")?,
+    }))
+}
+
 pub(in crate::parts) fn lasso(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
     Ok(Arc::new(Lasso {
         base: link(r)?,
@@ -525,6 +534,13 @@ pub(in crate::parts) fn orbit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
         moving: moving.then_some(radius),
     };
     r.movement(orbit)
+}
+
+pub(in crate::parts) fn slowdown(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::movement::orbit::SlowDown {
+        factor: 1. - r.real("_slowDownRatio")?,
+        limit: r.real("_MaxRotateAngle")?,
+    }))
 }
 
 pub(in crate::parts) fn cooldown_hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {

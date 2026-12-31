@@ -21,6 +21,53 @@ const BLACKLIST: [&str; 4] = ["tile_start", "tile_end", "tile_telin", "tile_telo
 /// ALL: it leaves the tiles as they are (2B2EA14).
 pub(in crate::parts) fn all(_: &mut BattleController, _: &SelectorRef, _: &mut Vec<GridPosition>) {}
 
+/// 2B30298 / 2B383A0: front, back, left, right; sort before trimming.
+pub(in crate::parts) fn cardinal_neighbours(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let Some(id) = selector.owner.lock(b) else {
+        tiles.clear();
+        return;
+    };
+    let root = b.grid(id);
+    let facing = b.unit(id).direction as usize;
+    let mut slots = [None; 4];
+    if facing < 4 {
+        for (slot, turn) in slots.iter_mut().zip([0, 2, 3, 1]) {
+            let (row, col) = crate::stage::map::FOUR[(facing + turn) % 4];
+            let at = GridPosition {
+                row: root.row + row,
+                col: root.col + col,
+            };
+            if tiles.contains(&at)
+                && b.bottom(at)
+                    .is_none_or(|who| b.unit_key(who) == b.unit_key(id))
+            {
+                *slot = Some(at);
+            }
+        }
+    }
+    tiles.clear();
+    tiles.extend(slots.into_iter().flatten());
+    // 2B3FE1C / 99EF09C / 674F9C4: swap only for a positive whole-second difference.
+    for end in (1..tiles.len()).rev() {
+        for i in 0..end {
+            let swap = match (b.bottom(tiles[i]), b.bottom(tiles[i + 1])) {
+                (None, _) => false,
+                (Some(_), None) => true,
+                (Some(a), Some(c)) => (b.unit(a).created - b.unit(c).created).as_int() > 0,
+            };
+            if swap {
+                tiles.swap(i, i + 1);
+            }
+        }
+    }
+    tiles.truncate(selector.given.most);
+}
+
 #[derive(Clone, Debug)]
 struct EnemyBuff(String);
 
