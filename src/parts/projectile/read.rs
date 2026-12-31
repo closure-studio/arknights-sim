@@ -31,9 +31,8 @@ pub(crate) trait ShotRow: Fields {
     fn unset(&self, topic: Topic, names: &[&'static str]);
     /// As many numbers as there are `axes`.
     fn vector(&self, name: &'static str, axes: &[&'static str]) -> Result<Vec<f32>>;
-    /// Of the colliders that turn with the body: whether one of them reaches beside its y axis, or None if no turn
-    /// changes any of them.
-    fn turned(&self) -> Result<Option<bool>>;
+    /// Whether a turn of the body changes what one of its colliders covers.
+    fn turned(&self) -> Result<bool>;
     /// Whether a part searches with colliders that turn with the body.
     fn searches_on_body(&self) -> bool;
     /// Whether its body is an object of its own that has colliders.
@@ -188,22 +187,14 @@ impl Row<'_> {
         );
         let exact = self.truth("_exactMatchCameraForward")?;
         let rotates = self.truth("_rotateToTarget")?;
-        let turned = match rotates {
-            true => self.turned()?,
-            false => None,
-        };
         let turn = match (flat, upright) {
             (true, _) => Turn::Flat,
             (_, true) => Turn::Rising,
+            _ if exact => Turn::Exact,
             _ => Turn::Camera,
         };
-        // Such a body also turns about its flight, to a camera that is no part of a battle here.
-        let known = turn != Turn::Camera || turned.is_none_or(|beside| !beside && !exact);
-        let rule =
-            Projectiles("require 1, or circles in the line of flight: no camera is modelled");
-        self.check(known, "_freezeRotationXY", rule);
-        let searches = rotates && turn != Turn::Camera && self.searches_on_body();
-        Ok((turned.is_some() || searches).then_some(turn))
+        let turns = rotates && (self.turned()? || self.searches_on_body());
+        Ok(turns.then_some(turn))
     }
     fn wave(&mut self) -> Result<Wave> {
         let mut board = Blackboard::default();
@@ -592,7 +583,7 @@ pub(in crate::parts) fn orbit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
         Projectiles("require world position for a moving orbit"),
     );
     r.check(
-        r.turned()?.is_none(),
+        !r.turned()?,
         "_bodyTransform",
         Projectiles("require centered circles: orbit rotates the transform"),
     );
@@ -738,7 +729,7 @@ pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
     // All shipped sectors fly in a direction without consulting RangeDB (2EF27D8, 2EF2EAC).
     r.flags(Projectiles, &[("_moveType", 4), ("_withinAbilityRange", 0)]);
     r.check(
-        r.turned()?.is_none(),
+        !r.turned()?,
         "_bodyTransform",
         Projectiles("require centered circles: the sector rotates the root"),
     );

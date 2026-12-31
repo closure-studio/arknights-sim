@@ -405,8 +405,9 @@ impl BattleController {
     /// Enemy.OnBorn 2B87550: MoveController.OnStart follows OnLocate.
     pub(crate) fn start_enemy_movement(&mut self, id: InstanceId) {
         // 29D3AE0 → 2B7BF40 reads FOOT here, not when the route is assigned.
-        let sole = if let Some(soles) = self.enemy(id).prefab.soles {
-            soles[usize::from(self.unit(id).pose().left)]
+        let unit = self.unit(id);
+        let sole = if let Some(sole) = self.enemy(id).prefab.soles.get(unit.spine) {
+            sole[usize::from(unit.pose().left)]
         } else {
             let Ok([x, y, _]) = self.mount_local(id, crate::entity::MountKind(0)) else {
                 return;

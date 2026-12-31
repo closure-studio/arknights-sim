@@ -144,22 +144,7 @@ fn dynamic_ability_resolves_its_own_components_and_templates() {
     let record = Log::load(|log| p.dynamic_record(log, key)).unwrap();
     let row = shipped
         .reads(&[record], &board, |_, user, templates| {
-            let mut combat = p.combat(
-                user.log,
-                "enemy_1002_nsabr",
-                None,
-                |_| {
-                    (
-                        Arc::default(),
-                        crate::engine::RangeOptions {
-                            id: None,
-                            radius: -1.,
-                        },
-                    )
-                },
-                None,
-                vec![],
-            )?;
+            let mut combat = Shipped::combat("enemy_1002_nsabr");
             p.dynamic(user, &board, false, &mut combat, templates)
         })
         .unwrap();
@@ -195,7 +180,7 @@ pub(crate) struct ShippedAbility {
 }
 
 impl Shipped {
-    fn record(&self, key: &str) -> &str {
+    pub(crate) fn record(&self, key: &str) -> &str {
         self.prefabs
             .asset_record(AssetKind::Projectile, key)
             .unwrap()
@@ -2509,7 +2494,7 @@ fn an_offset_is_refused_only_if_a_collider_moves_with_it() {
 
 /// Its circle lies beside the body, so which way that turns about the flight would matter.
 #[test]
-fn a_body_that_turns_to_the_camera_is_refused_only_beside_its_axis() {
+fn a_body_turns_to_the_camera_if_that_moves_a_collider() {
     let mut own = Shipped::open();
     let key = "projectile_portlexi";
     silence(&mut own, key);
@@ -2529,8 +2514,14 @@ fn a_body_that_turns_to_the_camera_is_refused_only_beside_its_axis() {
     own.set(SHOT, key, circle, json!(["00000000", "3f000000"]));
     assert!(turns(&own).contains("turns: Some(Camera)"));
     own.set(SHOT, key, circle, json!(["3f000000", "00000000"]));
-    let (path, _) = refused(own.projectile(key));
-    assert!(path.ends_with("_freezeRotationXY"), "{path}");
+    assert!(turns(&own).contains("turns: Some(Camera)"));
+    own.set(
+        SHOT,
+        key,
+        ("AdvancedMovement", "_exactMatchCameraForward"),
+        json!(1),
+    );
+    assert!(turns(&own).contains("turns: Some(Exact)"));
     for (field, turn) in [
         ("_freezeRotationZ", "Rising"),
         ("_freezeRotationXY", "Flat"),

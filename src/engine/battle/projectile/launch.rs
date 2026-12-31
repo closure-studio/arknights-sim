@@ -214,7 +214,7 @@ impl BattleController {
                 hits: Vec::new(),
                 position: [x, y, z].map(round4),
                 facing: (1., 0.),
-                across: 1.,
+                across: (1., 0.),
                 tilt: 1.,
                 host,
                 parts,
