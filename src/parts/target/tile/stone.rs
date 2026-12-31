@@ -62,7 +62,8 @@ impl Config {
             if !b.on_map(around) {
                 return None;
             }
-            (around, b.selector_position(s)?)
+            // 2B4049C: mapPosition of that cell.
+            (around, around.center())
         };
         b.selector_mut(s).own.get_mut::<Places>().around = Some(around);
         Some(center)
@@ -118,9 +119,9 @@ mod tests {
     const fn at(row: i32, col: i32) -> GridPosition {
         GridPosition { row, col }
     }
-    /// 2B407E0 on main_01-01. 望 stands on (4, 5), faces down and reaches the columns 4 to 6 of the rows 4 to 1.
+    /// 2B407E0 on main_01-01. Beside (3, 3) are a road to the right, one to the left, a wall above and one below.
     #[test]
-    fn a_stone_comes_to_the_right_first_and_to_an_enemy_before() {
+    fn a_stone_comes_to_the_ground_first_and_to_an_enemy_before() {
         let (mut b, id, _) = deploy("char_2027_wang", 1);
         for _ in 0..45 {
             b.on_tick(|_, _| {});
@@ -129,22 +130,21 @@ mod tests {
         let mark = b.ability(&ctrl).children[0].0.clone();
         let s = b.ability(&mark).selector.clone().unwrap();
         let board = b.ability(&mark).board.clone();
-        for (key, value) in [("row", 3.), ("col", 5.)] {
-            b.write(Some(&board), key, BlackboardValue::Number(value));
-        }
-        let effects = b.ability_effects(&mark);
-        b.cast_on_tile(&mark, at(3, 5), &effects);
+        let around = |b: &mut BattleController, at: GridPosition| {
+            for (key, value) in [("row", at.row), ("col", at.col)] {
+                b.write(Some(&board), key, BlackboardValue::Number(value as f32));
+            }
+        };
+        around(&mut b, at(3, 3));
         let mut visited = b.clone();
-        let mut order = Vec::new();
-        while let [cell] = b.find_tiles(&s)[..] {
-            order.push(cell);
-            b.cast_on_tile(&mark, cell, &effects);
+        for cell in [at(3, 4), at(3, 2), at(4, 3), at(2, 3)] {
+            assert_eq!(b.find_tiles(&s), [cell]);
+            assert!(b.mark_stone(1, cell, &mark));
         }
-        order[1..3].sort_unstable_by_key(|at| at.row);
-        order[3..5].sort_unstable_by_key(|at| at.row);
-        // Then none: a wall also needs the advanced mask, which those of this level lack.
-        assert_eq!(order, [at(3, 6), at(1, 5), at(2, 5), at(3, 4), at(4, 4)]);
-        assert!(b.tile(at(4, 6)).highland && b.stone_markable(at(4, 6)));
+        assert!(b.find_tiles(&s).is_empty());
+        // 望 stands above (3, 5).
+        around(&mut b, at(3, 5));
+        assert_eq!(b.find_tiles(&s), [at(3, 6)]);
 
         let b = &mut visited;
         while b.enemies().next().is_none() {
@@ -152,15 +152,15 @@ mod tests {
             b.on_tick(|_, _| {});
         }
         let enemy = b.enemies().next().unwrap().0;
-        b.force_position(enemy, (4., 3.));
+        b.force_position(enemy, (2., 3.));
         b.on_tick(|_, _| {});
-        assert_eq!(b.find_tiles(&s), [at(3, 4)]);
+        assert_eq!(b.find_tiles(&s), [at(3, 2)]);
         // 2B40228: as many stones as she may have stand already.
         b.selector_mut(&s).own.get_mut::<Places>().most = 0;
         assert!(b.find_tiles(&s).is_empty());
         b.selector_mut(&s).own.get_mut::<Places>().most = 1;
-        assert_eq!(b.find_tiles(&s), [at(3, 4)]);
-        b.write(Some(&board), "row", BlackboardValue::Number(9.));
+        assert_eq!(b.find_tiles(&s), [at(3, 2)]);
+        around(b, at(9, 3));
         assert!(b.find_tiles(&s).is_empty());
     }
 }
