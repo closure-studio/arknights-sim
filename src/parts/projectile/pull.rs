@@ -839,6 +839,8 @@ impl ProjectileClass for Net {
         if let Some(target) = Self::linked(b, me) {
             let by = ObjectPtr::new(b, me);
             b.stop_pull_early(target, by);
+            // 29DF940 clears both flags with one store.
+            Self::own_mut(b, me).rests = false;
             self.pull(b, me, target, false);
         }
         false
