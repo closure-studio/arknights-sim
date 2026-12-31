@@ -527,6 +527,13 @@ pub(in crate::parts) fn orbit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>
     r.movement(orbit)
 }
 
+pub(in crate::parts) fn slowdown(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::movement::orbit::SlowDown {
+        factor: 1. - r.real("_slowDownRatio")?,
+        limit: r.real("_MaxRotateAngle")?,
+    }))
+}
+
 pub(in crate::parts) fn cooldown_hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.flags(Projectiles, &[("_exceptTraceTarget", 0)]);
     r.ignore(

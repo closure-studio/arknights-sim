@@ -23,6 +23,33 @@ fn orbit(key: &str, values: &[(&str, f32)]) -> (BattleController, InstanceId, In
 }
 
 #[test]
+fn hsgma2_only_slows_while_the_aura_has_a_valid_target() {
+    let (mut b, _, id) = orbit("projectile_chr_hsgma2_s2", &[]);
+    let aura = PartRef {
+        projectile: id,
+        index: 2,
+    };
+    let part = b.shot(id).parts[aura.index].class.clone();
+    let target = enemy(&b);
+    let mut slowed = b.clone();
+    part.touch(&mut slowed, aura, Touch::Enter(target));
+    for _ in 0..121 {
+        b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+        slowed.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+    }
+    assert!(!b.shot(id).stopped);
+    b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+    assert!(b.shot(id).stopped);
+    slowed.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+    assert!(!slowed.shot(id).stopped);
+    part.touch(&mut slowed, aura, Touch::Exit(target));
+    for _ in 0..100 {
+        slowed.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+    }
+    assert!(slowed.shot(id).stopped);
+}
+
+#[test]
 fn x68_cetsyr_moves_one_degree_without_arriving_and_stops_before_turning_when_dead() {
     let (b, owner, id) = orbit("projectile_chr_cetsyr_talent", &[("dynamic_spd", 30.)]);
     let [x, y, z] = b.tile_point(b.grid(owner));

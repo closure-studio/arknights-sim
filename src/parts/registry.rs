@@ -1569,6 +1569,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("AmiyaS2Movement", Acts(|r| projectile::amiya(r, true))),
     ("BombdMovement", Acts(projectile::bombd)),
     ("RotateAroundMovement", Acts(projectile::orbit)),
+    ("Hsgma2SlowDownBehaviour", Acts(projectile::slowdown)),
     (
         "CoolDownAfterHitBehaviour",
         Shaped(projectile::cooldown_hit),

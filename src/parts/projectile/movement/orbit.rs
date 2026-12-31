@@ -27,6 +27,7 @@ struct TurnState {
     end: f32,
     radius: f32,
     angle: f32,
+    accumulated: f32,
 }
 
 fn center(b: &BattleController, id: InstanceId, moving: bool) -> Option<Vec3> {
@@ -61,6 +62,7 @@ impl Moving for Orbit {
             end,
             radius: initial,
             angle,
+            accumulated: 0.,
         };
     }
     // 2EF12A8
@@ -82,6 +84,8 @@ impl Moving for Orbit {
         let id = c.me.projectile;
         let state = b.shot_part_mut::<TurnState>(c.me);
         let step = state.speed * dt.as_float();
+        // 2EF1EC8: clockwise only changes the transform's sign.
+        state.accumulated += step;
         if self.moving.is_none() && state.initial != 0. && state.end != 0. {
             // 2EF1FE0: the accumulator goes straight to cosf/sinf; only the comparison is FP.
             state.angle += step;
@@ -118,4 +122,80 @@ impl Moving for Orbit {
     }
     // 2EF1948: even a forced arrival on timeout is inert.
     fn arrive(&self, _: &mut BattleController, _: Call<'_>) {}
+}
+
+#[derive(Debug)]
+pub(in crate::parts) struct SlowDown {
+    pub factor: f32,
+    pub limit: f32,
+}
+#[derive(Clone, Copy, Default)]
+struct SlowState {
+    orbit: usize,
+    aura: usize,
+    slowed: bool,
+}
+impl ProjectilePart for SlowDown {
+    fn init_state(&self, own: &mut States) {
+        own.add(SlowState::default());
+    }
+    // 2EACC8C
+    fn born(&self, b: &mut BattleController, me: PartRef) {
+        let parts = &b.shot(me.projectile).data.parts;
+        let index = |name| {
+            parts
+                .iter()
+                .position(|(key, _)| *key == name)
+                .expect("checked on load")
+        };
+        *b.shot_part_mut(me) = SlowState {
+            orbit: index("RotateAroundMovement"),
+            aura: index("AuraHitBehaviour"),
+            slowed: false,
+        };
+    }
+    // 2EACD7C: Stop does not short-circuit the target transition.
+    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+        let state = *b.shot_part::<SlowState>(me);
+        let orbit = PartRef {
+            index: state.orbit,
+            ..me
+        };
+        if b.shot_part::<TurnState>(orbit).accumulated > self.limit {
+            b.stop_shot(me.projectile);
+        }
+        let slowed = crate::parts::projectile::aura::AuraHit::occupied(
+            b,
+            PartRef {
+                index: state.aura,
+                ..me
+            },
+        );
+        if slowed != state.slowed {
+            let speed = &mut b.shot_part_mut::<TurnState>(orbit).speed;
+            if slowed {
+                *speed *= self.factor;
+            } else {
+                *speed /= self.factor;
+            }
+            b.shot_part_mut::<SlowState>(me).slowed = slowed;
+        }
+    }
+    // 2EACF24 / 2B604C4
+    fn stopped(&self, b: &mut BattleController, me: PartRef) {
+        use crate::entity::{Character, StateMachine};
+        let Some(id) = b
+            .shot_source(me.projectile)
+            .filter(|&id| b.is_character(id) && b.has_skill(id) && b.skill_affecting(id))
+        else {
+            return;
+        };
+        b.interrupt_skill(id);
+        let a = b.main_skill(id);
+        b.stop_affect(&a);
+        b.reset_cooldown(&a, false);
+        if b.character(id).state() == Character::SKILL {
+            b.request_state(id, StateMachine::DEFAULT);
+        }
+    }
 }
