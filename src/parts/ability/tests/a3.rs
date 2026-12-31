@@ -59,3 +59,66 @@ fn an_aura_follows_the_attack_range_of_its_owner() {
         assert_eq!(b.find_tiles_in_range(&range, (at[0], at[1])), own);
     }
 }
+
+/// 31204D0, 31206BC: the count that is left goes to the shared board with each shot, and the next attack of the same
+/// character takes it from there.
+#[test]
+fn the_count_that_is_left_lives_on_the_shared_board() {
+    use crate::parts::behaviour::counter::Count;
+    const KEY: &str = "aglna2_trigger_time";
+    let aglna2 = (Character, "char_1015_aglna2", "RangedAttack");
+    let shipped = |persists: i32| {
+        let mut own = Shipped::open();
+        own.change(aglna2.0, aglna2.1, |_, record| {
+            let at = |record: &[serde_json::Value], id: i64| {
+                record.iter().position(|part| part[0] == id).unwrap()
+            };
+            // Only the attack of her third skill is left of its class.
+            for part in record.iter_mut() {
+                let class = part[1].as_str().unwrap_or_default();
+                if class.ends_with(".RangedAttack") && part[0] != 7336733111760583515i64 {
+                    part[1] = json!(class.replace("RangedAttack", "MeleeAttack"));
+                }
+            }
+            let counter = at(record, 1561303943368866651);
+            let fields = record[counter][2].as_array_mut().unwrap();
+            // _persistRemainingCountToSharedBlackboard, before its key.
+            let last = fields.len() - 2;
+            assert_eq!((&fields[last], &fields[last + 1]), (&json!(1), &json!(KEY)));
+            fields[last] = json!(persists);
+        });
+        own
+    };
+    let left = |b: &BattleController, id| b.shared(id).board.int(KEY);
+    let (own, plain) = (shipped(1), shipped(0));
+    let (b, id, _) = two();
+    let give = |shipped: &Shipped, b: &mut BattleController, most: f32| {
+        let a = attach_of(shipped, b, id, aglna2, &[("trigger_time", most)]);
+        let i = b.behaviour_index::<Count>(&a).unwrap();
+        (a, i)
+    };
+    for (shipped, counts) in [(&own, [Some(5), Some(4), Some(3)]), (&plain, [None; 3])] {
+        let mut b = b.clone();
+        let (a, i) = give(shipped, &mut b, 5.);
+        assert_eq!(left(&b, id), counts[0]);
+        let class = b.ability(&a).behaviours[i].class.clone();
+        let event = b.behaviour::<Count>(&a, i).event.unwrap();
+        for (shot, count) in counts.iter().enumerate().skip(1) {
+            class.event(&mut b, &a, i, event);
+            class.event(&mut b, &a, i, AbilityEvent::CastEnd);
+            assert_eq!(b.behaviour::<Count>(&a, i).used, shot as i32);
+            assert_eq!(left(&b, id), *count);
+        }
+        let (a, i) = give(shipped, &mut b, 5.);
+        let used = b.behaviour::<Count>(&a, i).used;
+        assert_eq!(used, if counts[0].is_some() { 2 } else { 0 });
+    }
+    // 312075C, 31207E8: -1 is none, and more than the magazine holds is a full one.
+    for (stored, used) in [(-1., 0), (0., 5), (9., 0), (-2., 5)] {
+        let mut b = b.clone();
+        b.shared_data(id).put(KEY, BlackboardValue::Number(stored));
+        let (a, i) = give(&own, &mut b, 5.);
+        assert_eq!(b.behaviour::<Count>(&a, i).used, used, "{stored}");
+        assert_eq!(left(&b, id), Some(5 - used));
+    }
+}

@@ -27,6 +27,7 @@ mod a3;
 mod a3_nodes;
 mod a4;
 mod a5;
+mod a5_nodes;
 mod a6;
 mod aim;
 mod aphris;

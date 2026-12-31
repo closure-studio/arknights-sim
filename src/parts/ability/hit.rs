@@ -18,6 +18,8 @@ pub(crate) struct HitState {
     /// SetSharedFlag, for whom the hit is.
     pub flags: u32,
     pub side: Option<crate::entity::BattleSide>,
+    /// The custom key of its modifier, which NewDamageNode of its class gives (304B22C).
+    pub key: Option<&'static str>,
 }
 impl HitState {
     /// ApplyDamage.ctor 322426C; zero is a possible attack.
@@ -27,6 +29,7 @@ impl HitState {
             cached: Fp::from(-1),
             flags: 0,
             side: None,
+            key: None,
         }
     }
     pub(crate) fn attack(&self, current: Option<Fp>) -> Option<Fp> {
@@ -104,6 +107,9 @@ pub(crate) struct BasicAttack<D = DamageType> {
 /// What CreateDamageNode of its class marks its hits with.
 #[derive(Clone)]
 pub(super) struct Marks(pub u32);
+/// The custom modifier key that NewDamageNode of its class gives to its hits.
+#[derive(Clone)]
+pub(super) struct ModifierKey(pub &'static str);
 /// The assigned list and its original epDamageRatio, independent of the last chain jump.
 #[derive(Clone, Default)]
 pub(in crate::parts) struct BasicState(Option<HitList<Damage>>, Fp);
@@ -305,7 +311,9 @@ impl BattleController {
         flags: u32,
     ) -> Damage {
         let state = self.make_hit(scale);
-        self.hit_states.get_mut(&state).flags = flags;
+        let key = self.ability(a).own.find::<ModifierKey>().map(|key| key.0);
+        let own = self.hit_states.get_mut(&state);
+        (own.flags, own.key) = (flags, key);
         Damage {
             kind,
             state,

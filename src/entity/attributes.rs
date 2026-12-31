@@ -132,6 +132,12 @@ impl Attribute {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Panel(pub [i64; Panel::LEN]);
 
+impl Default for Panel {
+    fn default() -> Self {
+        Self([0; Self::LEN])
+    }
+}
+
 impl Panel {
     pub const LEN: usize = 38;
 
@@ -260,6 +266,16 @@ impl Attributes {
             ranges: BTreeMap::new(),
             modifying: BTreeMap::new(),
         }
+    }
+    /// Gives the unit other raw data and returns those before. What modifies them stays.
+    pub fn exchange(&mut self, raw: Panel) -> Panel {
+        let before = std::mem::replace(&mut self.raw, raw);
+        self.last = raw;
+        self.now = raw.0.map(|value| OnceLock::from(Fp::from_raw(value)));
+        for &own in self.modifying.keys() {
+            self.now[own as usize].take();
+        }
+        before
     }
     /// Attributes.GetValue 26F537C. One that is dirty asks each of the `buffs` of the unit now.
     pub fn get(&self, attribute: Attribute, buffs: &Buffs) -> Fp {

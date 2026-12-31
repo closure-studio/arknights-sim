@@ -49,6 +49,39 @@ fn hsgma2_only_slows_while_the_aura_has_a_valid_target() {
     assert!(slowed.shot(id).stopped);
 }
 
+/// 2E98CE4 takes one that leaves out of validTargets before the handler (2E98D3C) counts its colliders, or drops
+/// it because its object goes back to the pool.
+#[test]
+fn hsgma2_goes_on_as_soon_as_its_target_is_recycled() {
+    use crate::parts::projectile::aura::AuraHit;
+    let (mut b, _, id) = orbit("projectile_chr_hsgma2_s2", &[]);
+    let aura = PartRef {
+        projectile: id,
+        index: 2,
+    };
+    let part = b.shot(id).parts[aura.index].class.clone();
+    let target = enemy(&b);
+    let mut two = b.clone();
+    for touch in [Touch::Enter(target), Touch::Enter(target)] {
+        part.touch(&mut two, aura, touch);
+        assert!(AuraHit::occupied(&two, aura));
+    }
+    part.touch(&mut two, aura, Touch::Exit(target));
+    assert!(!AuraHit::occupied(&two, aura));
+
+    for _ in 0..5 {
+        let [x, y, _] = b.shot(id).position;
+        b.set_position(target, (x, y));
+        b.on_tick(|_, _| {});
+    }
+    assert!(AuraHit::occupied(&b, aura));
+    // One that is dead is within until then.
+    b.unit_mut(target).hp = Fp::from(0);
+    assert!(AuraHit::occupied(&b, aura));
+    b.recycle_unit(target);
+    assert!(!AuraHit::occupied(&b, aura));
+}
+
 #[test]
 fn x68_cetsyr_moves_one_degree_without_arriving_and_stops_before_turning_when_dead() {
     let (b, owner, id) = orbit("projectile_chr_cetsyr_talent", &[("dynamic_spd", 30.)]);

@@ -2,7 +2,7 @@ use super::buff_tests::{buff, run_for, stunning};
 use super::side_tests::{DATA, advance_until, events, find, mixed, start, targets, template};
 use super::*;
 use crate::engine::{Attribute, EnemyState, InstanceId, Operation as Op, TickEvent};
-use crate::entity::{BattleSide, Character, DamageType, Marker, ModeSpec};
+use crate::entity::{BattleSide, Character, ComponentKey, DamageType, Marker, ModeSpec};
 use crate::parts::ability::attack::MeleeAttack;
 use crate::parts::ability::ranged::{Plain, Ranged};
 use crate::stage::{GridPosition, Input, Member, Operation};
@@ -973,4 +973,51 @@ fn an_ability_has_the_signal_of_its_mode_skill_or_talent() {
         "char_222_bpipe.T.2",
     ];
     assert_eq!(signals.split_last(), Some((&None, &expected.map(Some)[..])));
+}
+
+/// Enemy.Init assigns the abilities (2B865EC) before it resets the attributes (2B86694). A parallel group takes
+/// its period then (3063984): zero in a new object, and in one of the pool what its last unit has left.
+#[test]
+fn the_group_of_an_enemy_takes_the_attributes_of_the_last_unit() {
+    let mut b = start(load("act37side_ex08", &[]));
+    let periods = |b: &BattleController, id| {
+        let parts = b.unit(id).parts.iter();
+        let mut groups = parts.filter(|a| b.ability(a).name == "AbilityParallelGroup");
+        let group = groups.next().unwrap();
+        (b.cooldown(group), b.unit(id).attack_time())
+    };
+    let find = |b: &BattleController| find(b, "enemy_10027_vtsk");
+    advance_until(&mut b, |b| find(b).is_some());
+    let first = find(&b).unwrap();
+    let (period, attack) = periods(&b, first);
+    assert!(period == Fp::from(0) && attack > Fp::from(0));
+    let mut spare = 0;
+    while let Some(id) = find(&b) {
+        b.recycle_unit(id);
+        spare += 1;
+    }
+    assert!(spare > 0);
+    advance_until(&mut b, |b| find(b).is_some());
+    let (period, attack) = periods(&b, find(&b).unwrap());
+    assert_eq!(period, attack);
+
+    // The abilities of a mode get their data after that reset (2BCA488).
+    let mut run = load("act37side_ex08", &[]);
+    for own in &mut run.enemies {
+        let combat = &mut own.combat;
+        let group = combat
+            .abilities
+            .iter()
+            .position(|a| a.name == "AbilityParallelGroup");
+        let Some(group) = group.map(ComponentKey) else {
+            continue;
+        };
+        combat.assigned.retain(|(key, _)| *key != group);
+        combat.enemy_skills.retain(|own| own.ability != group);
+        combat.modes[0].combat = Some(group);
+    }
+    let mut b = start(run);
+    advance_until(&mut b, |b| find(b).is_some());
+    let (period, attack) = periods(&b, find(&b).unwrap());
+    assert!(period == attack && attack > Fp::from(0));
 }

@@ -1,8 +1,9 @@
 //! AbilityEventCounter (31204D0). A skill queries progress; the counter never ends the skill.
 use crate::engine::ability::{BehaviourClass, BuffList};
-use crate::engine::{Arg, BattleController, BattleEvent, BuffId, Fp};
+use crate::engine::{Arg, BattleController, BattleEvent, BlackboardValue, BuffId, Fp};
 use crate::entity::{AbilityEvent, AbilityRef, PartState};
 use crate::parts::ability::charge;
+use std::sync::Arc;
 
 /// BehaviourLink 313F828, TriggerExtraBehaviours 314DDE0 and AbilityBehaviourEventLink 26968F4 forward
 /// only OnEvent; the last one only the events that it lists.
@@ -45,6 +46,8 @@ pub(crate) struct EventCounter {
 #[derive(Clone, Default)]
 pub(crate) struct Count {
     pub event: Option<AbilityEvent>,
+    /// `_remainingCountSharedBBKey` of a [`SharedCounter`].
+    shared: Option<Arc<str>>,
     pub used: i32,
     pub maximum: i32,
     pub addition: i32,
@@ -72,6 +75,34 @@ impl Count {
     pub(in crate::parts) fn reset_on(b: &mut BattleController, a: &AbilityRef, i: usize) {
         b.behaviour_mut::<Self>(a, i).reset();
         Self::clear_buffs(b, a, i);
+    }
+    /// _SyncPersistedCountToSharedBlackboard 3120800. Only a character has that board (311FB90).
+    pub(in crate::parts) fn sync(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let count = b.behaviour::<Self>(a, i);
+        let Some(key) = count.shared.clone() else {
+            return;
+        };
+        let left = (count.max_count() - count.used) as f32;
+        let owner = b.ability_owner(a);
+        if b.is_character(owner) {
+            b.shared_data(owner)
+                .put(&key, BlackboardValue::Number(left));
+        }
+    }
+    /// _TryRestoreRemainingCountFromSharedBlackboard 31206BC.
+    fn restore(b: &mut BattleController, a: &AbilityRef, i: usize) {
+        let owner = b.ability_owner(a);
+        let count = b.behaviour::<Self>(a, i);
+        let left = count
+            .shared
+            .as_ref()
+            .filter(|_| b.is_character(owner))
+            .and_then(|key| b.shared(owner).board.int(key));
+        if let Some(left) = left.filter(|&left| left != -1) {
+            let count = b.behaviour_mut::<Self>(a, i);
+            let most = count.maximum.max(0);
+            count.used = most - left.clamp(0, most);
+        }
     }
     pub fn reset(&mut self) {
         self.ready_to_reset = false;
@@ -170,6 +201,7 @@ impl EventCounter {
             b.ability_owner(a),
             Arg::Ammo(consumed),
         );
+        Count::sync(b, a, i);
     }
     /// 31208A8 around the virtual DealCountEvent.
     fn handle(
@@ -201,6 +233,33 @@ impl EventCounter {
                 c.ready_to_reset = true;
             }
         }
+    }
+}
+/// An AbilityEventCounter that keeps the count it has left on the shared board of its character.
+#[derive(Debug)]
+pub(crate) struct SharedCounter {
+    pub base: EventCounter,
+    pub key: Arc<str>,
+}
+impl BehaviourClass for SharedCounter {
+    fn state(&self) -> Box<dyn PartState> {
+        self.base.state()
+    }
+    // 3120600, 3120608.
+    fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        self.base.set_data(b, a, i);
+        b.behaviour_mut::<Count>(a, i).shared = Some(self.key.clone());
+        Count::restore(b, a, i);
+        Count::sync(b, a, i);
+    }
+    fn cast_start(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
+        self.base.cast_start(b, a, i);
+    }
+    fn tick(&self, b: &mut BattleController, a: &AbilityRef, i: usize, dt: Fp) {
+        self.base.tick(b, a, i, dt);
+    }
+    fn event(&self, b: &mut BattleController, a: &AbilityRef, i: usize, event: AbilityEvent) {
+        self.base.event(b, a, i, event);
     }
 }
 /// MultiChargeAbilityEventCounter: a charge only reserves its shots, and the attack that fires them pays for all.

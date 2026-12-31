@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// SeparateMoveController is exercised separately while ArkDexEnemy is refused (2B57C50).
-const OF_OTHER_UNITS: [&str; 2] = ["MarblesLikeEnemy", "SeparateMoveController"];
+const OF_OTHER_UNITS: [&str; 1] = ["SeparateMoveController"];
 
 /// Every class of the tables that only enemies use is read from a shipped prefab, with all that its unit has at
 /// its root. The abilities and the nodes beside it are another question, which `GameData::load_enemy` answers.

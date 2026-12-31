@@ -4,14 +4,16 @@ use super::hit::{self, Around, Hit, Hits, Multi, Scaled};
 use super::keyframes::Keyframes;
 use super::movement::{
     Advanced, AttachTo, Bounced, Flight, Heading, MoveType, Movement, Moving, Paracurve, Reset,
-    Spread, Turn, course::Curves, grid,
+    Spread, Turn, angle::Wave, course::Curves, grid,
 };
 use super::pull::{Net, Part, PullsTarget};
 use super::selector::{self, Scattered, Selected, Selects, Tiles};
 use super::{action::Adds, aura::AuraHit, bounce};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
-use crate::engine::{Forces, Fp, OptionsData, RangeData, Search, Shape, Validator};
+use crate::engine::{
+    Blackboard, BlackboardValue, Forces, Fp, OptionsData, RangeData, Search, Shape, Validator,
+};
 use crate::entity::{MountKind, ProjectileData, ProjectileEvent};
 use crate::parts::COMPARE;
 use crate::parts::target::options::target_options;
@@ -69,6 +71,7 @@ pub(crate) enum ShotPart {
     /// A group reads its child components and controller through their prefab references.
     Group,
     TimeSwitch,
+    TargetSwitch,
     TileSwitch,
     /// Its numbers go to the movement on the same object.
     Curves,
@@ -202,6 +205,25 @@ impl Row<'_> {
         let searches = rotates && turn != Turn::Camera && self.searches_on_body();
         Ok((turned.is_some() || searches).then_some(turn))
     }
+    fn wave(&mut self) -> Result<Wave> {
+        let mut board = Blackboard::default();
+        self.below("_moveTypeData", &mut |d| {
+            d.each("data", &mut |row| {
+                let key = row.word("key")?.unwrap_or_default();
+                board.put(&key, BlackboardValue::Number(row.real("value")?));
+                if row.word("valueStr")?.is_some_and(|text| !text.is_empty()) {
+                    return Err(row.reject("valueStr", Data("require a number")));
+                }
+                Ok(())
+            })
+        })?;
+        let number = |key| Fp::from_float(board.number(key).unwrap_or(1.));
+        Ok(Wave {
+            interval: number("interval"),
+            most: board.int("cnt").unwrap_or(3),
+            scale: number("speed_scale"),
+        })
+    }
     fn advanced(&mut self) -> Result<Advanced> {
         let way = match self.whole("_moveType")? {
             0 => MoveType::None,
@@ -210,6 +232,7 @@ impl Row<'_> {
             3 => MoveType::Line,
             4 => MoveType::Direction,
             5 => MoveType::Distance,
+            6 => MoveType::Angle(self.wave()?),
             8 => MoveType::Along(Arc::new(self.curves()?)),
             9 => MoveType::ToTarget(Arc::new(self.curves()?)),
             _ => {
@@ -515,6 +538,13 @@ pub(in crate::parts) fn random_body(r: &mut Row<'_>) -> Result<Arc<dyn Projectil
     advanced(r)
 }
 
+pub(in crate::parts) fn with_offset(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // The deferred return of AdvancedMovement would forget the offset.
+    r.flags(Projectiles, &[("_comeBack", 0)]);
+    let kind = super::movement::offset::WithOffset(r.advanced()?);
+    r.movement(kind)
+}
+
 pub(in crate::parts) fn amiya(r: &mut Row<'_>, s2: bool) -> Result<Arc<dyn ProjectilePart>> {
     if s2 {
         // 2ED64F8: the prefab reader requires a visual-only body.
@@ -665,6 +695,18 @@ pub(in crate::parts) fn on_new_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Projecti
     Ok(Arc::new(selector::OnNewTiles(shot)))
 }
 pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = farthest_kind(r)?;
+    r.movement(kind)
+}
+pub(in crate::parts) fn rebound(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::rebound::Rebound {
+        base: farthest_kind(r)?,
+        at_source: r.truth("_reboundWithCharSourceRoot")?,
+        at_clone: r.truth("_reboundWithCharSourceClone")?,
+    };
+    r.movement(kind)
+}
+fn farthest_kind(r: &mut Row<'_>) -> Result<super::movement::farthest::Farthest> {
     r.flags(Projectiles, &[("_useEightWaysDirection", 0)]);
     let height = if r.truth("_withinAbilityRange")? {
         let height = r.whole("_targetHeightType")?;
@@ -678,7 +720,7 @@ pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
         r.ignore(Unused::Native, &["_targetHeightType"]);
         None
     };
-    let kind = super::movement::farthest::Farthest {
+    Ok(super::movement::farthest::Farthest {
         base: r.advanced()?,
         direction: constant_direction(r)?,
         start_face: r.truth("_useStartDirection")?,
@@ -689,8 +731,7 @@ pub(in crate::parts) fn farthest(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePa
         trace: r.truth("_useTraceTargetDirection")?,
         remove: r.truth("_removeTraceTargetAtStart")?,
         height,
-    };
-    r.movement(kind)
+    })
 }
 
 pub(in crate::parts) fn sector(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
@@ -1087,6 +1128,20 @@ pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
 }
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
+}
+pub(in crate::parts) fn distance_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let interval = crate::parts::card::fixed(r, "_distanceInterval")?;
+    let most = crate::parts::card::fixed(r, "_distanceMax")?;
+    // 2EA47D0 never asks the timer of its base.
+    let base = Selected {
+        own: r.choice(false)?,
+        kind: selector::Plain,
+    };
+    Ok(Arc::new(selector::ByDistance {
+        base,
+        interval,
+        most,
+    }))
 }
 fn allied(r: &mut Row<'_>) -> Result<super::polygon::Allied> {
     let allies = r.search("_allySelector", false)?;

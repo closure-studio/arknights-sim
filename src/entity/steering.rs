@@ -37,7 +37,7 @@ impl Steering {
             class: Arc::clone(class),
             velocity: (0.0, 0.0),
             obstacle: (0.0, 0.0),
-            obstacle_due: PeriodicTicker::new(3),
+            obstacle_due: class.obstacle_ticker(),
             separation: (0.0, 0.0),
             separation_due: PeriodicTicker::new(class.separation_period()),
             foot_offset: (0., 0.),
