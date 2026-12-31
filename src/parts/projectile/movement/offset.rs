@@ -24,7 +24,8 @@ fn perpendicular([x, y, z]: Vec3) -> Vec3 {
         return [0., 1., 0.];
     }
     let [x, y, z] = normalized(rest).0;
-    normalized([ny * z - nz * y, nz * x - nx * z, nx * y - ny * x]).0
+    // 2ED4C84: the direction times the normal.
+    normalized([nz * y - ny * z, nx * z - nz * x, ny * x - nx * y]).0
 }
 
 impl Moving for WithOffset {

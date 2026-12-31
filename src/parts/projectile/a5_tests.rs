@@ -17,7 +17,7 @@ fn field(board: &[(&str, f32)]) -> (BattleController, AbilityRef, InstanceId) {
     (b, attack, target)
 }
 
-/// 2ED458C, 2ED492C: in the plane of the normal (0, 1, 2) a shot to the right has (0, 2, -1) / sqrt(5) at its side.
+/// 2ED458C, 2ED492C: in the plane of the normal (0, 1, 2) a shot to the right has (0, -2, 1) / sqrt(5) at its side.
 #[test]
 fn orchd2_shots_fly_beside_their_target_until_it_is_lost() {
     let data = Shipped::open()
@@ -52,9 +52,9 @@ fn orchd2_shots_fly_beside_their_target_until_it_is_lost() {
         }
     };
     near(ahead(&[], false), [0.9375, 0., 0.]);
-    // sqrt(5) beside gives (3, 2, -1), which is sqrt(14) long.
+    // sqrt(5) beside gives (3, -2, 1), which is sqrt(14) long.
     let offset = [("projectile_target_pos_offset", 5_f32.sqrt())];
-    let beside = [0.751_67, 0.501_11, -0.250_56];
+    let beside = [0.751_67, -0.501_11, 0.250_56];
     near(ahead(&offset, false), beside);
     near(ahead(&offset, true), beside);
 }
