@@ -306,9 +306,8 @@ impl SkillBehaviour for Chant {
                 }
                 let timers = &mut b.skill_mut(id).state.chant;
                 let stage = usize::from(timers[0].is_none());
-                let active = timers[stage].as_mut().unwrap();
-                active.update(dt);
-                if active.ready() {
+                // 2E2B3B0, 2E2B4AC: what Update says, without the tolerance of `ready`.
+                if timers[stage].as_mut().unwrap().update(dt) {
                     timers[stage] = None;
                     self.complete(b, id, i, stage);
                     if stage == 0 {
