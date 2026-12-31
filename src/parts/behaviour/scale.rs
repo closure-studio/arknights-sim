@@ -315,8 +315,9 @@ impl SourceScale {
         acc
     }
 
+    /// 314FAB4, 314FF84: an AbstractBasicAttack or a ProjectileToTileAbility.
     fn apply(&self, b: &mut BattleController, a: &AbilityRef, scale: Fp) {
-        if b.damage_node(a).is_none() {
+        if crate::parts::ability::hit::original_scale(b, a).is_none() {
             return;
         }
         if self.each {
