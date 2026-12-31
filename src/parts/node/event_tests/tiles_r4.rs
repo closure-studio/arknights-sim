@@ -158,3 +158,47 @@ fn overlapping_night_map_lights_have_independent_cell_counts_and_restore_data() 
     b.restore_tile(g);
     assert_eq!(b.tile(g).conditions, original);
 }
+
+const HOLE: &str = "ymghol_m0_a[effect]";
+
+/// 32BDBA8, 299B2C4: the hole ends the effect that its own template left on its tile.
+#[test]
+fn a_hole_takes_its_effect_off_the_tile_that_holds_it() {
+    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let run =
+        crate::stage::Run::load(&data, "act44side_07", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let holds = |b: &Battle, id| {
+        let g = b.root_tile(id).unwrap();
+        b.has_tile_effect(g, "enemy_ymghol_buff_01")
+    };
+    // The buff starts in the tick after the one that gives it.
+    let hole = super::svash2::walker(&mut b, |b, id| {
+        b.enemy(id).prefab_key() == "enemy_10115_ymghol" && holds(b, id)
+    });
+    b.remove_buffs_of(hole, Some(hole), Some(HOLE), true);
+    b.finish_buffs(hole);
+    assert!(!holds(&b, hole));
+}
+
+#[test]
+fn only_an_effect_that_the_template_itself_holds_ends_without_a_global_index() {
+    let read = |raw: Value| {
+        let mut create = row("enemy_hymwr_t", "CreateBuff");
+        create["_buff"]["templateKey"] = json!(HOLE);
+        let known = BTreeMap::from([(HOLE.to_owned(), raw)]);
+        load_among(&known, json!([create]), &mut None).0
+    };
+    let raw = template(HOLE);
+    read(raw.clone()).unwrap();
+    let mut loose = raw.clone();
+    loose["eventToActions"]["ON_BUFF_START"][0]["_holdIt"] = json!(false);
+    let mut other = raw;
+    // As visual, but nobody here holds it.
+    other["eventToActions"]["ON_BUFF_FINISH"][0]["_effectKey"] = json!("enemy_ymghol_2_buff_01");
+    for changed in [loose, other] {
+        let why = read(changed).unwrap_err().to_string();
+        assert!(why.contains("require effect_index.json"), "{why}");
+    }
+}
