@@ -36,6 +36,7 @@ pub(crate) struct EventCounter {
 }
 #[derive(Clone, Default)]
 pub(crate) struct Count {
+    pub event: Option<AbilityEvent>,
     pub used: i32,
     pub maximum: i32,
     pub addition: i32,
@@ -139,7 +140,10 @@ impl BehaviourClass for BuffCounter {
 
 impl BehaviourClass for EventCounter {
     fn state(&self) -> Box<dyn PartState> {
-        Box::new(Count::default())
+        Box::new(Count {
+            event: Some(self.event),
+            ..Count::default()
+        })
     }
     fn set_data(&self, b: &mut BattleController, a: &AbilityRef, i: usize) {
         let board = b.board(Some(&b.ability(a).board));
@@ -153,6 +157,7 @@ impl BehaviourClass for EventCounter {
             .recover_limit
             .map(|n| board.int("ammo_recover_limit_count").unwrap_or(n));
         *b.behaviour_mut(a, i) = Count {
+            event: Some(self.event),
             maximum,
             recover_limit,
             ..Count::default()
