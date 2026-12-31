@@ -1039,6 +1039,46 @@ impl Moving for Advanced {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct Scan(pub Advanced);
+impl Moving for Scan {
+    fn state(&self, own: &mut States) {
+        self.0.state(own);
+    }
+    fn reset(&self, b: &mut BattleController, c: Call<'_>) {
+        self.0.reset(b, c);
+    }
+    // 2EF2314 runs after AdvancedMovement (normal map bounds 29650B8/29654B8).
+    fn set_up(
+        &self,
+        b: &mut BattleController,
+        c: Call<'_>,
+        start: &Aim,
+        target: &Aim,
+    ) -> Result<(), ()> {
+        self.0.set_up(b, c, start, target)?;
+        let map = &b.stage().map;
+        let y = map.height as f32 * 0.5 - 0.5;
+        let origin = [-0.5, y, 0.];
+        let target = [map.width as f32 - 0.5, y, 0.];
+        let own = c.own_mut(b);
+        own.origin = origin;
+        own.target = target;
+        own.direction = normalized(difference(target, origin)).0;
+        c.place(b, origin);
+        Ok(())
+    }
+    fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
+        self.0.tick(b, c, dt);
+    }
+    fn check(&self, b: &mut BattleController, c: Call<'_>) {
+        self.0.check(b, c);
+    }
+    fn arrives(&self, b: &mut BattleController, c: Call<'_>) -> bool {
+        self.0.arrives(b, c)
+    }
+}
+
 /// TokenRelayAdvancedMovement 2EF4C44, 2EF4D0C, 2EF5094, 2EF512C.
 #[derive(Debug)]
 pub(crate) struct TokenRelay {

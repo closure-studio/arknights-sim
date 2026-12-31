@@ -16,6 +16,8 @@ use crate::read::{Object, Result, Rule::Data, Unused};
 type Node = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]
 enum Impact {
+    Record(bool),
+    Clear(Target, Option<String>),
     RecoveryType {
         who: Target,
         skip: bool,
@@ -39,6 +41,19 @@ enum Impact {
         delta: bool,
         calculate: Option<DamageType>,
     },
+}
+
+pub(in crate::parts) fn record(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Record(
+        o.bool("_filterModifierCancelled")?,
+    )))
+}
+
+pub(in crate::parts) fn clear(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Impact::Clear(
+        target(o, "_targetType")?,
+        optional_key(o, "_buffKey")?,
+    )))
 }
 
 fn element(name: &str) -> Option<i32> {
@@ -236,6 +251,41 @@ impl ActionNode for Impact {
     ) -> bool {
         let m = &s.modifier;
         match self {
+            // 32787F8, 43511D0: accumulate in FP before storing a float.
+            Self::Record(filter) => {
+                if *filter && m.is_cancelled() || !m.is_damage() {
+                    return false;
+                }
+                let Some(id) = m.source(b).filter(|&id| b.is_character(id)) else {
+                    return false;
+                };
+                let key = b.instance_uid(id).to_string();
+                let value = b.fp(board, &key, 0.) + m.value();
+                b.write(board, &key, Number(value.as_float()));
+                true
+            }
+            // 31BFC84, 2750FD4: retain the board handle, including for aliases.
+            Self::Clear(who, fallback) => {
+                let Some(id) = b.action_target(s, *who) else {
+                    return false;
+                };
+                let Some(key) = b
+                    .board(board)
+                    .text("buff_key")
+                    .filter(|s| !s.is_empty())
+                    .or(fallback.as_deref())
+                else {
+                    return false;
+                };
+                let Some(buff) = b.enabled_buffs(id, key, crate::engine::By::Anyone).next() else {
+                    return false;
+                };
+                let Some(handle) = b.unit(id).buffs.board(buff.uid).cloned() else {
+                    return false;
+                };
+                *b.boards.get_mut(&handle) = Default::default();
+                true
+            }
             // 32E21B8 / 32E229C: parse failure retains the configured type; NONE never matches.
             Self::RecoveryType {
                 who,

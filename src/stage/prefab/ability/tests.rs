@@ -270,6 +270,11 @@ fn shipped_component_readers() {
             -8224115691563363686,
         ),
         (
+            "ProjectileToTileOnceAbility",
+            "enemy_1527_martyr",
+            6108632807524445719,
+        ),
+        (
             "ProjectileToTileAbility",
             "enemy_1537_mhrors",
             -935584263901804391,
@@ -302,6 +307,16 @@ fn shipped_component_readers() {
         ),
         ("RangedAttack", "char_126_shotst", 2408647912278258540),
         ("MeleeAttack", "char_143_ghost", -4191513391056215697),
+        (
+            "TargetCenteredAreaMeleeAttack",
+            "skchr_oxi_2",
+            -4408033345690884307,
+        ),
+        (
+            "LinearDecayBuffToOwnerDuringAbility",
+            "skchr_oxi_2",
+            7047882334104299309,
+        ),
         ("AuraAbility", "char_201_moeshd", -6038215527418810552),
         ("RangedHeal", "char_226_hmau", 4315002402244877747),
         (
@@ -700,6 +715,11 @@ fn shipped_component_readers() {
             3491081106900890868,
         ),
         (
+            "SpSkillAvailableCntChecker",
+            "skchr_pepe_1",
+            6437157089011865696,
+        ),
+        (
             "SpRatioToggleChecker",
             "char_422_aurora",
             -7649740056849518887,
@@ -796,6 +816,7 @@ fn shipped_component_readers() {
                             | "TimedTileLeaseAbility"
                             | "TriggerTileAbility"
                             | "AnimatedActionCastOnTileAbility"
+                            | "ProjectileToTileOnceAbility"
                             | "ProjectileToTileAbility"
                             | "ProjectileToTileWithExtraActionsAbility"
                             | "SpawnTokenOnTileAbility"

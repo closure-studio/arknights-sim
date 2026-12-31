@@ -704,6 +704,24 @@ fn a_toggle_searches_a_range_for_tiles() {
     }
 }
 
+#[test]
+fn a4_pepe_toggles_at_one_whole_charge() {
+    let mut b = funnels::posted("char_284_spot", 1, 0, ((2, 2), 1));
+    frames(&mut b, 30);
+    let id = b.operators().next().unwrap().0;
+    let cost = b.skill(id).config.cost;
+    assert!(cost > 0);
+    b.unit_mut(id).sp.max = cost;
+    let pepe = (Skill, "skchr_pepe_1", TOGGLE);
+    let shipped = changed(pepe, TOGGLE, &[("_buffs", json!([]))]);
+    let a = attach_of(&shipped, &mut b, id, pepe, &[]);
+    for sp in [cost - 1, cost] {
+        b.unit_mut(id).sp.set(Fp::from(sp));
+        b.tick_ability(&a, b.delta_play_time_fp());
+        assert_eq!(crate::parts::ability::toggle::toggled(&b, &a), sp == cost);
+    }
+}
+
 /// 30A48B8: char_422_aurora has its buff as long as its SP are at most `sp_ratio` of the whole, without which
 /// `_maxSpRatio` holds.
 #[test]

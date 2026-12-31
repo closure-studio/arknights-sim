@@ -64,6 +64,7 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
     let failed = [
         "achunt_s_1[reached]",
         "agoat2_s_3[heal_clear]",
+        "damage_resistance",
         "empty",
         "bryota_s_2_ally",
         "enemy_lrmzrd[unlock_skill]",
@@ -168,6 +169,86 @@ fn take_rolls(b: &mut BattleController, start: usize) -> Vec<f32> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn a4_martyr_launches_once_per_tile_even_after_reset() {
+    let (mut b, id, _) = two();
+    let a = attach(
+        &mut b,
+        id,
+        (Enemy, "enemy_1527_martyr", "ProjectileToTileOnceAbility"),
+        &[],
+    );
+    let at = b.grid(id);
+    for (col, launches) in [(at.col, 1), (at.col, 0), (at.col + 1, 1)] {
+        b.reset(&a);
+        let before = b.shots().len();
+        b.cast_on_tile(
+            &a,
+            crate::stage::GridPosition { col, ..at },
+            &b.ability_effects(&a),
+        );
+        assert_eq!(b.shots().len(), before + launches);
+    }
+}
+
+#[test]
+fn a4_oxi_decay_holds_then_decreases_and_detaches() {
+    let (mut b, id, _) = two();
+    let a = attach(
+        &mut b,
+        id,
+        (Skill, "skchr_oxi_2", "TargetCenteredAreaMeleeAttack"),
+        &[
+            ("damage_resistance", 0.75),
+            ("skill_duration", 2.),
+            ("shelter_hold_duration", 0.5),
+        ],
+    );
+    b.ability_event(&a, AbilityEvent::CastStart);
+    let buff = b
+        .enabled_buffs(id, "damage_resistance", By::Anyone)
+        .next()
+        .unwrap();
+    let value = |b: &BattleController| {
+        b.board(b.unit(id).buffs.board(buff.uid))
+            .number("damage_resistance")
+            .unwrap()
+    };
+    frames(&mut b, 10);
+    b.tick_ability(&a, b.delta_play_time_fp());
+    assert_eq!(value(&b), 0.75);
+    frames(&mut b, 20);
+    b.tick_ability(&a, b.delta_play_time_fp());
+    assert!((0.0..0.75).contains(&value(&b)));
+    b.detach_ability(&a);
+    assert_eq!(buffs(&b, id, "damage_resistance"), 0);
+}
+
+#[test]
+fn a4_oxi_replaces_a_valid_input_with_its_position() {
+    let (mut b, id, enemy) = both();
+    let a = attach(
+        &mut b,
+        id,
+        (Skill, "skchr_oxi_2", "TargetCenteredAreaMeleeAttack"),
+        &[],
+    );
+    for input in [None, Some(ObjectPtr::new(&b, enemy))] {
+        b.ability_mut(&a).cast.input = input;
+        b.ability_mut(&a).cast.point = (-10., -10.);
+        assert!(b.update_targets(&a, true));
+        assert_eq!(
+            b.ability(&a).cast.point,
+            if input.is_some() {
+                b.ability_position(enemy)
+            } else {
+                (-10., -10.)
+            }
+        );
+        assert!(b.input_target(&a).is_none());
+    }
 }
 
 #[test]
