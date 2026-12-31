@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_436_whispr_nian#4_SkeletonData","pathID":1059798533592655894},
+"skeletonJSON":{"name":"char_436_whispr_nian#4.skel","pathID":-1996180857343620396},
+"hash":"ddMIji/bN2TJuOedtx08Xj6eUQE",
+"version":"3.8.99",
+"animations":[
+["Attack","40355555",[["3f088889","OnAttack"],["400ccccd","OnPlayAudio"]]],
+["Default","00000000",[]],
+["Idle","40e66666",[]],
+["Skill_2","40133333",[["3eaaaaab","OnAttack"],["3fe66666","OnPlayAudio"]]],
+["Start","3f800000",[]]
+]
+}

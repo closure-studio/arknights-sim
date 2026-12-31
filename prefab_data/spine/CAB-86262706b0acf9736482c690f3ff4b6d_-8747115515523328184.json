@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_123_fang_winter#1_SkeletonData","pathID":-8747115515523328184},
+"skeletonJSON":{"name":"char_123_fang_winter#1.skel","pathID":2798747470760911404},
+"hash":"H6o97KagyYNNVsTusAsjvBGSmSE",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Attack_Up","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

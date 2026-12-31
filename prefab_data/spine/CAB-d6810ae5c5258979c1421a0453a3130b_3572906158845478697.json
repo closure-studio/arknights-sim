@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_003_kalts_sale#14_SkeletonData","pathID":3572906158845478697},
+"skeletonJSON":{"name":"char_003_kalts_sale#14.skel","pathID":4058502190745147743},
+"hash":"h9HSr9l1xcvEBTrgyywaz41FNxI",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

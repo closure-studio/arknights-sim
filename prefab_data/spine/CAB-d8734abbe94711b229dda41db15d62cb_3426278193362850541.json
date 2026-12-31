@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_325_bison_yun#7_SkeletonData","pathID":3426278193362850541},
+"skeletonJSON":{"name":"char_325_bison_yun#7.skel","pathID":5583055302990751359},
+"hash":"5GGPwEt+OPZEr/HowygVKUda4xg",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","41000000",[]],
+["Skill","3f2aaaab",[]],
+["Skill_Begin","3e088889",[]],
+["Skill_End","3e088889",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

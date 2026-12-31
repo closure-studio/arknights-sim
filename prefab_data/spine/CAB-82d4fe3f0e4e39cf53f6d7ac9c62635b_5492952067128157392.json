@@ -1,0 +1,16 @@
+{
+"skeletonDataAsset":{"name":"char_4091_ulika_sanrio#1_SkeletonData","pathID":5492952067128157392},
+"skeletonJSON":{"name":"char_4091_ulika_sanrio#1.skel","pathID":5763201884407706146},
+"hash":"hW1PgT6nscHG2zoe43IfoK6AP4w",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","411e6666",[]],
+["Skill_Begin_1","3f800000",[]],
+["Skill_Begin_2","3f333333",[]],
+["Skill_End","40666666",[]],
+["Skill_Loop","411d5555",[]],
+["Start","3f800000",[]]
+]
+}

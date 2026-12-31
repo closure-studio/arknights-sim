@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_258_podego_epoque#9_SkeletonData","pathID":-8514937040400104752},
+"skeletonJSON":{"name":"char_258_podego_epoque#9.skel","pathID":-1762208597567082966},
+"hash":"EI2ygnjBsJyhisgevuvV0bvf5XM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","3f8ccccd",[["3f333333","OnAttack"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

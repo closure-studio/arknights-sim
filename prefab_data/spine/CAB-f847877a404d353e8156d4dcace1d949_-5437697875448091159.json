@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_144_red_summer#6_SkeletonData","pathID":-5437697875448091159},
+"skeletonJSON":{"name":"char_144_red_summer#6.skel","pathID":-1719209304433389493},
+"hash":"qjkzC5ZIwvae88WSljdGBjPGnTM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f955555",[["3f088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e888889","OnStart"]]]
+]
+}

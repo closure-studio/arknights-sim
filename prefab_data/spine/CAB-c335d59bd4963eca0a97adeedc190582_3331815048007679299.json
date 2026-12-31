@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_431_ashlok_epoque#28_SkeletonData","pathID":3331815048007679299},
+"skeletonJSON":{"name":"char_431_ashlok_epoque#28.skel","pathID":4304747991793338176},
+"hash":"LPu/61lwvSBzpAx5dDhDCXzDTcM",
+"version":"3.8.99",
+"animations":[
+["Attack01","3f955555",[["3f088889","OnAttack"]]],
+["Attack02","3fbbbbbc",[["3f333333","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3faaaaab",[]],
+["Skill_Idle_Up","3faaaaab",[]],
+["Skill_Loop_Up","3f911111",[["3f088889","OnAttack"]]],
+["Start","3f800000",[]]
+]
+}

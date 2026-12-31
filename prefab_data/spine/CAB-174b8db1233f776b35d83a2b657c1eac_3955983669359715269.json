@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_179_cgbird_witch#1_SkeletonData","pathID":3955983669359715269},
+"skeletonJSON":{"name":"char_179_cgbird_witch#1.skel","pathID":-6122826105332598411},
+"hash":"cnpduclKF/Ao1GL5rRY/QoNHqBs",
+"version":"3.8.99",
+"animations":[
+["Attack","40400000",[["3f666666","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_241_panda_nian#7_SkeletonData","pathID":4522134731526470203},
+"skeletonJSON":{"name":"char_241_panda_nian#7.skel","pathID":4041923480187260862},
+"hash":"ut4/0vARSfBPKWLyWy2K5V4gWP8",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3ecccccd","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40c00000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

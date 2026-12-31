@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_212_ansel_epoque#29_SkeletonData","pathID":-7277540575460733613},
+"skeletonJSON":{"name":"char_212_ansel_epoque#29.skel","pathID":6655876169325531397},
+"hash":"Qrq9NFB2vXz1tYTixNI8UV3TRcY",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eaaaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3ecccccd","OnStart"]]]
+]
+}

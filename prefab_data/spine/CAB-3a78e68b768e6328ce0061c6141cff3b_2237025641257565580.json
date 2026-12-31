@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_4185_amoris_avemujica#1_SkeletonData","pathID":2237025641257565580},
+"skeletonJSON":{"name":"char_4185_amoris_avemujica#1.skel","pathID":-5477991192664799141},
+"hash":"mg0S2Tcwj++moUS/xi4D5MAhSZk",
+"version":"3.8.99",
+"animations":[
+["Attack","3fe66666",[["3f2aaaab","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","3faaaaab",[]],
+["Skill_1","3fe66666",[["3e888889","OnAttack"],["3f5dddde","OnAttack"],["3fbbbbbc","OnAttack"]]],
+["Skill_2","3fe66666",[["3dcccccd","OnAttack"],["3eaaaaab","OnAttack"],["3f111111","OnAttack"],["3f4ccccd","OnAttack"],["3f800000","OnAttack"],["3f9dddde","OnAttack"],["3fbbbbbc","OnAttack"],["3fd9999a","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

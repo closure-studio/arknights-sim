@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_298_susuro_summer#6_SkeletonData","pathID":5962266804963292919},
+"skeletonJSON":{"name":"char_298_susuro_summer#6.skel","pathID":-6163229682798453869},
+"hash":"zlgpn/2kWQQTyt+8toYm//ExGYM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3ebbbbbc","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}

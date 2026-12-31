@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_109_fmout_epoque#2_SkeletonData","pathID":-503061091004865327},
+"skeletonJSON":{"name":"char_109_fmout_epoque#2.skel","pathID":-5532715044379356241},
+"hash":"TdjzliGOfNHX+Khpg72gx84W3Xw",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f666666",[]],
+["Idle","404ccccd",[]],
+["Start","3f8ccccd",[["3f3bbbbc","OnStart"]]]
+]
+}

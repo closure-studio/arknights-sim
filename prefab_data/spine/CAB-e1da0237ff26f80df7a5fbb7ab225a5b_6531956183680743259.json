@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_209_ardign_epoque#26_SkeletonData","pathID":6531956183680743259},
+"skeletonJSON":{"name":"char_209_ardign_epoque#26.skel","pathID":-6246931680784795675},
+"hash":"eqO06/z1wrc27Ee45eFAhZ5yz7A",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3eeeeeef","OnAttack"]]],
+["Default","00000000",[]],
+["Die","3f800000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3ebbbbbc","OnStart"]]]
+]
+}

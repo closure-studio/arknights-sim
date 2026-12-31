@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_129_bluep_marthe#3_SkeletonData","pathID":2756315579767588974},
+"skeletonJSON":{"name":"char_129_bluep_marthe#3.skel","pathID":-7336356738884471726},
+"hash":"BvKEzBD0I9SKh43D+v1rVlBbydU",
+"version":"3.8.99",
+"animations":[
+["Attack","3f800000",[["3f000000","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Start","3f800000",[["3e088889","OnStart"]]]
+]
+}

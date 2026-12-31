@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"char_337_utage_epoque#15_SkeletonData","pathID":6389974650914174063},
+"skeletonJSON":{"name":"char_337_utage_epoque#15.skel","pathID":-4188291830687514360},
+"hash":"Wg/8LZ77o+IaJPVk+0izDIQQ518",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Skill_End","3f000000",[]],
+["Skill_Loop","3fc00000",[]],
+["Skill_Start","3f000000",[]],
+["Start","3f955555",[["3e6eeeef","OnStart"]]]
+]
+}

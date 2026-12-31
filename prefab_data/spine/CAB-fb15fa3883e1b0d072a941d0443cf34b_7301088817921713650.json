@@ -1,0 +1,12 @@
+{
+"skeletonDataAsset":{"name":"char_195_glassb_kitchen#1_SkeletonData","pathID":7301088817921713650},
+"skeletonJSON":{"name":"char_195_glassb_kitchen#1.skel","pathID":-6664281881489078905},
+"hash":"LgberUTh7RyriQCzMb+iobm6VoM",
+"version":"3.8.99",
+"animations":[
+["Attack","3f99999a",[["3eddddde","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

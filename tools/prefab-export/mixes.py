@@ -58,14 +58,26 @@ def project(bundles, sources, scripts, root, name, records):
                             **settings(bundle.trees[pid], {a[0] for a in record['animations']})}
 
 
+def sources(pins, root, manifest):
+    paths = {'bundles.txt': pins}
+    if 'skin_bundles.txt' in manifest['source']:
+        paths['skin_bundles.txt'] = root / 'skin_bundles.txt'
+    result = set()
+    for name, path in paths.items():
+        listing = path.read_bytes()
+        if hashlib.sha256(listing).hexdigest() != manifest['source'][name]:
+            raise ValueError(f'{path}: digest differs from the manifest')
+        result.update(listing.decode().splitlines())
+    return result
+
+
 def export(apk, pulled, pins, root):
     check_environment()
     manifest = json.loads((root / 'manifest.json').read_bytes())
     bundles = Bundles(apk, pulled)
-    listing = pins.read_bytes()
-    if bundles.resource != manifest['resource'] or hashlib.sha256(listing).hexdigest() != manifest['source']['bundles.txt']:
-        raise ValueError('resource or bundles.txt does not match the existing manifest')
-    sources = set(listing.decode().splitlines())
+    if bundles.resource != manifest['resource']:
+        raise ValueError('resource does not match the existing manifest')
+    pinned = sources(pins, root, manifest)
     scripts = bundles.scripts()
     wanted = defaultdict(list)
     for row in manifest['prefabs']:
@@ -73,7 +85,7 @@ def export(apk, pulled, pins, root):
             wanted[row['bundle']].append(row)
     rows = {}
     for name, records in wanted.items():
-        rows.update(project(bundles, sources, scripts, root, name, records))
+        rows.update(project(bundles, pinned, scripts, root, name, records))
     body = members([('resource', dumps(bundles.resource)), ('unavailable', dumps(sorted(bundles.missing))),
                     ('spines', lines(dumps(rows[key]) for key in sorted(rows)))])
     with (root / 'spine_mix.json').open('xb') as out:

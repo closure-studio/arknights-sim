@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_346_aosta_game#2_SkeletonData","pathID":5017357807851349029},
+"skeletonJSON":{"name":"char_346_aosta_game#2.skel","pathID":6960724111320317033},
+"hash":"GPJTE9CQ3G24j+BbRYgEJnW9OWU",
+"version":"3.8.99",
+"animations":[
+["Attack","40155555",[["3f2aaaab","OnAttack"],["3fb33333","OnPlayAudio"]]],
+["Default","00000000",[]],
+["Idle","40000000",[]],
+["Skill","40400000",[["3f800000","OnAttack"],["3fddddde","OnPlayAudio"]]],
+["Start","3f800000",[["3e4ccccd","OnStart"]]]
+]
+}

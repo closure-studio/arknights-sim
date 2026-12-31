@@ -1,0 +1,15 @@
+{
+"skeletonDataAsset":{"name":"token_10009_weedy_cannon_sightseer#1_SkeletonData","pathID":2601411102728527500},
+"skeletonJSON":{"name":"token_10009_weedy_cannon_sightseer#1.skel","pathID":-1713354138302463191},
+"hash":"ZvpTdyHI8ckrx7MBN7EeFoZAKDM",
+"version":"3.8.99",
+"animations":[
+["Attack_Begin","3e2aaaab",[]],
+["Attack_End","3e2aaaab",[]],
+["Attack_Loop","407dddde",[["3d088889","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","402aaaab",[]],
+["Skill","3f5dddde",[["3eaaaaab","OnAttack"]]],
+["Start","3f800000",[["3e088889","OnAttack"],["3e2aaaab","OnStart"]]]
+]
+}

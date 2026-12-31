@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"token_10003_cgbird_bird_sightseer#1_SkeletonData","pathID":2547964581539467713},
+"skeletonJSON":{"name":"token_10003_cgbird_bird_sightseer#1.skel","pathID":7169130524350542504},
+"hash":"wNuqGqIIgEn9R6BQy7bprzNbRho",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3faaaaab",[["3e6eeeef","OnStart"]]]
+]
+}

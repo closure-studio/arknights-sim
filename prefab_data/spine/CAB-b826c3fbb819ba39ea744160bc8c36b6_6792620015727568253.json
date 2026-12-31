@@ -1,0 +1,11 @@
+{
+"skeletonDataAsset":{"name":"token_10034_ray_sndbst_shining#2_SkeletonData","pathID":6792620015727568253},
+"skeletonJSON":{"name":"token_10034_ray_sndbst_shining#2.skel","pathID":2618946662341143645},
+"hash":"tYM200dA6fSEMfjIsGJc9e8AZvA",
+"version":"3.8.99",
+"animations":[
+["Default","00000000",[]],
+["Idle","3f800000",[]],
+["Start","3f800000",[["3d888889","OnStart"]]]
+]
+}

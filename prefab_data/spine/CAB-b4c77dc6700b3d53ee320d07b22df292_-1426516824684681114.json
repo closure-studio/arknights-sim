@@ -1,0 +1,13 @@
+{
+"skeletonDataAsset":{"name":"char_494_vendla_game#10_SkeletonData","pathID":-1426516824684681114},
+"skeletonJSON":{"name":"char_494_vendla_game#10.skel","pathID":-8365515384617719363},
+"hash":"chFeHQfLuSm2axCte4LrbR5HiWg",
+"version":"3.8.99",
+"animations":[
+["Attack","3faeeeef",[["3f111111","OnAttack"]]],
+["Default","00000000",[]],
+["Idle","40800000",[]],
+["Skill","3f000000",[["3e2aaaab","OnAttack"]]],
+["Start","3f800000",[["3e2aaaab","OnStart"]]]
+]
+}
