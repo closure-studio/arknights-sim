@@ -163,6 +163,30 @@ pub(in crate::parts) fn without_character(
     tiles.retain(|&at| character(b, selector, at).is_none());
 }
 
+/// _DoFilter 2B2EAB8.
+pub(in crate::parts) fn with_character(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    tiles.retain(|&at| character(b, selector, at).is_some());
+}
+
+/// _DoFilter 2B300F0: GetCharacter without the options, and all that is left shuffled once.
+pub(in crate::parts) fn empty_at_random(
+    b: &mut BattleController,
+    _: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    if tiles.is_empty() {
+        return;
+    }
+    tiles.retain(|&at| b.bottom(at).is_none());
+    let count = tiles.len();
+    b.random_imp().shuffle(tiles, count);
+}
+
 /// 2B30B48, 2B319E4: collect around the owner's rally points, preserving candidate order until shuffle.
 pub(in crate::parts) fn around_rally(
     b: &mut BattleController,
@@ -907,6 +931,7 @@ struct Tiles {
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
     excludes_own: bool,
+    excludes_own_last: bool,
     nearest_first: bool,
     /// `_alwaysRandomInTheEnd`.
     shuffles: bool,
@@ -1002,13 +1027,10 @@ fn read_tiles(
     let shuffles = f.truth("_alwaysRandomInTheEnd");
     let ignores_hit_range = f.truth("_ignoreHitRange");
     let always_sort = f.truth("_alwaysSort")?;
-    let mut more = 0;
-    f.each("_extraFilterTypeList", &mut |_| {
-        more += 1;
-        Ok(())
-    })?;
-    if more > 0 {
-        let rule = Scope("require an empty list: the other kinds of filter come with P6");
+    // _DoFilter 2B2F2F8 is _ExcludeOwnerRootTile once more, after the filter.
+    let more = f.numbers("_extraFilterTypeList")?;
+    if more.iter().any(|&kind| kind != 34) {
+        let rule = Scope("require only EXCLUDE_OWNER_ROOT_TILE (34): the other kinds come with P6");
         return Err(f.reject("_extraFilterTypeList", rule));
     }
     let most = most?;
@@ -1053,13 +1075,13 @@ fn read_tiles(
             false
         }
     };
-    let exclude_camouflaged = if matches!(filter.number, 2 | 8 | 9 | 14 | 15 | 26) {
+    let exclude_camouflaged = if matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26) {
         f.truth("_excludeCamouflagCharacter")?
     } else {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 2 | 8 | 9 | 14 | 15 | 26 | 27 | 42).then(|| {
+    let characters = matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26 | 27 | 42).then(|| {
         Arc::new(CharacterFilter {
             all,
             keys,
@@ -1149,6 +1171,7 @@ fn read_tiles(
         fixed,
         blacklist: blacklist?,
         excludes_own: excludes_own?,
+        excludes_own_last: !more.is_empty(),
         nearest_first: always_sort && by_distance,
         shuffles: shuffles? && !always_sort,
         ignores_hit_range: ignores_hit_range?,
@@ -1484,6 +1507,10 @@ impl SelectorClass for Tiles {
             config.filter(self, battle, own, found);
         } else {
             (self.filter.shorten)(battle, own, found);
+        }
+        if let Some(owner) = owner.filter(|_| self.excludes_own_last) {
+            let own = battle.root_tile(owner);
+            found.retain(|&at| Some(at) != own);
         }
         // 2B3B630/65C: sort before checking the cap; alwaysSort disables the final shuffle.
         if let Some(owner) = owner.filter(|_| self.nearest_first) {

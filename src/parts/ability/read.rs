@@ -597,6 +597,46 @@ pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
     let projectile = read_tile_projectile(r)?;
     tiles(r, projectile.base.base.base.force_face, projectile)
 }
+pub(in crate::parts) fn tile_projectiles(r: &mut Row<'_>) -> Result<Class> {
+    r.flags(Abilities, &[("_splitDamage", 0)]);
+    r.ignore(Unused::Battle, &["_onlyTrigAudioSignalForFirstOne"]);
+    let field = "_additionalProjectiles";
+    let mut shots = Vec::new();
+    for key in r.words(field)? {
+        shots.push(r.projectile(field, &key)?);
+    }
+    let base = read_tile_projectile(r)?;
+    let force = base.base.base.base.force_face;
+    let base = tiles(r, force, tile::Each { base, shots })?;
+    let base = attack::MultiAttack {
+        refresh_target: None,
+        base,
+        additional: r.whole("_additionalTimes")?,
+        delta: r.real("_triggerDelta")?,
+        events: r.truth("_waitAttackEventForAllAttacks")?,
+        first_actions: false,
+        first_buffs: r.truth("_onlyFeedActiveBuffToFirstOne")?,
+        last_buffs: r.truth("_onlyFeedActiveBuffToLastOne")?,
+        single_after_first: false,
+        refresh_times: r.truth("_refreshTimesOnCastStart")?,
+        refresh_check: false,
+        wait_attack: r.truth("_waitForAttackEvent")?,
+        min_post: Fp::from(0),
+    };
+    let more = [
+        "_fireAttackFinishWhenCastToTileOneByOne",
+        "_minPostDelayWhenCastToTileOneByOne",
+    ];
+    if !r.truth("_castToTileOneByOne")? {
+        r.ignore(Unused::Native, &more);
+        return Ok(Arc::new(base));
+    }
+    Ok(Arc::new(tile::OneByOne {
+        base,
+        tells_end: r.truth(more[0])?,
+        least: r.real(more[1])?,
+    }))
+}
 pub(in crate::parts) fn tile_projectile_actions(r: &mut Row<'_>) -> Result<Class> {
     let base = read_tile_projectile(r)?;
     let force = base.base.base.base.force_face;

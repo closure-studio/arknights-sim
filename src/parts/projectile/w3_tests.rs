@@ -577,3 +577,57 @@ fn pasngr_chain_hits_by_its_interval_and_not_on_arrival() {
     assert_eq!(hits, [14]);
     assert!(b.was_hit(shot, first) && b.was_hit(shot, next));
 }
+
+/// 2EF3448 and 2EC7A68: the fire of enemy_1563_fthlgj crosses the map along the row of its target, whatever its start,
+/// and lights each tile once before it arrives.
+#[test]
+fn b3_fthlgj_fire_crosses_the_row_and_lights_each_tile_once() {
+    let mut shipped = Shipped::open();
+    let key = "projectile_enemy_fthlgj_s3_main_lstart";
+    let data = shipped.projectile(key).unwrap();
+    let field = ("TargetTileLRFarthestMovement", "_isLeftToRight");
+    shipped.set(AssetKind::Projectile, key, field, json!(0));
+    let back = shipped.projectile(key).unwrap();
+    let (b, owner, _) = edited_neighbours(|_| {});
+    let attack = b.unit(owner).modes[0].attack.clone().unwrap();
+    let [x, y, z] = b.root_position(owner);
+    let last = b.map().width as i32 - 1;
+    for (data, from) in [(&data, 0), (&back, last)] {
+        let mut b = b.clone();
+        let target = Aim::Fixed([x + 1., y, z]);
+        let shot = b
+            .launch(Launch {
+                data,
+                from: Origin::Ability(attack.clone()),
+                start: Aim::Fixed([x, y + 1., z]),
+                target,
+            })
+            .unwrap();
+        assert_eq!(b.shot(shot).position[0], from as f32);
+        assert_eq!(b.shot(shot).position[1], y);
+        let mut lit = Vec::new();
+        for _ in 0..90 {
+            let before = b.shots();
+            b.common_tick_shot(shot, FIXED_DELTA_TIME_FP);
+            for new in b.shots() {
+                if before.contains(&new) {
+                    continue;
+                }
+                let id = new.lock(&b).unwrap();
+                assert_eq!(&*b.shot(id).data.key, "projectile_enemy_fthlgj_burn_s3");
+                lit.push(b.shot(id).position[0].round() as i32);
+            }
+            if b.shot(shot).reached {
+                break;
+            }
+        }
+        assert!(b.shot(shot).reached);
+        let mut row: Vec<_> = (0..=last).collect();
+        if from != 0 {
+            row.reverse();
+        }
+        // The last one is lit unless it arrives in the tick that enters it.
+        assert_eq!(lit, row[..lit.len()]);
+        assert!(lit.len() >= row.len() - 1);
+    }
+}

@@ -1,12 +1,18 @@
 //! CastOnTileAbility 3046CCC/3047520. Tile order and input inclusion are independent of unit selection.
-use super::ranged::{Plain, Ranged};
+use super::attack::MultiAttack;
+use super::ranged::{Plain, Ranged, track};
 use crate::engine::{
-    BattleController as B, Direct, InstanceId, Spawn, SpawnResult,
+    Arg, BattleController as B, Direct, Fp, InstanceId, Routine, Spawn, SpawnResult, Step,
+    UnitEvent,
     ability::{AbilityClass, Animated, BuffList},
     action::ActionList,
+    wait_for_fixed_seconds_fp,
 };
-use crate::entity::{AbilityRef, Aim, Assignment, BattleSide, Effects, States, TargetSource};
+use crate::entity::{
+    AbilityRef, Aim, Assignment, BattleSide, Effects, ProjectileData, States, TargetSource,
+};
 use crate::stage::{GridPosition as Grid, Member};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(crate) struct Tiles<T> {
@@ -83,6 +89,75 @@ impl<T: AbilityClass + 'static> AbilityClass for Tiles<T> {
         i != 0
     }
 }
+/// MultiProjectileToTileAbility with `_castToTileOneByOne`: a tile for each spell.
+#[derive(Debug)]
+pub(crate) struct OneByOne {
+    pub base: MultiAttack,
+    /// `_fireAttackFinishWhenCastToTileOneByOne`
+    pub tells_end: bool,
+    /// `_minPostDelayWhenCastToTileOneByOne`
+    pub least: f32,
+}
+/// m_cachedCastTiles.
+#[derive(Clone, Default)]
+struct Later(Vec<Grid>);
+impl AbilityClass for OneByOne {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn init_state(&self, own: &mut States) {
+        self.base.init_state(own);
+        own.add(Later::default());
+    }
+    /// 304D9A0: without a tile those of the last cast stay.
+    fn cast_start(&self, b: &mut B, a: &AbilityRef) {
+        self.base.cast_start(b, a);
+        let own = b.ability_mut(a);
+        if !own.cast.tiles.is_empty() {
+            let later = own.cast.tiles.split_off(1);
+            own.own.get_mut::<Later>().0 = later;
+        }
+    }
+    /// 304D7C0.
+    fn another_spell(&self, b: &mut B, a: &AbilityRef, count: i32) -> bool {
+        if !self.base.another_spell(b, a, count) {
+            return false;
+        }
+        let own = b.ability_mut(a);
+        let later = &mut own.own.get_mut::<Later>().0;
+        if later.is_empty() {
+            return false;
+        }
+        own.cast.tiles = vec![later.remove(0)];
+        true
+    }
+    /// 304ECEC.
+    fn wait_postdelay(&self, b: &mut B, a: &AbilityRef) -> Routine {
+        let mut waits = !b.ability(a).own.get::<Later>().0.is_empty();
+        let (me, tells, least) = (a.clone(), self.tells_end, Fp::from_float(self.least));
+        let mut done = false;
+        Routine::new(move |b| {
+            if std::mem::take(&mut waits) {
+                return Step::Yield;
+            }
+            if std::mem::replace(&mut done, true) {
+                return Step::Done;
+            }
+            if tells {
+                let owner = b.ability_owner(&me);
+                b.emit(UnitEvent::AttackFinished, owner, Arg::Ability(me.clone()));
+            }
+            let cast = &b.ability(&me).cast;
+            let left = cast.duration - (b.fixed_play_time() - cast.started);
+            let left = left.max(least);
+            if left.above(Fp::from(0)) {
+                Step::Child(wait_for_fixed_seconds_fp(left))
+            } else {
+                Step::Done
+            }
+        })
+    }
+}
 /// TriggerTileAbility 305DD3C/305DDB4: no actions; Tile.Trigger rechecks triggerable (2992D78).
 #[derive(Debug)]
 pub(crate) struct Trigger(pub Animated);
@@ -120,6 +195,27 @@ pub(crate) struct Projectile {
     pub base: Ranged<Plain>,
     pub clear: bool,
     pub keep: bool,
+}
+/// `_additionalProjectiles` of a MultiProjectileToTileAbility: that of each spell, the last for the rest (304E5E8).
+#[derive(Debug)]
+pub(crate) struct Each {
+    pub base: Projectile,
+    pub shots: Vec<Arc<ProjectileData>>,
+}
+impl AbilityClass for Each {
+    fn base(&self) -> Option<&dyn AbilityClass> {
+        Some(&self.base)
+    }
+    fn cast_on_tile(&self, b: &mut B, a: &AbilityRef, at: Grid, effects: &Effects) {
+        let Some(last) = self.shots.len().checked_sub(1) else {
+            self.base.cast_on_tile(b, a, at, effects);
+            return;
+        };
+        let shot = &self.shots[(b.ability(a).cast.spells as usize).min(last)];
+        if let Some(id) = self.base.base.own.create(b, a, shot, Aim::Tile(at)) {
+            track(b, a, id);
+        }
+    }
 }
 #[derive(Debug)]
 pub(crate) struct Once(pub Projectile);

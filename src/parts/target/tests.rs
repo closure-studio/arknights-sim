@@ -1239,3 +1239,58 @@ fn pasngr_chains_from_one_enemy_only_to_those_around_it() {
     b.reset_selector(&s, &by, None);
     assert_eq!(find(&mut b, 3.).len(), 1);
 }
+
+/// 2B50B54: enemy_1563_fthlgj asks for who blocks it, not for anybody that blocks.
+#[test]
+fn b3_fthlgj_accepts_only_its_own_blocker() {
+    let (mut b, first, second) = edited_neighbours(|_| {});
+    let owner = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        owner,
+        "enemy/enemy_1563_fthlgj",
+        -6854824363080096062,
+    );
+    let class = b.selector(&s).class.clone();
+    class.bound(&mut b, &s);
+    b.release_from_blocker(owner);
+    let found = |b: &mut BattleController| {
+        let ids = [first, second];
+        ids.into_iter()
+            .filter(|&id| b.validates(&s, id))
+            .collect::<Vec<_>>()
+    };
+    assert!(found(&mut b).is_empty());
+    b.enemy_mut(owner).blocker = crate::engine::ObjectPtr::new(&b, second);
+    assert_eq!(found(&mut b), [second]);
+}
+
+/// 2B2EAB8 keeps the tiles of characters that the options take, 2B300F0 the empty ones in an order of the battle's.
+#[test]
+fn b3_fthlgj_filters_tiles_by_their_character() {
+    let (mut b, id, _) = edited_neighbours(|_| {});
+    let owner = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(&mut b, owner, "enemy/enemy_1563_fthlgj", 9269692860524226);
+    let class = b.selector(&s).class.clone();
+    class.bound(&mut b, &s);
+    let targeting = b.targeting(b.unit(id).modes[0].attack.as_ref().unwrap());
+    b.reset_selector(&s, &targeting, None);
+    let at = b.grid(id);
+    let free: Vec<_> = b.all_tiles().filter(|&g| b.bottom(g).is_none()).collect();
+    let mut tiles = vec![free[0], at, free[1]];
+    let filter = |number| crate::parts::tile_filters(number).unwrap().shorten;
+    let all = tiles.clone();
+    filter(1)(&mut b, &s, &mut tiles);
+    assert_eq!(tiles, [at]);
+    let drawn = b.random_imp().drawn;
+    let mut tiles = all.clone();
+    filter(21)(&mut b, &s, &mut tiles);
+    // Two are left, and the last item of all takes no draw.
+    assert_eq!(b.random_imp().drawn, drawn + 1);
+    tiles.sort_by_key(|&g| free.iter().position(|&own| own == g));
+    assert_eq!(tiles, [free[0], free[1]]);
+    b.unit_mut(id).side = crate::entity::BattleSide::Enemy;
+    let mut tiles = all;
+    filter(1)(&mut b, &s, &mut tiles);
+    assert!(tiles.is_empty());
+}

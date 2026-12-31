@@ -206,3 +206,86 @@ fn ayer_checks_the_snapshot_against_the_next_attack_skill_instance() {
         assert!(!b.run_actions(&list, None, BUFF, &mut s));
     }
 }
+
+/// 32D566C: the tile that enemy_1563_fthlgj has set on fire, whichever way the tile is found.
+#[test]
+fn b3_fthlgj_burning_tile_is_that_of_the_target_or_of_the_snapshot() {
+    let mut raw = row("enemy_fthlgj[damage_reduce_check]", "FilterTileBlackboard");
+    let root = checked_node(raw.clone(), "_blackboardKey");
+    raw["_useTargetRoottile"] = json!(false);
+    let snapshot = load(json!([raw])).unwrap();
+    raw["_useTargetOldTile"] = json!(true);
+    let old = load(json!([raw])).unwrap();
+    raw["_anotherKeyToCompare"] = json!("least");
+    let other = load(json!([raw])).unwrap();
+    let (mut b, _, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.source = Some(enemy);
+    s.target = Some(enemy);
+    let own = attach(&mut b, enemy, enemy);
+    s.buff = Some(own);
+    let at = b.root_tile(enemy).unwrap();
+    let before = crate::stage::GridPosition { col: 0, ..at };
+    b.enemy_mut(enemy).old_tile = Some(before);
+    s.tile = Some(before);
+    let lists = [&root, &snapshot, &old, &other];
+    let empty = b.boards.insert(Blackboard::default());
+    let holds = |b: &mut Battle, s: &Snapshot| {
+        lists.map(|list| b.run_actions(list, Some(&empty), BUFF, &mut s.clone()))
+    };
+    assert_eq!(holds(&mut b, &s), [false; 4]);
+    b.tile_mut(at).board.put("enemy_fthlgj_burn", V::Number(1.));
+    assert_eq!(holds(&mut b, &s), [true, false, false, false]);
+    b.tile_mut(before)
+        .board
+        .put("enemy_fthlgj_burn", V::Number(1.));
+    assert_eq!(holds(&mut b, &s), [true; 4]);
+    let board = b.boards.insert(Blackboard::default());
+    b.write(Some(&board), "least", V::Number(1.));
+    assert!(!b.run_actions(&other, Some(&board), BUFF, &mut s));
+    s.tile = None;
+    assert!(!b.run_actions(&snapshot, None, BUFF, &mut s));
+}
+
+/// 3373410: enemy_mutdek_passive puts a trap at `row` and `col`, for the enemies. The trap is one that main_11-18 has.
+#[test]
+fn b3_mutdek_spawns_at_the_place_of_the_board() {
+    use crate::entity::BattleSide;
+    use crate::stage::{GameData, Run};
+    let mut raw = row("enemy_mutdek_passive", "SpawnTokenOnTileByBlackboard");
+    let token = row("enemy_stmkgt_s[hero_hard]", "SpawnTokenOnRangeTile");
+    raw["_tokenToSpawn"] = token["_tokenToSpawn"].clone();
+    let list = checked_node(raw.clone(), "_rangeId");
+    raw["_validTileBlackboard"] = json!("marked");
+    let marked = load(json!([raw])).unwrap();
+    raw["_validTileBlackboard"] = json!(null);
+    raw["_excludeTileInBlackboard"] = json!(true);
+    let others = load(json!([raw])).unwrap();
+    let data = GameData::open(Path::new("data")).unwrap();
+    let run = Run::load(&data, "main_11-18", &LEVEL_INPUTS, &Default::default()).unwrap();
+    let mut b = Battle::new(0);
+    b.start_game(run.into());
+    let free = b
+        .all_tiles()
+        .find(|&g| b.bottom(g).is_none() && b.tile(g).buildable != 0)
+        .unwrap();
+    let mut s = b.snapshot();
+    let mut spawns = |list: &ActionList, row: i32, mark: bool| {
+        let mut b = b.clone();
+        let board = b.boards.insert(Blackboard::default());
+        b.write(Some(&board), "row", V::Number(row as f32));
+        b.write(Some(&board), "col", V::Number(free.col as f32));
+        if mark {
+            b.tile_mut(free).board.put("marked", V::Number(0.));
+        }
+        let ran = b.run_actions(list, Some(&board), BUFF, &mut s);
+        let who = b.bottom(free);
+        (ran, who.map(|id| (b.unit(id).side, b.unit(id).direction)))
+    };
+    let here = Some((BattleSide::Enemy, 3));
+    assert_eq!(spawns(&list, free.row, false), (true, here));
+    assert_eq!(spawns(&list, 99, false), (false, None));
+    assert_eq!(spawns(&marked, free.row, false), (true, None));
+    assert_eq!(spawns(&marked, free.row, true), (true, here));
+    assert_eq!(spawns(&others, free.row, false), (true, None));
+}

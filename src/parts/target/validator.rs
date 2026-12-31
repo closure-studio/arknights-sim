@@ -321,6 +321,24 @@ impl ValidatorClass for Enemy {
     }
 }
 
+/// IsEnemyBlockerValidator 2B50B54: who blocks the enemy that asks.
+#[derive(Debug)]
+struct EnemyBlocker;
+pub(in crate::parts) fn enemy_blocker(f: &mut dyn Fields) -> Result<Validator> {
+    options(f, Arc::new(EnemyBlocker))
+}
+impl ValidatorClass for EnemyBlocker {
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        owner: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        owner.is_some_and(|own| b.is_enemy(own) && b.blocker(own) == Some(id))
+    }
+}
+
 #[derive(Debug)]
 struct CharacterFilter {
     build: i32,

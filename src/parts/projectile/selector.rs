@@ -537,6 +537,43 @@ impl Choosing for Tiles {
     }
 }
 
+/// SubProjectileToTileBeforeReachBehaviour 2EC7A68: another projectile to each tile that it comes to.
+#[derive(Debug)]
+pub(crate) struct OnNewTiles(pub Arc<ProjectileData>);
+/// m_emittedTiles.
+#[derive(Clone, Default)]
+struct Emitted(Vec<GridPosition>);
+impl ProjectilePart for OnNewTiles {
+    fn init_state(&self, own: &mut States) {
+        own.add(Emitted::default());
+    }
+    /// 2EC7998.
+    fn init(&self, b: &mut BattleController, me: PartRef, _: &Aim, _: &Aim) {
+        b.shot_part_mut::<Emitted>(me).0.clear();
+    }
+    fn tick(&self, b: &mut BattleController, me: PartRef, _: Fp) {
+        let shot = b.shot(me.projectile);
+        if shot.reached {
+            return;
+        }
+        let [x, y, _] = shot.position;
+        let at = GridPosition::from_vector_position(x, y);
+        let seen = &mut b.shot_part_mut::<Emitted>(me).0;
+        if seen.contains(&at) {
+            return;
+        }
+        seen.push(at);
+        if b.on_map(at) {
+            b.launch(Launch {
+                data: &self.0,
+                from: Origin::Projectile(me.projectile),
+                start: Aim::None,
+                target: Aim::Tile(at),
+            });
+        }
+    }
+}
+
 /// ScatteredProjectileHitBehaviour 2EBC940: another projectile for each target but the one that it flies to, with
 /// `atk_scale_2` for the hit of an attack.
 #[derive(Debug)]

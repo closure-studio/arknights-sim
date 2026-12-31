@@ -375,6 +375,7 @@ nodes! {
     ("SummonEnemyToTilesByMainline17", super::node::envs::mainline17),
     ("KillCharacterOnTileIfExists", super::node::unit::kill_on_tile),
     ("SpawnTokenOnRangeTile", summon::spawn_range),
+    ("SpawnTokenOnTileByBlackboard", summon::spawn_by_board),
     ("SpawnTokenOnTargetTile", summon::spawn_token),
     ("SpawnTokenOnTargetTileWithCondition", summon::conditional_token),
     ("SpawnTokenByIdUseAbilitySelector", summon::on_found_tiles),
@@ -410,6 +411,7 @@ nodes! {
     ("FinishSpecifiedTileHoldingEffect",effect::finish),
     ("FinishTargetRootTileHoldingEffect",effect::finish_root),
     ("AddTileBlackboard",live::add_tile),
+    ("FilterTileBlackboard", super::node::filter_tile_blackboard::read),
     ("RewriteTileOptions",live::rewrite),
     ("Main16CheckTargetInShadowStateTile", super::node::envs::shadow::check),
     ("Main16ChangeTileShadowViaRange", super::node::envs::shadow::change),
@@ -1279,6 +1281,7 @@ pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
     ("OriginCostTargetValidator", validator::cost),
     ("AdvancedCharacterValidator", validator::character),
     ("AdvancedEnemyValidator", validator::enemy),
+    ("IsEnemyBlockerValidator", validator::enemy_blocker),
     ("FilterTagTargetValidator", validator::filter_tag),
     ("TargetRootTileValidator", validator::root_tile),
     ("FeverValidator", validator::fever),
@@ -1316,6 +1319,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
     ("Sbell2AttachListenerToTileAbility", Ability(ability::snow)),
     ("ProjectileToTileOnceAbility", Ability(ability::tile_once)),
     ("ProjectileToTileAbility", Ability(ability::tile_projectile)),
+    (
+        "MultiProjectileToTileAbility",
+        Scaled(ability::tile_projectiles, "atk_scale"),
+    ),
     (
         "ProjectileToTileWithExtraActionsAbility",
         Ability(ability::tile_projectile_actions),
@@ -1656,6 +1663,11 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("GroupedMovement", ShotPart::Group),
     ("MovementSwitchControllerBasedOnTime", ShotPart::TimeSwitch),
     ("FarthestPointMovement", Acts(projectile::farthest)),
+    ("TargetTileLRFarthestMovement", Acts(projectile::edges)),
+    (
+        "SubProjectileToTileBeforeReachBehaviour",
+        Acts(projectile::on_new_tiles),
+    ),
     (
         "NearestHighlandWallBottomMovement",
         Acts(projectile::wall_bottom),
@@ -1780,6 +1792,14 @@ static TILE_FILTERS: &[TileFilter] = &[
     TileFilter {
         number: 0,
         shorten: tile::all,
+    },
+    TileFilter {
+        number: 1,
+        shorten: tile::with_character,
+    },
+    TileFilter {
+        number: 21,
+        shorten: tile::empty_at_random,
     },
     TileFilter {
         number: 2,

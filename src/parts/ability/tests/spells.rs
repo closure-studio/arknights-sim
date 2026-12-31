@@ -765,3 +765,32 @@ fn b3_ash_hits_harder_at_a_wall() {
     assert_eq!(hit, atk * Fp::from(4));
     assert_eq!(lost(true, 0.5).0, Fp::from(0));
 }
+
+/// 304D9A0, 304D7C0 and 304E5E8: enemy_1563_fthlgj has a tile for each spell, and a projectile for each spell.
+#[test]
+fn b3_fthlgj_takes_its_tiles_one_by_one() {
+    let from = (Enemy, "enemy_1563_fthlgj", "MultiProjectileToTileAbility");
+    let run = |one: i32| {
+        let mut own = Shipped::open();
+        own.set(from.0, from.1, (from.2, "_castToTileOneByOne"), json!(one));
+        let (mut b, target, id) = both();
+        let a = attach_of(&own, &mut b, id, from, &[("times", 3.)]);
+        let tiles: Vec<_> = b.all_tiles().take(2).collect();
+        b.ability_mut(&a).cast.tiles = tiles.clone();
+        b.ability_mut(&a).cast.input = Some(ObjectPtr::new(&b, target));
+        b.cast_start(&a);
+        let mut seen = vec![b.ability(&a).cast.tiles.clone()];
+        for spells in 1..=3 {
+            if !b.another_spell(&a, spells) {
+                break;
+            }
+            seen.push(b.ability(&a).cast.tiles.clone());
+        }
+        (seen, tiles)
+    };
+    let (seen, tiles) = run(1);
+    // Two tiles make two spells, though `times` allows three.
+    assert_eq!(seen, [vec![tiles[0]], vec![tiles[1]]]);
+    let (seen, tiles) = run(0);
+    assert_eq!(seen, [tiles.clone(), tiles.clone(), tiles]);
+}
