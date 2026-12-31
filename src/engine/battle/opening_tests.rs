@@ -969,3 +969,27 @@ fn opening_runtime_board_is_local_even_after_cloning() {
         assert_eq!(b.board(Some(&board)).int(key), None);
     }
 }
+
+/// 283B61C, 283CFAC and 283CC88: the stories of the carnival play until the stage has been won, but never in an auto replay.
+#[test]
+fn carnival_stories_refuse_only_a_battle_that_would_play_them() {
+    let stage = "act38side_10";
+    let rule = "require no interactive carnival story";
+    let input = Input::default();
+    for (won, auto_replay, refused) in [(1, false, 3), (2, false, 0), (1, true, 0)] {
+        let mut state = StoryState::cleared(stage);
+        state.stages.insert(stage.into(), won);
+        let input = BattleInput {
+            auto_replay,
+            ..BattleInput::replay(&input, &state)
+        };
+        let done = Run::load_with(&DATA.0, stage, &DATA.1, input);
+        let said = done.err().map(|error| error.to_string());
+        assert_eq!(
+            said.as_deref().unwrap_or_default().matches(rule).count(),
+            refused,
+            "{said:?}"
+        );
+        assert_eq!(said.is_none(), refused == 0, "{said:?}");
+    }
+}

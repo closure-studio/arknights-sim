@@ -1,4 +1,5 @@
 //! Deck grants and exchanges of raw prices (3238744, 31D1640).
+use super::optional_key;
 use super::{Site, buff::new_buff, one_of, target};
 use crate::engine::{
     BattleController as B, BlackboardValue as Value, CardRef, PlayerSide,
@@ -542,6 +543,43 @@ impl ActionNode for Remove {
             return false;
         };
         b.remove_price(c);
+        true
+    }
+}
+/// AssignCardRemainingCntToBlackboard.
+#[derive(Debug)]
+struct Remaining {
+    card: String,
+    key: String,
+}
+pub(in crate::parts) fn remaining(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Remaining {
+        card: optional_key(v, "_cardKey")?.unwrap_or_default(),
+        key: optional_key(v, "_blackboardKey")?.unwrap_or_default(),
+    }))
+}
+impl ActionNode for Remaining {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    /// 3198FC0: every card of this id in the hand of the default deck counts.
+    fn execute(
+        &self,
+        b: &mut B,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
+        if self.card.is_empty() || self.key.is_empty() {
+            return false;
+        }
+        let count: i32 = b
+            .hand(crate::engine::PlayerSide::Default)
+            .filter(|&c| b.card_data(c).member.character == self.card && b.in_hand(c))
+            .map(|c| b.card(c).stock)
+            .sum();
+        b.write(board, &self.key, Value::Number(count as f32));
         true
     }
 }

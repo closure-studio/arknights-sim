@@ -254,6 +254,14 @@ pub(in crate::parts) fn max_hp_asc(b: &mut BattleController, id: InstanceId, _: 
 pub(in crate::parts) fn sanity_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(b, id, -b.unit(id).ep.left(crate::entity::Element::Sanity))
 }
+/// 2B0625C: epArray[2].
+pub(in crate::parts) fn water_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).ep.left(crate::entity::Element::Water))
+}
+/// 2B04B0C: the one that enemies want least.
+pub(in crate::parts) fn hatred_asc(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    plain(b.hatred(id))
+}
 pub(in crate::parts) fn hp_ratio_des(
     b: &mut BattleController,
     id: InstanceId,
