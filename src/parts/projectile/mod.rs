@@ -14,6 +14,7 @@ pub(crate) mod funnel;
 pub(crate) mod hit;
 pub(crate) mod movement;
 pub(super) mod phenxi;
+pub(crate) mod polygon;
 pub(crate) mod pull;
 #[cfg(test)]
 mod r3_w3;

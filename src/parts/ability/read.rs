@@ -2052,14 +2052,15 @@ fn shown_effects(r: &mut Row<'_>, fields: &[&'static str]) -> Result<()> {
     }
     Ok(())
 }
-/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing.
+/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing themselves.
 pub(in crate::parts) fn shared_tiles(r: &mut Row<'_>) -> Result<Class> {
-    r.ignore(
-        Unused::Battle,
-        &["_showEffectWhenAttach", "_effectInterval"],
-    );
+    r.ignore(Unused::Battle, &["_effectInterval"]);
     shown_effects(r, &["_tileEffectKey"])?;
-    Ok(Arc::new(aura::tiles::Shared(contact(r, false)?)))
+    let shows = r.truth("_showEffectWhenAttach")? && r.word("_tileEffectKey")?.is_some();
+    Ok(Arc::new(aura::tiles::Shared {
+        aura: contact(r, false)?,
+        shows,
+    }))
 }
 /// FoamSpreadAuraAbility, whose effects on its tiles (307BAE4) draw nothing.
 pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
@@ -2820,6 +2821,13 @@ pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
         dead: r.truth("_includeDeadTargets")?,
         managed: r.truth("_manageProjectileByOwner")?,
         only_input: r.truth("_onlyToInputTarget")?,
+    }))
+}
+/// PolygonProjectileToTile
+pub(in crate::parts) fn polygon_emitter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(run::PolygonEmitter {
+        shot: r.shot()?,
+        mount: r.mount()?,
     }))
 }
 /// MultiHitUberEffectEmitter

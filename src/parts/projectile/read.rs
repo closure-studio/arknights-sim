@@ -349,6 +349,17 @@ pub(in crate::parts) fn bounce(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClas
     Ok(Arc::new(Bounce(r.life(false)?)))
 }
 pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(simple_fields(r)?))
+}
+/// Thorn2ExtraProjectile, which adds no field.
+pub(in crate::parts) fn thorn2_extra(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(super::extra::Extra(simple_fields(r)?)))
+}
+/// Thorn2PolygonProjectile, which adds none either.
+pub(in crate::parts) fn thorn2_polygon(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClass>> {
+    Ok(Arc::new(super::polygon::Polygon(simple_fields(r)?)))
+}
+fn simple_fields(r: &mut Row<'_>) -> Result<Simple> {
     let key = r.word("_maxHitNumBBKey")?;
     // 29F0414: an empty one means `max_target`.
     let key = key.unwrap_or_else(|| "max_target".into());
@@ -357,7 +368,7 @@ pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClas
         r.truth("_limitedMaxHitNumToSourceBlockedCnt")?,
         r.truth("_allowZeroBlockCntLimit")?,
     );
-    Ok(Arc::new(Simple {
+    Ok(Simple {
         life: r.given_life()?,
         hits: (r.life_type("_hitNumType")?, r.whole("_maxHitNum")?),
         hits_key: from_board.then_some(key),
@@ -368,7 +379,7 @@ pub(in crate::parts) fn simple(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileClas
         forces_at_end: r.truth("_alwaysHitTraceTargetInTheEnd")?,
         forces_on_reach: r.truth("_alwaysHitTraceTargetWhenReached")?,
         reaches_at_end: r.truth("_alwaysReachInTheEnd")?,
-    }))
+    })
 }
 fn link(r: &mut Row<'_>) -> Result<Link> {
     let (split, times) = (r.truth("_splitDamage")?, r.whole("_maxHitTimes")?);
@@ -1054,6 +1065,46 @@ pub(in crate::parts) fn shpkg_ray(r: &mut Row<'_>) -> Result<Arc<dyn ProjectileP
 }
 pub(in crate::parts) fn selects(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     r.selects(selector::Plain, false)
+}
+fn allied(r: &mut Row<'_>) -> Result<super::polygon::Allied> {
+    let allies = r.search("_allySelector", false)?;
+    // 2EBF1F4 asks it without a check.
+    allies
+        .map(super::polygon::Allied)
+        .ok_or_else(|| r.reject("_allySelector", Data("require a selector")))
+}
+pub(in crate::parts) fn selects_enclosed(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.ignore(Unused::Battle, &["_audioSignal"]);
+    let kind = super::polygon::Enclosing(allied(r)?);
+    r.selects(kind, false)
+}
+pub(in crate::parts) fn increase_by_time(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    // 2EB5D14 scales the object itself.
+    let field = "_syncProjectileScaleBbKey";
+    let scaled = r.word(field)?.is_some_and(|key| !key.is_empty());
+    r.check(
+        !scaled,
+        field,
+        Projectiles("require no scale from its board: P6"),
+    );
+    let mut groups = Vec::new();
+    r.each("_bbGroups", &mut |f| {
+        let mut key = |name| Ok(f.word(name)?.unwrap_or_default());
+        groups.push([
+            key("blackboardKey")?,
+            key("increaseValueKey")?,
+            key("maxValueKey")?,
+        ]);
+        Ok(())
+    })?;
+    Ok(Arc::new(super::polygon::Increase {
+        groups,
+        after_reach: r.truth("_onlyIncreaseReached")?,
+        interval: (
+            r.word("_intervalKey")?.unwrap_or_default(),
+            r.real("_interval")?,
+        ),
+    }))
 }
 pub(in crate::parts) fn force_hits(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let force = r.truth("_forceHit")?;

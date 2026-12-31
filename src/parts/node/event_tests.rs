@@ -43,6 +43,7 @@ mod grants;
 mod impact;
 mod next;
 mod spatial;
+mod thorn2;
 mod tiles_r4;
 pub(super) mod token_projectile;
 mod values;

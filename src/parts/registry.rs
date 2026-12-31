@@ -530,6 +530,8 @@ nodes! {
     ("AssignBBFromProjectile", super::node::buff::from_shot),
     ("AssignBBForProjectile", super::node::buff::to_shot),
     ("AssignDirectionToBB", super::node::spatial::assign_direction),
+    ("AssignFarthestForwardTileInAnchorRangeToBB", super::node::thorn2::farthest),
+    ("RetireThorn2ExtraProjectile", super::node::thorn2::retire),
     ("AssignRelativeDirectionToBB", super::node::spatial::relative_direction),
     ("TryResetCharacterFaceIdleDirection", super::node::spatial::face_idle),
     ("HasTileAlongDirection", super::node::ristar::adjacent),
@@ -1104,6 +1106,7 @@ category! {RANGES, RangeReader, is_range, [
     ("GridPositionRange", range::grid),
     ("LiteCircleRange", range::lite_circle),
     ("PhysicsRange", range::physics),
+    ("Thorn2PolygonRange", range::polygon),
 ] unbound [
     "ArcCircleRange", "HollowInfiniteLineRange", "InfiniteLineRange",
 ]}
@@ -1571,6 +1574,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("SetAtkScaleAsHostBased", ability::host_on_cast),
     ("SetAtkScaleAsHostBasedFixed", ability::host_scale),
     ("SimpleProjectileEmitter", ability::emitter),
+    ("PolygonProjectileToTile", ability::polygon_emitter),
     ("ThreePartChannelingAnimation", ability::channeling),
     ("ThreePartOneshotAnimation", ability::oneshot),
     ("UberAnimationEffectEmitter", ability::uber_animation),
@@ -1656,6 +1660,8 @@ pub(crate) const PROJECTILES: &[(&str, projectile::ClassReader)] = &[
     ("LassoProjectile", projectile::lasso),
     ("NetCatcherProjectile", projectile::net),
     ("SimpleProjectile", projectile::simple),
+    ("Thorn2ExtraProjectile", projectile::thorn2_extra),
+    ("Thorn2PolygonProjectile", projectile::thorn2_polygon),
 ];
 
 /// `Torappu.Battle.Projectiles.<class>` of their parts, each with what the others must know of it before it is
@@ -1773,12 +1779,22 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("ShpkgBurstHitBehaviour", Acts(projectile::shpkg_burst)),
     ("ShpkgRayHitBehaviour", Acts(projectile::shpkg_ray)),
     ("SelectorHitBehaviour", Acts(projectile::selects)),
+    (
+        "PolygonSelectorHitBehaviour",
+        Acts(projectile::selects_enclosed),
+    ),
+    (
+        "ProjectileBBIncreaseByTimeBehaviour",
+        Acts(projectile::increase_by_time),
+    ),
     ("SelectorForScanHitBehaviour", Acts(projectile::scan_hits)),
     ("SelectorForceHitBehaviour", Acts(projectile::force_hits)),
     ("SequenceEffectBehaviour", Shown),
     ("VortexMultiHitBehaviour", Acts(projectile::vortex)),
     ("TileSelectorHitBehaviour", Acts(projectile::tiles)),
     ("Thorn2S2AdvancedMovement", Acts(projectile::thorn2_s2)),
+    // 2EC9DD4 sets the line of its effect.
+    ("Thorn2S3Renderer", Shown),
     ("TokenRelayAdvancedMovement", Acts(projectile::token_relay)),
     ("TokenRelayAudioBehaviour", Shown),
     ("TokenRelayEffectBehaviour", Shown),
@@ -1957,6 +1973,7 @@ static SORTS: &[Sort] = &[
     kind(56, sort::nearest_blocker),
     kind(57, sort::not_recovering),
     kind(59, sort::blocked_by_owner),
+    kind(61, sort::block_count_then_newest),
     kind(62, sort::character_first),
     kind(63, sort::resistable_even_full),
     kind(64, sort::linked_hp),
