@@ -2007,3 +2007,38 @@ fn an_enemy_that_cannot_come_to_the_owner_is_not_found() {
     assert!(found(MotionMode::Fly, wall));
     assert_eq!(b.grid(other), wall);
 }
+
+/// 2ABA9A0, 2ABAC5C: ncrmcr sacrifices only who has the key on the board of the skill. Without one the key is that of
+/// the prefab, here an empty one and so nobody's. The one of achunt excludes who has its key.
+#[test]
+fn a_selector_takes_or_excludes_the_enemies_of_its_key() {
+    use crate::engine::{Blackboard, BlackboardValue};
+    let (b, _, _) = edited_neighbours(|_| {});
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let own = b.unit_key(enemy).to_owned();
+    for (key, path, includes) in [
+        ("enemy/enemy_1536_ncrmcr", -664950610058187703, true),
+        ("enemy/enemy_9017_achunt", -6751400603665370972, false),
+    ] {
+        let mut b = b.clone();
+        if !includes {
+            mark(&mut b, enemy, "achunt_mark_by_boss");
+        }
+        let s = selector(&mut b, enemy, key, path);
+        let class = b.selector(&s).class.clone();
+        let mut found = |key: Option<&str>| {
+            let mut board = Blackboard::default();
+            if let Some(key) = key {
+                board.put("enemy_key", BlackboardValue::String(key.into()));
+            }
+            class.set_data(&mut b.selector_mut(&s).own, &board);
+            let mut found = vec![enemy];
+            class.post_filter(&mut b, &s, &mut found);
+            !found.is_empty()
+        };
+        assert_eq!(found(Some(&own)), includes);
+        assert_eq!(found(Some("enemy_1288_duskls")), !includes);
+        assert_eq!(found(Some(&own)), includes);
+        assert_eq!(found(None), !includes);
+    }
+}

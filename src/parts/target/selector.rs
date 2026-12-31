@@ -512,12 +512,17 @@ enum Filter {
     },
 }
 
+/// m_enemyKey.
+#[derive(Clone)]
+struct EnemyKey(String);
 #[derive(Debug)]
 struct EnemyOptions {
     levels: i32,
     motion: i32,
     way: i32,
     none: bool,
+    /// `_enemyKey`, and whether `_filterEnemyKeyMode` is Exclude.
+    key: Option<(String, bool)>,
     mode: Option<i32>,
     tag: Option<String>,
     buff: Option<(String, bool)>,
@@ -560,29 +565,31 @@ pub(in crate::parts) fn has_tag(b: &BattleController, id: InstanceId, tag: &str)
 
 pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClass>> {
     let base = Advanced::read(f)?;
-    for key in [
-        "_filterByEnemiesKey",
-        "_filterUnbalance",
-        "_filterEnemyMassLevel",
-    ] {
+    for key in ["_filterUnbalance", "_filterEnemyMassLevel"] {
         if f.truth(key)? {
             return Err(f.reject(key, Scope("require an additional enemy filter (P6)")));
         }
     }
     f.ignore(
         crate::read::Unused::Native,
-        &[
-            "_filterEnemyKeyMode",
-            "_enemyKey",
-            "_massCompareType",
-            "_massLevel",
-        ],
+        &["_massCompareType", "_massLevel"],
     );
+    let modes = [("Include", 0), ("Exclude", 1)];
+    let key = if f.truth("_filterByEnemiesKey")? {
+        let own = f.word("_enemyKey")?.unwrap_or_default();
+        let rule = Scope("require to include or exclude the key");
+        Some((own, f.member("_filterEnemyKeyMode", &modes, rule)? == 1))
+    } else {
+        let unused = ["_filterEnemyKeyMode", "_enemyKey"];
+        f.ignore(crate::read::Unused::Native, &unused);
+        None
+    };
     // 2ABAE4C-2ABAE84: `_filterNotInUnbalance` only turns the immunity test around.
     let inverted = f.truth("_filterNotInUnbalance")?;
     let immune = super::options::switched_flag(f, "_filterAbnormalImmune", "_abnormalFlagImmune")?
         .map(|flag| (flag, inverted));
     let options = EnemyOptions {
+        key,
         immune,
         levels: f.whole("_enemyLevelMask")?,
         motion: f.whole("_motionMask")?,
@@ -891,6 +898,21 @@ impl SelectorClass for Plain {
         }
         given
     }
+    fn set_data(&self, state: &mut crate::entity::States, board: &Blackboard) -> Given {
+        // 2ABA9A0
+        if let Filter::Enemy(EnemyOptions {
+            key: Some((own, _)),
+            ..
+        }) = &self.1
+        {
+            let key = EnemyKey(board.text("enemy_key").unwrap_or(own).to_owned());
+            match state.find_mut::<EnemyKey>() {
+                Some(own) => *own = key,
+                None => state.add(key),
+            }
+        }
+        self.read_board(board)
+    }
     fn ignores_hit_range(&self) -> bool {
         self.0.ignores_hit_range
     }
@@ -1140,7 +1162,13 @@ impl SelectorClass for Plain {
                     return false;
                 }
                 let enemy = battle.enemy(id);
-                o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
+                // 2ABAC5C-2ABAC78
+                let named = o.key.as_ref().is_none_or(|(_, exclude)| {
+                    let key = selector.own.find::<EnemyKey>();
+                    key.is_some_and(|key| battle.unit_key(id) == key.0) != *exclude
+                });
+                named
+                    && o.mode.is_none_or(|m| m == battle.unit(id).mode as i32)
                     && o.tag.as_ref().is_none_or(|tag| enemy.tags.contains(tag))
                     && (!o.visible || enemy.state() != Some(crate::entity::EnemyState::Disappear))
                     && o.buff.as_ref().is_none_or(|(k, exclude)| {
