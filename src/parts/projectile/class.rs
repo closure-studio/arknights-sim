@@ -1,4 +1,4 @@
-//! SimpleProjectile, BounceProjectile and LassoProjectile.
+//! Simple, bouncing and linked projectiles.
 use crate::engine::projectile::ProjectileClass;
 use crate::engine::{
     BattleController, BattleEvent, Flag, Fp, InstanceId, Listener, ObjectPtr, Routine, Step,
@@ -223,6 +223,42 @@ impl ProjectileClass for Link {
     }
 }
 
+/// LaserProjectile 29D9640–9968 bypasses the link hit count and the source event.
+#[derive(Debug)]
+pub(crate) struct Laser {
+    pub base: Link,
+    pub unlimited: bool,
+    pub ignore_dead: bool,
+    pub immediate: bool,
+}
+impl ProjectileClass for Laser {
+    fn base(&self) -> Option<&dyn ProjectileClass> {
+        Some(&self.base)
+    }
+    fn limit(&self, _: &mut BattleController, _: InstanceId) -> i32 {
+        128
+    }
+    fn has_hit(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) -> bool {
+        !self.unlimited && b.common_has_hit(me, target)
+    }
+    fn hit(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) {
+        if b.shot(me).stopped {
+            return;
+        }
+        if self.immediate || Link::own(b, me).attached {
+            b.dispatch_shot_hit(me, target, false);
+        } else {
+            b.remember_hit(me, target);
+            let holds = if self.ignore_dead {
+                |_: &BattleController, _: ObjectPtr| true
+            } else {
+                |b: &BattleController, p: ObjectPtr| p.lock(b).is_some_and(|t| b.alive(t))
+            };
+            Link::hold(b, me, target, false, holds);
+        }
+    }
+}
+
 /// LassoProjectile (cs 637045).
 #[derive(Debug)]
 pub(crate) struct Lasso {
@@ -230,11 +266,16 @@ pub(crate) struct Lasso {
     /// `_keepWhenRallyPointLikeSwitch`.
     pub keeps_after_switch: bool,
 }
-impl Lasso {
-    /// DoLink 29DA640. The link lasts from the next fixed step on, and from then on it hits in each.
-    fn link(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) {
+impl Link {
+    /// 29D9CD8 and 29DA640 resume after the fixed step yielded by 29DB334.
+    fn hold(
+        b: &mut BattleController,
+        me: InstanceId,
+        target: InstanceId,
+        again: bool,
+        holds: fn(&BattleController, ObjectPtr) -> bool,
+    ) {
         Link::attach(b, me, target);
-        let again = self.base.keeps_hitting;
         let host = Some(b.shot(me).host);
         let (me, target) = (ObjectPtr::new(b, me), ObjectPtr::new(b, target));
         let mut step = 0;
@@ -259,8 +300,7 @@ impl Lasso {
                 if me.lock(b).is_none() || b.shot(id).stopped {
                     return Step::Done;
                 }
-                if b.shot_source(id).is_some_and(|source| b.alive(source)) && Self::holds(b, target)
-                {
+                if b.shot_source(id).is_some_and(|source| b.alive(source)) && holds(b, target) {
                     return Step::Yield;
                 }
                 b.stop_shot(id);
@@ -268,6 +308,8 @@ impl Lasso {
             }),
         );
     }
+}
+impl Lasso {
     /// _ValidForLassoProjectile 29D9F90. An operator is always in its default mode, which its category says.
     fn holds(b: &BattleController, target: ObjectPtr) -> bool {
         let target = target.lock(b).filter(|&target| b.alive(target));
@@ -281,7 +323,7 @@ impl ProjectileClass for Lasso {
     /// 29DA1B4. Each hit listens once more, and the pool keeps one of the same listeners.
     fn hit(&self, b: &mut BattleController, me: InstanceId, target: InstanceId) {
         if self.base.hits(b, me, target) {
-            self.link(b, me, target);
+            Link::hold(b, me, target, self.base.keeps_hitting, Self::holds);
         }
         if Link::own(b, me).listener.is_some() {
             return;
