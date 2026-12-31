@@ -94,7 +94,7 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 
 补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
-版本 `26-12-23-16-37-55-81331393`：首次 `--all` 导出 14,311 键，跳过 554 键；补导上述 12 键后共 14,323 键。首次导出时拒绝最多的组件是 `SwitchableBackEffect`（180）、`SwitchableRightEffect`（37）、`PauseEffectWithAnimation`（32）、`CameraEffect`（23）和 `FollowTileHeight`（22）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
+版本 `26-12-23-16-37-55-81331393`：首次 `--all` 导出 14,311 键，跳过 554 键；补导上述 12 键后共 14,323 键。`--skins` 补导可选皮肤的 6,760 个目标及其他单键后共 21,575 键，其中 92 个目标（60 个皮肤）不能核对，没有行。首次导出时拒绝最多的组件是 `SwitchableBackEffect`（180）、`SwitchableRightEffect`（37）、`PauseEffectWithAnimation`（32）、`CameraEffect`（23）和 `FollowTileHeight`（22）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 
 ## 补导场景高台高度
 
