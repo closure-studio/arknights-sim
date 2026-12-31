@@ -272,6 +272,7 @@ fn update_max(b: &mut Battle, id: Id) {
         .fold((0, 0.), |(n, p), (_, x, y)| (n + x, p + y));
     b.behaviour_mut::<Count>(&a, i).addition =
         fixed + Fp::from_float(base as f32 * ratio).round().as_int();
+    Count::sync(b, &a, i);
 }
 impl SkillClass for Ammo {
     fn init(&self, b: &mut Battle, id: Id) {
@@ -340,6 +341,7 @@ impl SkillClass for Ammo {
             let count = b.behaviour_mut::<Count>(&a, i);
             count.ignore_until_cast = true;
             count.discard(false);
+            Count::sync(b, &a, i);
         }
         true
     }
@@ -358,6 +360,7 @@ impl SkillClass for Ammo {
         if self.extra {
             for (_, a, i) in &sources {
                 b.behaviour_mut::<Count>(a, *i).discard(true);
+                Count::sync(b, a, *i);
             }
         }
         if !sources
@@ -368,6 +371,7 @@ impl SkillClass for Ammo {
         }
         for (_, a, i) in sources {
             Count::reset_on(b, &a, i);
+            Count::sync(b, &a, i);
         }
         let a = b.main_skill(id);
         b.stop_affect(&a);
@@ -438,6 +442,11 @@ impl AmmoChange {
                 };
                 count.recover(n, *skip) > 0
             });
+        let locked = count.ready_to_reset;
+        if self.recover.is_some() && !locked {
+            Count::sync(b, &a, i);
+        }
+        let count = b.behaviour_mut::<Count>(&a, i);
         if let Some((key, base)) = &self.consume {
             let before = count.used;
             let max = count.maximum + count.addition;
@@ -450,6 +459,7 @@ impl AmmoChange {
             if count.used == max {
                 count.ready_to_reset = true;
             }
+            Count::sync(b, &a, i);
         }
         if let Some((soft, notify)) = self.discard {
             if notify {
@@ -461,6 +471,7 @@ impl AmmoChange {
                 );
             }
             b.behaviour_mut::<Count>(&a, i).discard(soft);
+            Count::sync(b, &a, i);
         }
         ok || !self.use_result
     }

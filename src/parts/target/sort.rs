@@ -370,6 +370,11 @@ pub(in crate::parts) fn def_des(
     by_hatred(battle, id, -battle.unit(id).get(Attribute::Def))
 }
 
+/// MAGIC_RESIST_DES 2B0AEF4, then the hatred.
+pub(in crate::parts) fn res_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
+    by_hatred(b, id, -b.unit(id).get(Attribute::Res))
+}
+
 /// DEF_ASC 2B04F2C: only the defence reverses relative to DEF_DES.
 pub(in crate::parts) fn def_asc(
     battle: &mut BattleController,

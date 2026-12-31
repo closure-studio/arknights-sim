@@ -202,8 +202,9 @@ fn an_animator_is_a_spine_in_one_place_below_its_graphic() {
     let (_root, data) = open_saber(&record);
     let error = data.unwrap().admit_enemy(SABER).unwrap_err().to_string();
     assert!(error.contains("_animator"), "{error}");
+    // 2BD0328: without a link it is the first one below it.
     record[2][2][4] = json!([0, 0]);
-    rejects_edit(&record, "_animator");
+    admits_edit(&record);
 
     let mut shallow = saber();
     // Remove FaceSwitcher and connect Graphic directly to Spine.

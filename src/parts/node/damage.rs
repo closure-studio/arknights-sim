@@ -1228,7 +1228,7 @@ struct AdvancedHeal {
 
 pub(in crate::parts) fn advanced_heal(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     let dynamic = n.bool("_useDynamicVar")?;
-    if !dynamic && site.preprocess != super::Preprocess::None {
+    if !dynamic && site.preprocess.binds() {
         return Err(n.reject(
             "_useDynamicVar",
             Data("projectile heals require dynamic attack without a node cache"),
@@ -1530,7 +1530,9 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let force = n.bool("_forceUseProjectileCachedAtk")?;
     let carrier = site.preprocess == super::Preprocess::Carrier;
     let shared_list = site.preprocess == super::Preprocess::Shared;
-    let nested = site.per_target && !site.t.launching.is_empty();
+    // An own list of a projectile: its nodes keep the cache of that projectile.
+    let nested = site.preprocess == super::Preprocess::Own
+        || !site.t.launching.is_empty() && (site.per_target || site.names.is_empty());
     if force && site.names.is_empty() && !carrier && !shared_list && !nested {
         return Err(n.reject(
             "_forceUseProjectileCachedAtk",
@@ -1540,7 +1542,7 @@ pub(in crate::parts) fn advanced(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     let host = n.bool("_baseOnHostAtk")?;
     let no_source = n.bool("_noSource")?;
     let only_calculate = n.bool("_onlyUseSourceOnCalculateDamage")?;
-    if site.preprocess != super::Preprocess::None && (host || no_source) {
+    if site.preprocess.binds() && (host || no_source) {
         return Err(n.reject(
             if host { "_baseOnHostAtk" } else { "_noSource" },
             Data("require ordinary source damage for a carrier projectile"),

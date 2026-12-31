@@ -15,6 +15,7 @@ pub(super) mod calculation;
 pub(super) mod card;
 pub(super) mod card_buff;
 pub(super) mod change;
+pub(super) mod check_in_projectile_range;
 pub(super) mod clemnt;
 pub(super) mod condition;
 pub(super) mod damage;
@@ -34,8 +35,10 @@ mod fire_tests;
 pub(crate) mod flow;
 pub(super) mod give;
 pub(super) mod grants;
+pub(super) mod highest_blackboard_value;
 pub(crate) mod hit;
 pub(super) mod impact;
+pub(super) mod kalts2;
 pub(super) mod lease;
 pub(crate) mod level;
 pub(super) mod live;
@@ -47,6 +50,7 @@ pub(super) mod projectile;
 pub(super) mod query;
 pub(super) mod r3_w3;
 pub(super) mod rebuild;
+pub(super) mod reset_born_state;
 pub(super) mod respawn;
 pub(super) mod ristar;
 pub(super) mod schedule;
@@ -58,6 +62,7 @@ pub(super) mod summon;
 pub(super) mod thorn2;
 pub(super) mod tile_lookup;
 pub(super) mod tile_range;
+pub(super) mod trace;
 pub(super) mod unit;
 pub(super) mod values;
 #[cfg(test)]
@@ -110,16 +115,18 @@ pub(crate) enum Preprocess {
     Shared,
     Carrier,
     Projectile,
+    /// The own list of a projectile that does not preprocess it (322387C).
+    Own,
 }
 
 impl Preprocess {
     /// A shared ProjectileActionBehaviour list is bound by Adds before registration.
     pub(crate) fn shared(enabled: bool) -> Self {
-        if enabled {
-            Self::Projectile
-        } else {
-            Self::None
-        }
+        if enabled { Self::Projectile } else { Self::Own }
+    }
+    /// Whether the launch supplies the direct nodes of the list with its attack.
+    pub(crate) fn binds(self) -> bool {
+        !matches!(self, Self::None | Self::Own)
     }
 }
 
@@ -141,10 +148,10 @@ pub(crate) struct Site<'a, 't> {
 impl<'t> Site<'_, 't> {
     fn nested(&mut self, preprocess: bool) -> Site<'_, 't> {
         Site {
-            preprocess: if preprocess {
-                Preprocess::Shared
-            } else {
-                Preprocess::None
+            preprocess: match self.preprocess {
+                _ if preprocess => Preprocess::Shared,
+                Preprocess::Own => Preprocess::Own,
+                _ => Preprocess::None,
             },
             t: &mut *self.t,
             ..*self
@@ -200,7 +207,7 @@ const TARGETS: [(&str, ActionTargetType); 12] = [
 ];
 
 /// Whom the field `name` means.
-fn target(node: &mut Object<'_>, name: &str) -> Result<ActionTargetType> {
+pub(super) fn target(node: &mut Object<'_>, name: &str) -> Result<ActionTargetType> {
     one_of(node, name, &TARGETS, Data("require an ActionTargetType"))
 }
 
@@ -298,6 +305,10 @@ pub(crate) struct Templates<'a> {
     pub modes: Vec<(String, usize)>,
     /// Per-unit requests, including those from its skills, talents and nested grants.
     pub animation: Option<crate::stage::prefab::AnimationPlan>,
+    /// Requests for the token of the squad member that was read last, which is read next.
+    pub token_changes: Vec<crate::entity::AnimationChange>,
+    /// Whether the buff that is being read goes to the tokens of the member.
+    on_token: bool,
     /// Character being assigned, including its dynamic abilities; not inherited by nested loads.
     pub instance_owner: Option<crate::stage::Member>,
     /// Non-card instances referenced by the abilities that were actually read.
@@ -330,6 +341,8 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
+            token_changes: Vec::new(),
+            on_token: false,
             instance_owner: None,
             instances: Vec::new(),
             read: BTreeMap::new(),
@@ -581,6 +594,8 @@ impl<'a> Templates<'a> {
             shots: BTreeMap::new(),
             modes: Vec::new(),
             animation: None,
+            token_changes: Vec::new(),
+            on_token: false,
             instance_owner: None,
             instances: Vec::new(),
             read: BTreeMap::new(),
@@ -638,21 +653,26 @@ impl<'a> Templates<'a> {
         }
         self.shots.extend(pending.shots);
         self.modes.extend(pending.modes);
+        self.token_changes.extend(pending.token_changes);
         self.environments.extend(pending.environments);
     }
 
     /// The forces of `kind` and the member with the index of the level 0 (2735E20, 2736124).
     pub(crate) fn forces(&self, log: &Log, kind: &str, zero: &str) -> Result<Forces> {
-        let table = log.json(&self.constants)?;
-        let mut table = Field::root(log, &self.constants, &table).object()?;
-        let (forces, zero) = (table.get(kind)?, table.get(zero)?);
-        let levels: Vec<f32> = every(forces.items()?.map(|force| force.float()))?;
-        forces.check(!levels.is_empty(), Data("require a force"));
-        Ok(Forces {
-            levels,
-            zero: zero.int()?,
-        })
+        forces(log, &self.constants, kind, zero)
     }
+}
+
+pub(crate) fn forces(log: &Log, constants: &Path, kind: &str, zero: &str) -> Result<Forces> {
+    let table = log.json(constants)?;
+    let mut table = Field::root(log, constants, &table).object()?;
+    let (forces, zero) = (table.get(kind)?, table.get(zero)?);
+    let levels: Vec<f32> = every(forces.items()?.map(|force| force.float()))?;
+    forces.check(!levels.is_empty(), Data("require a force"));
+    Ok(Forces {
+        levels,
+        zero: zero.int()?,
+    })
 }
 
 /// None is the same as an empty one (33772D4).

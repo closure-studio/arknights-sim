@@ -791,3 +791,119 @@ fn a_pooled_enemy_does_not_inherit_the_last_spawns_dynamic_rows() {
     assert!(b.unit(next).dynamics.is_empty());
     assert_eq!(names(&fork, car), ["talent", "item"]);
 }
+
+/// Two of enemy_10111_ymgpck in the place of the slimes of main_00-01, with their own body, controller and clips.
+fn marbles() -> (BattleController, [InstanceId; 2]) {
+    use crate::stage::prefab::shipped::Shipped;
+    let (mut b, ids) = slimes(|run, own| {
+        turn_into(run, own, "enemy_10111_ymgpck");
+        run.enemies[own].combat.clips = (*Shipped::clips("enemy_10111_ymgpck")).clone();
+    });
+    for id in ids {
+        advance_until(&mut b, |b| state(b, id) == EnemyState::Move);
+    }
+    (b, ids)
+}
+
+#[test]
+fn a_marble_gets_faster_until_it_meets_something() {
+    use crate::parts::unit::bounce::lose_speed;
+    let (mut b, [id, _]) = marbles();
+    let raw = |b: &BattleController| b.unit(id).attributes.raw.get(Attribute::MoveSpeed);
+    let class = b.enemy(id).steering.class.clone();
+    let own = class.marbles().unwrap();
+    // 2BB5F30: by the acceleration on each step, up to the most.
+    b.unit_mut(id)
+        .attributes
+        .raw
+        .set(Attribute::MoveSpeed, Fp::from(1));
+    run_for(&mut b, 1);
+    let step = crate::engine::FIXED_DELTA_TIME_FP * own.acceleration;
+    assert_eq!(raw(&b), Fp::from(1) + step);
+    b.unit_mut(id).attributes.raw.set(
+        Attribute::MoveSpeed,
+        own.max_speed - step * Fp::from_float(0.5),
+    );
+    run_for(&mut b, 1);
+    assert_eq!(raw(&b), own.max_speed);
+    // 2BB660C, 2BB6884 and 2BB681C: a weak push takes a part of both, a strong one all of the velocity.
+    let (x, y) = b.enemy(id).steering.velocity;
+    assert!(x * x + y * y > 0.);
+    lose_speed(&mut b, id, own.clear_force - 1);
+    assert_eq!(raw(&b), own.max_speed * (Fp::from(1) - own.speed_loss));
+    let left = 1. - own.velocity_loss.as_float();
+    assert_eq!(b.enemy(id).steering.velocity, (x * left, y * left));
+    lose_speed(&mut b, id, own.clear_force);
+    assert_eq!(b.enemy(id).steering.velocity, (0., 0.));
+    // A slime has no such controller.
+    let (mut b, [id, _]) = slimes(|_, _| {});
+    let before = b.unit(id).attributes.raw.get(Attribute::MoveSpeed);
+    lose_speed(&mut b, id, 9);
+    run_for(&mut b, 1);
+    assert_eq!(b.unit(id).attributes.raw.get(Attribute::MoveSpeed), before);
+}
+
+#[test]
+fn a_marble_steers_by_its_speed_and_mass_and_no_obstacle() {
+    let (mut b, [id, _]) = marbles();
+    let class = b.enemy(id).steering.class.clone();
+    b.enemy_mut(id).steering.velocity = (0., 0.);
+    let speed = b.enemy(id).speed(b.stage());
+    let mass = b.unit(id).mass_level() as f32;
+    // 269B94C with the values of the export; at rest nothing else is in the force.
+    let bits = f32::from_bits;
+    let factor = bits(0x40c6_6666) - (speed + bits(0x3e4c_cccd) * mass) / bits(0x4000_0000);
+    let factor = Fp::from_float(bits(0x3fd9_999a))
+        .max(Fp::from_float(factor))
+        .as_float();
+    assert_eq!(
+        class.steer(&mut b, id, (0., 0.), RIGHT),
+        (speed * factor, 0.)
+    );
+    // 269B738: never more than 100, though its base has a limit of 10.
+    let (x, y) = class.steer(&mut b, id, (300., 400.), (0., 0.));
+    assert!((x - 60.).abs() < 1e-4 && (y - 80.).abs() < 1e-4);
+    // 269B5EC: 3 for any other.
+    let mut due = class.obstacle_ticker();
+    assert!((0..9).all(|_| !due.due()));
+}
+
+#[test]
+fn a_marble_follows_its_own_cursor_to_the_nearest_point_of_the_next_tile() {
+    let (mut b, [id, other]) = marbles();
+    let [own, main] = [b.main_cursor(id), main_of(id)];
+    assert_eq!(b.move_cursor(id).slot, own.slot);
+    assert!(b.has_cursor(own) && b.has_cursor(main));
+    assert_eq!((b.cursor(own).offset, b.cursor(own).index), ((0., 0.), 0));
+    let class = b.cursor(own).class.clone();
+    // 297E458-E490: from beside the tile straight to it, from within to its centre.
+    let to = (3., 2.);
+    assert_eq!(class.heads((1.5, 2.3), to), (1., 0.));
+    assert_eq!(class.heads((3., 1.75), to), (0., 1.));
+    assert_eq!(class.heads(to, to), (0., 0.));
+    assert_eq!(b.cursor(main).class.heads((3., 1.), to), (0., 1.));
+    // ReassignRoute 2B7E330 writes m_cursor alone.
+    let route = b.cursor(main_of(other)).route.clone();
+    b.reassign_route(id, route, 1);
+    assert_eq!((b.cursor(own).index, b.cursor(main).index), (0, 1));
+}
+
+#[test]
+fn a_marble_rolls_as_fast_as_it_moves_and_is_not_pushed_faster_than_its_limit() {
+    let (mut b, [id, _]) = marbles();
+    run_for(&mut b, 1);
+    let speed = |(x, y): Vec2| (x * x + y * y).sqrt();
+    let v = b.enemy(id).steering.velocity;
+    // The slime of main_00-01 walks to the left: 2BB6074 takes `_moveLeftAnimKey` then.
+    assert!(v.0 < 0. && plays(&b, id, "Move_2"));
+    assert_eq!(b.unit(id).playback.as_ref().unwrap().speed, speed(v));
+    assert_eq!(b.velocity(id), v);
+    b.enemy_mut(id).forced.velocity = (90., 0.);
+    b.protect_unbalance(id);
+    b.request_state(id, EnemyState::Unbalance as i32);
+    run_for(&mut b, 1);
+    let most = b.enemy(id).steering.class.marbles().unwrap().max_pushed;
+    assert_eq!(speed(b.enemy(id).forced.velocity), most);
+    // 2BB5C74: that of the body, as for any other enemy.
+    assert_eq!(b.velocity(id), b.enemy(id).forced.velocity);
+}

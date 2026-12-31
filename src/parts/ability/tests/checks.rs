@@ -166,6 +166,43 @@ fn a_toggle_looks_for_a_buff_every_ten_ticks() {
     }
 }
 
+/// 309FAA8: shu_equip_2_3_p2 wants two or three of its three keys, however many buffs one of them has.
+#[test]
+fn a_toggle_counts_the_keys_its_owner_has() {
+    const CLASS: &str = "FilterBuffCountFitToggleChecker";
+    let shu = (Module, "shu_equip_2_3_p2", "ToggleablePassiveAbilityGroup");
+    let two_at_most = changed(shu, CLASS, &[("_maxCount", json!(2))]);
+    for (shipped, all) in [(&*SHIPPED, true), (&two_at_most, false)] {
+        let (mut b, id, _) = two();
+        let a = attach_of(shipped, &mut b, id, shu, &[("atk", 0.1)]);
+        let child = b.ability(&a).children[0].0.clone();
+        for (key, on) in [
+            ("shu_t_2[sui_count]", false),
+            ("shu_t_2[sui_count]", false),
+            ("shu_t_2[same_profession_self_mark]", true),
+            ("shu_t_2[different_profession_self_mark]", all),
+        ] {
+            let mark: BuffData = Buff {
+                key: key.into(),
+                lifetime: None,
+                modifiers: Vec::new(),
+                flags: Vec::new(),
+            }
+            .into();
+            b.give_ability_buff(&a, id, &Arc::new(mark)).unwrap();
+            for _ in 0..10 {
+                b.tick_ability(&a, b.delta_play_time_fp());
+            }
+            assert_eq!(b.ability(&child).attached, on, "{key}");
+        }
+        b.unit_mut(id).hp = Fp::from(0);
+        for _ in 0..10 {
+            b.tick_ability(&a, b.delta_play_time_fp());
+        }
+        assert!(!b.ability(&child).attached);
+    }
+}
+
 #[test]
 fn a_checker_refuses_what_it_does_not_read() {
     let aruarw = (Enemy, "enemy_1179_aruarw_2", TOGGLE);

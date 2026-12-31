@@ -5,6 +5,7 @@ use crate::engine::{
 };
 use crate::entity::{ELEMENTS, Element, States};
 use crate::read::{Fields, Result};
+use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
 /// Reads the fields of its class.
@@ -336,6 +337,81 @@ impl ValidatorClass for EnemyBlocker {
         id: InstanceId,
     ) -> bool {
         owner.is_some_and(|own| b.is_enemy(own) && b.blocker(own) == Some(id))
+    }
+}
+
+/// TargetBlockModeValidator 2B53578 does not ask TargetValidator.Validate.
+#[derive(Debug)]
+struct BlockMode(MotionMode);
+pub(in crate::parts) fn block_mode(f: &mut dyn Fields) -> Result<Validator> {
+    let mode = f.member(
+        "_blockMode",
+        &[("WALK", 0), ("FLY", 1)],
+        crate::read::Rule::Data("require WALK or FLY"),
+    )?;
+    let mode = [MotionMode::Walk, MotionMode::Fly][mode as usize];
+    options(f, Arc::new(BlockMode(mode)))
+}
+impl ValidatorClass for BlockMode {
+    fn uses_options(&self) -> bool {
+        false
+    }
+    fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+        b.is_character(id) && b.unit(id).block.mode == self.0
+    }
+}
+
+/// IsCharacterBlockingValidator 2B5097C.
+#[derive(Debug)]
+struct Blocking;
+pub(in crate::parts) fn blocking(f: &mut dyn Fields) -> Result<Validator> {
+    options(f, Arc::new(Blocking))
+}
+impl ValidatorClass for Blocking {
+    fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
+        b.is_character(id) && !b.unit(id).block.list.is_empty()
+    }
+}
+
+/// CharacterSharedBlackboardValueValidator 2B4D058.
+#[derive(Debug)]
+struct SharedValue {
+    key: String,
+    value: f32,
+    value_key: String,
+    op: super::Comparison,
+}
+#[derive(Clone)]
+struct ToCompare(Fp);
+pub(in crate::parts) fn shared_value(f: &mut dyn Fields) -> Result<Validator> {
+    let class = SharedValue {
+        key: f.word("_blackboardKey")?.unwrap_or_default(),
+        value: f.real("_valueToCompare")?,
+        value_key: f.word("_valueToCompareKey")?.unwrap_or_default(),
+        op: super::Comparison::read(f, "_condType")?,
+    };
+    options(f, Arc::new(class))
+}
+impl ValidatorClass for SharedValue {
+    /// 2B4CF48.
+    fn set_data(&self, board: &Blackboard, state: &mut States) {
+        let value = board.number(&self.value_key).unwrap_or(self.value);
+        state.add(ToCompare(Fp::from_float(value)));
+    }
+    fn check(
+        &self,
+        b: &mut BattleController,
+        state: &mut States,
+        _: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        // 2B4D188, 2B4D1BC.
+        if !b.is_character(id) || self.key.is_empty() {
+            return false;
+        }
+        let value = b.shared_data(id).number(&self.key).unwrap_or(0.);
+        self.op
+            .test(Fp::from_float(value), state.get::<ToCompare>().0)
     }
 }
 
