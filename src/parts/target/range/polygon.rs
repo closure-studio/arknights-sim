@@ -114,8 +114,7 @@ fn outline(tiles: &[GridPosition], offset: f32) -> Vec<Vec2> {
     if points.len() < 2 {
         return points;
     }
-    let next = points.iter().cycle().skip(1);
-    let edges = points.iter().zip(next).flat_map(|(&from, &to)| {
+    let pushed = edges(&points).flat_map(|(from, to)| {
         let (x, y) = less(to, from);
         let size = length((x, y));
         let (x, y) = if size > EPS {
@@ -125,7 +124,7 @@ fn outline(tiles: &[GridPosition], offset: f32) -> Vec<Vec2> {
         };
         [from, to].map(|at| (at.0 + x, at.1 + y))
     });
-    edges.collect()
+    pushed.collect()
 }
 
 /// Each point of an outline with the next one.
