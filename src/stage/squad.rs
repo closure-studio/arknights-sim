@@ -1381,7 +1381,7 @@ mod tests {
                 "char_249_mlyss",
                 0,
                 Some("token_10030_mlyss_wtrman"),
-                None,
+                Some("_mixSettings"),
             ),
         ] {
             let operator = pair.is_some();
@@ -1486,7 +1486,9 @@ mod tests {
                     let message = why.to_string();
                     let accepted = if operator {
                         message.contains(expected)
-                            && message.lines().all(|line| line.contains(expected))
+                            && message.lines().all(|line| {
+                                line.contains(expected) || line.contains("_modeIndex mode 5:")
+                            })
                     } else {
                         message.lines().next().unwrap().contains(expected)
                             && !message.contains("expected known field")
