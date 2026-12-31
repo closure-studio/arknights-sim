@@ -136,21 +136,15 @@ mod tests {
         b.cast_on_tile(&mark, at(3, 5), &effects);
         let mut visited = b.clone();
         let mut order = Vec::new();
-        for _ in 0..6 {
-            let [cell] = b.find_tiles(&s)[..] else {
-                panic!("one stone at a time");
-            };
+        while let [cell] = b.find_tiles(&s)[..] {
             order.push(cell);
             b.cast_on_tile(&mark, cell, &effects);
         }
         order[1..3].sort_unstable_by_key(|at| at.row);
         order[3..5].sort_unstable_by_key(|at| at.row);
-        assert_eq!(
-            order[..5],
-            [at(3, 6), at(1, 5), at(2, 5), at(3, 4), at(4, 4)]
-        );
-        // Only then the walls.
-        assert!(b.tile(order[5]).highland);
+        // Then none: a wall also needs the advanced mask, which those of this level lack.
+        assert_eq!(order, [at(3, 6), at(1, 5), at(2, 5), at(3, 4), at(4, 4)]);
+        assert!(b.tile(at(4, 6)).highland && b.stone_markable(at(4, 6)));
 
         let b = &mut visited;
         while b.enemies().next().is_none() {
