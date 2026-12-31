@@ -228,9 +228,9 @@ fn hurt(b: &mut B, id: Id, (atk, kind, scale): (Fp, DamageType, f32), ignore_sp:
     hit.add_key("lrdead");
     b.apply_modifier(id, &mut hit, false);
 }
-/// 29298BC. A line can move or a unit leave while the others are hurt, but the manager itself changes only with a skill.
+/// 29298BC over the side of the allies (29299D0). A line can move or a unit leave while the others are hurt, but the manager itself changes only with a skill.
 fn enemy_to_ally(b: &mut B, me: Part) {
-    let characters = b.tables().of_type(false).to_vec();
+    let characters = b.tables().of_side(BattleSide::Ally).to_vec();
     for id in characters {
         // _ValidateCharacter 292C138
         let valid = b.is_character(id) && {
@@ -243,9 +243,9 @@ fn enemy_to_ally(b: &mut B, me: Part) {
         }
     }
 }
-/// 292A104
+/// 292A104 over the side of the enemy (292A218).
 fn ally_to_enemy(b: &mut B, me: Part) {
-    let enemies = b.tables().of_type(true).to_vec();
+    let enemies = b.tables().of_side(BattleSide::Enemy).to_vec();
     for id in enemies {
         let own = state(b, me);
         // _ValidateEnemy 292C3B0

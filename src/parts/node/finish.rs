@@ -253,10 +253,10 @@ impl ActionNode for FinishBuffsById {
                     Scope::Enemies => BattleSide::Enemy,
                     _ => BattleSide::Ally,
                 };
-                // UnorderedArray.Enumerator 8DB7CC4 counts down.
-                let units = battle.tables().of_side(side).to_vec().into_iter().rev();
+                // UnorderedArray.Enumerator.MoveNext 8DB7CC4 begins with the last one.
+                let units = battle.tables().of_side(side).to_vec();
                 // 333974C / 3339B1C: a missing source stops or skips every unit and still succeeds.
-                for id in units {
+                for id in units.into_iter().rev() {
                     if !remove(battle, id) {
                         break;
                     }

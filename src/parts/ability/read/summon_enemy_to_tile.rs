@@ -196,7 +196,7 @@ impl AbilityClass for Summon {
         self.base.cast_start(b, a);
         let owner = b.ability_owner(a);
         let selector = b.unit(owner).selectors[self.source.0].clone();
-        let from_tiles = b.selector(&selector).class.finds_tiles();
+        let from_tiles = b.selector(&selector).class.is_tile_selector();
         cache_mut(b, a).from_tiles = from_tiles;
         if from_tiles {
             cache_mut(b, a).source = Some(b.ability(a).owner);

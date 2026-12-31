@@ -189,7 +189,11 @@ fn read(
         // A movement controller is a FriendComponent, not a Projectile.Behaviour, and the curves are neither.
         if matches!(
             part,
-            ShotPart::TimeSwitch | ShotPart::TargetSwitch | ShotPart::TileSwitch | ShotPart::Curves
+            ShotPart::TimeSwitch
+                | ShotPart::TargetSwitch
+                | ShotPart::TileSwitch
+                | ShotPart::StageSwitch
+                | ShotPart::Curves
         ) {
             continue;
         }
@@ -309,6 +313,7 @@ fn read(
             ShotPart::TimeSwitch
             | ShotPart::TargetSwitch
             | ShotPart::TileSwitch
+            | ShotPart::StageSwitch
             | ShotPart::Curves => unreachable!(),
             ShotPart::Group => grouped::read(&mut row),
             ShotPart::Shown => {

@@ -23,6 +23,7 @@ pub(super) mod edges;
 pub(super) mod farthest;
 pub(super) mod grid;
 pub(crate) mod grouped;
+pub(super) mod hover;
 pub(in crate::parts) mod narant;
 pub(crate) mod oblvns;
 pub(super) mod offset;
@@ -31,6 +32,7 @@ pub(super) mod rebound;
 pub(super) mod sector;
 mod start;
 pub(super) mod wall;
+pub(crate) mod whitw2;
 pub(super) use orbit::Orbit;
 pub(super) use start::{Amiya, Bombd};
 
@@ -329,14 +331,14 @@ fn face(b: &BattleController, aim: &Aim) -> (f32, f32) {
     }
 }
 
-fn difference(a: Vec3, b: Vec3) -> Vec3 {
+pub(in crate::parts) fn difference(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 fn length([x, y, z]: Vec3) -> f32 {
     (z * z + (x * x + y * y)).sqrt()
 }
 /// Vector3.normalized with its length.
-fn normalized(v: Vec3) -> (Vec3, f32) {
+pub(in crate::parts) fn normalized(v: Vec3) -> (Vec3, f32) {
     let long = length(v);
     if long <= EPS {
         ([0.; 3], long)

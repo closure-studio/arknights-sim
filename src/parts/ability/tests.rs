@@ -43,6 +43,7 @@ mod spells;
 mod steals;
 mod summons;
 mod traces;
+mod whitw2;
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
 

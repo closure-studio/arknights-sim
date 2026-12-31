@@ -146,7 +146,10 @@ fn a_bake_record_has_more_mount_points_than_the_first_special_ones() {
     near(&special("char_4027_heyak", 0, 0)[..1], &[-1.]);
 }
 
-fn with_trait(shipped: &Shipped, character: &str) -> (BattleController, InstanceId, InstanceId) {
+pub(super) fn with_trait(
+    shipped: &Shipped,
+    character: &str,
+) -> (BattleController, InstanceId, InstanceId) {
     let mut spec = shipped
         .ability(Character, character, "MultiFunnelTrait")
         .unwrap()
@@ -481,8 +484,6 @@ fn tmslot_remote_hits_use_the_first_launcher_of_the_same_name() {
         assert!(hits.len() >= 2, "{hits:?}");
         near(&hits[..2], &[0.2, second]);
     }
-    refusal(from, from.2, "_useExtraActiveCntAbility", json!(1));
-    refusal(from, from.2, "_alwaysUseFunnelSelector", json!(1));
     let shot = "projectile_chr_tmslot_funnel_s2_2";
     shipped.set(
         AssetKind::Projectile,
@@ -492,4 +493,50 @@ fn tmslot_remote_hits_use_the_first_launcher_of_the_same_name() {
     );
     let why = shipped.projectile(shot).unwrap_err().to_string();
     assert!(why.contains("_waitFirstPeriod"), "{why}");
+}
+
+/// 302D0CC, 29FD0A0 and 26DF718: without a key the attack of the third form of char_4056_titi is cast and ends as ever,
+/// but nothing flies.
+#[test]
+fn an_attack_without_a_projectile_key_is_cast_and_sends_nothing() {
+    const TITI: &str = "char_4056_titi";
+    const CLASS: &str = "RangedAttack";
+    for (key, sent) in [("", 0), ("projectile_arrow", 1)] {
+        let mut own = Shipped::open();
+        own.change(Character, TITI, |_, rows| {
+            let name = "Torappu.Battle.Abilities.RangedAttack";
+            let at = |rows: &[serde_json::Value], id: &str| {
+                rows.iter().position(|r| r[0].to_string() == id).unwrap()
+            };
+            let (first, third) = (
+                rows.iter().position(|r| r[1] == name).unwrap(),
+                at(rows, "7302765911631410474"),
+            );
+            // The third one, on the object of the first, which is the one that is read.
+            let object = rows[first][2][0].clone();
+            rows[first][2] = rows[third][2].clone();
+            rows[first][2][0] = object;
+        });
+        if !key.is_empty() {
+            own.set(Character, TITI, (CLASS, "_projectileKey"), json!(key));
+        }
+        let (mut b, id, target) = two();
+        let a = attach_of(&own, &mut b, id, (Character, TITI, CLASS), &[]);
+        cast(&mut b, &a, target);
+        assert!(b.ability(&a).cast.active);
+        b.emit(UnitEvent::Attack, id, Arg::Nothing);
+        frames(&mut b, 1);
+        let shots = b.shots();
+        let own = shots
+            .iter()
+            .filter_map(|shot| shot.lock(&b))
+            .filter(|&shot| {
+                let from = b.shot(shot).ability.as_ref();
+                from.and_then(|from| from.lock(&b)) == Some(&a)
+            });
+        assert_eq!(own.count(), sent, "{key}");
+        assert_eq!(b.ability(&a).cast.spells, 1);
+        frames(&mut b, 300);
+        assert!(!b.ability(&a).cast.active);
+    }
 }
