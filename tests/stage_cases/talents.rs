@@ -733,7 +733,7 @@ fn talent_board_and_range_fields_do_not_bypass_ability_validation() {
     Run::load(&data, ID, &prefabs, &bait(RANG)).unwrap();
     for (path, value) in [
         ("_selector", json!([0, 1])),
-        ("_buffs.0.buffKey", json!("two words")),
+        ("_buffs.0.buffKey", json!("two\twords")),
         ("_buffs.0.triggerLifeType", json!(3)),
         ("_buffs.0.overrideType", json!(5)),
         ("_buffs.0.blackboard", json!([[null, "3f800000", ""]])),
@@ -953,7 +953,7 @@ fn a_node_that_no_run_executes_is_refused_by_its_field() {
             "ON_TAKE_DAMAGE",
             1,
             "_buff.buffKey",
-            json!("two words"),
+            json!("two\twords"),
         ),
         (
             "attacker_trait[e_002]",

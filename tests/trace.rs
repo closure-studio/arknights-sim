@@ -840,6 +840,40 @@ fn every_log_is_validated_before_the_unjudged_types_are_dropped() {
     }
 }
 
+/// The keys themselves have the blank: only a row writes it in another way.
+#[test]
+fn keys_with_a_blank_or_a_percent_sign_stay_one_field() {
+    let text = format!(
+        "{HEAD}- buff_new 1 2 3 crow_trait[heal%0020fake]\n- launch 1 2 3 a%0025b\n- buff_new 1 2 3 \n"
+    );
+    let trace = Trace::parse(&text).unwrap();
+    let keys = trace.records.iter().map(|record| match &record.event {
+        Event::BuffNew { key, .. } | Event::Launch { key, .. } => key.as_str(),
+        event => panic!("{event:?}"),
+    });
+    assert_eq!(
+        keys.collect::<Vec<_>>(),
+        ["crow_trait[heal fake]", "a%b", ""]
+    );
+    assert_eq!(trace.to_string(), text);
+    for bad in ["a%", "a%20b", "a%002Cb", "a b"] {
+        assert!(
+            Trace::parse(&format!("{HEAD}- buff_new 1 2 3 {bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
+    let text = FULL.replacen(
+        "F 0",
+        "member 7 ant 1 55 0 0 0 1 equip%0020 3 skin=a%0020b\nF 0",
+        1,
+    );
+    let trace = Trace::parse(&text).unwrap();
+    let member = &trace.header.input.squad.last().unwrap();
+    assert_eq!(member.module.as_ref().unwrap().id, "equip ");
+    assert_eq!(member.skin.as_deref(), Some("a b"));
+    assert_eq!(trace.to_string(), text);
+}
+
 #[test]
 fn log_keys_and_extras_keep_utf16_units_and_distinguish_empty_dash_and_null() {
     for (input, word) in [

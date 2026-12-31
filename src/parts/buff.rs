@@ -163,7 +163,8 @@ impl BuffTable {
             true => Ok(Blackboard::default()),
             false => Blackboard::read(&list),
         });
-        let data = data(&mut entry, own, true, false).and_then(|mut data| {
+        let key = entry_key(&mut entry);
+        let data = data(&mut entry, key, own, true).and_then(|mut data| {
             data.board.merge(board);
             entry.judge(|f| {
                 place(f, &data);
@@ -192,48 +193,46 @@ pub(crate) fn in_range(value: f32) -> bool {
 /// Reads the BuffData of whoever gives a buff. In this `place` an entry is checked later, and its own data by
 /// the caller.
 pub(crate) fn request(d: &mut dyn Fields, place: Place) -> Result<Request> {
-    request_at(d, place, false)
-}
-pub(crate) fn component_request(d: &mut dyn Fields) -> Result<Request> {
-    request_at(d, |_, _| {}, true)
-}
-fn request_at(d: &mut dyn Fields, place: Place, component: bool) -> Result<Request> {
     let (listed, board) = (d.truth("loadFromDB"), data_pairs(d, "blackboard"));
     if let Ok(true) = listed {
-        let key = key(d);
+        let key = entry_key(d);
         d.ignore(Unused::Native, &UNASKED);
         let (key, board) = (key?, board?);
         return Ok(Request::Entry { key, board, place });
     }
-    let data = data(d, board, false, component)?;
+    let key = own_key(d);
+    let data = data(d, key, board, false)?;
     listed?;
     Ok(Request::Own(data.into()))
 }
 
-fn key(d: &mut dyn Fields) -> Result<String> {
+fn entry_key(d: &mut dyn Fields) -> Result<String> {
     let key = d.word("buffKey")?;
     let key = key.filter(|key| token(key).is_some());
     key.ok_or_else(|| d.reject("buffKey", Data("require one word")))
 }
 
-/// Reads all but `loadFromDB` and the `board`, or of an entry what its copy has.
+/// 2BFC260-280: nobody looks up the key of BuffData that whoever gives the buff has itself, only its template.
+/// An empty one is legal: it names no group (274D774) and strips nothing (273F75C). Without any, the first
+/// search for a key throws (27511D8). A row writes a blank as `%0020`, but has no form for other white space.
+fn own_key(d: &mut dyn Fields) -> Result<String> {
+    let key = d.nullable("buffKey")?;
+    let key = key.filter(|key| key.bytes().all(|b| matches!(b, b' '..=b'~')));
+    key.ok_or_else(|| d.reject("buffKey", Data("require printable ASCII, not null")))
+}
+
+/// Reads all but `loadFromDB`, the `key` and the `board`, or of an entry what its copy has.
 fn data(
     d: &mut dyn Fields,
+    key: Result<String>,
     board: Result<Blackboard>,
     copied: bool,
-    component: bool,
 ) -> Result<BuffData> {
     if copied {
         d.ignore(Unused::Native, &FORGOTTEN);
     }
     let damage_missable = d.truth("isDamageMissable");
     let forgotten = |name| copied && FORGOTTEN.contains(&name);
-    // 2BFC280: inline components resolve by templateKey, not buffKey.
-    let key = if component {
-        d.word("buffKey").map(Option::unwrap_or_default)
-    } else {
-        key(d)
-    };
     let template = d.word("templateKey").and_then(|template| {
         let missing = || d.reject("templateKey", Data("require a key"));
         template.ok_or_else(missing).map(Some)
@@ -500,7 +499,8 @@ mod tests {
         let read = |copied| {
             let read = Log::load(|log| {
                 let mut entry = Field::root(log, Path::new(TABLE), &entry).object()?;
-                data(&mut entry, Ok(Blackboard::default()), copied, false)
+                let key = entry_key(&mut entry);
+                data(&mut entry, key, Ok(Blackboard::default()), copied)
             });
             let data = read.unwrap();
             (data.stoppers, data.remaining_key)

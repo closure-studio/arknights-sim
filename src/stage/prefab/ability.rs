@@ -962,7 +962,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         self.each("_extraBuffs", &mut |group| {
             let mut buffs = Vec::new();
             group.each("buffDatas", &mut |data| {
-                buffs.push(crate::parts::buff::component_request(data)?);
+                buffs.push(crate::parts::buff::request(data, |_, _| {})?);
                 Ok(())
             })?;
             groups.push(buffs);
