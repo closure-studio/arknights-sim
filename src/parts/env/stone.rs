@@ -167,7 +167,7 @@ fn line(kind: &Kind, at: Grid, row: bool) -> Vec<Grid> {
         false => own.col == at.col,
     };
     let mut cells: Vec<_> = kind.stones.iter().map(|(own, _)| *own).collect();
-    cells.retain(|own| along(own));
+    cells.retain(along);
     cells.sort_by_key(key);
     let own = cells.iter().position(|&own| own == at);
     let own = own.expect("the new stone is in its map");
