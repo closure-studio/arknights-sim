@@ -239,14 +239,14 @@ impl Effects {
             .to_owned();
         let mut requests = vec![];
         o.each("_buffs", &mut |f| {
-            requests.push(buff::component_request(f)?);
+            requests.push(buff::request(f, |_, _| {})?);
             Ok(())
         })?;
         let n = requests.len();
         let mut flags = Vec::new();
         o.each("_deckBuffs", &mut |f| {
             f.below("buff", &mut |v| {
-                requests.push(buff::component_request(v)?);
+                requests.push(buff::request(v, |_, _| {})?);
                 Ok(())
             })?;
             let next = f.member(

@@ -13,8 +13,8 @@ use super::node::element::{
     element_damage, element_heal, reduce_break, set_max_es, set_max_minus_hp,
 };
 use super::node::finish::{
-    finish_buffs, finish_buffs_by_source, finish_derived_by_id, finish_flagged, finish_host_buffs,
-    finish_one, finish_resistable,
+    finish_buffs, finish_buffs_by_source, finish_combined, finish_derived_by_id, finish_flagged,
+    finish_host_buffs, finish_one, finish_resistable,
 };
 use super::node::flow::{
     always_next, check_blocked, check_mode, if_else, if_not, if_target, verify_target,
@@ -913,6 +913,7 @@ nodes! {
     ("EmitProjectileFromProjectile", from_projectile),
     ("Evade", evade),
     ("FilterByBuffStackCount", filter_by_stack),
+    ("FinishAllBuffsWithCertainAbnormalCombo", finish_combined),
     ("FinishAllBuffsWithCertainAbnormalFlag", finish_flagged),
     ("FinishAllStatusResistableBuffs", finish_resistable),
     ("FinishBuff", finish_buff),

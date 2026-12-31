@@ -793,7 +793,8 @@ impl BattleController {
             let queued = card.policy == Policy::Queued;
             if matches!(card.state, State::Respawning | State::Queuing) {
                 if card.disabled {
-                    card.remaining = None;
+                    // MarkInvalid 3E6EF08 stores -1 as the period, too.
+                    (card.remaining, card.timer_period) = (None, Fp::from(-1));
                 } else if !card.stopped {
                     // 3E6EF8C: a timer invalidated while disabled has already expired.
                     card.remaining = card

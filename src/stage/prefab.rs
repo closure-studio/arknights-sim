@@ -278,8 +278,8 @@ macro_rules! raw_fields {
             fn real(&mut self, name: &'static str) -> Checked<f32> {
                 self.raw().real(name)
             }
-            fn word(&mut self, name: &'static str) -> Checked<Option<String>> {
-                self.raw().word(name)
+            fn nullable(&mut self, name: &'static str) -> Checked<Option<String>> {
+                self.raw().nullable(name)
             }
             fn words(&mut self, name: &'static str) -> Checked<Vec<String>> {
                 self.raw().words(name)
@@ -1247,9 +1247,9 @@ impl Fields for Raw<'_> {
         let finite = number.is_finite().then_some(number);
         finite.ok_or_else(|| self.0.reject(name, Data("require a finite number")))
     }
-    fn word(&mut self, name: &'static str) -> Checked<Option<String>> {
-        let word = self.take(name, |slot| slot.field.string().map(str::to_owned))?;
-        Ok(Some(word).filter(|word| !word.is_empty()))
+    fn nullable(&mut self, name: &'static str) -> Checked<Option<String>> {
+        self.take(name, |slot| slot.field.string().map(str::to_owned))
+            .map(Some)
     }
     fn words(&mut self, name: &'static str) -> Checked<Vec<String>> {
         self.take(name, |slot| {
