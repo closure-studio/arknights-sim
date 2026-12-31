@@ -121,7 +121,8 @@ mod tests {
         let card = b.token_card(id).unwrap();
         let mut idle = b.clone();
         idle.card_mut(card).stock = 0;
-        advance(&mut idle, 1);
+        // The counter is spent in this tick, and the next one finds that.
+        advance(&mut idle, 2);
         assert!(!idle.skill_affecting(id));
         assert_eq!(idle.skill(id).board.int("ammo_cnt"), Some(8));
 
@@ -146,7 +147,7 @@ mod tests {
             assert!(waited < 200, "it never ends");
             advance(&mut b, 1);
         }
-        advance(&mut b, 1);
+        advance(&mut b, 2);
         assert!(!b.skill_affecting(id));
         // Three of them count: the first is free (3121454).
         assert_eq!(b.skill(id).board.int("ammo_cnt"), Some(5));
