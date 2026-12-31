@@ -14,6 +14,42 @@ fn selector(b: &mut BattleController, owner: InstanceId, key: &str, path: i64) -
 }
 
 #[test]
+fn b4_empgrd_prefers_damage_unless_marked() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        enemy,
+        "enemy/enemy_1520_empgrd",
+        8817523360950911275,
+    );
+    let class = b.selector(&s).class.clone();
+    let mut found = Vec::new();
+    class.post_filter(&mut b, &s, &mut found);
+    assert_eq!(found, [enemy]);
+    let key = "empgrd_damage_buffer";
+    mark(&mut b, enemy, key);
+    let buff = b
+        .enabled_buffs(enemy, key, crate::engine::By::Anyone)
+        .next()
+        .unwrap();
+    let board = b.unit(enemy).buffs.board(buff.uid).cloned();
+    b.write(
+        board.as_ref(),
+        &b.instance_uid(a).to_string(),
+        crate::engine::BlackboardValue::Number(20.),
+    );
+    for expected in [a, c] {
+        let mut found = vec![c, a];
+        class.post_filter(&mut b, &s, &mut found);
+        assert_eq!(found, [expected]);
+        if expected == a {
+            mark(&mut b, a, "empgrd_blackfog");
+        }
+    }
+}
+
+#[test]
 fn a4_martyr_orders_columns_before_descending_rows() {
     let (mut b, owner, other) = edited_neighbours(|_| {});
     let s = selector(
