@@ -887,7 +887,11 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
     for (class, other, place) in [
         (SECONDARY, "ArkDexAdvancedSelector", "selector"),
         (BOX, "InfiniteLineRange", "selector.InfiniteLineRange"),
-        (TRIGGER, "SpTrigger", "SpTrigger"),
+        (
+            TRIGGER,
+            "LegionFindLibraryCardTrigger",
+            "LegionFindLibraryCardTrigger",
+        ),
     ] {
         let named = format!("Torappu.Battle.{other}");
         let error = refusal(RANG, RANG, |r| component(r, class)[1] = json!(named)).unwrap();
