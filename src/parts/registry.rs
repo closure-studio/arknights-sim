@@ -1558,6 +1558,10 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "FunnelRemoteAttack",
         Scaled(ability::single_remote, "atk_scale"),
     ),
+    (
+        "BurstRangedAttack",
+        Scaled(ability::burst_ranged, "atk_scale"),
+    ),
     ("GlobalAuraAbility", Ability(ability::global)),
     (
         "CharacterNonPhysicsAuraAbility",
@@ -1741,6 +1745,7 @@ pub(crate) const BEHAVIOURS: &[(&str, ability::BehaviourReader)] = &[
     ("SharedCharacterRangeBehaviour", ability::shared_range),
     ("SharedBlackboardGridRangeBehaviour", ability::grid_range),
     ("AbilityEventCounter", ability::counter),
+    ("DiscardRemainingCount", ability::discard_remaining),
     ("BehaviourLink", ability::behaviour_link),
     ("AbilityBehaviourEventLink", ability::event_link),
     ("TriggerExtraBehaviours", ability::behaviour_link),
