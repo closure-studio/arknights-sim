@@ -25,9 +25,10 @@ HEX8 = re.compile(r'[0-9a-f]{8}')
 # FinishEffectIf 338D590–784 reads owner/dummy/animator and only calls FinishMe(false).
 # 337DFB4 dispatches the separately checked behaviours; 33B5FD4 stops particles, no battle draw.
 # 338B320–928 only updates tile colour; 3397EB0 writes a finish parameter to the visual animator.
+# TriggerAnimatorWhenFinish 33B4360, 33B450C, 33B4654: only sets a trigger of the visual animator (33B4504).
 COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'FxUVRotation', 'FxUVTweener', 'FxUVTweenerAdvance', 'FollowDirection',
             'FinishEffectIf', 'FinishEffectViaOwnerBuff', 'PauseAnotherEffect', 'PauseEffectIf', 'PauseEffectIfNotMove',
-            'PlayAnimationBehaviour', 'FlyToPredefinedLocation',
+            'PlayAnimationBehaviour', 'FlyToPredefinedLocation', 'TriggerAnimatorWhenFinish',
             # 339DB78 pauses by the animation of the owner, after a time of Unity (339DF98, 339E184).
             'PauseEffectWithAnimation',
             # 3392194 turns and moves only itself, drawing from UnityEngine.Random (9A1EAD4, 9A1E998).
