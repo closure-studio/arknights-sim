@@ -12,6 +12,7 @@ enum Skill {
     },
     Restart(bool),
     Spare,
+    Voice,
     Remaining(String),
     Maximum(String, bool),
 }
@@ -40,6 +41,10 @@ pub(in crate::parts) fn restart(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Nod
 
 pub(in crate::parts) fn spare(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(OnSkill(target(o, "_targetType")?, Skill::Spare)))
+}
+
+pub(in crate::parts) fn voice(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(OnSkill(target(o, "_targetType")?, Skill::Voice)))
 }
 
 pub(in crate::parts) fn remaining(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
@@ -107,6 +112,8 @@ impl ActionNode for OnSkill {
                 );
                 true
             }
+            // 32ACBA8 → 2A59530: which voice line it plays.
+            Skill::Voice => true,
             // 32ABBB8: a normal skill succeeds without rolling the dice.
             Skill::Spare => {
                 if board.is_none() {

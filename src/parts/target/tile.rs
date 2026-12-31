@@ -8,6 +8,7 @@ use crate::engine::{
     BattleController, BattleEvent, Blackboard, Fp, Given, InstanceId, Listener, Selector,
     SelectorClass, SelectorRef, TileFilter, UnitEvent, Weights,
 };
+use crate::parts::node::angel2::DeployPoint;
 use crate::parts::tile_filters;
 use crate::read::Rule::{Levels, Scope};
 use crate::read::{Fields, Result, Unused};
@@ -68,6 +69,42 @@ pub(in crate::parts) fn cardinal_neighbours(
             }
         }
     }
+    tiles.truncate(selector.given.most);
+}
+
+/// 2B2EBE4: free tiles only, and of those the one of the point that the node `Deploy` shares, then the ones behind,
+/// to the left, to the right and in front of it, as the owner faces.
+pub(in crate::parts) fn around_deploy_point(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    tiles.retain(|&at| b.bottom(at).is_none());
+    let selector = b.selector(s);
+    let Some(id) = selector.owner.lock(b).filter(|&id| b.is_character(id)) else {
+        return;
+    };
+    let shared = b.shared(id).extra.as_ref();
+    let Some(&DeployPoint((x, y))) =
+        shared.and_then(|own| (**b.extra_data.get(own)).read().downcast_ref())
+    else {
+        return;
+    };
+    let center = GridPosition::from_vector_position(x, y);
+    // 2B2ED28
+    if !b.on_map(center) {
+        return;
+    }
+    let facing = usize::from(b.unit(id).direction);
+    let around = [2, 3, 1, 0].map(|turn| {
+        let (row, col) = crate::stage::map::FOUR[(facing + turn) % 4];
+        GridPosition {
+            row: center.row + row,
+            col: center.col + col,
+        }
+    });
+    let ranked = std::iter::once(center).chain(around);
+    *tiles = ranked.filter(|at| tiles.contains(at)).collect();
     tiles.truncate(selector.given.most);
 }
 

@@ -587,14 +587,21 @@ struct InRange {
     area: Search,
     options: Arc<OptionsData>,
     exclude: bool,
+    /// `_removeExcludeTargetBeforeShrink`
+    exclude_first: bool,
     exclude_attack: bool,
+    /// `_limitMaxTarget`
+    limited: bool,
     grants: Vec<Grant>,
 }
 
 #[derive(Debug)]
 enum Search {
     Area(Area),
-    Attack,
+    /// As `Mode`: whose attack names the range.
+    Attack {
+        target: bool,
+    },
     /// The unit whose current mode names the range: the target if set, else the source.
     Mode {
         target: bool,
@@ -615,7 +622,7 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             "_useHostAsSource": "false", "_useCentainSide": "false",
             "_randomTarget": "false",
             "_alwaysIncudeCurAtkTarget": "false", "_alwaysIncludeSourceBlocker": "false",
-            "_filterByBuildableType": "false", "_filterTargets": "false", "_limitMaxTarget": "false",
+            "_filterByBuildableType": "false", "_filterTargets": "false",
         },
     );
     n.ignore(
@@ -627,7 +634,6 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             "_allowFilterTags",
             "_filterType",
             "_maxTargetKey",
-            "_removeExcludeTargetBeforeShrink",
         ],
     );
     let area = if n.bool("_useRadius")? {
@@ -680,13 +686,9 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
             );
             if n.bool("_useAttackRange")? {
                 n.ignore(Unused::Native, &["_useCurrentModeRange", "_rangeId"]);
-                // The target variant has a separate Character check (31B66F8).
-                require(
-                    n,
-                    Abilities,
-                    wants! { "_useTargetRangeInsteadOfSource": "false" },
-                );
-                Search::Attack
+                Search::Attack {
+                    target: n.bool("_useTargetRangeInsteadOfSource")?,
+                }
             } else if n.bool("_useCurrentModeRange")? {
                 n.ignore(Unused::Native, &["_rangeId"]);
                 Search::Mode {
@@ -714,7 +716,9 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
         anchor: target(n, "_targetType")?,
         options: options(n)?,
         exclude: n.bool("_excludeTarget")?,
+        exclude_first: n.bool("_removeExcludeTargetBeforeShrink")?,
         exclude_attack: n.bool("_excludeCurAtkTarget")?,
+        limited: n.bool("_limitMaxTarget")?,
         area,
         grants,
     }))
@@ -1051,12 +1055,18 @@ impl ActionNode for InRange {
                 };
                 b.find_on_tiles(&id, b.grid(anchor), b.unit(anchor).direction, &options)
             }
-            Search::Attack => {
-                let Some(source) = source else {
+            // 31B66E0-31B7520: a target must be a character here too.
+            Search::Attack { target } => {
+                let owner = if *target {
+                    Some(anchor).filter(|&id| b.is_character(id))
+                } else {
+                    source
+                };
+                let Some(owner) = owner else {
                     return false;
                 };
                 // 31B7600–7818: only the range ID comes from the attack, not the origin or facing.
-                let Some(attack) = b.channel(source, Channel::Attack) else {
+                let Some(attack) = b.channel(owner, Channel::Attack) else {
                     return false;
                 };
                 let Some(id) = b
@@ -1078,6 +1088,12 @@ impl ActionNode for InRange {
         ) {
             found
                 .retain(|&id| source.is_none_or(|by| b.unit(id).map_layer == b.unit(by).map_layer));
+        }
+        // 31B8D08: whoever is excluded still counts, except the target that goes before (31B8588).
+        if self.limited {
+            found.retain(|&id| !(self.exclude && self.exclude_first && id == anchor));
+            let most = b.board(board).int("max_target").unwrap_or(0);
+            found.truncate(usize::try_from(most).unwrap_or(0));
         }
         // 31B8410–8454, 31B8D78: exclude the cast list after selection, before any grant can change it.
         if self.exclude_attack {

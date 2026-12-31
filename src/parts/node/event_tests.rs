@@ -30,6 +30,7 @@ mod a5;
 mod a5_nodes;
 mod a6;
 mod aim;
+mod angel2;
 mod aphris;
 mod b1;
 mod b1_nodes;
