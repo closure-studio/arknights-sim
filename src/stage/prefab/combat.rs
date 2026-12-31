@@ -198,6 +198,13 @@ pub(crate) struct AnimationPlan {
     pub(super) required: BTreeSet<Arc<str>>,
 }
 impl AnimationPlan {
+    /// A node plays this clip on the loaded unit and needs its length.
+    pub(crate) fn plays(&mut self, key: &str) {
+        let key: Arc<str> = key.into();
+        self.mounts.entry(key.clone()).or_default();
+        self.required.insert(key.clone());
+        self.emitted.insert(key);
+    }
     pub(in crate::stage) fn check(
         &self,
         log: &Log,
@@ -2344,6 +2351,18 @@ fn mesh_mount_follows_the_parent_of_the_trap_animator() {
     let points = &clips.mesh().unwrap().points;
     assert_eq!(points[&MountKind(1)], [0., 0.29300004, 0.5074909]);
     assert_eq!(points[&MountKind(3)], [0., 0.00356403, -0.31382686]);
+}
+
+/// Its points hang on MountPoint, beside the Graphic with the animator.
+#[test]
+fn a_mesh_mount_beside_the_animator_follows_the_root() {
+    let clips = shipped::Shipped::clips("trap_247_crfilm");
+    let points = &clips.mesh().unwrap().points;
+    // MountPoint leans by -30 degrees about x: (0.3, -0.5196) and (0.7, -1.2124) in it.
+    for (kind, y, z) in [(MountKind::HIT, 0., -0.6), (MountKind(3), 0., -1.4)] {
+        let [a, b, c] = points[&kind];
+        assert!(a == 0. && (b - y).abs() < 1e-4 && (c - z).abs() < 1e-4);
+    }
 }
 
 /// 26AA81C: with `_hitTransformStable` the hit point is the animator, not its first renderer like the muzzle and

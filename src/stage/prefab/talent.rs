@@ -1,6 +1,7 @@
 use super::common::short;
 use super::modes::{is_ability, lone_talent};
 use super::*;
+use crate::engine::RangeData;
 use crate::entity::BuffData;
 use crate::parts::buff::Place;
 use crate::read::Rule::Skills;
@@ -10,6 +11,8 @@ pub(in crate::stage) struct TalentPrefab {
     pub trigger: Option<search::TriggerPrefab>,
     pub grants: Vec<Vec<Request>>,
     pub class: Arc<dyn crate::entity::TalentClass>,
+    /// `_range` of a ComposedRangeTalent, which no selector and no ability of its unit has to have.
+    pub range: Option<(i64, RangeData)>,
 }
 
 pub(in crate::stage) struct ModulePart {
@@ -84,8 +87,18 @@ impl TalentPrefab {
         if d.declares("_deckBuffs") {
             grants.push(buffs(f, component, "_deckBuffs", anywhere)?);
         }
+        let range = if d.declares("_attachedAbilityNames") {
+            let found = ability::reference(&own, h, d, "_range")?;
+            let found = found.and_then(|k| h.components.get(&k));
+            let found = found.filter(|c| super::modes::is_range(c.name));
+            let found = found.ok_or_else(|| own.reject("_range", Data("require a local range")))?;
+            Some(search::range(&own, h, found.owner)?)
+        } else {
+            None
+        };
         d.close(&own);
         Ok(Self {
+            range,
             dummy,
             class,
             trigger,

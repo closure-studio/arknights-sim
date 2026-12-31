@@ -607,9 +607,6 @@ enum Search {
 }
 
 pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
-    if site.names.is_empty() {
-        return Err(n.reject("$type", Abilities("require a parent buff")));
-    }
     let source = target(n, "_sourceType")?;
     require(
         n,
@@ -706,7 +703,12 @@ pub(in crate::parts) fn in_range(n: &mut Object<'_>, site: &mut Site<'_, '_>) ->
     if !matches!(area, Search::Display { .. }) {
         n.ignore(Unused::Native, &["_rangeModeIndex", "_rangeTargetSideType"]);
     }
-    let grants = grants(n, site)?;
+    let ends = derived(n)?;
+    // 31B8E38 adds the buff without a parent, but 31B8EC0 derives it from one.
+    if site.names.is_empty() && ends.is_some() {
+        return Err(n.reject("_isDerivedBuff", Abilities("require a parent buff")));
+    }
+    let grants = read_grants(n, site, ends)?;
     Ok(Box::new(InRange {
         source,
         anchor: target(n, "_targetType")?,
@@ -977,7 +979,7 @@ impl ActionNode for InRange {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let (Some(parent), Some(anchor)) = (s.buff, b.action_target(s, self.anchor)) else {
+        let Some(anchor) = b.action_target(s, self.anchor) else {
             return false;
         };
         let source = b.action_target(s, self.source);
@@ -1090,7 +1092,8 @@ impl ActionNode for InRange {
             }
             for grant in &self.grants {
                 let copy = grant.data.join(b.board(board));
-                let ability = b.buff_ability(parent);
+                // 31B8E48: without a parent not even the ability that acts.
+                let ability = s.buff.and_then(|parent| b.buff_ability(parent));
                 grant.give(b, id, source, copy, ability.as_ref(), s.buff);
             }
         }

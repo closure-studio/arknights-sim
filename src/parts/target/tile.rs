@@ -10,6 +10,7 @@ use crate::engine::{
 use crate::parts::tile_filters;
 use crate::read::Rule::{Levels, Scope};
 use crate::read::{Fields, Result, Unused};
+use crate::sort::legacy_sort;
 use crate::stage::{GridPosition, Tile};
 use std::sync::Arc;
 
@@ -171,6 +172,18 @@ pub(in crate::parts) fn with_character(
 ) {
     let selector = b.selector(s);
     tiles.retain(|&at| character(b, selector, at).is_some());
+}
+
+/// _FilterByKalts2Skill3 2B334A0: the tiles whose Character is one of the owner's own tokens.
+pub(in crate::parts) fn own_tokens(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let owner = selector.owner.lock(b).filter(|&id| b.is_character(id));
+    let tokens: Vec<_> = owner.into_iter().flat_map(|id| b.tokens(id)).collect();
+    tiles.retain(|&at| character(b, selector, at).is_some_and(|id| tokens.contains(&id)));
 }
 
 /// _DoFilter 2B300F0: GetCharacter without the options, and all that is left shuffled once.
@@ -412,6 +425,39 @@ fn farthest_first(b: &BattleController, owner: InstanceId, tiles: &mut [GridPosi
     });
 }
 
+/// _DoFilter #19 NEAREST_TO_TRACETARGET 2B3084C: tiles as near to the trace target as the first of their group
+/// follow by their distance to the owner.
+pub(in crate::parts) fn nearest_to_trace_target(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut [GridPosition],
+) {
+    use crate::math::{EPS, Vec2};
+    let owner = b.selector(s).owner.lock(b).filter(|&id| b.is_enemy(id));
+    let Some(owner) = owner.filter(|_| !tiles.is_empty()) else {
+        return;
+    };
+    let Some(target) = crate::parts::ability::trace::current(b, owner) else {
+        return;
+    };
+    let (target, owner) = (b.ability_position(target), b.ability_position(owner));
+    let to = |at: Vec2, tile: &GridPosition| {
+        let (x, y) = tile.center();
+        (x - at.0) * (x - at.0) + (y - at.1) * (y - at.1)
+    };
+    let by = |at| move |a: &GridPosition, c: &GridPosition| to(at, a).total_cmp(&to(at, c));
+    // 2B3FC3C
+    legacy_sort(tiles, by(target));
+    let mut first = 0;
+    for i in 1..tiles.len() {
+        if (to(target, &tiles[first]) - to(target, &tiles[i])).abs() > EPS {
+            // 2B3FCF0. Nothing sorts the last group (2B35938).
+            legacy_sort(&mut tiles[first..i], by(owner));
+            first = i;
+        }
+    }
+}
+
 /// TileSelector._DoFilter #28 (2B2EFF8 / 2B33A2C).
 pub(in crate::parts) fn nearest_with_target(
     b: &mut BattleController,
@@ -569,6 +615,38 @@ pub(in crate::parts) fn nearest_vacant(
         nearest_first(tiles, b.ability_position(owner));
     }
     tiles.truncate(selector.given.most);
+}
+
+/// How _DoFilter 2B34B94 asks for a place.
+#[derive(Clone, Copy, Debug)]
+struct OwnRespawn {
+    ignore_type: bool,
+    ignore_advanced: bool,
+}
+
+/// _DoFilter 2B34B94: where the owner could respawn as it faces now.
+pub(in crate::parts) fn own_respawn(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let owner = selector.owner.lock(b).filter(|&id| b.is_character(id));
+    let Some(id) = owner else {
+        return tiles.clear();
+    };
+    let how = *selector.own.get::<OwnRespawn>();
+    let direction = b.unit(id).direction;
+    tiles.retain(|&at| {
+        crate::parts::node::respawn::buildable(
+            b,
+            id,
+            at,
+            direction,
+            how.ignore_type,
+            how.ignore_advanced,
+        )
+    });
 }
 
 // 2B3E510/2B3F4D0: stable bubble sort; MathUtil.GT (99EA740) is not a total order.
@@ -889,7 +967,7 @@ impl Options {
             && (!self.extra || b.extra_buildable(at, None))
     }
     /// Verify 2B2D1E4.
-    fn verify(&self, tile: &Tile) -> bool {
+    pub(in crate::parts) fn verify(&self, tile: &Tile) -> bool {
         let shares = |own: i32, mask: i32| mask & own == mask || mask & own > 0;
         let admits = |own: i32, (mask, none): (i32, bool)| none && own == 0 || shares(own, mask);
         let (buildable, passable) = (
@@ -934,6 +1012,7 @@ struct Tiles {
     equipment: Option<Equipment>,
     enemy_buff: Option<EnemyBuff>,
     fixed: Option<FixedDistance>,
+    respawn: Option<OwnRespawn>,
     /// 2B3B498 branches past the removal loop when `_ignoreBlackList` is false.
     blacklist: bool,
     excludes_own: bool,
@@ -1081,21 +1160,22 @@ fn read_tiles(
             false
         }
     };
-    let exclude_camouflaged = if matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26) {
+    let exclude_camouflaged = if matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26 | 43) {
         f.truth("_excludeCamouflagCharacter")?
     } else {
         f.ignore(Unused::Native, &["_excludeCamouflagCharacter"]);
         false
     };
-    let characters = matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26 | 27 | 42).then(|| {
-        Arc::new(CharacterFilter {
-            all,
-            keys,
-            random,
-            by_distance,
-            exclude_camouflaged,
-        })
-    });
+    let characters =
+        matches!(filter.number, 1 | 2 | 8 | 9 | 14 | 15 | 26 | 27 | 42 | 43).then(|| {
+            Arc::new(CharacterFilter {
+                all,
+                keys,
+                random,
+                by_distance,
+                exclude_camouflaged,
+            })
+        });
     let fixed = if filter.number == 18 {
         let distance = f.whole("_fixedDistance")?;
         if !(0..i32::MAX).contains(&distance) {
@@ -1132,10 +1212,28 @@ fn read_tiles(
             "_enemyKeys",
             "_filterBlackboardKey",
             "_blackboardKeys",
-            "_ownerRespawnSelfBuildCheckParams",
-            "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
         ],
     );
+    let respawn = if filter.number == 47 {
+        let mut ignore_type = false;
+        f.below("_ownerRespawnSelfBuildCheckParams", &mut |f| {
+            ignore_type = f.truth("ignoreBuildableType")?;
+            Ok(())
+        })?;
+        Some(OwnRespawn {
+            ignore_type,
+            ignore_advanced: f.truth("_ownerRespawnSelfIgnoreAdvancedBuildableMask")?,
+        })
+    } else {
+        f.ignore(
+            Unused::Native,
+            &[
+                "_ownerRespawnSelfBuildCheckParams",
+                "_ownerRespawnSelfIgnoreAdvancedBuildableMask",
+            ],
+        );
+        None
+    };
     // 2B154BC: Reset binds the unit query even when the tile filter needs no units.
     if f.truth("_needProfessionMask")? {
         return Err(f.reject(
@@ -1175,6 +1273,7 @@ fn read_tiles(
         equipment,
         enemy_buff,
         fixed,
+        respawn,
         blacklist: blacklist?,
         excludes_own: excludes_own?,
         excludes_own_last: !more.is_empty(),
@@ -1402,6 +1501,12 @@ impl SelectorClass for Tiles {
             .filter(|_| selector.own.find::<FixedDistance>().is_none())
         {
             selector.own.add(fixed);
+        }
+        if let Some(how) = self
+            .respawn
+            .filter(|_| selector.own.find::<OwnRespawn>().is_none())
+        {
+            selector.own.add(how);
         }
         if let Some(key) = &self.enemy_buff {
             if selector.own.find::<EnemyBuff>().is_none() {

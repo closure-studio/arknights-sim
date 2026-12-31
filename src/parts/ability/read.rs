@@ -35,6 +35,7 @@ pub(in crate::parts) mod dsdevr_mark_tile_aura;
 pub(in crate::parts) mod duo;
 pub(in crate::parts) mod durbus;
 pub(in crate::parts) mod emitters;
+pub(in crate::parts) mod leizi2_talent;
 pub(in crate::parts) mod lrwzrd;
 pub(in crate::parts) mod rotating;
 pub(in crate::parts) mod summon_enemy_to_tile;
@@ -60,6 +61,7 @@ pub(crate) trait AbilityRow: Fields {
     /// Fields that a run executes with one number only.
     fn flags(&self, topic: Topic, wants: &[(&'static str, i32)]);
     fn serialized_fp(&self, name: &'static str) -> Result<Fp>;
+    fn reals(&self, name: &'static str) -> Result<Vec<f32>>;
     fn seconds(&self, name: &'static str) -> Result<Fp>;
     fn check_fp_override(&self, key: &str) -> Result<()> {
         self.check_fp_override_if(key, |_| true)
@@ -112,6 +114,7 @@ pub(crate) trait AbilityRow: Fields {
     /// Gives it the range on its object.
     fn range(&mut self) -> Result<()>;
     fn target_range(&mut self, name: &'static str) -> Result<crate::entity::RangeId>;
+    fn target_ranges(&mut self, name: &'static str) -> Result<Vec<crate::entity::RangeId>>;
     /// Reads the abilities in the list `name` as its children, of which there must be some.
     fn add_children(&mut self, name: &'static str) -> Result<Vec<group::Selection>>;
     /// Host paths of the referenced counters, in event delivery order.
@@ -962,6 +965,25 @@ pub(in crate::parts) fn ranged(r: &mut Row<'_>) -> Result<Class> {
     }
     shooting(r, Ok(ranged::Plain))
 }
+pub(in crate::parts) fn multi_salvo(r: &mut Row<'_>) -> Result<Class> {
+    let attack = repeated(
+        r,
+        |r| {
+            let base = r.several();
+            let counts = r.numbers("_salvoCount")?;
+            let offsets = r.reals("_targetPosOffsets")?;
+            let (salvo, beside) = (r.truth("_useSalvo")?, r.truth("_useTargetPosOffset")?);
+            let kind = base.map(|base| ranged::Salvo {
+                base,
+                counts: if salvo { counts } else { Vec::new() },
+                offsets: beside.then_some(offsets),
+            });
+            shooting(r, kind)
+        },
+        true,
+    )?;
+    split_attack(r, attack)
+}
 fn several(r: &mut Row<'_>) -> Result<Class> {
     let kind = r.several();
     shooting(r, kind)
@@ -1608,7 +1630,22 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(counter::Link(r.linked_counters()?)))
+    Ok(Arc::new(counter::Link {
+        counters: r.linked_counters()?,
+        only: None,
+    }))
+}
+pub(in crate::parts) fn event_link(r: &mut Row<'_>) -> Result<Behaviour> {
+    let key = "_eventToLink";
+    let events = r.numbers(key)?.into_iter().map(|n| {
+        let event = AbilityEvent::ALL.get(n as usize).copied();
+        event.ok_or_else(|| r.reject(key, Data("require AbilityStandard events from 0 to 8")))
+    });
+    let only = Some(events.collect::<Result<_>>()?);
+    Ok(Arc::new(counter::Link {
+        counters: r.linked_counters()?,
+        only,
+    }))
 }
 pub(in crate::parts) fn pulls_cast(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(crate::parts::projectile::pull::PullsCast {
@@ -1619,9 +1656,32 @@ pub(in crate::parts) fn pulls_cast(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn counter(r: &mut Row<'_>) -> Result<Behaviour> {
-    Ok(Arc::new(event_counter(r)?))
+    // 311FCDC, 311FCE8.
+    let key = if r.truth("_persistRemainingCountToSharedBlackboard")? {
+        r.word("_remainingCountSharedBBKey")?
+    } else {
+        r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
+        None
+    };
+    let base = event_counter(r)?;
+    Ok(match key.filter(|key| !key.is_empty()) {
+        Some(key) => Arc::new(counter::SharedCounter {
+            base,
+            key: key.into(),
+        }),
+        None => Arc::new(base),
+    })
+}
+/// The classes that this one is the base of do not persist their count in any record.
+fn keeps_no_count(r: &mut Row<'_>) {
+    r.flags(
+        Abilities,
+        &[("_persistRemainingCountToSharedBlackboard", 0)],
+    );
+    r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
 }
 pub(in crate::parts) fn buff_counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    keeps_no_count(r);
     Ok(Arc::new(counter::BuffCounter {
         base: event_counter(r)?,
         buffs: r.buffs("_buffs")?,
@@ -1629,6 +1689,7 @@ pub(in crate::parts) fn buff_counter(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 pub(in crate::parts) fn charge_counter(r: &mut Row<'_>) -> Result<Behaviour> {
+    keeps_no_count(r);
     Ok(Arc::new(counter::ChargeCounter(event_counter(r)?)))
 }
 pub(in crate::parts) fn charge_listener(r: &mut Row<'_>) -> Result<Behaviour> {
@@ -1640,11 +1701,6 @@ pub(in crate::parts) fn charge_listener(r: &mut Row<'_>) -> Result<Behaviour> {
     }))
 }
 fn event_counter(r: &mut Row<'_>) -> Result<counter::EventCounter> {
-    r.flags(
-        Abilities,
-        &[("_persistRemainingCountToSharedBlackboard", 0)],
-    );
-    r.ignore(Unused::Native, &["_remainingCountSharedBBKey"]);
     Ok(counter::EventCounter {
         event: r.event("_countEvent")?,
         alternate: r.truth("_useAnotherBBKey")?,
@@ -1754,6 +1810,45 @@ pub(in crate::parts) fn oneshot(r: &mut Row<'_>) -> Result<Behaviour> {
         most,
         first_only: r.truth("_onlyPlayBeginAnimWhenFirstAttack")?,
     }))
+}
+/// CycleThreePartAnimation: one ThreePartOneshotAnimation after the other, which always has all of its parts.
+pub(in crate::parts) fn cycle(r: &mut Row<'_>) -> Result<Behaviour> {
+    let slow_playing = r.truth("_fixAnimWhenCooldownSlow")?;
+    let face = r.truth("_faceToTarget")?;
+    let (least, most) = (r.real("_minAnimScale")?, r.real("_maxAnimScale")?);
+    let rule = Data("require a scale other than zero");
+    r.check(most != 0., "_maxAnimScale", rule);
+    let mut groups = Vec::new();
+    r.each("_animGroups", &mut |f| {
+        let mut bundle = |name| {
+            let mut keys = Vec::<Arc<str>>::new();
+            f.below(name, &mut |f| {
+                for part in ["beginAnim", "attackAnim", "endAnim"] {
+                    keys.push(f.word(part)?.unwrap_or_default().into());
+                }
+                Ok(())
+            })?;
+            Ok(keys.try_into().expect("one for each of the three"))
+        };
+        let (default, down): ([Arc<str>; 3], _) = (bundle("normal")?, bundle("down")?);
+        groups.push(animation::Oneshot {
+            default,
+            down: f.truth("_overrideDownAnimation")?.then_some(down),
+            face,
+            least,
+            most,
+            first_only: false,
+            slow_playing,
+        });
+        Ok(())
+    })?;
+    if groups.is_empty() {
+        return Err(r.reject("_animGroups", Data("require an animation group")));
+    }
+    let keys: Vec<_> = groups.iter().flat_map(|group| group.keys_of()).collect();
+    let keys: Vec<_> = keys.iter().map(|key| ("_animGroups", key)).collect();
+    r.animation_keys(&keys, &[], true);
+    Ok(Arc::new(animation::Cycle(groups)))
 }
 pub(in crate::parts) fn channeling(r: &mut Row<'_>) -> Result<Behaviour> {
     let [default, down, up] = ["_default", "_down", "_up"].map(|key| bundle(r, key, "loopAnim"));
@@ -2052,14 +2147,15 @@ fn shown_effects(r: &mut Row<'_>, fields: &[&'static str]) -> Result<()> {
     }
     Ok(())
 }
-/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing.
+/// CharacterSharedTileAuraAbility, whose effects on its tiles (307AB28) draw nothing themselves.
 pub(in crate::parts) fn shared_tiles(r: &mut Row<'_>) -> Result<Class> {
-    r.ignore(
-        Unused::Battle,
-        &["_showEffectWhenAttach", "_effectInterval"],
-    );
+    r.ignore(Unused::Battle, &["_effectInterval"]);
     shown_effects(r, &["_tileEffectKey"])?;
-    Ok(Arc::new(aura::tiles::Shared(contact(r, false)?)))
+    let shows = r.truth("_showEffectWhenAttach")? && r.word("_tileEffectKey")?.is_some();
+    Ok(Arc::new(aura::tiles::Shared {
+        aura: contact(r, false)?,
+        shows,
+    }))
 }
 /// FoamSpreadAuraAbility, whose effects on its tiles (307BAE4) draw nothing.
 pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
@@ -2102,6 +2198,10 @@ pub(in crate::parts) fn prob_eliminate(r: &mut Row<'_>) -> Result<Behaviour> {
     r.ignore(Unused::Battle, &shown);
     let on_enter = r.truth("_eliminateOnEnter")?;
     Ok(Arc::new(projectile_aura::ProbEliminate { on_enter }))
+}
+pub(in crate::parts) fn exit_eliminate(r: &mut Row<'_>) -> Result<Behaviour> {
+    let keeps_tracing = r.truth("_keepAliveIfContainsTraceTarget")?;
+    Ok(Arc::new(projectile_aura::ExitEliminate { keeps_tracing }))
 }
 pub(in crate::parts) fn no_pre(r: &mut Row<'_>) -> Result<Behaviour> {
     let cap = r.real("_maxAnimScale")?;
@@ -2154,6 +2254,29 @@ pub(in crate::parts) fn shared_range(r: &mut Row<'_>) -> Result<Behaviour> {
         origin: r.truth("_updateOriginTile")?,
         attach: r.truth("_bindOnAttach")?,
         clear: r.truth("_clearCollidersOnDetach")?,
+    }))
+}
+/// SharedBlackboardGridRangeBehaviour.
+pub(in crate::parts) fn grid_range(r: &mut Row<'_>) -> Result<Behaviour> {
+    let ranges = r.target_ranges("_targetRanges")?;
+    if ranges.is_empty() {
+        // 314B1CC takes those below its object.
+        return Err(r.reject("_targetRanges", Data("require a local range")));
+    }
+    // 314C2FC tells of a change whatever this says; one outside of the attack range changes nothing.
+    r.ignore(Unused::Native, &["_notifyAttackRangeChanged"]);
+    Ok(Arc::new(crate::parts::behaviour::grid_range::GridRange {
+        ranges,
+        enable: r.text("_enableBBKey")?,
+        row: r.text("_rowBBKey")?,
+        col: r.text("_colBBKey")?,
+        direction: r.text("_sharedBlackboardLocatedDirBBKey")?,
+        replaced: (
+            r.text("_replacedRangeIdKey")?,
+            r.text("_defaultRangeId")?.into(),
+        ),
+        refresh: r.truth("_refreshOnAttach")?,
+        attack: r.truth("_useAttackRangeInsteadOfRangeId")?,
     }))
 }
 pub(in crate::parts) fn extra_passive(r: &mut Row<'_>) -> Result<Behaviour> {
@@ -2703,9 +2826,16 @@ pub(in crate::parts) fn adjacent_tiles(r: &mut Row<'_>) -> Result<Arc<dyn Checke
     }))
 }
 pub(in crate::parts) fn filter_buff(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
-    Ok(Arc::new(checker::HasBuff {
+    Ok(Arc::new(checker::HasBuff::One {
         key: r.text("_buffKey")?,
         exclude: r.truth("_excludeBuff")?,
+    }))
+}
+pub(in crate::parts) fn buff_count(r: &mut Row<'_>) -> Result<Arc<dyn Checker>> {
+    Ok(Arc::new(checker::HasBuff::Count {
+        keys: r.words("_buffKeys")?,
+        min: r.whole("_minCount")?,
+        max: r.whole("_maxCount")?,
     }))
 }
 pub(in crate::parts) fn unique_set(r: &mut Row<'_>) -> Result<Class> {
@@ -2812,6 +2942,13 @@ pub(in crate::parts) fn audio_event(r: &mut Row<'_>) -> Result<Behaviour> {
     r.ignore(Unused::Battle, &["_audioSubSignal", "_onlyRunOnce"]);
     Ok(Arc::new(effect::Shown { random: 0 }))
 }
+pub(in crate::parts) fn input_emitter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(crate::parts::behaviour::input_emitter::FourWays {
+        shot: r.shot()?,
+        event: r.event("_emitEvent")?,
+        delta: r.real("_triggerDelta")?,
+    }))
+}
 pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(run::Emitter {
         shot: r.shot()?,
@@ -2820,6 +2957,13 @@ pub(in crate::parts) fn emitter(r: &mut Row<'_>) -> Result<Behaviour> {
         dead: r.truth("_includeDeadTargets")?,
         managed: r.truth("_manageProjectileByOwner")?,
         only_input: r.truth("_onlyToInputTarget")?,
+    }))
+}
+/// PolygonProjectileToTile
+pub(in crate::parts) fn polygon_emitter(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(run::PolygonEmitter {
+        shot: r.shot()?,
+        mount: r.mount()?,
     }))
 }
 /// MultiHitUberEffectEmitter

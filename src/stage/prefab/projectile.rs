@@ -9,6 +9,7 @@ use crate::entity::{BaseFields, Controller, ProjectileData};
 use crate::math::EPS;
 use crate::parts::node::{Templates, User};
 use crate::parts::projectile::Shown;
+use crate::parts::projectile::movement::course::Curves;
 use crate::parts::projectile::read::{ShotPart, ShotRow};
 use crate::parts::registry::named;
 use crate::parts::target::range::Colliders;
@@ -185,8 +186,11 @@ fn read(
             }
             continue;
         };
-        // A movement controller is a FriendComponent, not a Projectile.Behaviour.
-        if matches!(part, ShotPart::TimeSwitch) {
+        // A movement controller is a FriendComponent, not a Projectile.Behaviour, and the curves are neither.
+        if matches!(
+            part,
+            ShotPart::TimeSwitch | ShotPart::TargetSwitch | ShotPart::TileSwitch | ShotPart::Curves
+        ) {
             continue;
         }
         if matches!(part, ShotPart::Group) && children {
@@ -302,7 +306,10 @@ fn read(
             c.owner
         });
         let result = match part {
-            ShotPart::TimeSwitch => unreachable!(),
+            ShotPart::TimeSwitch
+            | ShotPart::TargetSwitch
+            | ShotPart::TileSwitch
+            | ShotPart::Curves => unreachable!(),
             ShotPart::Group => grouped::read(&mut row),
             ShotPart::Shown => {
                 parts.push((short(part_name), Arc::new(Shown)));
@@ -746,6 +753,18 @@ impl ShotRow for Row<'_, '_, '_> {
             templates,
             Preprocess::shared(preprocess),
         )
+    }
+    fn curves(&self) -> Checked<Curves> {
+        // 2EDDEFC: GetComponent.
+        let mut all = self.h.components.values();
+        let found =
+            all.find(|c| c.owner == self.c.owner && matches!(part(c), Some((_, ShotPart::Curves))));
+        let rule = Projectiles("require a FuncCurveMovementData on the same object");
+        let c = found.ok_or_else(|| self.f.reject("_moveType", rule))?;
+        let path = self.f.below(&format!("{}[{}].", short(c.name), c.id));
+        let read = crate::parts::projectile::read::curves(&mut Raw(&path, &c.data))?;
+        c.data.close(&path);
+        Ok(read)
     }
     fn pull_forces(&self) -> Checked<Forces> {
         let missing = || {

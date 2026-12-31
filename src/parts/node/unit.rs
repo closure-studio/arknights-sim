@@ -1568,7 +1568,7 @@ pub(in crate::parts) fn trigger_ability(
 }
 
 /// TryFindFirstAttachedAbility 27BA408.
-fn attached(
+pub(in crate::parts) fn attached(
     b: &BattleController,
     owner: InstanceId,
     name: &str,

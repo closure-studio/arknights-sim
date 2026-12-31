@@ -345,7 +345,10 @@ impl Loader<'_> {
         }));
         let reaches = reaches?;
         self.templates.modes.clear();
-        self.templates.animation = Some(Default::default());
+        // The token follows its host.
+        let changes = std::mem::take(&mut self.templates.token_changes);
+        let animation = self.templates.animation.insert(Default::default());
+        animation.changes = changes;
         let Parameters::Member(parameters) = &unit.parameters else {
             unreachable!()
         };
@@ -378,6 +381,12 @@ impl Loader<'_> {
             executes(log, &combat, mode, &place, file)?;
         }
         resolved?;
+        if !self.templates.token_changes.is_empty() && row.token_key.is_none() {
+            return Err(fail(
+                "_replaceAnimPairs",
+                Data("require animation changes on the token of the member"),
+            ));
+        }
         let deployment = p.deployment(&m.character);
         let token = p.token(&m.character);
         if let Some(t) = &token {

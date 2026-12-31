@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
+mod a3;
+mod a5;
 mod a6;
 mod around;
 mod b1;
@@ -34,9 +36,11 @@ mod emitters;
 mod extras;
 mod funnels;
 mod hits;
+mod leizi2;
 mod listeners;
 mod spells;
 mod steals;
+mod summons;
 mod traces;
 
 static SHIPPED: LazyLock<Shipped> = LazyLock::new(Shipped::open);
@@ -76,6 +80,10 @@ static KNOWN: LazyLock<BTreeMap<String, BuffTemplate>> = LazyLock::new(|| {
         "fartth_t_1",
         "glady_t_2",
         "headb2_s_3",
+        "leizi2_s_2[try_add_atk]",
+        "leizi2_t_1[atk_up]",
+        "leizi2_t_1[buff_start]",
+        "leizi2_t_1[trigger]",
         "modify_sp[start]",
         "oxi_t_2_trail",
         "palico_t_1[check]",

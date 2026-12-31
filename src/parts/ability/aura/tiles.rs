@@ -4,9 +4,68 @@ use crate::engine::{RangeOptions, Shape};
 use crate::parts::projectile::extra;
 use crate::stage::GridPosition;
 
-/// CharacterSharedTileAuraAbility: it lies on the lines that the card of its character found.
+/// CharacterSharedTileAuraAbility: it lies on the lines that the card of its character found, and on the area of
+/// the extra projectile of that card.
 #[derive(Debug)]
-pub(crate) struct Shared(pub Aura);
+pub(crate) struct Shared {
+    pub aura: Aura,
+    /// Whether an attachment shows its effect (307AB28) on the tiles, in an order drawn at random.
+    pub shows: bool,
+}
+#[derive(Clone)]
+struct Shows(bool);
+
+/// RefreshExtraArea 3079608, of an ability of this class: the boxes of the area follow those of the lines.
+pub(crate) fn refresh(b: &mut BattleController, a: &AbilityRef, owner: InstanceId) {
+    let Some(&Shows(shows)) = b.ability(a).own.find::<Shows>() else {
+        return;
+    };
+    let range = b.ability(a).collider.clone().expect("an aura has a range");
+    b.destroy_pending(&range, true);
+    let Some(data) = extra::Tiles::of(b, owner).filter(|_| b.ability(a).attached) else {
+        return;
+    };
+    let data = extra::Tiles::get(b, &data);
+    let (area, boxes) = (data.area.clone(), data.boxes.clone());
+    let shows = shows && data.center.is_some();
+    // It lies on the root of its owner, wherever that is by now.
+    let at = b.root_position(owner);
+    let own = &mut b.range_mut(&range).shapes;
+    own.extend(boxes.iter().map(|shape| match *shape {
+        Shape::Box { center, size } => Shape::Box {
+            center: (center.0 - at[0], center.1 - at[1]),
+            size,
+        },
+        Shape::Circle { center, radius } => Shape::Circle {
+            center: (center.0 - at[0], center.1 - at[1]),
+            radius,
+        },
+    }));
+    if shows {
+        walk(b, area);
+    }
+}
+
+/// _RefreshExtraTileEffects 3079D00: each next tile lies beside the last one that still has any beside it.
+fn walk(b: &mut BattleController, mut left: Vec<GridPosition>) {
+    let mut stack: Vec<GridPosition> = Vec::new();
+    while !left.is_empty() {
+        let beside = stack.last().map(|top| {
+            let near = |at: &GridPosition| (at.row - top.row).abs() + (at.col - top.col).abs() == 1;
+            let indices = (0..left.len()).filter(|&i| near(&left[i]));
+            indices.collect::<Vec<_>>()
+        });
+        let next = match beside {
+            None => b.random_trivial().range_int(0, left.len() as i32) as usize,
+            Some(beside) if beside.is_empty() => {
+                stack.pop();
+                continue;
+            }
+            Some(beside) => beside[b.random_trivial().range_int(0, beside.len() as i32) as usize],
+        };
+        stack.push(left.swap_remove(next));
+    }
+}
 
 /// The runs of `line` from (column, row) with their (width, height), of which those beside each other with the same
 /// ends are one (_SetTilesCollider 2A7FCDC).
@@ -56,10 +115,25 @@ fn boxes([rows, cols]: &[Vec<GridPosition>; 2]) -> Vec<[(i32, i32); 2]> {
 
 impl AbilityClass for Shared {
     fn base(&self) -> Option<&dyn AbilityClass> {
-        Some(&self.0)
+        Some(&self.aura)
+    }
+    fn init_state(&self, state: &mut States) {
+        self.aura.init_state(state);
+        state.add(Shows(self.shows));
+    }
+    /// 307957C.
+    fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {
+        self.aura.attach(b, a, owner, dummy);
+        refresh(b, a, owner);
+    }
+    /// 3079AB0.
+    fn detached(&self, b: &mut BattleController, a: &AbilityRef) {
+        let range = b.ability(a).collider.clone().expect("an aura has a range");
+        b.destroy_pending(&range, true);
+        self.aura.detached(b, a);
     }
     /// 3078864: the boxes are there before the base collects what it switches. They lie relative to the root tile
-    /// (307925C). Those of RefreshExtraArea (3079608) come only from a Thorn2ExtraProjectile, which does not load.
+    /// (307925C).
     fn set_data(
         &self,
         b: &mut BattleController,
@@ -91,7 +165,7 @@ impl AbilityClass for Shared {
         own.loaded = Some(shapes.len().to_string().into());
         own.origin = Some(shapes.clone());
         own.shapes = shapes;
-        self.0.set_data(b, a, owner, data);
+        self.aura.set_data(b, a, owner, data);
     }
 }
 

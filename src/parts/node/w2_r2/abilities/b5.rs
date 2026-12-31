@@ -119,7 +119,7 @@ fn thorn2_covers_the_lines_of_its_card() {
     ];
     let lines = crate::parts::projectile::extra::Tiles {
         lines: [tiles(&rows), tiles(&cols)],
-        current: None,
+        ..Default::default()
     };
     let lines = b.extra_data.insert(Box::new(lines));
     let card = b.card_of(host).unwrap();

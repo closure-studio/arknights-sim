@@ -256,7 +256,12 @@ impl Shipped {
         })));
     }
     /// Its record, after this `change`. Each object is `[id, class, fields]`.
-    fn change(&mut self, kind: AssetKind, key: &str, change: impl FnOnce(&Self, &mut Vec<Value>)) {
+    pub(crate) fn change(
+        &mut self,
+        kind: AssetKind,
+        key: &str,
+        change: impl FnOnce(&Self, &mut Vec<Value>),
+    ) {
         let mut record: Vec<Value> = serde_json::from_str(self.text(kind, key)).unwrap();
         change(self, &mut record);
         self.replace(kind, key, serde_json::to_string(&record).unwrap());
@@ -1115,6 +1120,21 @@ pub(super) const CARD_QUERIES: &[(&str, &str, &str)] = &[
         "skill/skchr_aphris_2",
         "SingleId",
     ),
+    (
+        "IsCharacterBlockingValidator",
+        "skill/skchr_aglna2_3",
+        "Blocking",
+    ),
+    (
+        "TargetBlockModeValidator",
+        "skill/skchr_aglna2_3",
+        "BlockMode(Walk)",
+    ),
+    (
+        "CharacterSharedBlackboardValueValidator",
+        "skill/skchr_aglna2_3",
+        "SharedValue { key: \"aglna2_respawn\", value: 0.0, value_key: \"value\"",
+    ),
     ("CrossTileRange", "enemy/enemy_2157_shadvr", "Cross {"),
     (
         "CrossTileRangeWithDist",
@@ -1142,6 +1162,8 @@ pub(super) const DEVICE_ROOTS: &[(&str, &str)] = &[
 const BUILT: &[(&str, &str)] = &[
     ("CacheAtkToBBBehaviour", "CacheAtk"),
     ("ScaleAtkScaleViaTimeRatioBehaviour", "TimeScale"),
+    ("Act43sideMoveScaleBehaviour", "ShootingScale"),
+    ("SummonEnemyBehaviour", "Summon"),
     ("ProjectileTileMarkBehaviour", "Target"),
     ("EnvTileMarkInRangeBehaviour", "Area"),
     ("BounceProjectile", "Bounce"),
@@ -1150,11 +1172,19 @@ const BUILT: &[(&str, &str)] = &[
     ("LassoProjectile", "Lasso"),
     ("NetCatcherProjectile", "Net"),
     ("SimpleProjectile", "Simple"),
+    ("Thorn2ExtraProjectile", "Extra"),
+    ("Thorn2PolygonProjectile", "Polygon"),
+    ("PolygonSelectorHitBehaviour", "Selected/Enclosing"),
+    ("ProjectileBBIncreaseByTimeBehaviour", "Increase"),
+    ("Thorn2S3Renderer", "Shown"),
     ("ScanMovement", "Movement/Scan"),
     ("SelectorForScanHitBehaviour", "Scan"),
     ("AdvancedMovement", "Movement/Advanced"),
+    ("AdvancedMovementWithOffset", "Movement/WithOffset"),
+    ("DistanceSelectorHitBehaviour", "ByDistance"),
     ("GroupedMovement", "Group"),
     ("FarthestPointMovement", "Movement/Farthest"),
+    ("ReboundMovement", "Movement/Rebound"),
     ("TargetTileLRFarthestMovement", "Movement/Edges"),
     ("SubProjectileToTileBeforeReachBehaviour", "OnNewTiles"),
     ("NearestHighlandWallBottomMovement", "Movement/WallBottom"),
@@ -1179,6 +1209,9 @@ const BUILT: &[(&str, &str)] = &[
     ("AttachToTarget", "Movement/AttachTo"),
     ("AuraHitBehaviour", "AuraHit"),
     ("SourceRangeSnapshotBehaviour", "Snapshot"),
+    ("SourceGraphicFollowBehaviour", "Shown"),
+    ("ProjectileReachConditionBehaviour", "Reach"),
+    ("StopOnSourceSkillInactiveBehaviour", "WithSkill"),
     ("RespawnProjectileAuraBehaviour", "Respawn"),
     ("BounceHitBehaviour", "Selected/Bounce"),
     ("BouncedAdvancedMovement", "Movement/Bounced"),
@@ -1213,6 +1246,7 @@ const BUILT: &[(&str, &str)] = &[
     ("ShpkgBurstHitBehaviour", "Selected/Burst"),
     ("ShpkgRayHitBehaviour", "Selected/Ray"),
     ("SequenceEffectBehaviour", "Shown"),
+    ("StopWithAnimBehaviour", "Shown"),
     ("TileSelectorHitBehaviour", "Selected/Tiles"),
     ("Thorn2S2AdvancedMovement", "Movement/Thorn2S2"),
     ("TokenRelayAdvancedMovement", "Movement/TokenRelay"),
@@ -1222,11 +1256,7 @@ const BUILT: &[(&str, &str)] = &[
 ];
 
 /// What the classes of P6 leave out of these: parts, nodes and selectors.
-const LATER: [(&str, &[&str]); 3] = [
-    (
-        "projectile_chr_aglna2_s3_aura",
-        &["StopOnSourceSkillInactiveBehaviour"],
-    ),
+const LATER: [(&str, &[&str]); 2] = [
     (
         "projectile_chr_whitw2_funnel_s1_1",
         &["Whitw2S1HitBehaviour"],
@@ -1388,13 +1418,16 @@ pub(crate) fn shipped_trigger(
 #[test]
 fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
     let entries = PROJECTILES.iter().map(|(name, _)| *name);
-    // A movement controller is read via GroupedMovement, not attached as a behaviour.
+    // A movement controller is read via GroupedMovement and the curves via the movement beside them, not attached as
+    // a behaviour.
     let parts = PROJECTILE_PARTS.iter().filter_map(|(name, part)| {
-        (!matches!(part, crate::parts::projectile::read::ShotPart::TimeSwitch)).then_some(*name)
+        use crate::parts::projectile::read::ShotPart::{
+            Curves, TargetSwitch, TileSwitch, TimeSwitch,
+        };
+        (!matches!(part, TimeSwitch | TargetSwitch | TileSwitch | Curves)).then_some(*name)
     });
     let mut own = Shipped::open();
-    let known =
-        |name: &&str| *name != NEW && *name != "SummonEnemyBehaviour" && !PULLS.contains(name);
+    let known = |name: &&str| *name != NEW && !PULLS.contains(name);
     let entries: BTreeSet<_> = entries.chain(parts).filter(known).collect();
     let built_entries = BUILT.iter().map(|(name, _)| *name);
     assert_eq!(entries, built_entries.collect());
@@ -1403,6 +1436,10 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_amiya_s2_logic",
         "projectile_bombd",
         "projectile_chr_dminon_dead",
+        "projectile_char_leizi2_s3_logic",
+        "projectile_chr_orchd2_s1",
+        "projectile_chr_orchd2_s3",
+        "projectile_chr_orchd2_t",
         "projectile_chr_roland",
         "projectile_snsant_s2",
         "projectile_chr_cetsyr_talent",
@@ -1442,7 +1479,9 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_chr_rosmon_after_shock",
         "projectile_chr_rosmon_s1",
         "projectile_chr_thorn2_s2_logic",
+        "projectile_chr_thorn2_e003_s1",
         "projectile_chr_thorn2_s3",
+        "projectile_chr_thorn2_s3_polygon",
         "projectile_chr_yukari_s1",
         "projectile_chr_forcer_s2",
         "projectile_chr_cammou_funnel_s2",
@@ -1451,6 +1490,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_crossbow",
         "projectile_enemy_catapt",
         "projectile_enemy_csbln",
+        "projectile_enemy_crgun",
         "projectile_chr_electric_shock",
         "projectile_enemy_dmech_charge",
         "projectile_enemy_hymhr_2",
@@ -1468,6 +1508,8 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_toolgun",
         "projectile_trap_acarm076",
         "projectile_yuki_s2",
+        "projectile_chr_aglna2_s2_fly",
+        "projectile_chr_aglna2_s3_aura",
         "projectile_rope_s1",
         "projectile_snsant_s1",
         "projectile_chr_chen2_s2",
@@ -1480,6 +1522,13 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
         "projectile_enemy_sfsui_s3_ray",
         "projectile_enemy_stmkgt_s",
     ];
+    // Its box also turns to the camera, which is not modelled.
+    own.set(
+        SHOT,
+        "projectile_chr_aglna2_s2_fly",
+        ("AdvancedMovement", "_freezeRotationXY"),
+        json!(1),
+    );
     let mut left = entries;
     for key in keys.into_iter().chain(LATER.iter().map(|r| r.0)) {
         let later = LATER.iter().find(|(own, _)| *own == key);
@@ -1520,6 +1569,7 @@ fn every_class_and_part_of_a_projectile_comes_out_of_a_shipped_prefab() {
             let class = object[1].as_str().unwrap();
             let name = short(class);
             let is_part = class.starts_with("Torappu.Battle.Projectiles.")
+                && name != "FuncCurveMovementData"
                 || name == "ProjectileTileMarkBehaviour"
                 || name == "CacheAtkToBBBehaviour"
                 || name == "ScaleAtkScaleViaTimeRatioBehaviour";

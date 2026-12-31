@@ -14,6 +14,7 @@ use crate::stage::{
 };
 use std::sync::Arc;
 mod actions;
+pub(crate) mod avalanche;
 pub(crate) mod carnival;
 pub(crate) mod gems;
 pub(super) mod mainline17;
@@ -22,6 +23,7 @@ pub(crate) mod paint;
 pub(crate) mod pollute;
 pub(super) mod rope;
 pub(crate) mod shadow;
+pub(crate) mod shooting;
 mod sight;
 #[cfg(test)]
 mod tests;

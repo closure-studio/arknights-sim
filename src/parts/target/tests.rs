@@ -1390,3 +1390,228 @@ fn b3_fthlgj_filters_tiles_by_their_character() {
     filter(1)(&mut b, &s, &mut tiles);
     assert!(tiles.is_empty());
 }
+
+/// 2B0AEF4: the most resistance first, and among equals the hatred.
+#[test]
+fn oblvns_seeks_the_highest_resistance_first() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let key = "projectile/projectile_chr_oblvns_s3_phy";
+    let s = selector(&mut b, a, key, 624954705620235638);
+    let class = b.selector(&s).class.clone();
+    let mut first = |res: [i32; 2]| {
+        for (id, res) in [a, c].into_iter().zip(res) {
+            b.overwrite_raw(id, Attribute::Res, Fp::from(res), true);
+        }
+        [vec![a, c], vec![c, a]].map(|mut found| {
+            class.post_filter(&mut b, &s, &mut found);
+            found[0]
+        })
+    };
+    assert_eq!(first([30, 20]), [a, a]);
+    assert_eq!(first([20, 30]), [c, c]);
+    let [one, other] = first([30, 30]);
+    assert_eq!(one, other);
+}
+
+/// 2A9D5C0 on main_01-01: three steps over lowland, from a tile that need not be one. 2A9D290: only an update sees
+/// that a tile has changed, and the boxes stay where they are on the map when she turns.
+#[test]
+fn leizi2_range_runs_along_the_lowland() {
+    let key = "character/char_1043_leizi2";
+    let (b, on_road, above) = edited_neighbours(|_| {});
+    let sorted = |mut tiles: Vec<crate::stage::GridPosition>| {
+        tiles.sort_unstable_by_key(|at| (at.row, at.col));
+        tiles
+            .into_iter()
+            .map(|at| (at.row, at.col))
+            .collect::<Vec<_>>()
+    };
+    let road = |cols: std::ops::RangeInclusive<i32>| cols.map(|col| (3, col)).collect::<Vec<_>>();
+    let joined = |parts: [&[(i32, i32)]; 3]| parts.concat();
+    let options = RangeOptions {
+        id: None,
+        radius: -1.,
+    };
+    // (3, 5) is on the road, (4, 5) on the wall above it.
+    for (id, all, cut) in [
+        (
+            on_road,
+            joined([&[(0, 5), (1, 5), (2, 5)], &road(2..=8), &[(4, 4), (5, 4)]]),
+            joined([&[(0, 5), (1, 5), (2, 5)], &road(5..=8), &[]]),
+        ),
+        (
+            above,
+            joined([
+                &[(1, 5), (2, 5)],
+                &road(3..=7),
+                &[(4, 4), (4, 5), (5, 4), (6, 4)],
+            ]),
+            joined([
+                &[(1, 5), (2, 5)],
+                &road(5..=7),
+                &[(4, 4), (4, 5), (5, 4), (6, 4)],
+            ]),
+        ),
+    ] {
+        let mut b = b.clone();
+        let s = selector(&mut b, id, key, -5467049662254557170);
+        let range = b.selector(&s).range.clone().unwrap();
+        b.reset_range(&range, &options, &Default::default());
+        let at = b.grid(id).center();
+        let reached = |b: &BattleController| sorted(b.grid_range(&range).tiles(b, at));
+        assert_eq!(reached(&b), all);
+        let gap = crate::stage::GridPosition { row: 3, col: 4 };
+        b.tile_mut(gap).highland = true;
+        assert_eq!(reached(&b), all);
+        b.unit_mut(id).direction = 0;
+        b.update_range_options(&range, &options);
+        assert_eq!(reached(&b), cut);
+    }
+}
+
+/// 2B0E870: whom nobody can heal is no target, although the options take them. Only Mon3tr is spared.
+#[test]
+fn kalts2_leaves_out_the_heal_free_except_mon3tr() {
+    let key = "token_10002_kalts_mon3tr";
+    for (free, mon3tr, kept) in [(false, false, 2), (true, false, 1), (true, true, 2)] {
+        let (mut b, a, c) = edited_neighbours(|run| {
+            if mon3tr {
+                run.squad[1].member.character = key.into();
+            }
+        });
+        let s = selector(
+            &mut b,
+            a,
+            "character/char_1052_kalts2",
+            -6437282102345179553,
+        );
+        for id in [a, c] {
+            b.unit_mut(id).hp = Fp::from(1);
+        }
+        if free {
+            let buff = Buff {
+                key: "free".into(),
+                lifetime: None,
+                modifiers: vec![],
+                flags: vec![crate::entity::Flag::HealFree],
+            };
+            b.add_buff(c, None, buff).unwrap();
+        }
+        let attack = b.unit(a).modes[0].attack.clone().unwrap();
+        let mut targeting = b.targeting(&attack);
+        targeting.range.id = Some("x-4".into());
+        b.reset_selector(&s, &targeting, None);
+        b.selector_mut(&s).given.most = 9;
+        let at = b.ability_position(a);
+        let found = b.find_targets_at(&s, at, None).unwrap();
+        assert_eq!(found.len(), kept, "{free} {mon3tr}");
+        assert_eq!(found.contains(&c), !free || mon3tr);
+    }
+}
+
+/// 2B1E09C: only characters, by the damage in the recorder; without it neither an order nor its limit of one.
+#[test]
+fn mirbst_throws_at_who_has_hurt_it_most() {
+    let (mut b, a, c) = edited_neighbours(|_| {});
+    let enemy = b.enemies().find(|&(id, _)| b.alive(id)).unwrap().0;
+    let s = selector(
+        &mut b,
+        enemy,
+        "enemy/enemy_1571_mirbst",
+        -5287079986135213259,
+    );
+    b.selector_mut(&s).given.most = 9;
+    let class = b.selector(&s).class.clone();
+    let chosen = |b: &mut BattleController| {
+        let mut found = vec![enemy, c, a];
+        class.post_filter(b, &s, &mut found);
+        found
+    };
+    let all = chosen(&mut b);
+    assert!(all.len() == 2 && !all.contains(&enemy));
+    let key = "mirbst_a[record_damage]";
+    mark(&mut b, enemy, key);
+    let buff = b
+        .enabled_buffs(enemy, key, crate::engine::By::Anyone)
+        .next()
+        .unwrap();
+    let board = b.unit(enemy).buffs.board(buff.uid).cloned();
+    for (id, damage) in [(a, 20.), (c, 30.), (a, 40.)] {
+        b.write(
+            board.as_ref(),
+            &b.instance_uid(id).to_string(),
+            crate::engine::BlackboardValue::Number(damage),
+        );
+        assert_eq!(chosen(&mut b), [id]);
+    }
+}
+
+/// The validators of skchr_aglna2_3: 2B5097C, 2B53578 and 2B4D058.
+#[test]
+fn a_character_is_asked_for_its_blocking_and_its_shared_value() {
+    use crate::engine::{BlackboardValue::Number, Validator};
+    use crate::read::{Field, Log};
+    use crate::stage::map::MotionMode;
+    use serde_json::{Value, json};
+    let read = |key: &str, mut fields: Value| -> Validator {
+        fields["_targetOptions"] = json!({
+            "targetSide": "ALL", "targetMotion": "ALL", "targetCategory": "DEFAULT",
+            "enableAdvancedOptions": false, "ignoreTargetFree": false,
+            "onlyIgnoreSomeOfTargetFreeCase": false, "abnormalFlag": "E_NUM",
+            "abnormalCombo": "E_NUM", "ignoreAllyTargetFree": false, "ignoreHealFree": false,
+            "ignoreMotionMode": false, "ignoreTargetSide": false,
+            "excludeSomeAbnormalFlags": false, "excludeAbnormalFlag": "E_NUM",
+            "containSomeAbnormalFlags": false, "containAbnormalFlag": "E_NUM",
+            "excludedBuffKeys": null, "purposeMask": "NONE", "professionMask": "NONE",
+            "checkUnitType": false, "unitTypeMask": "NONE",
+        });
+        let class = crate::parts::find(crate::parts::VALIDATORS, key).unwrap();
+        let path = std::path::Path::new("test");
+        Log::load(|log| class(&mut Field::root(log, path, &fields).object()?)).unwrap()
+    };
+    let (mut b, owner, _) = edited_neighbours(|_| {});
+    for _ in 0..1500 {
+        if !b.unit(owner).block.list.is_empty() {
+            break;
+        }
+        b.on_tick(|_, _| {});
+    }
+    let enemy = b.unit(owner).block.list[0].enemy;
+    let mode = b.unit(owner).mode;
+    let a = b.unit(owner).modes[mode].attack.clone().unwrap();
+    let takes = |b: &mut BattleController, v: &Validator, id| {
+        b.ability_mut(&a).validators = Default::default();
+        b.set_validator(&a, v);
+        b.validator_takes(v, &a, id, false)
+    };
+    let blocking = read("IsCharacterBlockingValidator", json!({}));
+    let ground = read("TargetBlockModeValidator", json!({"_blockMode": 0}));
+    let high = read("TargetBlockModeValidator", json!({"_blockMode": 1}));
+    assert!(takes(&mut b, &blocking, owner));
+    assert!(!takes(&mut b, &blocking, enemy));
+    for (mode, low) in [(MotionMode::Walk, true), (MotionMode::Fly, false)] {
+        b.unit_mut(owner).block.mode = mode;
+        assert_eq!(takes(&mut b, &ground, owner), low);
+        assert_eq!(takes(&mut b, &high, owner), !low);
+    }
+    assert!(!takes(&mut b, &ground, enemy) && !takes(&mut b, &high, enemy));
+    b.unit_mut(owner).block.list.clear();
+    assert!(!takes(&mut b, &blocking, owner));
+
+    let shared = read(
+        "CharacterSharedBlackboardValueValidator",
+        json!({
+            "_blackboardKey": "aglna2_respawn", "_valueToCompare": 0.0,
+            "_valueToCompareKey": "value", "_condType": 4,
+        }),
+    );
+    // A key that is not there is zero.
+    assert!(takes(&mut b, &shared, owner));
+    assert!(!takes(&mut b, &shared, enemy));
+    b.shared_data(owner).put("aglna2_respawn", Number(1.));
+    assert!(!takes(&mut b, &shared, owner));
+    // The board of the ability names what to compare with (2B4CF48).
+    let board = b.ability(&a).board.clone();
+    b.write(Some(&board), "value", Number(1.));
+    assert!(takes(&mut b, &shared, owner));
+}
