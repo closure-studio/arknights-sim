@@ -454,3 +454,17 @@ fn a_written_allowed_source_has_to_be_that_of_the_class() {
     let why = load(json!([raw])).unwrap_err().to_string();
     assert!(why.contains("allowedSource"), "{why}");
 }
+
+/// The board of what the stones of 望 give is a list that names its class. No other class is one.
+#[test]
+fn a_board_that_names_its_class_is_read_as_a_list() {
+    use crate::stage::AssetKind;
+    let raw =
+        token_projectile::prefab_node(AssetKind::Character, "char_2027_wang", "CreateBuffAllowAll");
+    let mut bad = raw.clone();
+    let list = format!("{:?}", load(json!([raw])).unwrap());
+    assert!(list.contains("base_atk_scale"), "{list}");
+    bad["_buff"]["blackboard"]["$type"] = json!("Torappu.Other");
+    let error = load(json!([bad])).unwrap_err().to_string();
+    assert!(error.contains("blackboard"), "{error}");
+}

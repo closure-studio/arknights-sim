@@ -50,7 +50,7 @@ mod next;
 mod spatial;
 mod thorn2;
 mod tiles_r4;
-pub(super) mod token_projectile;
+pub(in crate::parts) mod token_projectile;
 mod trace;
 mod values;
 mod w3_r3;

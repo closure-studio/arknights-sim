@@ -1,6 +1,7 @@
 //! SelectorHitBehaviour (cs 1004966) and those of its classes that keep its clock: a projectile that looks for its
 //! targets itself. A bounce is in `bounce`.
 pub(crate) mod shpkg;
+pub(crate) mod stone;
 pub(in crate::parts) mod yato;
 
 use crate::engine::action::ActionList;
@@ -123,6 +124,34 @@ impl Selects {
         let found = found.unwrap_or_default();
         b.shot_selects(me.projectile, found.len());
         found
+    }
+    /// Whether its timer has run out in this tick.
+    fn due(&self, b: &mut BattleController, me: PartRef, dt: Fp) -> bool {
+        let Some((_, left)) = &mut b.shot_part_mut::<Selecting>(me).timer else {
+            return false;
+        };
+        let zero = Fp::from(0);
+        *left = *left - dt;
+        let due = match self.tolerant {
+            true => left.at_most(zero),
+            false => *left <= zero,
+        };
+        if due {
+            *left = zero;
+        }
+        due
+    }
+    /// What 2EBE74C does after the search.
+    fn next(&self, b: &mut BattleController, me: PartRef) {
+        let state = b.shot_part_mut::<Selecting>(me);
+        if state.used_up() {
+            state.timer = None;
+            if self.stops_when_used {
+                b.stop_shot(me.projectile);
+            }
+        } else if let Some((period, left)) = &mut state.timer {
+            *left = *period;
+        }
     }
     /// 2EBED34.
     pub(crate) fn deal(
@@ -419,32 +448,14 @@ impl<K: Choosing> ProjectilePart for Selected<K> {
         if own.on_reach || own.on_stop || !own.passing && !b.shot(me.projectile).reached {
             return;
         }
-        let Some((_, left)) = &mut b.shot_part_mut::<Selecting>(me).timer else {
-            return;
-        };
-        let zero = Fp::from(0);
-        *left = *left - dt;
-        let due = match own.tolerant {
-            true => left.at_most(zero),
-            false => *left <= zero,
-        };
-        if !due {
+        if !own.due(b, me, dt) {
             return;
         }
-        *left = zero;
         if !b.shot_part::<Selecting>(me).used_up() {
             self.choose(b, me);
             b.shot_part_mut::<Selecting>(me).count += 1;
         }
-        let state = b.shot_part_mut::<Selecting>(me);
-        if state.used_up() {
-            state.timer = None;
-            if own.stops_when_used {
-                b.stop_shot(me.projectile);
-            }
-        } else if let Some((period, left)) = &mut state.timer {
-            *left = *period;
-        }
+        own.next(b, me);
     }
     fn reached(&self, b: &mut BattleController, me: PartRef) {
         if self.own.on_reach {

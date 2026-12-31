@@ -28,7 +28,7 @@ pub(super) mod enemy;
 pub(super) mod enemy_facing;
 pub(super) mod envs;
 #[cfg(test)]
-mod event_tests;
+pub(in crate::parts) mod event_tests;
 pub(super) mod filter_tile_blackboard;
 pub(super) mod finish;
 #[cfg(test)]

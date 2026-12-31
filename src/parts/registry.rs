@@ -67,6 +67,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act46SideBattleManager", env::avalanche::read),
     ("Act55SideManager", env::trench::read),
     ("Act43SideBattleManager", env::shooting::read),
+    ("WangStoneTriggerManager", env::stone::stones),
 ];
 pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvTileInfoMaker", env::maker),
@@ -214,6 +215,7 @@ pub(crate) const SKILLS: &[(&str, skill::Reader)] = &[
     ("RetriggerableCastSkillWithCost", skill::retrigger),
     ("CastSkillWithLimitTimes", skill::ammo),
     ("BurstCastSkill", skill::burst),
+    ("WangS3CastSkillWithLimitTimes", skill::stones),
     ("CastSkillWithSuspendable", skill::suspend),
     ("AutoCastablePassiveSkill", skill::auto_passive),
     ("PassiveSkill", skill::passive),
@@ -1183,11 +1185,12 @@ category! {RANGES, RangeReader, is_range, [
     ("CrossTileRange", range::cross),
     ("CrossTileRangeWithDist", range::cross_distance),
     ("GridPositionRange", range::grid),
+    ("InfiniteLineRange", range::line),
     ("LiteCircleRange", range::lite_circle),
     ("PhysicsRange", range::physics),
     ("Thorn2PolygonRange", range::polygon),
 ] unbound [
-    "ArcCircleRange", "HollowInfiniteLineRange", "InfiniteLineRange",
+    "ArcCircleRange", "HollowInfiniteLineRange",
 ]}
 
 category! {SELECTORS, SelectorReader, is_selector, [
@@ -1269,6 +1272,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     ("BobbTileSelector", tile::bobb),
     ("TargetRootTileSelector", tile::target_root),
     ("TileSelector", tile::tiles),
+    ("WangTileSelector", tile::stone::read),
     ("Tiles.RootTileSelector", tile::root),
 ] unbound [
     "AdvancedSelectorForSandboxV3Gather",
@@ -1287,7 +1291,7 @@ category! {SELECTORS, SelectorReader, is_selector, [
     "MostCharacterSurroundTileSelector", "MostUnitSurroundTileSelector",
     "NextTargetsInSameMagicCircuitSelector", "RacingItemTargetSelector",
     "SfsuiSkillSelector", "SmdeerTileSelector", "TargetOffsetTileSelector",
-    "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector", "WangTileSelector",
+    "Tiles.RouteNextCheckPointTileSelector", "UdflowAdvancedSelector",
 ]}
 
 /// `Torappu.Battle.<class>` of the triggers.
@@ -1419,6 +1423,11 @@ pub(crate) const ABILITIES: &[(&str, ability::Entry)] = &[
         "ProjectileToTileWithExtraActionsAbility",
         Ability(ability::tile_projectile_actions),
     ),
+    (
+        "WangVisualStoneCtrlAbility",
+        Ability(ability::stone_control),
+    ),
+    ("WangVisualStoneMarkAbility", Ability(ability::stone_mark)),
     ("SpawnTokenOnTileAbility", Ability(ability::tile_instance)),
     ("SpawnTokenOnTileByIDAbility", Ability(ability::tile_token)),
     ("EbnhlzS2SpawnTokenAbility", Ability(ability::charged_token)),
@@ -1907,6 +1916,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ("ShpkgBurstHitBehaviour", Acts(projectile::shpkg_burst)),
     ("ShpkgRayHitBehaviour", Acts(projectile::shpkg_ray)),
     ("SelectorHitBehaviour", Acts(projectile::selects)),
+    ("WangStoneHitBehaviour", Acts(projectile::stone)),
     (
         "DistanceSelectorHitBehaviour",
         Acts(projectile::distance_hits),

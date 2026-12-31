@@ -287,18 +287,23 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         let signal = numbered.then(|| format!(".extra.{i}"));
         extra.push((c.ok_or_else(invalid)?.id, signal));
     }
-    // UlpiaS3CastSkill casts it by itself (2A75148), and finds it among the extra abilities.
-    if d.declares("_restoreAbility") {
-        let own_restore = reference("_restoreAbility")?.map(|c| c.id);
-        if own_restore.is_none() || own_restore != extra.first().map(|(id, _)| *id) {
-            return Err(own.reject("_restoreAbility", Data("require the first extra ability")));
+    // UlpiaS3CastSkill casts it by itself (2A75148), and finds it among the extra abilities; so does
+    // WangS3CastSkillWithLimitTimes (2A75850).
+    for key in ["_restoreAbility", "_ctrlAbility"] {
+        if !d.declares(key) {
+            continue;
+        }
+        let ability = reference(key)?.map(|c| c.id);
+        if ability.is_none() || ability != extra.first().map(|(id, _)| *id) {
+            return Err(own.reject(key, Data("require the first extra ability")));
         }
     }
     if counter.is_some_and(|c| {
         c.owner != skill.owner
-            && !extra
-                .iter()
-                .any(|(id, _)| h.components[&h.ids[id]].owner == c.owner)
+            && !extra.iter().any(|(id, _)| {
+                h.chain(c.owner)
+                    .any(|n| n == h.components[&h.ids[id]].owner)
+            })
     }) {
         return Err(own.reject(
             "_progressSource",
@@ -336,11 +341,21 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
                     .values()
                     .any(|a| a.owner == c.owner && is_ability(a))
     }) {
-        for field in ["_abilities", "_wrappedAbilities", "_abilityConfigs"] {
+        for field in [
+            "_abilities",
+            "_wrappedAbilities",
+            "_abilityConfigs",
+            "_buildStoneAbility",
+        ] {
             if !c.data.declares(field) {
                 continue;
             }
             let invalid = || own.reject(field, Data("require local abilities"));
+            if field == "_buildStoneAbility" {
+                let link = c.data.get(field).map_err(|_| invalid())?;
+                referenced.extend(link.target(&h.ids).map_err(|_| invalid())?);
+                continue;
+            }
             let entries = c.data.get(field).map_err(|_| invalid())?;
             for entry in entries.elements().map_err(|_| invalid())? {
                 let entry = if field == "_abilityConfigs" {

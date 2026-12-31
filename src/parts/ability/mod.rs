@@ -19,6 +19,7 @@ pub(crate) mod read;
 pub(crate) mod reload;
 pub(crate) mod stack;
 pub(crate) mod steal;
+pub(crate) mod stone;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tile;

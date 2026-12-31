@@ -1469,6 +1469,45 @@ fn leizi2_range_runs_along_the_lowland() {
     }
 }
 
+/// InfiniteLineRange 2AAA0BC on main_01-01, whose longer side has 9 tiles: that of skchr_yu_3 lies across the way
+/// its unit faces, and that of fartth runs from its tile to the front.
+#[test]
+fn a_line_range_crosses_the_map_as_its_unit_faces() {
+    let options = RangeOptions {
+        id: None,
+        radius: -1.,
+    };
+    let column = |rows: std::ops::RangeInclusive<i32>| rows.map(|row| (row, 5)).collect::<Vec<_>>();
+    let road = |cols: std::ops::RangeInclusive<i32>| cols.map(|col| (3, col)).collect::<Vec<_>>();
+    for (key, path, up, right) in [
+        (
+            "skill/skchr_yu_3",
+            -6397724126329353932,
+            road(0..=8),
+            column(0..=6),
+        ),
+        (
+            "character/char_430_fartth",
+            174497351656964755,
+            column(3..=6),
+            road(5..=8),
+        ),
+    ] {
+        for (direction, expected) in [(0, up), (1, right)] {
+            let (mut b, id, _) = edited_neighbours(|_| {});
+            b.unit_mut(id).direction = direction;
+            let s = selector(&mut b, id, key, path);
+            let range = b.selector(&s).range.clone().unwrap();
+            b.reset_range(&range, &options, &Default::default());
+            let at = b.grid(id).center();
+            let mut tiles = b.grid_range(&range).tiles(&b, at);
+            tiles.sort_unstable_by_key(|at| (at.row, at.col));
+            let tiles: Vec<_> = tiles.into_iter().map(|at| (at.row, at.col)).collect();
+            assert_eq!(tiles, expected, "{key} {direction}");
+        }
+    }
+}
+
 /// 2B0E870: whom nobody can heal is no target, although the options take them. Only Mon3tr is spared.
 #[test]
 fn kalts2_leaves_out_the_heal_free_except_mon3tr() {

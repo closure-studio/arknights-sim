@@ -25,6 +25,7 @@ pub(super) mod rope;
 pub(crate) mod shadow;
 pub(crate) mod shooting;
 mod sight;
+pub(crate) mod stone;
 #[cfg(test)]
 mod tests;
 pub(super) mod trench;
