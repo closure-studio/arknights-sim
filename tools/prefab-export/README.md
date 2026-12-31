@@ -66,9 +66,9 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
   archet_skill_03_trail archet_skill_01_start_02 enemy_lrmm_center_01 enemy_lrmm_range_01
 # 按增益层数切换的多子特效，自动递归核验切换特效和每个候选。
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data common_061_numb_01
-# 对局 15、62、63 的连线和高台范围特效。
+# 对局 15、62、63 的连线、高台范围和飞机特效。
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
-  enemy_dsbish_C1_line_02 token_closur_ourbase_range_02 token_closur_ourbase_range_03
+  enemy_dsbish_C1_line_02 token_closur_ourbase_range_02 token_closur_ourbase_range_03 closur_skill_03_airplane_01
 /tmp/prefab-venv/bin/python tools/prefab-export/test_actions.py
 python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/actions <新目录>/prefab_data/actions

@@ -33,7 +33,9 @@ COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'Fx
             # 3392194 turns and moves only itself, drawing from UnityEngine.Random (9A1EAD4, 9A1E998).
             'FunnelHitEffect',
             # 338A14C sets a parameter of its own Animator from the board of a buff (3387BBC).
-            'SetAnimatorFloatByCondition', 'BuffProgressFloatSource'}
+            'SetAnimatorFloatByCondition', 'BuffProgressFloatSource',
+            # 33B4360 only sets a trigger of its own Animator (33B4504), whose hashes 33B450C and 33B4654 make.
+            'TriggerAnimatorWhenFinish'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
 # ProjectileEffect 33B7FD8 draws from UnityEngine.Random (9A1EA44); its play delay uses WaitForSeconds (33807E0, 784F1B4).
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
