@@ -1277,6 +1277,23 @@ fn sleach_ranks_occupied_tiles_by_hatred_and_fills_up_from_the_nearest() {
     assert_eq!(pick(&mut b, 1, &[far, beside]), [beside]);
     // The occupied tile stays a candidate, unlike with the filter 7.
     assert_eq!(pick(&mut b, 2, &[held, far]).len(), 2);
+    // 2B332D0: nobody on a candidate and nobody in range leaves only the tile of the owner.
+    let own = b.grid(owner);
+    assert!(own != far && own != beside);
+    let here = Targeting {
+        range: RangeOptions {
+            id: Some("0-1".into()),
+            radius: -1.,
+        },
+        ..everywhere
+    };
+    b.reset_selector(&s, &here, None);
+    assert!(
+        b.search_range(&s, b.ability_position(owner))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(pick(&mut b, 1, &[far, beside]), [own]);
 }
 
 #[test]

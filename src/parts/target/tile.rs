@@ -673,21 +673,16 @@ fn around(b: &BattleController, s: &Selector, tiles: &mut Vec<GridPosition>, inp
     tiles.truncate(s.given.most);
 }
 
-/// The tiles `p..k` become those closest to the targets in range. _GetNearestTile 2B3C208 passes over a tile with
+/// The tiles `p..k` become those closest to the `found` targets. _GetNearestTile 2B3C208 passes over a tile with
 /// a character; a nearest tile already chosen gives none.
 fn nearest_free(
-    b: &mut BattleController,
-    s: &SelectorRef,
-    owner: InstanceId,
+    b: &BattleController,
+    found: Vec<InstanceId>,
     tiles: &mut [GridPosition],
     mut p: usize,
     k: usize,
 ) -> usize {
-    if p >= k {
-        return p;
-    }
-    let found = b.search_range(s, b.ability_position(owner));
-    for id in found.into_iter().flatten() {
+    for id in found {
         let [x, y, z] = b.root_position(id);
         let distance = |&tile: &GridPosition| {
             let [a, c, d] = b.tile_point(tile);
@@ -741,8 +736,16 @@ pub(in crate::parts) fn hatred_then_nearest(
     let ranked = entities_first(b, selector, tiles);
     let p = ranked.len();
     rank_tiles(b, tiles, ranked);
-    if let Some(owner) = owner {
-        nearest_free(b, s, owner, tiles, p, k);
+    if let Some(owner) = owner.filter(|_| p < k) {
+        let found = b.search_range(s, b.ability_position(owner));
+        let found = found.unwrap_or_default();
+        if found.is_empty() {
+            // 2B332D0: rootTile (slot 52) replaces the whole list, also what was ranked.
+            tiles.clear();
+            tiles.extend(b.root_tile(owner));
+        } else {
+            nearest_free(b, found, tiles, p, k);
+        }
     }
     tiles.truncate(k);
 }
@@ -780,7 +783,10 @@ pub(in crate::parts) fn enemy_then_nearest(
         let at = tiles.iter().position(|t| *t == tile).unwrap();
         tiles.swap(i, at);
     }
-    p = nearest_free(b, s, owner, tiles, p, k);
+    if p < k {
+        let found = b.search_range(s, b.ability_position(owner));
+        p = nearest_free(b, found.unwrap_or_default(), tiles, p, k);
+    }
     for i in p..k {
         let j = b.random_imp().range_int(i as i32, tiles.len() as i32);
         tiles.swap(i, j as usize);
