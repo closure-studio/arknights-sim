@@ -58,6 +58,12 @@ class ActionEffects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'named right effect'):
             inspect(self.of('SwitchableRightEffect', _rightEffect=''), 'path', 'key')
 
+    def test_a_switch_by_three_faces_needs_both_candidates(self):
+        name = 'SwitchableThreeFaceEffect'
+        self.assertEqual(inspect(self.of(name, _upEffect='up', _downEffect='down'), 'path', 'key')['children'], ['up', 'down'])
+        with self.assertRaisesRegex(ValueError, 'both named face effects'):
+            inspect(self.of(name, _upEffect='up', _downEffect=''), 'path', 'key')
+
     def test_the_grid_of_yu_gathers_its_named_child(self):
         name = 'YuS3EffectBehaviour'
         self.assertEqual(inspect(self.of(name, _effectEachGrid='g'), 'path', 'key')['children'], ['g'])

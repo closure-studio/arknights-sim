@@ -50,7 +50,7 @@ ROOTS = {'ParticleEffect', 'EmptyEffect', 'MapEffect', 'ProjectileEffect', 'Simp
 # What gives an effect its children.
 EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmitterDynamic', 'Act38sideSwitchableEffect',
             'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableRightEffect', 'SwitchableEffectByFaceDirection',
-            'SwitchableEffectByBuffStackCnt',
+            'SwitchableEffectByBuffStackCnt', 'SwitchableThreeFaceEffect',
             'SwitchableMultiEffectByBuffStackCnt', 'SwitchableWhenContainsBuff', 'YuS3EffectBehaviour',
             'YuS3EffectWithEdgeBehaviour'}
 
