@@ -117,9 +117,8 @@ def inspect(bundle, path, key):
             # OnFinish 33981B4/824C/82D8/8310 only varies placement, not selection or battle RNG.
             # GatherEffects 33983BC takes every child; closure rejects children with battle steps.
             delayed = scripts[-1] == 'OnPlayEmitter' and tree['_preDelay'] != 0
-            # An empty OnFinishEmitter creates nothing on any path (3398264, 26E2BC0, 26E2FF4, 26E3220).
-            empty = not tree['_effects'] and scripts[-1] == 'OnPlayEmitter'
-            if delayed or not isinstance(tree['_effects'], list) or empty:
+            # An empty list creates nothing on any path (3398D10; 3398264, 26E2BC0, 26E2FF4, 26E3220).
+            if delayed or not isinstance(tree['_effects'], list):
                 raise ValueError(f'{key}: require immediate emitter with named children')
             children.extend(tree['_effects'])
         elif root and name == 'Torappu.Battle.Effects.SwitchableWhenContainsBuff':
@@ -134,6 +133,18 @@ def inspect(bundle, path, key):
             if not isinstance(back, str) or not back:
                 raise ValueError(f'{key}: require a named back effect')
             children.append(back)
+        elif root and name == 'Torappu.Battle.Effects.SwitchableRightEffect':
+            # 33AE8B0: every frame of Unity the side of the owner pauses it or makes the single child (33AEB44).
+            right = tree['_rightEffect']
+            if not isinstance(right, str) or not right:
+                raise ValueError(f'{key}: require a named right effect')
+            children.append(right)
+        elif root and name == 'Torappu.Battle.Effects.SwitchableEffectByFaceDirection':
+            # 33ABF30 selects by the direction of the owner, without a draw. Gathered in this order (33AC570).
+            faces = [tree[f] for f in ('_upEffect', '_downEffect', '_leftEffect')]
+            if not all(isinstance(k, str) for k in faces) or not any(faces):
+                raise ValueError(f'{key}: require named direction effects')
+            children.extend(k for k in faces if k)
         elif root and name == 'Torappu.Battle.Effects.Act38sideSwitchableEffect':
             # 338678C/679C select by type and level, not RNG. Gather every candidate (3386584).
             if not tree['_effectSettings']:
