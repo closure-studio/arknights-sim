@@ -10,7 +10,7 @@ use super::selector::{self, Scattered, Selected, Selects, Tiles};
 use super::{action::Adds, aura::AuraHit, bounce};
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{ProjectileClass, ProjectilePart};
-use crate::engine::{Forces, OptionsData, RangeData, Search, Shape, Validator};
+use crate::engine::{Forces, Fp, OptionsData, RangeData, Search, Shape, Validator};
 use crate::entity::{MountKind, ProjectileData, ProjectileEvent};
 use crate::parts::COMPARE;
 use crate::parts::target::options::target_options;
@@ -711,6 +711,74 @@ pub(in crate::parts) fn brigid(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart
         options: r.options()?,
     };
     r.movement(kind)
+}
+/// The height and the offset of its body are only seen, as nothing that meets others lies on it.
+pub(in crate::parts) fn narant_s3(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let loose = r.has_loose_body()?;
+    let rule = Projectiles("require no collider on its body: P6");
+    r.check(!loose, "_curveHeight", rule);
+    let shown = [
+        "_curveHeight",
+        "_pitchOffsetBound",
+        "_timeWhenReachMaxHeight",
+        "_noCurveHeightThreshold",
+        "_clockwiseOffset",
+    ];
+    r.ignore(Unused::Battle, &shown);
+    let (waits, delay) = (r.truth("_delayAfterReached")?, r.time("_delayTime")?);
+    let kind = super::movement::narant::Boomerang(Paracurve {
+        speed: r.real("_speed")?,
+        delay: waits.then_some(delay),
+        once: r.truth("_updateDelayTimeOnlyOnce")?,
+        comes_back: r.truth("_comeBack")?,
+        back_scale: r.real("_comeBackSpeedScale")?,
+        raise: 0.,
+        threshold: 0.,
+        inverse: false,
+        random_inverse: false,
+        random_raise: None,
+    });
+    r.movement(kind)
+}
+pub(in crate::parts) fn narant_s2(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let kind = super::movement::narant::Overshoot {
+        base: r.advanced()?,
+        time: r.time("_moveAheadTime")?,
+        time_key: r.text("_moveAheadTimeKey")?,
+        speed: r.real("_moveAheadSpeed")?,
+    };
+    r.movement(kind)
+}
+pub(in crate::parts) fn narant_hit(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let scale_key = r.text("m_comebackAtkScaleKey")?;
+    r.hits(super::movement::narant::Returning { scale_key })
+}
+pub(in crate::parts) fn clemnt(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    Ok(Arc::new(super::movement::clemnt::EdgeStop {
+        stops: r.truth("_stopProjectileIfNextGridNotPassable")?,
+        highland: r.truth("_stopProjectileIfNextGridHighland")?,
+        edges: r.truth("_stopProjectileIfBlockedEdge")?,
+        distance: r.real("_hitDistance")?,
+        eps: r.real("_hitEps")?,
+    }))
+}
+pub(in crate::parts) fn yato(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    let own = r.choice(false)?;
+    let mut fixed = |name| {
+        let mut raw = 0;
+        r.below(name, &mut |f| {
+            raw = f.wide("_serializedValue")?;
+            Ok(())
+        })?;
+        Ok(Fp::from_raw(raw))
+    };
+    let reach = selector::yato::Reach {
+        least: fixed("_minDistance")?,
+        most: fixed("_maxDistance")?,
+        interval: fixed("_intervalDistance")?,
+        unit: fixed("_extandUnit")?,
+    };
+    Ok(Arc::new(selector::yato::Extending { own, reach }))
 }
 pub(in crate::parts) fn attach(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
     let (attached, mount) = (r.truth("_attachToMountPoint")?, r.whole("_mountPointType")?);

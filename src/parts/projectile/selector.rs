@@ -1,6 +1,7 @@
 //! SelectorHitBehaviour (cs 1004966) and those of its classes that keep its clock: a projectile that looks for its
 //! targets itself. A bounce is in `bounce`.
 pub(crate) mod shpkg;
+pub(in crate::parts) mod yato;
 
 use crate::engine::action::ActionList;
 use crate::engine::projectile::{Launch, Origin, ProjectilePart};

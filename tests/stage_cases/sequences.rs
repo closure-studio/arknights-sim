@@ -404,6 +404,7 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
         ("_useRadius", json!(true)),
         ("_isNoSourceDamage", json!(true)),
         ("_filterType", json!("RANDOM")),
+        ("_useAbilitySelector", json!(true)),
     ] {
         let edit = |node: &mut Value| node[path] = value.clone();
         assert_eq!(loaded(scale.clone(), &edit), None, "{path}");
@@ -411,7 +412,6 @@ fn an_area_loads_with_the_scale_of_its_board_only() {
     for (path, value) in [
         ("_damageType", json!("NOTHING")),
         ("_sourceType", json!("NOBODY")),
-        ("_useAbilitySelector", json!(true)),
     ] {
         refused(&scale, path, value, path);
     }
