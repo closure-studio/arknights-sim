@@ -425,6 +425,7 @@ struct EnemyOptions {
     buff: Option<(String, bool)>,
     no_combat: bool,
     visible: bool,
+    immune: Option<(crate::entity::Flag, bool)>,
 }
 
 pub(super) fn enemy_matches(
@@ -463,8 +464,6 @@ pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn Sele
         "_checkReachableToOwner",
         "_checkOwnerCanBlockEnemy",
         "_filterUnbalance",
-        "_filterNotInUnbalance",
-        "_filterAbnormalImmune",
         "_filterEnemyMassLevel",
     ] {
         if f.truth(key)? {
@@ -477,12 +476,16 @@ pub(in crate::parts) fn enemy_options(f: &mut dyn Fields) -> Result<Arc<dyn Sele
             "_filterEnemyKeyMode",
             "_enemyKey",
             "_avoidObstacleLike",
-            "_abnormalFlagImmune",
             "_massCompareType",
             "_massLevel",
         ],
     );
+    // 2ABAE4C-2ABAE84: `_filterNotInUnbalance` only turns the immunity test around.
+    let inverted = f.truth("_filterNotInUnbalance")?;
+    let immune = super::options::switched_flag(f, "_filterAbnormalImmune", "_abnormalFlagImmune")?
+        .map(|flag| (flag, inverted));
     let options = EnemyOptions {
+        immune,
         levels: f.whole("_enemyLevelMask")?,
         motion: f.whole("_motionMask")?,
         way: f.whole("_applyWay")?,
@@ -936,6 +939,9 @@ impl SelectorClass for Plain {
                             != *exclude
                     })
                     && (!o.no_combat || !battle.in_combat(id))
+                    && o.immune.is_none_or(|(flag, inverted)| {
+                        battle.unit(id).attributes.flags.immune(flag) == inverted
+                    })
             });
         }
         self.0.post_filter(battle, own, found);

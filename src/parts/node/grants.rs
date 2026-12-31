@@ -850,12 +850,13 @@ pub(in crate::parts) fn circle(n: &mut Object<'_>, site: &mut Site<'_, '_>) -> N
             ("HATRED_DES", 4),
             ("DIST_TO_SOURCE_ASC", 11),
             ("RANDOM", 14),
+            ("HATRED_DES_SLEEPING_LAST_EXCLUDE_SLEEP_IMMUNE", 73),
         ];
         let sort = super::one_of(
             n,
             "_postFilter",
             sorts,
-            Abilities("require HATRED_DES, DIST_TO_SOURCE_ASC or RANDOM"),
+            Abilities("require HATRED_DES, DIST_TO_SOURCE_ASC, RANDOM or sleeping last"),
         )?;
         Some((
             count as usize,

@@ -35,6 +35,21 @@ pub(in crate::parts) fn hp_then_newest(
     })
 }
 
+/// AMMO_NOT_FULL_ASC_CREATED_TIME_DES_FIRST 2B0B274: only an affecting magazine that can take a round back
+/// comes first; everybody stays a candidate.
+pub(in crate::parts) fn ammo_not_full(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(!crate::parts::skill::Ammunition::recoverable(
+            b, id,
+        ))),
+        ..newest(b, id, source)?
+    })
+}
+
 /// KALSIT_M3_SELECTOR 2B0AA6C: linked, same uid and the id on the trait board all get priority zero.
 pub(in crate::parts) fn linked_hp(
     b: &mut BattleController,
@@ -81,6 +96,15 @@ pub(in crate::parts) fn hp_then_distance(
         prior: hp_ratio(b, id),
         ..dist_to_source_asc(b, id, source)?
     })
+}
+
+/// HP_RATIO_ASC_HATRED_DES 2B04214: full HP remains eligible.
+pub(in crate::parts) fn hp_then_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    by_hatred(b, id, hp_ratio(b, id))
 }
 
 /// HP_RATIO_ASC 2B04164.
@@ -385,6 +409,18 @@ pub(in crate::parts) fn exclude_sleep_immune(
         return None;
     }
     hatred_des(b, id, source)
+}
+
+/// HATRED_DES_SLEEPING_LAST_EXCLUDE_SLEEP_IMMUNE 2B07794.
+pub(in crate::parts) fn sleeping_last(
+    b: &mut BattleController,
+    id: InstanceId,
+    source: &Reference,
+) -> Own {
+    Some(Weights {
+        prior: Fp::from(i32::from(sleeping(b, id))),
+        ..exclude_sleep_immune(b, id, source)?
+    })
 }
 
 pub(super) fn sleeping(b: &BattleController, id: InstanceId) -> bool {

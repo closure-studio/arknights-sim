@@ -582,17 +582,7 @@ fn around(b: &BattleController, s: &Selector, tiles: &mut Vec<GridPosition>, inp
         b.grid(owner)
     };
     let include = input && tiles.contains(&center);
-    let mut ranked = Vec::new();
-    for i in 0..tiles.len() {
-        let at = tiles[i];
-        let units = b.units_on(at);
-        if units.iter().any(|&id| admits(b, s, id)) {
-            // 2B3D3FC weighs every entity, not just the one admitting the tile.
-            let weight = units.into_iter().map(|id| -b.hatred(id)).max().unwrap();
-            tiles.swap(i, ranked.len());
-            ranked.push((at, 0, weight));
-        }
-    }
+    let ranked = entities_first(b, s, tiles);
     let count = ranked.len();
     rank_tiles(b, tiles, ranked);
     if count < tiles.len().min(s.given.most) {
@@ -622,6 +612,80 @@ fn around(b: &BattleController, s: &Selector, tiles: &mut Vec<GridPosition>, inp
         }
     }
     tiles.truncate(s.given.most);
+}
+
+/// The tiles `p..k` become those closest to the targets in range. _GetNearestTile 2B3C208 passes over a tile with
+/// a character; a nearest tile already chosen gives none.
+fn nearest_free(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    owner: InstanceId,
+    tiles: &mut [GridPosition],
+    mut p: usize,
+    k: usize,
+) -> usize {
+    if p >= k {
+        return p;
+    }
+    let found = b.search_range(s, b.ability_position(owner));
+    for id in found.into_iter().flatten() {
+        let [x, y, z] = b.root_position(id);
+        let distance = |&tile: &GridPosition| {
+            let [a, c, d] = b.tile_point(tile);
+            (a - x) * (a - x) + (c - y) * (c - y) + (d - z) * (d - z)
+        };
+        if let Some((j, _)) = tiles
+            .iter()
+            .enumerate()
+            .filter(|&(_, &tile)| b.bottom(tile).is_none())
+            .min_by(|(_, a), (_, c)| distance(a).total_cmp(&distance(c)))
+            .filter(|&(j, _)| j >= p)
+        {
+            tiles.swap(p, j);
+            p += 1;
+            if p == k {
+                break;
+            }
+        }
+    }
+    p
+}
+
+/// Swaps the tiles with an admitted entity to the front. 2B3D3FC weighs every entity there, not just that one.
+fn entities_first(
+    b: &BattleController,
+    s: &Selector,
+    tiles: &mut [GridPosition],
+) -> Vec<(GridPosition, i32, Fp)> {
+    let mut ranked = Vec::new();
+    for i in 0..tiles.len() {
+        let at = tiles[i];
+        let units = b.units_on(at);
+        if units.iter().any(|&id| admits(b, s, id)) {
+            let weight = units.into_iter().map(|id| -b.hatred(id)).max().unwrap();
+            tiles.swap(i, ranked.len());
+            ranked.push((at, 0, weight));
+        }
+    }
+    ranked
+}
+
+/// _DoFilter #10, 2B2F5BC and 2B31E54: unlike #7 it keeps occupied tiles, ranks by every entity and never draws.
+pub(in crate::parts) fn hatred_then_nearest(
+    b: &mut BattleController,
+    s: &SelectorRef,
+    tiles: &mut Vec<GridPosition>,
+) {
+    let selector = b.selector(s);
+    let owner = selector.owner.lock(b);
+    let k = tiles.len().min(selector.given.most);
+    let ranked = entities_first(b, selector, tiles);
+    let p = ranked.len();
+    rank_tiles(b, tiles, ranked);
+    if let Some(owner) = owner {
+        nearest_free(b, s, owner, tiles, p, k);
+    }
+    tiles.truncate(k);
 }
 
 /// 2B306B4–2B34E88. The nearest pass also runs with an empty first slice.
@@ -657,31 +721,7 @@ pub(in crate::parts) fn enemy_then_nearest(
         let at = tiles.iter().position(|t| *t == tile).unwrap();
         tiles.swap(i, at);
     }
-    if p < k {
-        for id in b
-            .search_range(s, b.ability_position(owner))
-            .into_iter()
-            .flatten()
-        {
-            let [x, y, z] = b.root_position(id);
-            let distance = |&tile: &GridPosition| {
-                let [a, c, d] = b.tile_point(tile);
-                (a - x) * (a - x) + (c - y) * (c - y) + (d - z) * (d - z)
-            };
-            if let Some((j, _)) = tiles
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, c)| distance(a).total_cmp(&distance(c)))
-                .filter(|&(j, _)| j >= p)
-            {
-                tiles.swap(p, j);
-                p += 1;
-                if p == k {
-                    break;
-                }
-            }
-        }
-    }
+    p = nearest_free(b, s, owner, tiles, p, k);
     for i in p..k {
         let j = b.random_imp().range_int(i as i32, tiles.len() as i32);
         tiles.swap(i, j as usize);
