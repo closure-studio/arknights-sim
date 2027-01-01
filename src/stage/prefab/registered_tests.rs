@@ -79,6 +79,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "ChantBeforeSkill" => "Chant ",
         "Talent" | "ConstrainedTalent" | "HlslpSpHudPluginTalent" => "Ordinary",
         "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
+        "BuffBlackboardStateHudPluginTalent" => "Ordinary",
         "HunterBulletBarPluginTalent" => "Ordinary",
         "CommonUICardPluginTalent" | "Svash2Skchr3CardIconPluginTalent" => "Ordinary",
         "LpeoplFearHudPluginTalent" => "Ordinary",

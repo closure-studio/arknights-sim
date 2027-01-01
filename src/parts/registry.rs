@@ -317,6 +317,7 @@ talents! {
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
+    ("BuffBlackboardStateHudPluginTalent", talent::sandbox_hud), // 2A92078: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     ("CommonUICardPluginTalent", talent::card_hud),
     ("Svash2Skchr3CardIconPluginTalent", talent::card_icon_swap_hud),
