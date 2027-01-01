@@ -332,6 +332,16 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         other_roots.push(other.id);
     }
     let mut referenced = std::collections::BTreeSet::new();
+    // Serialized Ability fields may point at a GameObject containing the ability MonoBehaviour.
+    // Unity resolves GetComponentInChildren for these links; mark the same child abilities here.
+    let mut mark = |k: usize| {
+        referenced.insert(k);
+        for (&component, value) in &h.components {
+            if is_ability(value) && h.chain(value.owner).any(|node| node == k) {
+                referenced.insert(component);
+            }
+        }
+    };
     // 3142200: ExtraAbilities is a behaviour beside the ability that owns its children.
     for c in h.components.values().filter(|c| {
         is_ability(c)
@@ -352,7 +362,9 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             let invalid = || own.reject(field, Data("require local abilities"));
             if field == "_buildStoneAbility" {
                 let link = c.data.get(field).map_err(|_| invalid())?;
-                referenced.extend(link.target(&h.ids).map_err(|_| invalid())?);
+                if let Some(k) = link.target(&h.ids).map_err(|_| invalid())? {
+                    mark(k);
+                }
                 continue;
             }
             let entries = c.data.get(field).map_err(|_| invalid())?;
@@ -363,7 +375,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
                     entry
                 };
                 if let Some(k) = entry.target(&h.ids).map_err(|_| invalid())? {
-                    referenced.insert(k);
+                    mark(k);
                 }
             }
         }
