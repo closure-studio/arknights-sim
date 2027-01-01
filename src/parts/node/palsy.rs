@@ -23,6 +23,7 @@ enum Action {
     TriggerBuff(bool, bool),
     Add(Target),
     Trigger(Target),
+    Limit(Target, bool),
     Decay(Target, String, Fp),
 }
 
@@ -120,6 +121,13 @@ pub(in crate::parts) fn decay(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node 
         target(n, "_targetType")?,
         n.string("_baseIntervalKey")?.into(),
         Fp::from_float(n.float("_minInterval")?),
+    )))
+}
+
+pub(in crate::parts) fn max_cnt_update(n: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Action::Limit(
+        target(n, "_targetType")?,
+        n.bool("_isLimitAppend")?,
     )))
 }
 
@@ -240,6 +248,13 @@ impl ActionNode for Action {
                 }
                 true
             }),
+            Self::Limit(who, append) => {
+                let (Some(buff), Some(id)) = (s.buff, b.action_target(s, *who)) else {
+                    return false;
+                };
+                b.limit_palsy(id, buff, *append);
+                true
+            }
             // 333ABD8-333ACFC resets the period and waits a whole interval.
             Self::Decay(who, key, min) => {
                 let (Some(own), Some(id)) = (s.buff, b.action_target(s, *who)) else {
