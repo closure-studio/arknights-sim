@@ -139,6 +139,7 @@ steps! {
         /// usingTraceCursor of a BaseTraceTargetAbility (v104) while it is on.
         trace_cursor() -> Option<bool> = |b,a| None;
         /// What an aura asks before its handler hears of a pair of colliders.
+        aura_tile_eligible(target: InstanceId) -> bool = |b,a| true;
         meets(target: InstanceId, entered: bool) -> bool = |b,a| false;
     }
     does {

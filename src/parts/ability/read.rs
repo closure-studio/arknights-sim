@@ -2290,11 +2290,7 @@ pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
         Unused::Battle,
         &["_tileAttachAudioSignal", "_tileEffectsPerTick"],
     );
-    let field = "_excludeUnbuildableTilesExceptOwner";
-    if r.truth(field)? {
-        // VerifyTarget 307C544 would ask for the tile of each target too.
-        return Err(r.reject(field, Abilities("require a foam on every tile")));
-    }
+    let exclude = r.truth("_excludeUnbuildableTilesExceptOwner")?;
     shown_effects(
         r,
         &[
@@ -2303,7 +2299,7 @@ pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
             "_tileEndEffectKey",
         ],
     )?;
-    Ok(Arc::new(aura::tiles::Foam(contact(r, true)?)))
+    Ok(Arc::new(aura::tiles::Foam(contact(r, true)?, exclude)))
 }
 pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(aura::Random {

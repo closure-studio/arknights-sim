@@ -171,11 +171,18 @@ impl AbilityClass for Shared {
 
 /// FoamSpreadAuraAbility: its range spreads anew before each attachment.
 #[derive(Debug)]
-pub(crate) struct Foam(pub Aura);
+pub(crate) struct Foam(pub Aura, pub bool);
 
 impl AbilityClass for Foam {
     fn base(&self) -> Option<&dyn AbilityClass> {
         Some(&self.0)
+    }
+    // 307C544, 307C628: recheck the live root tile, not the spread footprint.
+    fn aura_tile_eligible(&self, b: &BattleController, a: &AbilityRef, target: InstanceId) -> bool {
+        !self.1
+            || b.root_tile(target).is_some_and(|at| {
+                Some(at) == b.root_tile(b.ability_owner(a)) || b.tile(at).buildable != 0
+            })
     }
     /// 307B984: UpdateRangeByOptions, then it takes the colliders that are there now.
     fn attach(&self, b: &mut BattleController, a: &AbilityRef, owner: InstanceId, dummy: bool) {

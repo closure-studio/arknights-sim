@@ -137,7 +137,7 @@ impl Aura {
         }
         let ptr = ObjectPtr::new(b, target);
         let v = &self.grants.check;
-        if !b.validator_takes(v, a, target, true) {
+        if !b.aura_tile_eligible(a, target) || !b.validator_takes(v, a, target, true) {
             return false;
         }
         if effective {
