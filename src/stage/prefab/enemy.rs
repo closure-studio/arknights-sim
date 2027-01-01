@@ -276,6 +276,31 @@ fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {
     read().map_err(|_| f.reject(name, Data("require a SpecialBlockCondition")))
 }
 
+// A base MonoBehaviour without a MonoScript or any serialized script fields.
+fn null_script(name: &str, data: &serde_json::Value) -> bool {
+    name == "md4:00000000000000000000000000000000"
+        && data.as_array().is_some_and(|fields| {
+            fields.len() == 4 && fields[2] == serde_json::json!([0, 0]) && fields[3] == ""
+        })
+}
+
+#[test]
+fn missing_script_requires_an_empty_component_and_null_pointer() {
+    let name = "md4:00000000000000000000000000000000";
+    assert!(null_script(
+        name,
+        &serde_json::json!([[0, 42], 1, [0, 0], ""])
+    ));
+    assert!(!null_script(
+        name,
+        &serde_json::json!([[0, 42], 1, [1, 0], ""])
+    ));
+    assert!(!null_script(
+        name,
+        &serde_json::json!([[0, 42], 1, [0, 0], "", 1])
+    ));
+}
+
 pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
     let unit = own(h, 0).find(|c| c.data.declares("_modes"));
     let unit = unit.expect("the graph has found it");
@@ -291,7 +316,10 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         let name = short(c.name);
         let main = [Some(unit), controller].into_iter().flatten();
         let referred = is_part(c) || main.map(|own| own.id).any(|id| id == c.id);
-        let known = referred || SHOWN.contains(&name) || c.name.starts_with("Spine.Unity.");
+        let known = referred
+            || SHOWN.contains(&name)
+            || c.name.starts_with("Spine.Unity.")
+            || null_script(c.name, c.data.field.value);
         f.check(known, c.name, Enemies("no reader of this component"));
     }
     let controller =
