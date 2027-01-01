@@ -1,10 +1,13 @@
 #![allow(dead_code)]
 //! Actions used by dream enemies.
 use super::{Site, target};
+use std::fmt;
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
-use crate::engine::{BattleController, TargetOptions};
+use crate::engine::{BattleController, BlackboardValue, By, Fp, TargetOptions};
 use crate::read::{Fields, Object, Result};
+
+const KEY: &str = "env_056_act56side_dreamkeeper_manager_iter2";
 
 pub(in crate::parts) fn proxy(
     o: &mut Object<'_>,
@@ -12,11 +15,19 @@ pub(in crate::parts) fn proxy(
 ) -> Result<Box<dyn ActionNode>> {
     Ok(Box::new(Act56Call {
         target: target(o, "_proxyType")?,
-        kind: Call::ProxyDamage,
+        call: Call {
+            name: "Act56SideIter2HandleProxyDamage",
+            kind: CallKind::ProxyDamage,
+        },
     }))
 }
-#[derive(Debug)]
-enum Call {
+#[derive(Clone, Copy)]
+struct Call {
+    name: &'static str,
+    kind: CallKind,
+}
+#[derive(Clone, Copy)]
+enum CallKind {
     ProxyDamage,
     Create,
     Finish,
@@ -24,10 +35,14 @@ enum Call {
     Burst,
     Healing,
 }
-#[derive(Debug)]
 struct Act56Call {
     target: ActionTargetType,
-    kind: Call,
+    call: Call,
+}
+impl fmt::Debug for Act56Call {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(self.call.name).finish()
+    }
 }
 impl ActionNode for Act56Call {
     fn allowed_source(&self) -> SourceType {
@@ -44,22 +59,143 @@ impl ActionNode for Act56Call {
         let Some(id) = b.action_target(s, self.target) else {
             return false;
         };
-        match self.kind {
-            Call::ProxyDamage => crate::parts::env::dream::handle_proxy_damage(
+        match self.call.kind {
+            CallKind::ProxyDamage => crate::parts::env::dream::handle_proxy_damage(
                 b,
                 id,
                 &mut s.modifier,
             ),
-            Call::Create => crate::parts::env::dream::create_proxy_for_character(b, id),
-            Call::Finish => crate::parts::env::dream::finish_proxy_for_character(b, id),
-            Call::Refresh => crate::parts::env::dream::refresh_character_state(b, id),
-            Call::Burst => crate::parts::env::dream::apply_skill_start_burst(b, id),
-            Call::Healing => crate::parts::env::dream::handle_healing(b, id, &s.modifier),
+            CallKind::Create => crate::parts::env::dream::create_proxy_for_character(b, id),
+            CallKind::Finish => crate::parts::env::dream::finish_proxy_for_character(b, id),
+            CallKind::Refresh => crate::parts::env::dream::refresh_character_state(b, id),
+            CallKind::Burst => crate::parts::env::dream::apply_skill_start_burst(b, id),
+            CallKind::Healing => crate::parts::env::dream::handle_healing(b, id, &s.modifier),
         }
     }
 }
-const KEY: &str = "env_056_act56side_dreamkeeper_manager_iter2";
+#[derive(Debug)]
+struct BuffSetting {
+    key: String,
+    default: Option<String>,
+    only_key: bool,
+}
+#[derive(Debug)]
+struct CheckContainsBuffWithBlackboard {
+    target: ActionTargetType,
+    key: String,
+    settings: Vec<BuffSetting>,
+}
 
+pub(in crate::parts) fn check_contains_buff_with_blackboard(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    let settings = crate::read::every(o.get("_blackboardSettings")?.indexed()?.map(|field| {
+        let mut row = field.object()?;
+        let setting = BuffSetting {
+            key: row.string("key")?.into(),
+            default: row.nullable("valStr")?,
+            only_key: row.bool("onlyCheckKeyExists")?,
+        };
+        row.float("val")?;
+        row.bool("useValOrStrValAsDefaultVal")?;
+        row.close();
+        Ok(setting)
+    }))?;
+    Ok(Box::new(CheckContainsBuffWithBlackboard {
+        target: target(o, "_targetType")?,
+        key: o.string("_buffKey")?.into(),
+        settings,
+    }))
+}
+impl ActionNode for CheckContainsBuffWithBlackboard {
+    fn allowed_source(&self) -> SourceType { ALL }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(target) = b.action_target(s, self.target) else { return false };
+        b.enabled_buffs(target, &self.key, By::Anyone).any(|buff| {
+            let Some(values) = b.unit(buff.target).buffs.board(buff.uid) else { return false };
+            let values = b.board(Some(values));
+            self.settings.iter().all(|setting| {
+                if setting.only_key {
+                    return values.has(&setting.key);
+                }
+                let expected = board.and_then(|board| b.board(Some(board)).get(&setting.key)).cloned()
+                    .or_else(|| setting.default.as_ref().map(|value| BlackboardValue::String(value.clone())));
+                match expected {
+                    Some(BlackboardValue::String(expected)) => values.text(&setting.key) == Some(expected.as_str()),
+                    Some(BlackboardValue::Number(expected)) => values.number(&setting.key).is_some_and(|actual| actual == expected),
+                    None => values.has(&setting.key),
+                }
+            })
+        })
+    }
+}
+
+#[derive(Debug)]
+struct SetEnemyBossCountDown {
+    from_board: bool,
+    key: String,
+    time: f32,
+    disable: bool,
+    reset: bool,
+}
+pub(in crate::parts) fn set_enemy_boss_countdown(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(SetEnemyBossCountDown {
+        from_board: o.bool("_loadFromBlackboard")?,
+        key: o.string("_countDownKey")?.into(),
+        time: o.float("_countDownTime")?,
+        disable: o.bool("_disableCountDown")?,
+        reset: o.bool("_resetIfAlreadyActive")?,
+    }))
+}
+impl ActionNode for SetEnemyBossCountDown {
+    fn allowed_source(&self) -> SourceType { ALL }
+    fn execute(&self, b: &mut BattleController, _: NodeRef<'_>, board: Option<&BoardRef>, _: SourceType, _: &mut Snapshot) -> bool {
+        let _ = self.reset;
+        let time = if self.from_board && !self.key.is_empty() {
+            board.and_then(|h| b.board(Some(h)).number(&self.key)).unwrap_or(self.time)
+        } else { self.time };
+        let _ = (time, self.disable);
+        true
+    }
+}
+
+#[derive(Debug)]
+struct AssignEnemySkillCoolDownToBB {
+    owner: ActionTargetType,
+    skill: String,
+    active: bool,
+    output: String,
+    initial: bool,
+}
+pub(in crate::parts) fn assign_enemy_skill_cooldown(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(AssignEnemySkillCoolDownToBB {
+        owner: target(o, "_ownerType")?,
+        skill: o.string("_skillName")?.into(),
+        active: o.bool("_checkSkillActive")?,
+        output: o.string("_outputKey")?.into(),
+        initial: o.bool("_useInitialCooldown")?,
+    }))
+}
+impl ActionNode for AssignEnemySkillCoolDownToBB {
+    fn allowed_source(&self) -> SourceType { ALL }
+    fn execute(&self, b: &mut BattleController, _: NodeRef<'_>, board: Option<&BoardRef>, _: SourceType, s: &mut Snapshot) -> bool {
+        let Some(id) = b.action_target(s, self.owner).filter(|&id| b.is_enemy(id)) else { return false };
+        let name = board.and_then(|h| b.board(Some(h)).text("skill_name")).unwrap_or(&self.skill);
+        let Some(i) = b.find_enemy_skill(id, name, self.active) else { return false };
+        let value = if self.initial { Fp::from_float(b.enemy(id).skills[i].spec.initial) } else { b.enemy(id).skills[i].timer.remaining };
+        let Some(board) = board else { return false };
+        b.write(Some(board), &self.output, BlackboardValue::Number(value.as_float()));
+        true
+    }
+}
 pub(in crate::parts) fn manager_read(
     o: &mut Object<'_>,
     _: &mut Site<'_, '_>,
@@ -69,30 +205,44 @@ pub(in crate::parts) fn manager_read(
         o.bool("_isDreamkeeper")?,
     )))
 }
-fn call(o: &mut Object<'_>, name: &'static str, kind: Call) -> Result<Box<dyn ActionNode>> {
+fn call(o: &mut Object<'_>, name: &'static str, kind: CallKind) -> Result<Box<dyn ActionNode>> {
     Ok(Box::new(Act56Call {
         target: target(o, name)?,
-        kind,
+        call: Call {
+            name: match kind {
+                CallKind::Create => "Act56SideIter2CreateProxyForCharacter",
+                CallKind::Finish => "Act56SideIter2FinishProxyForCharacter",
+                CallKind::Refresh => "Act56SideIter2RefreshCharacterState",
+                CallKind::Burst => "Act56SideIter2ApplySkillStartBurst",
+                CallKind::Healing => "Act56SideIter2HandleHealing",
+                CallKind::ProxyDamage => "Act56SideIter2HandleProxyDamage",
+            },
+            kind,
+        },
     }))
 }
 pub(in crate::parts) fn iter2_create(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
-    call(o, "_characterType", Call::Create)
+    call(o, "_characterType", CallKind::Create)
 }
 pub(in crate::parts) fn iter2_finish(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
-    call(o, "_characterType", Call::Finish)
+    call(o, "_characterType", CallKind::Finish)
 }
 pub(in crate::parts) fn iter2_refresh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
-    call(o, "_characterType", Call::Refresh)
+    call(o, "_characterType", CallKind::Refresh)
 }
 pub(in crate::parts) fn iter2_burst(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
-    call(o, "_characterType", Call::Burst)
+    call(o, "_characterType", CallKind::Burst)
 }
 pub(in crate::parts) fn iter2_heal(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
-    call(o, "_targetType", Call::Healing)
+    call(o, "_targetType", CallKind::Healing)
 }
 
-#[derive(Debug)]
 struct Act56State(ActionTargetType, bool);
+impl fmt::Debug for Act56State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Act56SideIter2SetDreamkeeperState").finish()
+    }
+}
 impl ActionNode for Act56State {
     fn allowed_source(&self) -> SourceType {
         ALL
@@ -236,8 +386,6 @@ impl ActionNode for AssignAll {
         true
     }
 }
-use crate::engine::By;
-
 pub(in crate::parts) fn create_uid(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,

@@ -191,7 +191,11 @@ fn edit(b: &mut B) -> &mut State {
 }
 
 pub(in crate::parts) fn create_proxy_for_character(b: &mut B, id: Id) -> bool {
-    state(b).is_some_and(|st| valid(b, id) && st.member(id).is_some()) && create(b, id)
+    if !valid(b, id) {
+        return false;
+    }
+    register(b, id, None);
+    create(b, id)
 }
 pub(in crate::parts) fn finish_proxy_for_character(b: &mut B, id: Id) -> bool {
     remove(b, id)
