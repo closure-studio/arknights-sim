@@ -332,16 +332,14 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
         other_roots.push(other.id);
     }
     let mut referenced = std::collections::BTreeSet::new();
-    // Serialized Ability fields may point at a GameObject containing the ability MonoBehaviour.
-    // Unity resolves GetComponentInChildren for these links; mark the same child abilities here.
-    let mut mark = |k: usize| {
-        referenced.insert(k);
-        for (&component, value) in &h.components {
-            if is_ability(value) && h.chain(value.owner).any(|node| node == k) {
-                referenced.insert(component);
+    // MoveLikeRespawnByProjectileBehaviour casts this child directly as its restore ability.
+    for c in h.components.values() {
+        if short(c.name) == "MoveLikeRespawnByProjectileBehaviour" {
+            if let Some(k) = restore_ability(&own, h, c)? {
+                referenced.insert(k);
             }
         }
-    };
+    }
     // 3142200: ExtraAbilities is a behaviour beside the ability that owns its children.
     for c in h.components.values().filter(|c| {
         is_ability(c)
@@ -363,7 +361,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             if field == "_buildStoneAbility" {
                 let link = c.data.get(field).map_err(|_| invalid())?;
                 if let Some(k) = link.target(&h.ids).map_err(|_| invalid())? {
-                    mark(k);
+                    referenced.insert(k);
                 }
                 continue;
             }
@@ -375,7 +373,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
                     entry
                 };
                 if let Some(k) = entry.target(&h.ids).map_err(|_| invalid())? {
-                    mark(k);
+                    referenced.insert(k);
                 }
             }
         }
@@ -513,6 +511,46 @@ fn mentions(value: &serde_json::Value, id: i64) -> bool {
         serde_json::Value::Array(items) => items.iter().any(|item| mentions(item, id)),
         other => other.as_i64() == Some(id),
     }
+}
+
+fn restore_ability(f: &Faults<'_>, h: &Hierarchy<'_>, c: &Component<'_>) -> Checked<Option<usize>> {
+    if !c.data.declares("_restoreAbility") {
+        return Ok(None);
+    }
+    let bad = || f.reject("_restoreAbility", Data("require a local ability reference"));
+    let Some(k) = c
+        .data
+        .get("_restoreAbility")
+        .map_err(|_| bad())?
+        .target(&h.ids)
+        .map_err(|_| bad())?
+    else {
+        return Ok(None);
+    };
+    h.components
+        .get(&k)
+        .filter(|c| is_ability(c))
+        .map(|_| k)
+        .ok_or_else(bad)
+        .map(Some)
+}
+
+/// The `MoveLikeRespawnByProjectileBehaviour` reference points at an ability child.
+#[test]
+fn respawn_behaviour_restore_reference_points_at_an_ability() {
+    super::shipped::Shipped::sample("skill/skchr_aglna2_3", &[], |_, _, h| {
+        let c = h
+            .components
+            .values()
+            .find(|c| short(c.name) == "MoveLikeRespawnByProjectileBehaviour")
+            .unwrap();
+        Faults::read(|f| {
+            let k = restore_ability(f, h, c)?.unwrap();
+            assert!(is_ability(&h.components[&k]));
+            Ok(())
+        })
+        .unwrap();
+    });
 }
 
 /// 3142200: the behaviour owns these children, not the skill's _extraAbilities. Without its reference a child
