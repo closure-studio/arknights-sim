@@ -500,8 +500,10 @@ impl Animations {
                 faces[0].duration.is_some() && faces.iter().all(|face| face.events.is_empty())
             })
         };
-        let mixed = self.mixes.iter().filter(|mix| !mix.illegal).any(|mix| {
-            mix.pair.iter().all(plays)
+        let mixed = self.mixes.iter().any(|mix| {
+            // `transitions` keeps the old clip for a named illegal pair, but has no edge from any source.
+            !(mix.illegal && mix.pair[0].is_some())
+                && mix.pair.iter().all(plays)
                 && (self.transition(mix).is_none()
                     || mix.pair[1].as_ref().is_some_and(|to| timed.contains(to)))
                 && !self.fixed_mix(mix)

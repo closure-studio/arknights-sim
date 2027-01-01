@@ -191,7 +191,7 @@ fn every_enemy_of_the_matched_references_is_admitted() {
             .admit_enemy(key)
             .unwrap_or_else(|e| panic!("{key}: {e}"));
     }
-    assert_eq!(replayed.len(), 36);
+    assert_eq!(replayed.len(), 77);
 }
 
 fn finish(battle: &mut BattleController, end: u32) {

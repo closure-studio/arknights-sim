@@ -597,6 +597,7 @@ impl FighterData {
                     let only = children.next()?;
                     children.next().is_none().then_some(only)
                 };
+                let mut combat_down = false;
                 let mut attack = if ranged {
                     let Some(c) = child() else { continue };
                     c
@@ -621,6 +622,7 @@ impl FighterData {
                             || combat.name == "Torappu.Battle.Abilities.RangedAttack"
                         {
                             attack = combat;
+                            combat_down = true;
                         }
                     }
                 }
@@ -648,6 +650,7 @@ impl FighterData {
                     && d.is("_timeMode", 0)
                     && d.bits("_maxAnimScale").ok() == Some(1f32.to_bits())
                     && turns.iter().all(|key| d.is(key, 0))
+                    && (combat_down || d.is("_faceToTarget", i32::from(ranged)))
                     && shots.is_empty() != ranged
                 {
                     entry = Some((base.to_owned(), down.to_owned(), d.is("_faceToTarget", 1)));

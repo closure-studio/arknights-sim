@@ -226,15 +226,26 @@ fn a_component_without_a_reader_is_refused_by_name() {
     // Use the complete unknown script from an exported record, on a non-root node.
     let source: Vec<Value> =
         serde_json::from_str(PREFABS.enemy_record("enemy_1579_nstmom").unwrap()).unwrap();
-    let class = "md4:00000000000000000000000000000000";
-    let mut script = source.into_iter().find(|o| o[1] == class).unwrap();
+    let null = "md4:00000000000000000000000000000000";
+    let mut script = source.into_iter().find(|o| o[1] == null).unwrap();
+    let class = "Torappu.Battle.Act47SideBattleManager";
+    script[1] = json!(class);
     script[2][0] = json!([0, record[38][0]]);
     record[38][2][0]
         .as_array_mut()
         .unwrap()
         .push(json!([[0, script[0]]]));
     record.as_array_mut().unwrap().push(script);
-    rejects_edit(&record, class);
+    let error = open_saber(&record)
+        .1
+        .unwrap()
+        .admit_enemy(SABER)
+        .unwrap_err();
+    let first = error.failures()[0].to_string();
+    assert!(
+        first.contains(&format!("{SABER}: no part is registered for {class}")),
+        "{first}"
+    );
 }
 
 #[test]
