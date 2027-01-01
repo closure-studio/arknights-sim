@@ -49,13 +49,17 @@ pub(crate) trait ShotRow: Fields {
     fn validator(&self, name: &'static str) -> Result<Option<Validator>>;
     fn buffs(&mut self, field: &'static str) -> Result<crate::engine::ability::BuffList>;
     /// Its `_actions`.
-    fn actions(&mut self) -> Result<ActionList>;
+    fn actions(&mut self, preprocess: bool) -> Result<ActionList>;
     /// The FuncCurveMovementData on its object.
     fn curves(&self) -> Result<Curves>;
     /// The table with the forces of a pull.
     fn pull_forces(&self) -> Result<Forces>;
     /// The projectile that it launches by itself.
-    fn launched(&mut self, name: &'static str) -> Result<Arc<ProjectileData>>;
+    fn child(&mut self, key: &str) -> Result<Arc<ProjectileData>>;
+    fn launched(&mut self, name: &'static str) -> Result<Arc<ProjectileData>> {
+        let key = self.word(name)?.unwrap_or_default();
+        self.child(&key)
+    }
 }
 pub(crate) type Row<'r> = dyn ShotRow + 'r;
 pub(crate) type ClassReader = fn(&mut Row<'_>) -> Result<Arc<dyn ProjectileClass>>;
@@ -949,6 +953,30 @@ pub(in crate::parts) fn single_funnel(r: &mut Row<'_>) -> Result<Arc<dyn Project
         options: r.options()?,
         single: Some(r.truth("_waitFirstPeriod")?),
         still: false,
+        burst: None,
+    }))
+}
+pub(in crate::parts) fn bursting_funnel(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
+    r.flags(Projectiles, &[("_waitFirstPeriod", 0)]);
+    let keys = r.words("_projectileKeys")?;
+    let start = r.whole("_startIndex")? as usize;
+    if start >= keys.len() {
+        return Err(r.reject(
+            "_startIndex",
+            Projectiles("require an index into _projectileKeys"),
+        ));
+    }
+    let shots = keys.iter().map(|key| r.child(key)).collect::<Result<_>>()?;
+    let actions = r.actions(false)?;
+    Ok(Arc::new(super::funnel::FunnelHit {
+        options: r.options()?,
+        single: None,
+        still: false,
+        burst: Some(super::funnel::Burst {
+            start,
+            shots,
+            actions,
+        }),
     }))
 }
 pub(in crate::parts) fn funnel(r: &mut Row<'_>, still: bool) -> Result<Arc<dyn ProjectilePart>> {
@@ -957,6 +985,7 @@ pub(in crate::parts) fn funnel(r: &mut Row<'_>, still: bool) -> Result<Arc<dyn P
         options: r.options()?,
         single: None,
         still,
+        burst: None,
     }))
 }
 pub(in crate::parts) fn hover(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>> {
@@ -1517,12 +1546,13 @@ pub(in crate::parts) fn adds(r: &mut Row<'_>) -> Result<Arc<dyn ProjectilePart>>
     let event = ProjectileEvent::ALL.get(event).copied();
     let rule = Projectiles("require a projectile event 0..6");
     let event = r.known("_ev", event, rule);
-    let actions = r.actions();
+    let caches = r.truth("_preprocessActionsForProjectile")?;
+    let actions = r.actions(caches);
     Ok(Arc::new(Adds {
         event: event?,
         actions: actions?,
         additive: !r.truth("_overwriteActions")?,
-        caches: r.truth("_preprocessActionsForProjectile")?,
+        caches,
         again: r.truth("_applyOnApplyAtkScaleToDamageNode")?,
     }))
 }

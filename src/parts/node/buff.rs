@@ -1287,8 +1287,14 @@ fn buff_for(
         (data, board, checked)
     });
     new.close();
-    let (data, board, checked) = data?;
+    let (mut data, board, checked) = data?;
     checked?;
+    // 31B224C overwrites the serialized key before AddBuff. The node checks its actual key separately.
+    if node.field.value["$type"].as_str().map(super::node_name)
+        == Some("CreateBuffWithOverrideEffect")
+    {
+        Arc::make_mut(&mut data).override_effect = None;
+    }
     let outer = std::mem::replace(&mut site.t.on_token, token);
     let data = created_template(node, data, board, owner, "_buff.templateKey", site);
     site.t.on_token = outer;

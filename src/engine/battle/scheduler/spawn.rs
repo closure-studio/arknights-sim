@@ -172,12 +172,15 @@ impl B {
             .or_default()
             .pop();
         let reused = pooled.is_some();
-        let mut unit = self.new_unit(id, class, panel, side, combat, pooled.unwrap_or_default());
+        let kept = pooled.unwrap_or_default();
+        let extra_spine = kept.extra_spine;
+        let mut unit = self.new_unit(id, class, panel, side, combat, kept);
         unit.talents = talents;
         if let Some(sp) = &sp {
             unit.start_sp(sp);
         }
         let mut enemy = Enemy::new(&item.spec, &item.entry, reused, unit);
+        enemy.height.spine = extra_spine;
         options.valid_count = item.valid_count;
         enemy.snapshot = snapshot;
         enemy.unharmful = harmless;

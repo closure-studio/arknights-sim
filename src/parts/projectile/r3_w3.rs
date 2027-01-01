@@ -524,6 +524,49 @@ fn x39_chen3_turns_after_moving_and_clears_only_the_already_hit_list() {
 }
 
 #[test]
+fn a_root_body_turns_the_puddle_towards_the_source_direction() {
+    let shipped = Shipped::open();
+    let (mut base, owner, _) = edited_neighbours(|_| {});
+    let target = enemy(&base);
+    let attack = base.unit(owner).modes[0].attack.clone().unwrap();
+    let board = base.ability(&attack).board.clone();
+    base.write(
+        Some(&board),
+        "projectile_life_time",
+        BlackboardValue::Number(5.),
+    );
+    for (key, range) in [
+        ("projectile_chr_chen2_s2", "2-5"),
+        ("projectile_chr_chen2_s3", "2-6"),
+    ] {
+        let data = shipped.projectile(key).unwrap();
+        base.ability_mut(&attack).range.id = Some(range.into());
+        for (dir, dx, dy) in [(1, 2., 0.), (2, 0., -2.), (3, -2., 0.), (0, 0., 2.)] {
+            let mut b = base.clone();
+            b.unit_mut(owner).direction = dir;
+            b.set_position(target, (4. + dx, 3. + dy));
+            let at = Aim::Fixed([4., 3., 0.]);
+            let id = b
+                .launch(Launch {
+                    data: &data,
+                    from: Origin::Ability(attack.clone()),
+                    start: at,
+                    target: at,
+                })
+                .unwrap();
+            let start = b.trace().unwrap().len();
+            b.reach(id);
+            b.common_tick_shot(id, FIXED_DELTA_TIME_FP);
+            let uid = b.instance_uid(target);
+            let hit = b.trace().unwrap()[start..].iter().any(|r| {
+                matches!(r.event, crate::trace::Event::Impact { target, result: 1, .. } if target == uid)
+            });
+            assert!(hit, "{key} direction {dir}");
+        }
+    }
+}
+
+#[test]
 fn chen2_force_bypasses_the_count_limit_only_on_a_due_tick() {
     let mut shipped = Shipped::open();
     let key = "projectile_chr_chen2_s2";

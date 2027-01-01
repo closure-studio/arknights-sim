@@ -181,7 +181,8 @@ impl UnitClass for EnemyClass {
         battle.record(Event::Recycle { uid });
         battle.common_recycle(id);
         battle.emit(BattleEvent::EnemyRecycled, id, Arg::Nothing);
-        let kept = battle.unit(id).kept(battle.ability_position(id));
+        let mut kept = battle.unit(id).kept(battle.ability_position(id));
+        kept.extra_spine = battle.enemy(id).height.spine;
         let prefab_key = battle.enemy(id).prefab_key().to_owned();
         battle.pool_enemy(&prefab_key, kept);
     }

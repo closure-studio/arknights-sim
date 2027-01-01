@@ -42,7 +42,21 @@ COSMETIC = {'OnFinishAnime', 'ChangeEffectColor', 'FxDelay', 'FxLODSetting', 'Fx
             # 33B4360 only sets a trigger of its own Animator (33B4504), whose hashes 33B450C and 33B4654 make.
             'TriggerAnimatorWhenFinish',
             # 33A8008 tweens itself to a card (33A86C8); its end 33A84B0 only tells the interface (33A85DC, event 21).
-            'Svash2FlyToPredefinedTokenCard'}
+            'Svash2FlyToPredefinedTokenCard',
+            # Transform or renderer only (33907E8, 3390BD4, 33A7F30 → 33901CC, 338DE88, 338BE34, 3386BC8).
+            'FollowOwner', 'FollowOwnerRootTileHeight', 'StableFollowMountPoint', 'FlipViaProjectileDirection',
+            'EffectFixedRotate', 'Act46SideFollowAreaDirection',
+            # 339EB40 → 9A1EA6C → 9A1EA44 uses UnityEngine.Random, not a battle stream.
+            'RandomDirection',
+            # Material baseline/position, trail renderer and animator (2659A48, 2659764, 33B38AC, 33B3BD0).
+            'FXInitBaseline', 'FxGetParticleSystemPosWS', 'TrailEmittingControl',
+            # 33A0188, 33B11B8, 338A578/338A734, 3388264: animate by event, finish or buff presence.
+            'SetAnimatorTriggerOnEvent', 'SwitchAnimatorStateWhenFinish', 'SetAnimatorTriggerByCondition', 'BuffsKeyAnimatorTrigger',
+            # 3388A7C/3388D50 look up the trigger for an animation transition.
+            'OwnerAnimKeyAnimatorTrigger',
+            # Pause or finish visuals only (339C11C, 339D2EC, 339BEA4, 33A7B24, 3391C58).
+            'PauseEffectIfDisappeared', 'PauseEffectIfSpineEvent', 'PauseEffectIfCharMenuNotOpen',
+            'SpecifyUnitModeEffect', 'FreezeEffectIfOwnerControlled'}
 # The effect itself. MapEffect 33B4A94-33B545C: a place, a height and whether it is shown, by the tile that it is on.
 # ProjectileEffect 33B7FD8 draws from UnityEngine.Random (9A1EA44); its play delay uses WaitForSeconds (33807E0, 784F1B4).
 # SimpleEffect 33B90C0: it ends by itself after a time of Unity's own clock.
@@ -52,7 +66,13 @@ EMITTERS = {'OnPlayEmitter', 'OnFinishEmitter', 'RandomEmitter', 'LineEffectEmit
             'EmitterRandomGroup', 'SwitchableBackEffect', 'SwitchableRightEffect', 'SwitchableEffectByFaceDirection',
             'SwitchableEffectByBuffStackCnt', 'SwitchableThreeFaceEffect',
             'SwitchableMultiEffectByBuffStackCnt', 'SwitchableWhenContainsBuff', 'YuS3EffectBehaviour',
-            'YuS3EffectWithEdgeBehaviour'}
+            'YuS3EffectWithEdgeBehaviour', 'OnPlayEmitterIf', 'SwitchableLREffectVarDir',
+            'SwitchableEffectByModeIndex', 'SwitchableWhenContainsEquipment'}
+
+
+def visual_redirect(rows, source, target):
+    # 26E2484: eliding a default replacement requires proof on both paths.
+    return all(not key or (key in rows and not rows[key].get('steps')) for key in (source, target))
 
 
 def fnv1a64(data):
@@ -260,7 +280,7 @@ class Check:
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
             # Only these can be without a child: an emitter with an empty list creates nothing (3398D10, 3398264).
-            named = sum(s in EMITTERS - {'LineEffectEmitterDynamic', 'OnPlayEmitter', 'OnFinishEmitter'} for s in scripts)
+            named = sum(s in EMITTERS - {'LineEffectEmitterDynamic', 'OnPlayEmitter', 'OnFinishEmitter'} for s in scripts) if children else 0
             steps = row.get('steps', [])
             expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
                    [s for s in scripts if s in ('EffectRandomRotate', 'EmitterRandomGroup')]
@@ -305,7 +325,8 @@ class Check:
                         # Optional routes belong to the selected skin, not the default action index.
                         self.n['alternate effect pairs'] += len(values[pairs])
                     else:
-                        expect(all(a == b or a not in rows for a, b in values[pairs]), f'actions: replacement in {key}')
+                        expect(all(a == b or a not in rows or visual_redirect(rows, a, b) for a, b in values[pairs]),
+                               f'actions: unverified replacement in {key}')
                 elif name == 'Torappu.Battle.EmptyAnimator':
                     allowed = values[[f[1] for f in self.trees[name][3]].index('_effectWhiteList')]
                     if allowed:

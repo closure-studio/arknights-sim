@@ -71,10 +71,13 @@ fn an_added_funnel_takes_part_and_is_not_forgotten() {
 #[test]
 fn remote_funnels_can_leave_without_a_cast() {
     let class = "MultiFunnelRemoteAttack";
-    for (alone, sent) in [(1, true), (0, false)] {
+    for (alone, keyless, sent) in [(1, false, true), (0, false, false), (1, true, true)] {
         let mut own = Shipped::open();
         let field = (class, "_alwaysUseFunnelSelector");
         own.set(Character, KEY, field, json!(alone));
+        if keyless {
+            own.set(Character, KEY, (class, "_projectileKey"), json!(""));
+        }
         let (mut b, id, target) = super::funnels::with_trait(&own, KEY);
         b.unit_mut(id).clips = Shipped::clips(KEY);
         let at = b.root_position(id);
