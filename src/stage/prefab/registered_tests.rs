@@ -458,6 +458,21 @@ fn b2_lpeopl_hud_plugin_name_has_no_battle_effect() {
 }
 
 #[test]
+fn a_makoto_buff_blackboard_hud_plugin_ignores_battle_fields() {
+    record("character/char_4217_makoto", &[], |_, h| {
+        let name = "BuffBlackboardStateHudPluginTalent";
+        let c = h
+            .components
+            .values()
+            .find(|c| common::short(c.name) == name)
+            .unwrap();
+        let talent = modes::talent(h, c, &[], None).unwrap();
+        let part = Faults::read(|f| TalentPrefab::read(f, h, &talent)).unwrap();
+        assert_class(name, &part.class);
+    });
+}
+
+#[test]
 fn a2_makiri_card_icon_with_num_plugin_talent_loads_cleanly() {
     let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
     let graph = prefabs.graph(&Log::default(), "char_4199_makiri").unwrap();
