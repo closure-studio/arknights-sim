@@ -715,6 +715,8 @@ nodes! {
     ("Act56SideIter2RefreshCharacterState", super::node::dream::iter2_refresh),
     ("Act56SideIter2ApplySkillStartBurst", super::node::dream::iter2_burst),
     ("Act56SideIter2HandleHealing", super::node::dream::iter2_heal),
+    ("CreateBuffToCertainGroupId", super::node::dream::create_to_group),
+    ("SplitDamageByMultiAttack", super::node::dream::split_damage),
     ("ChangeCharBlockMode", super::node::unit::change_block_mode),
     ("CheckBlockMode", super::node::unit::block_mode),
     ("CheckMotionMode", super::node::condition::motion),
