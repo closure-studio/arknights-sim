@@ -154,8 +154,11 @@ impl Env {
                 return Err(field.unregistered(class));
             }
         }
-        let side = BattleSide::from_mask(root.int("_sideType")?)
-            .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?;
+        let side = match root.int("_sideType")? {
+            0 => BattleSide::Neutral,
+            mask => BattleSide::from_mask(mask)
+                .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?,
+        };
         root.close();
         Ok(Self {
             key: key.into(),

@@ -2,10 +2,12 @@
 //! Act56SideBattleManagerIter2. All links and proxies belong to the environment.
 use super::*;
 use crate::engine::{
-    Attribute, AttributeModifier, Buff, By, Flag, HitRangeProvider, Operation, Reason,
+    Attribute, AttributeModifier, Buff, By, CancelReason, Flag, HitRangeProvider, Modifier,
+    Operation, Reason,
+    projectile::{Launch, Origin},
     scheduler::summon::{RouteSpawn, RuntimeSpawn},
 };
-use crate::entity::AbilitySpec;
+use crate::entity::{AbilitySpec, Aim, ProjectileEvent};
 use crate::stage::{
     SkillType,
     effects::{Global, Input},
@@ -83,9 +85,33 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, l: &mut Load<'_>) -> Result<Arc
     let addend = value("sp_skill_burst_addend", 1.);
     let mut globals = vec![];
     for field in o.get("_globalBuffs")?.indexed()? {
-        let mut input = Input::read(field)?;
-        let mut board = Blackboard::default();
-        match input.key.as_str() {
+        let mut row = field.object()?;
+        row.serialized();
+        let key = row.string("prefabKey")?.to_owned();
+        let board_field = row.optional("blackboard");
+        let mut board = board_field.map_or_else(
+            || Ok(Blackboard::default()),
+            |field| {
+                if field.value.as_object().is_some_and(|object| object.is_empty()) {
+                    Ok(Blackboard::default())
+                } else {
+                    board(field)
+                }
+            },
+        )?;
+        row.optional("overrideCameraEffect");
+        let pass = row.truth("passProfessionMaskFlag")?;
+        let mask = row.int("professionMask")?;
+        let players = row.int("playerSideMask")?;
+        row.close();
+        let mut input = Input {
+            key: key.clone(),
+            board: Some(Blackboard::default()),
+            profession: pass.then_some(mask),
+            players,
+            selector: None,
+        };
+        match key.as_str() {
             "" => continue,
             "act56side_sp_depletion_global" => {
                 if !depletion {
@@ -162,6 +188,129 @@ fn state(b: &B) -> Option<&State> {
 }
 fn edit(b: &mut B) -> &mut State {
     b.manager_state(KEY).expect("active dream environment")
+}
+
+pub(in crate::parts) fn create_proxy_for_character(b: &mut B, id: Id) -> bool {
+    state(b).is_some_and(|st| valid(b, id) && st.member(id).is_some()) && create(b, id)
+}
+pub(in crate::parts) fn finish_proxy_for_character(b: &mut B, id: Id) -> bool {
+    remove(b, id)
+}
+pub(in crate::parts) fn refresh_character_state(b: &mut B, id: Id) -> bool {
+    if !valid(b, id) {
+        return false;
+    }
+    register(b, id, None);
+    refresh(b, id);
+    true
+}
+pub(in crate::parts) fn set_dreamkeeper_state(b: &mut B, id: Id, keeper: bool) -> bool {
+    if !valid(b, id) {
+        return false;
+    }
+    register(b, id, Some(keeper));
+    refresh(b, id);
+    true
+}
+pub(in crate::parts) fn handle_proxy_damage(
+    b: &mut B,
+    proxy: Id,
+    modifier: &mut Modifier,
+) -> bool {
+    if modifier.is_cancelled() || (!modifier.is_damage() && !modifier.is_element_damage()) {
+        return false;
+    }
+    modifier.cancel(CancelReason::None);
+    let Some(to) = state(b).and_then(|st| st.owner(proxy)) else {
+        return true;
+    };
+    let Some(from) = modifier.source(b).and_then(|id| source(b, id)) else {
+        return true;
+    };
+    if !valid(b, to) {
+        return true;
+    }
+    register(b, from, None);
+    register(b, to, None);
+    let successor = state(b).is_some_and(|st| {
+        st.edges.iter().any(|(p, _)| p.from == from && p.to == to) && st.accepts(b, to)
+    });
+    if successor {
+        transfer(b, from, to, true);
+        return true;
+    }
+    if state(b).is_some_and(|st| st.selectable(b, Pair { from, to, damage: true })) {
+        record(b, Pair { from, to, damage: true });
+    }
+    true
+}
+pub(in crate::parts) fn handle_healing(
+    b: &mut B,
+    target: Id,
+    modifier: &Modifier,
+) -> bool {
+    if modifier.is_cancelled() || !modifier.is_heal() || modifier.real_delta < Fp::default() {
+        return false;
+    }
+    let Some(source_id) = modifier.source(b) else {
+        return false;
+    };
+    if b.is_character(source_id) && b.character_data(source_id).is_token() {
+        return false;
+    }
+    let Some(from) = source(b, source_id) else {
+        return false;
+    };
+    if !valid(b, target) || from == target {
+        return false;
+    }
+    register(b, from, None);
+    register(b, target, None);
+    let successor = state(b).is_some_and(|st| {
+        st.edges.iter().any(|(p, _)| p.from == from && p.to == target)
+    });
+    if successor {
+        if modifier.real_delta > Fp::default()
+            || state(b).is_some_and(|st| st.rule.zero_transfer)
+        {
+            transfer(b, from, target, false);
+        }
+    } else if (modifier.real_delta > Fp::default()
+        || state(b).is_some_and(|st| st.rule.zero_create))
+        && state(b).is_some_and(|st| st.selectable(b, Pair { from, to: target, damage: false }))
+    {
+        record(b, Pair { from, to: target, damage: false });
+    }
+    true
+}
+pub(in crate::parts) fn apply_skill_start_burst(b: &mut B, source: Id) -> bool {
+    let Some(st) = state(b) else { return false };
+    if !st.rule.burst || !valid(b, source) {
+        return false;
+    }
+    let burst = Fp::from(b.skill(source).config.cost) / st.rule.divisor + st.rule.addend;
+    if burst <= Fp::default() {
+        return true;
+    }
+    let recipients: Vec<_> = b
+        .units()
+        .map(|(id, _)| id)
+        .filter(|&id| {
+            id != source
+                && valid(b, id)
+                && state(b).is_some_and(|st| st.accepts(b, id))
+                && in_range(b, Pair { from: source, to: id, damage: false }, true)
+        })
+        .collect();
+    for id in recipients {
+        let mut modifier = Modifier::sp(
+            burst,
+            Some(ObjectPtr::new(b, source)),
+            ObjectPtr::new(b, id),
+        );
+        b.apply_modifier(id, &mut modifier, false);
+    }
+    true
 }
 impl Component for Keeper {
     fn init(&self, b: &mut B, me: Part) {
@@ -292,8 +441,75 @@ impl HitRangeProvider for Proxy {
         )
     }
 }
-fn commit(_b: &mut B, _p: Pair) -> bool {
-    false
+fn transfer(b: &mut B, from: Id, to: Id, damage: bool) {
+    let rule = state(b).expect("active dream environment").rule.clone();
+    let bonus = damage && b.unit(to).sp.kinds & 4 != 0;
+    let gain = rule.gain + bonus.then_some(rule.bonus).unwrap_or_default();
+    if gain > Fp::default() {
+        let mut modifier = Modifier::sp(
+            gain,
+            Some(ObjectPtr::new(b, from)),
+            ObjectPtr::new(b, to),
+        );
+        b.apply_modifier(to, &mut modifier, false);
+    }
+}
+
+fn record(b: &mut B, pair: Pair) {
+    if state(b).is_some_and(|st| st.rule.buffered) {
+        edit(b).pending.push(pair);
+    } else {
+        commit(b, pair);
+    }
+}
+
+fn finish_edge(b: &mut B, shot: ObjectPtr) {
+    let Some(i) = state(b).and_then(|st| st.edges.iter().position(|(_, own)| *own == shot)) else {
+        return;
+    };
+    let (pair, _) = edit(b).edges.remove(i);
+    refresh(b, pair.from);
+    refresh(b, pair.to);
+}
+
+fn commit(b: &mut B, p: Pair) -> bool {
+    let rule = state(b).expect("active dream environment").rule.clone();
+    if !state(b).is_some_and(|st| st.can_link(b, p)) {
+        return false;
+    }
+    let ability = state(b).and_then(|st| st.ability.clone()).unwrap_or_else(|| {
+        let ability = b
+            .make_abilities(p.from, std::slice::from_ref(&rule.ability))
+            .into_iter()
+            .next()
+            .expect("chain projectile ability");
+        edit(b).ability = Some(ability.clone());
+        ability
+    });
+    let Some(data) = b.projectile_data(&rule.projectile) else {
+        return false;
+    };
+    let Some(shot) = b.launch(Launch {
+        data: &data,
+        from: Origin::Unit(p.from, ability),
+        start: Aim::Unit(ObjectPtr::new(b, p.from)),
+        target: Aim::Unit(ObjectPtr::new(b, p.to)),
+    }) else {
+        return false;
+    };
+    let shot_ptr = ObjectPtr::new(b, shot);
+    edit(b).edges.push((p, shot_ptr));
+    for event in [ProjectileEvent::Stop, ProjectileEvent::Eliminate] {
+        b.register_shot_callback(
+            shot,
+            event,
+            Arc::new(move |b, _| finish_edge(b, shot_ptr)),
+        );
+    }
+    refresh(b, p.from);
+    refresh(b, p.to);
+    transfer(b, p.from, p.to, p.damage);
+    true
 }
 fn in_range(b: &B, p: Pair, burst: bool) -> bool {
     let u = b.unit(p.from);

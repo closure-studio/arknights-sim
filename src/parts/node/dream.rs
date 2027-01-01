@@ -6,15 +6,30 @@ use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, TargetOptions};
 use crate::read::{Fields, Object, Result};
 
-pub(in crate::parts) fn manager(
+pub(in crate::parts) fn proxy(
     o: &mut Object<'_>,
     _: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
-    Ok(Box::new(Act56Node(target(o, "_characterType")?)))
+    Ok(Box::new(Act56Call {
+        target: target(o, "_proxyType")?,
+        kind: Call::ProxyDamage,
+    }))
 }
 #[derive(Debug)]
-struct Act56Node(ActionTargetType);
-impl ActionNode for Act56Node {
+enum Call {
+    ProxyDamage,
+    Create,
+    Finish,
+    Refresh,
+    Burst,
+    Healing,
+}
+#[derive(Debug)]
+struct Act56Call {
+    target: ActionTargetType,
+    kind: Call,
+}
+impl ActionNode for Act56Call {
     fn allowed_source(&self) -> SourceType {
         ALL
     }
@@ -26,10 +41,21 @@ impl ActionNode for Act56Node {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let Some(id) = b.action_target(s, self.0) else {
+        let Some(id) = b.action_target(s, self.target) else {
             return false;
         };
-        b.env(KEY).is_some() && (b.is_character(id) || b.is_enemy(id))
+        match self.kind {
+            Call::ProxyDamage => crate::parts::env::dream::handle_proxy_damage(
+                b,
+                id,
+                &mut s.modifier,
+            ),
+            Call::Create => crate::parts::env::dream::create_proxy_for_character(b, id),
+            Call::Finish => crate::parts::env::dream::finish_proxy_for_character(b, id),
+            Call::Refresh => crate::parts::env::dream::refresh_character_state(b, id),
+            Call::Burst => crate::parts::env::dream::apply_skill_start_burst(b, id),
+            Call::Healing => crate::parts::env::dream::handle_healing(b, id, &s.modifier),
+        }
     }
 }
 const KEY: &str = "env_056_act56side_dreamkeeper_manager_iter2";
@@ -43,6 +69,28 @@ pub(in crate::parts) fn manager_read(
         o.bool("_isDreamkeeper")?,
     )))
 }
+fn call(o: &mut Object<'_>, name: &'static str, kind: Call) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(Act56Call {
+        target: target(o, name)?,
+        kind,
+    }))
+}
+pub(in crate::parts) fn iter2_create(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    call(o, "_characterType", Call::Create)
+}
+pub(in crate::parts) fn iter2_finish(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    call(o, "_characterType", Call::Finish)
+}
+pub(in crate::parts) fn iter2_refresh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    call(o, "_characterType", Call::Refresh)
+}
+pub(in crate::parts) fn iter2_burst(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    call(o, "_characterType", Call::Burst)
+}
+pub(in crate::parts) fn iter2_heal(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+    call(o, "_targetType", Call::Healing)
+}
+
 #[derive(Debug)]
 struct Act56State(ActionTargetType, bool);
 impl ActionNode for Act56State {
@@ -60,7 +108,13 @@ impl ActionNode for Act56State {
         let Some(id) = b.action_target(s, self.0) else {
             return false;
         };
-        b.env(KEY).is_some() && b.is_character(id)
+        if !b.is_character(id) {
+            return false;
+        }
+        if b.env(KEY).is_none() {
+            return false;
+        }
+        crate::parts::env::dream::set_dreamkeeper_state(b, id, self.1)
     }
 }
 
