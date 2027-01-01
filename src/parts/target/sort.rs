@@ -198,6 +198,16 @@ pub(in crate::parts) fn lowland_hatred(
     )
 }
 
+/// 2B05490: deployment type, not the height of the occupied tile.
+pub(in crate::parts) fn melee_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    let melee = b.is_character(id) && b.character(id).build_condition.buildable & 1 != 0;
+    by_hatred(b, id, Fp::from(i32::from(!melee)))
+}
+
 /// TILE_HEIGHT_DES 2B09144 / 2993734 includes dynamic and overlap heights.
 pub(in crate::parts) fn height_des(b: &mut BattleController, id: InstanceId, _: &Reference) -> Own {
     by_hatred(

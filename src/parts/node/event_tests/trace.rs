@@ -5,6 +5,51 @@ use crate::parts::ability::trace;
 use crate::stage::prefab::shipped::{Shipped, shipped_selector};
 use crate::stage::{AssetKind, GameData, GridPosition, Input, Run};
 
+#[test]
+fn a47_grants_the_derived_buff_before_the_distance_check() {
+    let mut raw = row("enemy_nsmos[passive]", "EnemyForceTracePosition");
+    raw["_useSelectorPosition"] = json!(false);
+    raw["_source"] = json!("TARGET");
+    raw["_maxTraceDist"] = json!(0.01);
+    raw["_buffToTraceTarget"]["templateKey"] = json!("empty");
+    let (list, loaded) = load_among(
+        &BTreeMap::from([("empty".into(), template("empty"))]),
+        json!([raw]),
+        &mut None,
+    );
+    let list = list.unwrap();
+    let (mut b, id, _) = edited_neighbours(|run| run.templates.extend(loaded));
+    let enemy = moving_enemy(&mut b);
+    let parent = attach(&mut b, enemy, enemy);
+    let mut s = b.snapshot();
+    s.buff = Some(parent);
+    s.target = Some(id);
+    let board = b.global_board(0);
+    assert!(!b.run_actions(&list, Some(&board), BUFF, &mut s));
+    let child = b.unit(enemy).buffs.derived(parent.uid, 0).unwrap();
+    assert_eq!(child.target, id);
+}
+
+#[test]
+fn a47_visual_height_uses_current_height_and_marks_only_the_next_tick() {
+    let key = "enemy_nspace[reborn]";
+    let mut adjust = row(key, "AdjustVisualObjectHeight");
+    adjust["_newHeight"] = json!(0.5);
+    adjust["_isDelta"] = json!(true);
+    let actions = load(json!([adjust, row(key, "MarkEnemyHeightChanged")])).unwrap();
+    let (mut b, id, _, mut s) = owner();
+    let enemy = moving_enemy(&mut b);
+    s.buff = Some(attach(&mut b, enemy, id));
+    b.enemy_mut(enemy).high = 1.;
+    b.enemy_mut(enemy).height.target = -3.;
+    assert!(b.run_actions(&actions, None, BUFF, &mut s));
+    assert_eq!(b.enemy(enemy).height.target, -1.5);
+    assert!(b.enemy(enemy).height.at_once);
+    b.update_height(enemy);
+    assert_eq!(b.enemy(enemy).high, 1.5);
+    assert!(!b.enemy(enemy).height.at_once);
+}
+
 const TRIGGER: &str = "mirbst_m0_a[trace_trigger]";
 const HOLE: &str = "mirbst_m1_t[run_hole]";
 

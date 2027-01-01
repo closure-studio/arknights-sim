@@ -326,7 +326,8 @@ impl Enemy {
     /// From where it is now: MoveController.OnStart 29D3A34 and the mileage (2B87588-5F8).
     pub(crate) fn begin_moving(&mut self, anchor: Vec2, (u, v): Vec2) {
         let (x, y) = self.holder;
-        self.steering.foot_offset = Steering::foot(self.position, (x + u, y + v), anchor);
+        let [dx, dy, _] = self.height.spine;
+        self.steering.foot_offset = Steering::foot(self.position, (x + u + dx, y + v + dy), anchor);
         (self.travel, self.last_sample) = (Travel::default(), self.position);
         self.sample.restart();
     }
