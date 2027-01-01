@@ -1983,6 +1983,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ),
     ("HarpoonRenderer", Shown),
     ("HitBehaviour", Shaped(projectile::hit)),
+    ("GdglowHitBehaviour", Acts(projectile::bursting_funnel)),
     ("FunnelHitbehaviour", Acts(projectile::single_funnel)),
     (
         "MultiFunnelHitBehaviour",
