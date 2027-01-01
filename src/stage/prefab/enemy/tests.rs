@@ -309,6 +309,7 @@ fn dufrbl_import_metadata_does_not_admit_an_unknown_script() {
         .into_iter()
         .find(|r| r[1] == "md4:00000000000000000000000000000000")
         .unwrap();
+    unknown[1] = json!("Torappu.Battle.Act47SideBattleManager");
     unknown[0] = import[0].clone();
     unknown[2][0] = import[2][0].clone();
     *import = unknown;
@@ -337,9 +338,16 @@ fn tiles_r4_smtree_fixed_mount_snapshot_is_not_played_at_runtime() {
 /// What nobody reads is refused wherever it is.
 #[test]
 fn what_no_table_has_is_refused_at_the_root_too() {
-    let class = "md4:00000000000000000000000000000000";
+    let class = "Torappu.Battle.Act47SideBattleManager";
     let source = record("enemy_1579_nstmom");
-    let script = source.into_iter().find(|own| own[1] == class).unwrap();
+    let script = source
+        .into_iter()
+        .find(|own| own[1] == "md4:00000000000000000000000000000000")
+        .map(|mut own| {
+            own[1] = json!(class);
+            own
+        })
+        .unwrap();
     for node in [ROOT, HOLDER - 1] {
         let why = saber(|r| {
             let mut script = script.clone();

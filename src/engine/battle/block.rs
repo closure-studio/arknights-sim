@@ -235,7 +235,16 @@ impl BattleController {
     pub fn change_block_mode(&mut self, id: InstanceId, mode: Option<MotionMode>) {
         let own = || self.running_block(id);
         let mode = mode.unwrap_or_else(own);
-        if std::mem::replace(&mut self.unit_mut(id).block.mode, mode) != mode {
+        let changed = {
+            let block = &mut self.unit_mut(id).block;
+            let changed = block.mode != mode;
+            block.mode = mode;
+            if changed {
+                block.old_mode = mode;
+            }
+            changed
+        };
+        if changed {
             self.clear_blockees(id);
             self.raise(BuffEvent::OwnerBlockModeChanged, id, Layer::default());
         }
@@ -265,6 +274,15 @@ impl BattleController {
         };
         let mut found: Vec<_> = found.map(candidate).collect();
         select(&mut found, free).collect()
+    }
+
+    /// Revalidate blockees and raise the native event when the effective mode changes, including tile height.
+    pub(crate) fn update_block_mode(&mut self, id: InstanceId) {
+        let mode = self.block_mode(id);
+        if std::mem::replace(&mut self.unit_mut(id).block.old_mode, mode) != mode {
+            self.clear_blockees(id);
+            self.raise(BuffEvent::OwnerBlockModeChanged, id, Layer::default());
+        }
     }
 
     /// The OnTick of what blocks (2B68D70-E30, 2B8D5F4-684): the flags are asked for, not the state.

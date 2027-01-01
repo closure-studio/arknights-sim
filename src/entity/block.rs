@@ -19,6 +19,8 @@ pub(crate) struct BlockManager {
     pub sides: u8,
     /// m_changableBlockMode of an operator. An enemy blocks as it moves.
     pub mode: MotionMode,
+    /// The mode last checked by Character.OnTick, including the tile-derived getter.
+    pub old_mode: MotionMode,
     /// `_ignoreBlockMode`: it blocks whoever goes in another mode too.
     pub any: bool,
     /// m_findBlockeeTicker, ready at first.
@@ -34,6 +36,7 @@ impl BlockManager {
         Self {
             sides,
             mode,
+            old_mode: mode,
             any,
             search: PeriodicTicker::new(3),
             list: Vec::new(),
