@@ -44,17 +44,8 @@ impl CharacterClass {
         if last == height {
             return;
         }
-        // 2BC3274–B4: tagged traps ignore SetHeight after initialization, not the sample.
-        let locked = token.is_some_and(|t| {
-            t.trap
-                && t.filter_tags
-                    .iter()
-                    .any(|tag| tag == "is_height_unchangeable_trap")
-        });
         let c = b.character_mut(id);
-        if !locked || (last + 1.).abs() <= crate::math::EPS {
-            c.height = height;
-        }
+        c.set_height(height, (last + 1.).abs() <= crate::math::EPS);
         c.last_tile_height = height;
     }
 
@@ -174,6 +165,7 @@ impl UnitClass for CharacterClass {
             return;
         }
         Self::update_tile_height(battle, id);
+        battle.update_block_mode(id);
         // 2B68D94–E30: only regular block updates skip always-free traps.
         if !battle.always_block_free(id) {
             if battle.unit(id).blocks_none() {

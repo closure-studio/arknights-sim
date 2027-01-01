@@ -3044,7 +3044,7 @@ pub(in crate::parts) fn funnels(r: &mut Row<'_>) -> Result<Class> {
 fn read_funnels(r: &mut Row<'_>) -> Result<funnel::Funnels> {
     r.add_children("_funnelActions")?;
     let extra = r.truth("_useExtraActiveCntAbility")?;
-    let base = shooter(r, Ok(ranged::Plain))?;
+    let base = ranged(r)?;
     Ok(funnel::Funnels { base, extra })
 }
 pub(in crate::parts) fn remote(r: &mut Row<'_>) -> Result<Class> {
@@ -3197,10 +3197,34 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
             ("_oncePerTarget", 0),
         ],
     );
-    let mut groups = 0;
+    let mut groups = Vec::new();
     r.each("_hitGroups", &mut |group| {
-        group.ignore(Unused::Battle, &["effects"]);
-        groups += 1;
+        let mut hits = Vec::new();
+        group.each("effects", &mut |hit| {
+            let direction = hit.whole("_directionType")?;
+            let keys = hit.words("_effects")?;
+            if keys.is_empty() {
+                return Err(hit.reject("_effects", Abilities("require a named effect option")));
+            }
+            hit.ignore(
+                Unused::Battle,
+                &[
+                    "_oneshot",
+                    "_endEvent",
+                    "_onlyOnce",
+                    "_useFourDirectionalFace",
+                    "_useOwnerToTargetDirection",
+                    "_playIfNotInputTarget",
+                    "_playOnlyIfInputTarget",
+                ],
+            );
+            hits.push(emitters::HitEffect {
+                direction: direction as u32,
+                keys,
+            });
+            Ok(())
+        })?;
+        groups.push(hits);
         Ok(())
     })?;
     let mut times = Vec::new();
@@ -3218,8 +3242,9 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
         "_useTimesBasedHitEffect",
         Abilities("require no random hit effects beside those by times"),
     );
-    Ok(Arc::new(effect::Shown {
-        random: if random { groups } else { 0 },
+    Ok(Arc::new(emitters::MultiHit {
+        random: if random { groups.len() as i32 } else { 0 },
+        groups,
     }))
 }
 pub(in crate::parts) fn channeling_effect(r: &mut Row<'_>) -> Result<Behaviour> {

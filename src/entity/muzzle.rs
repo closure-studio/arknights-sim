@@ -119,6 +119,9 @@ impl Graphic {
     pub fn point(&self, point: [f32; 3], pose: Pose) -> [f32; 3] {
         self.transform(point, pose, true, true)
     }
+    pub(crate) fn up(&self, pose: Pose) -> [f32; 3] {
+        self.transform([0., 1., 0.], pose, false, false)
+    }
     fn transform(&self, point: [f32; 3], pose: Pose, position: bool, scale: bool) -> [f32; 3] {
         let Self::Animator {
             holder,

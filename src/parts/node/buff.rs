@@ -1287,8 +1287,14 @@ fn buff_for(
         (data, board, checked)
     });
     new.close();
-    let (data, board, checked) = data?;
+    let (mut data, board, checked) = data?;
     checked?;
+    // 31B224C overwrites the serialized key before AddBuff. The node checks its actual key separately.
+    if node.field.value["$type"].as_str().map(super::node_name)
+        == Some("CreateBuffWithOverrideEffect")
+    {
+        Arc::make_mut(&mut data).override_effect = None;
+    }
     let outer = std::mem::replace(&mut site.t.on_token, token);
     let data = created_template(node, data, board, owner, "_buff.templateKey", site);
     site.t.on_token = outer;
@@ -1308,6 +1314,10 @@ fn created_template(
         .buff_template(&data, site.user)
         .expect("one that is read has it");
     if !site.t.has(next) {
+        if !site.t.launching.is_empty() {
+            // BuffDB.TryGetTemplate returns false for a projectile's absent template; the buff still exists, but has no event actions.
+            return Ok(data);
+        }
         let field = format!("{field} {next}");
         return Err(node.reject(&field, Data("require a template of this name")));
     }

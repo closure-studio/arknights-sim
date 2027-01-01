@@ -295,6 +295,7 @@ pub(crate) struct Ability {
     pub behaviours: Vec<Behaviour>,
     pub owner: ObjectPtr,
     pub serial: u32,
+    pub prd_key: Option<crate::engine::PrdKey>,
     pub family: Family,
     pub signal: Option<Arc<str>>,
     pub speed: f32,

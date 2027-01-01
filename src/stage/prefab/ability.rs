@@ -1003,10 +1003,8 @@ impl AbilityRow for Row<'_, '_, '_> {
         // BslimeTalent_1 and RangedAttackWithExtraActions preprocess the list for their projectile (30BF68C, 3036D90).
         let preprocess = match (class(self.c), name) {
             (Some("BslimeTalent_1"), "_projectileActions") => Preprocess::Carrier,
-            (
-                Some("RangedAttackWithExtraActions" | "ProjectileToTileWithExtraActionsAbility"),
-                _,
-            )
+            (Some("RangedAttackWithExtraActions"), _) => Preprocess::Carrier,
+            (Some("ProjectileToTileWithExtraActionsAbility"), _)
             | (Some("WangVisualStoneMarkAbility"), "_extraActions")
             | (_, "_projectileActions") => Preprocess::Shared,
             (Some("AnimatedActionToTargetAbility"), "_actions") => Preprocess::Aimed,

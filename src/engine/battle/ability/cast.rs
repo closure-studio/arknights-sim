@@ -68,6 +68,7 @@ impl BattleController {
                 behaviours,
                 owner,
                 serial: 0,
+                prd_key: None,
                 board,
                 family: Family::General,
                 signal: None,
@@ -127,6 +128,22 @@ impl BattleController {
             (own.selector, own.collider, own.children) = (selector, collider, children);
             self.activate_ability(a, spec.active);
         }
+    }
+
+    // 268C498, 273C498, 273C4E4: allocate once per ability, not per launch or cast.
+    pub(crate) fn ability_prd_key(&mut self, a: &AbilityRef) -> crate::engine::PrdKey {
+        if let Some(key) = self.ability(a).prd_key {
+            return key;
+        }
+        let owner = self.ability_owner(a);
+        self.unit_mut(owner).prd_counter += 1;
+        let key = crate::engine::PrdKey {
+            category: 1,
+            p1: self.instance_uid(owner) as i32,
+            p2: self.unit(owner).prd_counter,
+        };
+        self.ability_mut(a).prd_key = Some(key);
+        key
     }
 
     pub(crate) fn activate_ability(&mut self, a: &AbilityRef, active: bool) {

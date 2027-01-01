@@ -4,6 +4,24 @@ use crate::stage::{GameData, PrefabData, Run};
 use std::path::Path;
 
 #[test]
+fn direction_prefers_horizontal_ties_then_the_first_open_neighbour() {
+    use super::{GridPosition as G, MotionMode::Fly, next_tile};
+    let mut map = crate::stage::map::TileMap::open(3, 3);
+    let at = G { row: 1, col: 1 };
+    let right = G { row: 1, col: 2 };
+    assert_eq!(next_tile(&map, at, (1.25, 1.25), Fly), Some(right));
+    map.tile_mut(right).passable = 0;
+    assert_eq!(
+        next_tile(&map, at, (1.25, 1.25), Fly),
+        Some(G { row: 2, col: 1 })
+    );
+    assert_eq!(
+        next_tile(&map, at, at.center(), Fly),
+        Some(G { row: 1, col: 0 })
+    );
+}
+
+#[test]
 fn a_null_skill_name_is_supplied_by_the_executing_board() {
     let data = GameData::open(Path::new("data")).unwrap();
     let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();

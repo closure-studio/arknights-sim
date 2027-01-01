@@ -133,7 +133,7 @@ pub(in crate::parts) fn hp_fly_first(
     source: &Reference,
 ) -> Own {
     let mut weights = hp_ratio_not_full_asc(b, id, source)?;
-    let fly = b.is_character(id) && b.unit(id).block.mode == crate::stage::map::MotionMode::Fly;
+    let fly = b.is_character(id) && b.block_mode(id) == crate::stage::map::MotionMode::Fly;
     weights.prior = Fp::from(i32::from(!fly));
     Some(weights)
 }
@@ -196,6 +196,16 @@ pub(in crate::parts) fn lowland_hatred(
         id,
         Fp::from(i32::from(b.tile(b.root_tile(id)?).highland)),
     )
+}
+
+/// 2B05490: deployment type, not the height of the occupied tile.
+pub(in crate::parts) fn melee_hatred(
+    b: &mut BattleController,
+    id: InstanceId,
+    _: &Reference,
+) -> Own {
+    let melee = b.is_character(id) && b.character(id).build_condition.buildable & 1 != 0;
+    by_hatred(b, id, Fp::from(i32::from(!melee)))
 }
 
 /// TILE_HEIGHT_DES 2B09144 / 2993734 includes dynamic and overlap heights.

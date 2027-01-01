@@ -172,9 +172,11 @@ impl Face {
         }))
     }
 }
+#[derive(Debug)]
 struct Mix {
     pair: [Option<String>; 2],
     between: Option<String>,
+    illegal: bool,
     down: Option<(i64, bool, Refusal)>,
 }
 fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
@@ -184,13 +186,17 @@ fn pairs(entry: &Slot<'_, '_>) -> [Mix; 2] {
         ["sourceAnimName", "targetAnimName"],
         ["illegalSourceAnimName", "illegalTargetAnimName"],
     ]
-    .map(|[source, target]| Mix {
+    .into_iter()
+    .enumerate()
+    .map(|(i, [source, target])| Mix {
         pair: [text(source).filter(|_| named), text(target)],
+        between: (i == 0).then(|| text("mixAnimName")).flatten(),
+        illegal: i == 1,
         down: None,
-        between: (source == "sourceAnimName")
-            .then(|| text("mixAnimName"))
-            .flatten(),
     })
+    .collect::<Vec<_>>()
+    .try_into()
+    .unwrap()
 }
 
 pub(super) const STATES: [&str; 6] = ["Born", "Default", "Die", "Idle", "Move", "Stun"];
@@ -494,7 +500,7 @@ impl Animations {
                 faces[0].duration.is_some() && faces.iter().all(|face| face.events.is_empty())
             })
         };
-        let mixed = self.mixes.iter().any(|mix| {
+        let mixed = self.mixes.iter().filter(|mix| !mix.illegal).any(|mix| {
             mix.pair.iter().all(plays)
                 && (self.transition(mix).is_none()
                     || mix.pair[1].as_ref().is_some_and(|to| timed.contains(to)))
@@ -651,6 +657,7 @@ impl Animations {
             _ => self.mixes.push(Mix {
                 pair: [None, None],
                 between: None,
+                illegal: false,
                 down: None,
             }),
         }
@@ -1130,6 +1137,7 @@ fn uashld_can_queue_a_silent_pose_and_start_from_one() {
     let mut edge = Mix {
         pair: [Some("Move_Loop".into()), Some("Default".into())],
         between: Some("Move_End".into()),
+        illegal: false,
         down: None,
     };
     assert_eq!(a.face("Default", 0).unwrap().duration, Some(0.));
@@ -1162,6 +1170,7 @@ fn a_pose_with_a_marker_or_a_fade_times_no_handoff() {
     let edge = Mix {
         pair: [Some("Attack".into()), Some("Move".into())],
         between: Some("Default".into()),
+        illegal: false,
         down: None,
     };
     assert_eq!(shipped.face("Default", 0).unwrap().duration, Some(0.));
@@ -1309,6 +1318,17 @@ fn a_two_face_intro_to_a_front_attack_requires_a_verified_cast_path() {
                 [
                     ["Skill_3_Loop", "Attack_Down", "Skill_3_End"],
                     ["Skill_3_Skill", "Attack_Down", "Skill_3_End"],
+                ]
+            );
+            continue;
+        }
+        if key == "char_497_ctable" {
+            assert_eq!(
+                down,
+                [
+                    ["Idle", "Skill_2_Down", "Skill_2_Begin"],
+                    ["Attack", "Skill_2_Down", "Skill_2_Begin"],
+                    ["Combat", "Skill_2_Down", "Skill_2_Begin"],
                 ]
             );
             continue;
@@ -1813,8 +1833,24 @@ fn mode_transition_requires_complete_faces_and_valid_attack_markers() {
     let pair = Mix {
         pair: [Some("Idle".into()), Some("Attack".into())],
         between: Some("Begin".into()),
+        illegal: false,
         down: None,
     };
+    let illegal = Mix {
+        pair: [Some("Die".into()), Some("Idle".into())],
+        between: None,
+        illegal: true,
+        down: None,
+    };
+    let illegal_data = Animations {
+        mixes: vec![illegal],
+        ..Default::default()
+    };
+    Faults::read(|f| {
+        illegal_data.check_mixes(f, ["Die", "Idle"].into_iter());
+        Ok(())
+    })
+    .unwrap();
     let mut data = Animations {
         faces: Some(2),
         zero_mix_faces: 2,

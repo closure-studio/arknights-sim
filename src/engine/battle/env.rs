@@ -173,6 +173,12 @@ impl B {
     pub(crate) fn env_state(&mut self, me: Part) -> &mut States {
         &mut self.env_mut(me.uid).unwrap().state[me.index]
     }
+    pub(crate) fn find_manager_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        self.environments
+            .systems
+            .values_mut()
+            .find_map(|s| s.state.iter_mut().find_map(States::find_mut))
+    }
     pub(crate) fn manager_state<T: 'static>(&mut self, key: &str) -> Option<&mut T> {
         let uid = self.env(key)?.uid;
         self.env_mut(uid)?

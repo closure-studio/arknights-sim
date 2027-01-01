@@ -55,6 +55,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("FeverSystemManager", env::fever),
     ("OxiFireRainSlotManager", env::rain),
     ("EmitGameEventManager", env::events),
+    ("Act47SideBattleManager", env::balloon::manager),
     ("UnitBornFinishManager", env::births),
     ("DummyBornFinishManager", env::dummy_births),
     ("Act41SideManager", env::view::sight),
@@ -78,12 +79,14 @@ pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvToEmitBranch", env::branch),
     ("EnvActionToGlobal", env::global_actions),
     ("EnvActionToTile", env::tile_actions),
+    ("EnvActionToSetTileGraphicPos", env::balloon::position),
     ("EnvActionToUnit", env::unit_actions),
     ("EnvActionToUnitOnTile", env::on_tile),
     ("EnvEnableBuffToTargetsOnTile", env::buff_tiles),
     ("EnvRegisterViewHitRange", env::view::register),
 ];
 pub(crate) const VISUAL_ENV: &[&str] = &[
+    "EnvSetTileGraphicMat", // 280848C: renderer material only.
     "UnitHudPluginManager",
     "EnvFeverDuckingMusic",
     // 280825C / 2808380: scene meshes only, released on destroy.
@@ -318,6 +321,7 @@ talents! {
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
+    ("BuffBlackboardStateHudPluginTalent", talent::makoto_hud), // 2A92340/2A92440: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     ("CommonUICardPluginTalent", talent::card_hud),
     ("Svash2Skchr3CardIconPluginTalent", talent::card_icon_swap_hud),
@@ -871,6 +875,12 @@ nodes! {
     ("CheckEnemyCurrentCheckpoint",super::node::enemy::current),
     ("CheckEnemyWhetherReachedSomeCheckPoint",super::node::enemy::checkpoint),
     ("CheckEnemyIsTracingTarget",super::node::enemy::check_tracing),
+    ("Act47SideAddForceToBalloon",env::balloon::force),
+    ("MoveEnemyToTargetDirPos",super::node::enemy::move_direction),
+    ("CheckEnemySkillReady",super::node::enemy::skill_ready),
+    ("AdjustVisualObjectHeight",super::node::enemy::adjust_height),
+    ("FilterRootTileMotionModePassable",super::node::enemy::passable),
+    ("MarkEnemyHeightChanged",super::node::enemy::mark_height),
     ("EnemyForceTracePosition",super::node::enemy::force_trace),
     ("StopEnemyForceTracePosition",super::node::enemy::stop_trace),
     ("UpdateEnemyCurrentTile",super::node::enemy::update_tile),
@@ -1065,6 +1075,7 @@ nodes! {
     ("IfConditions", super::node::flow::if_conditions),
     ("ForEachTargetInRange", super::node::flow::for_each_target),
     ("IfElse", if_else),
+    ("IfContainsTargetsInAttackRange", super::node::flow::if_contains_targets_in_attack_range),
     ("Loop", super::node::flow::repeat),
     ("IfNot", if_not),
     ("IfTarget", if_target),
@@ -1215,6 +1226,7 @@ nodes! {
     ("TriggerHostsBuffsByKeys", super::node::change::trigger_host_buffs),
     ("TriggerBuff", palsy::trigger_buff),
     ("PalsyBuffAdd", palsy::add),
+    ("PalsyBuffMaxCntUpdate", palsy::max_cnt_update),
     ("TriggerPalsy", palsy::trigger),
     ("UpdatePalsyDecayInterval", palsy::decay),
     ("UpdateAbnormalResistanceModifier", set_resistance),
@@ -1998,6 +2010,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ),
     ("HarpoonRenderer", Shown),
     ("HitBehaviour", Shaped(projectile::hit)),
+    ("GdglowHitBehaviour", Acts(projectile::bursting_funnel)),
     ("FunnelHitbehaviour", Acts(projectile::single_funnel)),
     (
         "MultiFunnelHitBehaviour",
@@ -2281,6 +2294,7 @@ static SORTS: &[Sort] = &[
     kind(66, sort::ammo_not_full),
     kind(68, sort::res_des),
     kind(70, sort::exit_farthest),
+    kind(71, sort::melee_hatred),
     kind(73, sort::sleeping_last),
     kind(74, sort::hp_then_hatred),
     kind(75, sort::hp_fly_first),
