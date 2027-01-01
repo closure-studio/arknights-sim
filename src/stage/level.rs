@@ -392,7 +392,13 @@ impl GameData {
         )? as u8;
         input.diff_group = fields.number(
             "diffGroup",
-            &[("NONE", 0), ("EASY", 1), ("NORMAL", 2), ("TOUGH", 4)],
+            &[
+                ("NONE", 0),
+                ("EASY", 1),
+                ("NORMAL", 2),
+                ("TOUGH", 4),
+                ("ALL", 7),
+            ],
         )?;
         input.mode = crate::parts::mode::activity_mode(row["zoneId"].as_str());
         Ok(input)

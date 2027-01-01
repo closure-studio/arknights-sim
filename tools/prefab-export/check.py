@@ -280,7 +280,9 @@ class Check:
         for key, row in rows.items():
             scripts, children = row['scripts'], row['children']
             # Only these can be without a child: an emitter with an empty list creates nothing (3398D10, 3398264).
-            named = sum(s in EMITTERS - {'LineEffectEmitterDynamic', 'OnPlayEmitter', 'OnFinishEmitter'} for s in scripts) if children else 0
+            named = sum(s in EMITTERS - {'LineEffectEmitterDynamic', 'OnPlayEmitter', 'OnFinishEmitter'} for s in scripts)
+            if not children and 'SwitchableWhenContainsEquipment' in scripts:
+                named -= 1
             steps = row.get('steps', [])
             expect(isinstance(steps, list) and [step['$type'] for step in steps] ==
                    [s for s in scripts if s in ('EffectRandomRotate', 'EmitterRandomGroup')]

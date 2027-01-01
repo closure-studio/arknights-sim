@@ -892,6 +892,35 @@ fn a_trigger_counts_first_then_runs_behaviours_before_the_tile() {
 }
 
 #[test]
+fn a_departing_slot_clears_the_tiles_list_but_not_another_characters_buff() {
+    let (mut b, id, other) = super::talent_tests::neighbours();
+    let g = b.character(id).tile;
+    b.tile_mut(g).terrain = Some(Arc::new(crate::stage::effects::Terrain {
+        side: None,
+        options: super::options_tests::asks(3, (true, true)),
+        clear: true,
+        enemy_switch: false,
+        mode: 0,
+        groups: vec![
+            vec![super::ability_component_tests::grant("tile_mode", 5)],
+            vec![],
+        ],
+    }));
+    b.grant_tile(g, id, true, false);
+    assert_eq!(
+        b.enabled_buffs(id, "tile_mode", crate::engine::By::Anyone)
+            .count(),
+        1
+    );
+    b.grant_tile(g, other, false, false);
+    assert_eq!(
+        b.enabled_buffs(id, "tile_mode", crate::engine::By::Anyone)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn trigger_limit_and_mode_refresh() {
     let mut r = load("main_00-01", &[]);
     let toggle=Log::load(|log|{

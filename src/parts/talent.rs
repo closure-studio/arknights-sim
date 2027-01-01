@@ -36,6 +36,19 @@ pub(super) fn sandbox_hud(d: &mut dyn Fields) -> Result<Class> {
     d.ignore(Unused::Battle, &["_pluginName"]);
     ordinary(d)
 }
+/// BuffBlackboardStateHudPluginTalent 2A92340/2A92440: only the HUD plugin reads these keys.
+pub(super) fn makoto_hud(d: &mut dyn Fields) -> Result<Class> {
+    d.ignore(
+        Unused::Battle,
+        &[
+            "_pluginName",
+            "_suppressedByVanillaSkillMark",
+            "_buffKey",
+            "_blackboardKey",
+        ],
+    );
+    ordinary(d)
+}
 /// CardIconWithNumPluginTalent 2A88EE4/2A88FF8/2A890A4: UI-only card HUD plugin.
 pub(super) fn card_icon_hud(d: &mut dyn Fields) -> Result<Class> {
     d.ignore(
