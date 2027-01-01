@@ -1,7 +1,18 @@
 import unittest
+from unittest.mock import Mock
 from types import SimpleNamespace
 
-from actions import inspect
+from actions import closure, inspect, prefab
+
+
+class Incremental(unittest.TestCase):
+    def test_existing_key_needs_no_scripts_or_parsing(self):
+        bundles = Mock()
+        bundles.index.holder = {prefab('key'): 'test'}
+        old = {'key': dict(bundle='test', scripts=['EmptyEffect'], children=[])}
+        self.assertEqual(closure(bundles, {'key'}, old, {}, {'test'}), old)
+        bundles.scripts.assert_not_called()
+        bundles.read.assert_not_called()
 
 
 class ActionEffects(unittest.TestCase):

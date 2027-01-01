@@ -223,7 +223,8 @@ class Bundle:
                 self.types[pid] = scripts.get(script, (None, f'md4:{script}'))[1] if script else obj.type.name
                 self.trees[pid] = obj.read_typetree()
         self.roots = {}
-        for path, ptr in sorted(env.container.items()):
+        # Only one serialized file: env.container also resolves unrelated external preload pointers via cwd.
+        for path, ptr in sorted(file.container.items()):
             if ptr.file_id != 0:
                 raise ValueError(f'{path}: expected a local object')
             self.roots[path] = ptr.path_id

@@ -1,6 +1,6 @@
 """Export or extend the verified cosmetic effects for unit actions, not a global index.
 
-    actions.py APK PULLED PREFAB_DATA KEY [KEY ...]
+    actions.py APK PULLED PREFAB_DATA [KEY ...] [--keys-file FILE] [--verify]
     actions.py APK PULLED PREFAB_DATA --all DATA
     actions.py APK PULLED PREFAB_DATA --skins
 
@@ -8,7 +8,9 @@ With --all: every effect that the prefabs or the tables and levels in DATA name.
 alternate skin puts in the place of another. What cannot be verified is left out, as without this export, and listed
 with its reason, the most frequent first.
 """
+import argparse
 import gc
+import hashlib
 import json
 import re
 from collections import Counter
@@ -218,10 +220,37 @@ def inspect(bundle, path, key):
     return row
 
 
-def closure(bundles, keys, old, replaced, refused=None):
+def read_bundle(bundles, name):
+    if len(bundles.listed[name]['md5']) != 32:
+        raise ValueError(f'{name}: missing bundle digest')
+    data = bundles.read(name)
+    if data is None and next(bundles.candidates(name), None) is not None:
+        raise ValueError(f'{name}: {bundles.missing[name]}')
+    return data
+
+
+def reusable_bundles(bundles, pins, verify):
+    # Reuse proves the input bytes, not that today's inspect() would produce the same rows.
+    reusable = set()
+    for name, pin in pins.items():
+        if bundles.listed.get(name, {}).get('abSize') != pin[0]:
+            raise ValueError(f'{name}: recorded size differs from the listing')
+        if name.endswith('.idx'):
+            if list(bundles.pins[name]) != pin:
+                raise ValueError(f'{name}: digest differs from the recorded pin')
+        elif read_bundle(bundles, name) is None or (not verify and list(bundles.pins[name]) == pin):
+            reusable.add(name)
+    return reusable
+
+
+def closure(bundles, keys, old, replaced, reusable, refused=None):
     """The rows of these keys and all their children. With `refused`, what fails goes there instead of ending the export."""
-    scripts = bundles.scripts()
     rows, reasons = {}, {}
+    for key, row in old.items():
+        if not KEY.fullmatch(key) or bundles.index.holder.get(prefab(key)) != row['bundle']:
+            raise ValueError(f'{key}: recorded bundle differs from the index')
+        if row['bundle'] in reusable:
+            rows[key] = row
 
     def read(key, parsed):
         if not isinstance(key, str) or not KEY.fullmatch(key):
@@ -230,25 +259,17 @@ def closure(bundles, keys, old, replaced, refused=None):
         name = bundles.index.holder.get(path)
         if not name:
             raise ValueError(f'{key}: missing effect prefab')
-        if key in old and old[key]['bundle'] != name:
-            raise ValueError(f'{key}: recorded bundle differs from the index')
         if name not in parsed:
             parsed.clear()  # one bundle at a time: together they do not fit in 3 GB
             gc.collect()
-            if len(bundles.listed[name]['md5']) != 32:
-                raise ValueError(f'{name}: missing bundle digest')
-            data = bundles.read(name)
-            # Reuse a verified row only for an absent bundle, never for a mismatched copy.
-            if data is None and next(bundles.candidates(name), None) is not None:
-                raise ValueError(f'{name}: {bundles.missing[name]}')
+            data = read_bundle(bundles, name)
             parsed[name] = Bundle(name, data, scripts) if data is not None else None
         if parsed[name] is None:
-            if key not in old:
-                raise ValueError(f'{name}: {bundles.missing[name]}')
-            return old[key]
+            raise ValueError(f'{key}: {name}: {bundles.missing[name]}')
         return inspect(parsed[name], path, key)
 
-    pending = keys | old.keys()
+    pending = (keys | old.keys()) - rows.keys()
+    scripts = bundles.scripts() if pending else None
     parsed = {}
     while pending:
         # The children wait for the next pass, so that each pass opens a bundle once.
@@ -257,7 +278,7 @@ def closure(bundles, keys, old, replaced, refused=None):
             try:
                 rows[key] = read(key, parsed)
             except ValueError as error:
-                if refused is None or key in old:
+                if key in old:
                     raise
                 reasons[key] = str(error)
             else:
@@ -276,11 +297,13 @@ def closure(bundles, keys, old, replaced, refused=None):
         if not bad:
             break
         for key, reason in bad.items():
-            if refused is None or key in old:
+            if key in old:
                 raise ValueError(reason)
             reasons[key] = reason
             del rows[key]
     TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
+    if refused is None and reasons:
+        raise ValueError('\n'.join(f'{key}: {reasons[key]}' for key in sorted(reasons)))
     if refused is not None:
         refused.update(reasons)
     return dict(sorted(rows.items()))
@@ -293,8 +316,14 @@ def render(resource, pins, rows, whitelist):
     return (json.dumps(sources, indent=2) + '\n').encode(), (dumps(index) + '\n').encode()
 
 
-def export(apk, pulled, root, keys, data=None, skins=False):
+def export(apk, pulled, root, keys, data=None, skins=False, verify=False):
     check_environment()
+    verify = verify or data is not None or skins
+    if not verify:
+        rules = hashlib.sha256()
+        for name in ('actions.py', 'check.py', 'export.py', 'bundles.py'):
+            rules.update(Path(__file__).with_name(name).read_bytes())
+        print(f'incremental rules SHA-256 {rules.hexdigest()}; after rule changes run --verify before integration', flush=True)
     bundles = Bundles(apk, pulled)
     manifest = json.loads((root / 'manifest.json').read_bytes())
     if manifest['resource'] != bundles.resource:
@@ -310,16 +339,14 @@ def export(apk, pulled, root, keys, data=None, skins=False):
         pins, old = sources['pins'], sources['effects']
         if not bundles.pins.keys() <= pins.keys() or 'common_empty' not in old:
             raise ValueError('actions: missing recorded index or whitelist fallback')
-        for name, (size, _) in pins.items():
-            if bundles.listed[name]['abSize'] != size:
-                raise ValueError(f'{name}: recorded size differs from the listing')
+    reusable = reusable_bundles(bundles, pins, verify)
     whitelist, replaced, redirected = routing(root, manifest)
     refused = None
     if data is not None:
         keys, refused = referenced(root, data, bundles.index.holder), {}
     elif skins:
         keys, refused = redirected, {}
-    rows = closure(bundles, set(keys) | {'common_empty'}, old, replaced, refused)  # whitelist fallback, 26E24E8
+    rows = closure(bundles, set(keys) | {'common_empty'}, old, replaced, reusable, refused)  # whitelist fallback, 26E24E8
     for name, pin in bundles.pins.items():
         if name in pins and list(pin) != pins[name]:
             raise ValueError(f'{name}: digest differs from the recorded pin')
@@ -347,7 +374,25 @@ def export(apk, pulled, root, keys, data=None, skins=False):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) < 5:
-        raise SystemExit(__doc__)
-    everything = Path(sys.argv[5]) if sys.argv[4] == '--all' and len(sys.argv) == 6 else None
-    export(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:], everything, sys.argv[4:] == ['--skins'])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('apk', type=Path)
+    parser.add_argument('pulled', type=Path)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('keys', nargs='*')
+    parser.add_argument('--keys-file', type=Path)
+    parser.add_argument('--verify', action='store_true', help='reinspect recorded effects before integration')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--all', type=Path, dest='data')
+    mode.add_argument('--skins', action='store_true')
+    args = parser.parse_intermixed_args()
+    if args.data or args.skins:
+        if args.keys or args.keys_file:
+            parser.error('cannot combine --all or --skins with named keys')
+    elif args.keys_file:
+        args.keys.extend(k for k in args.keys_file.read_text('utf-8').splitlines() if k)
+    elif not args.keys and not args.verify:
+        parser.error('name keys or use --verify, --all or --skins')
+    try:
+        export(args.apk, args.pulled, args.root, args.keys, args.data, args.skins, args.verify)
+    except ValueError as error:
+        sys.exit(str(error))
