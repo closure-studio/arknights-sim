@@ -92,7 +92,11 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, l: &mut Load<'_>) -> Result<Arc
         let mut board = board_field.map_or_else(
             || Ok(Blackboard::default()),
             |field| {
-                if field.value.as_object().is_some_and(|object| object.is_empty()) {
+                if field
+                    .value
+                    .as_object()
+                    .is_some_and(|object| object.is_empty())
+                {
                     Ok(Blackboard::default())
                 } else {
                     board(field)
@@ -212,11 +216,7 @@ pub(in crate::parts) fn set_dreamkeeper_state(b: &mut B, id: Id, keeper: bool) -
     refresh(b, id);
     true
 }
-pub(in crate::parts) fn handle_proxy_damage(
-    b: &mut B,
-    proxy: Id,
-    modifier: &mut Modifier,
-) -> bool {
+pub(in crate::parts) fn handle_proxy_damage(b: &mut B, proxy: Id, modifier: &mut Modifier) -> bool {
     if modifier.is_cancelled() || (!modifier.is_damage() && !modifier.is_element_damage()) {
         return false;
     }
@@ -239,16 +239,28 @@ pub(in crate::parts) fn handle_proxy_damage(
         transfer(b, from, to, true);
         return true;
     }
-    if state(b).is_some_and(|st| st.selectable(b, Pair { from, to, damage: true })) {
-        record(b, Pair { from, to, damage: true });
+    if state(b).is_some_and(|st| {
+        st.selectable(
+            b,
+            Pair {
+                from,
+                to,
+                damage: true,
+            },
+        )
+    }) {
+        record(
+            b,
+            Pair {
+                from,
+                to,
+                damage: true,
+            },
+        );
     }
     true
 }
-pub(in crate::parts) fn handle_healing(
-    b: &mut B,
-    target: Id,
-    modifier: &Modifier,
-) -> bool {
+pub(in crate::parts) fn handle_healing(b: &mut B, target: Id, modifier: &Modifier) -> bool {
     if modifier.is_cancelled() || !modifier.is_heal() || modifier.real_delta < Fp::default() {
         return false;
     }
@@ -267,19 +279,35 @@ pub(in crate::parts) fn handle_healing(
     register(b, from, None);
     register(b, target, None);
     let successor = state(b).is_some_and(|st| {
-        st.edges.iter().any(|(p, _)| p.from == from && p.to == target)
+        st.edges
+            .iter()
+            .any(|(p, _)| p.from == from && p.to == target)
     });
     if successor {
-        if modifier.real_delta > Fp::default()
-            || state(b).is_some_and(|st| st.rule.zero_transfer)
-        {
+        if modifier.real_delta > Fp::default() || state(b).is_some_and(|st| st.rule.zero_transfer) {
             transfer(b, from, target, false);
         }
     } else if (modifier.real_delta > Fp::default()
         || state(b).is_some_and(|st| st.rule.zero_create))
-        && state(b).is_some_and(|st| st.selectable(b, Pair { from, to: target, damage: false }))
+        && state(b).is_some_and(|st| {
+            st.selectable(
+                b,
+                Pair {
+                    from,
+                    to: target,
+                    damage: false,
+                },
+            )
+        })
     {
-        record(b, Pair { from, to: target, damage: false });
+        record(
+            b,
+            Pair {
+                from,
+                to: target,
+                damage: false,
+            },
+        );
     }
     true
 }
@@ -299,7 +327,15 @@ pub(in crate::parts) fn apply_skill_start_burst(b: &mut B, source: Id) -> bool {
             id != source
                 && valid(b, id)
                 && state(b).is_some_and(|st| st.accepts(b, id))
-                && in_range(b, Pair { from: source, to: id, damage: false }, true)
+                && in_range(
+                    b,
+                    Pair {
+                        from: source,
+                        to: id,
+                        damage: false,
+                    },
+                    true,
+                )
         })
         .collect();
     for id in recipients {
@@ -446,11 +482,7 @@ fn transfer(b: &mut B, from: Id, to: Id, damage: bool) {
     let bonus = damage && b.unit(to).sp.kinds & 4 != 0;
     let gain = rule.gain + bonus.then_some(rule.bonus).unwrap_or_default();
     if gain > Fp::default() {
-        let mut modifier = Modifier::sp(
-            gain,
-            Some(ObjectPtr::new(b, from)),
-            ObjectPtr::new(b, to),
-        );
+        let mut modifier = Modifier::sp(gain, Some(ObjectPtr::new(b, from)), ObjectPtr::new(b, to));
         b.apply_modifier(to, &mut modifier, false);
     }
 }
@@ -477,15 +509,17 @@ fn commit(b: &mut B, p: Pair) -> bool {
     if !state(b).is_some_and(|st| st.can_link(b, p)) {
         return false;
     }
-    let ability = state(b).and_then(|st| st.ability.clone()).unwrap_or_else(|| {
-        let ability = b
-            .make_abilities(p.from, std::slice::from_ref(&rule.ability))
-            .into_iter()
-            .next()
-            .expect("chain projectile ability");
-        edit(b).ability = Some(ability.clone());
-        ability
-    });
+    let ability = state(b)
+        .and_then(|st| st.ability.clone())
+        .unwrap_or_else(|| {
+            let ability = b
+                .make_abilities(p.from, std::slice::from_ref(&rule.ability))
+                .into_iter()
+                .next()
+                .expect("chain projectile ability");
+            edit(b).ability = Some(ability.clone());
+            ability
+        });
     let Some(data) = b.projectile_data(&rule.projectile) else {
         return false;
     };
@@ -500,11 +534,7 @@ fn commit(b: &mut B, p: Pair) -> bool {
     let shot_ptr = ObjectPtr::new(b, shot);
     edit(b).edges.push((p, shot_ptr));
     for event in [ProjectileEvent::Stop, ProjectileEvent::Eliminate] {
-        b.register_shot_callback(
-            shot,
-            event,
-            Arc::new(move |b, _| finish_edge(b, shot_ptr)),
-        );
+        b.register_shot_callback(shot, event, Arc::new(move |b, _| finish_edge(b, shot_ptr)));
     }
     refresh(b, p.from);
     refresh(b, p.to);
