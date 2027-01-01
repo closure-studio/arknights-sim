@@ -98,7 +98,7 @@ pub(super) fn behaviour(
                                 Skills("require FilterBuffTargetValidator or null"),
                             )
                         })?;
-                    ability::read_validator(&path.below("_validator."), h, v, None, &mut Vec::new())
+                    ability::read_validator(&path.below("_validator."), h, v, &mut Vec::new())
                 })
                 .transpose()?;
             read(&mut raw, check)?
@@ -139,8 +139,7 @@ pub(super) fn behaviour(
 
 fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<SkillPart> {
     let name = short(skill.name);
-    let read = find(SKILLS, name)
-        .ok_or_else(|| f.reject(skill.name, Skills("no registered skill component")))?;
+    let read = find(SKILLS, name).ok_or_else(|| f.unregistered(skill.name))?;
     let own = f.below(&format!("{name}."));
     let d = &skill.data;
     let mut raw = Raw(&own, d);
@@ -168,7 +167,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             return Ok(None);
         };
         let site = own.below(&format!("{key}."));
-        ability::read_validator(&site, h, v, None, &mut Vec::new()).map(Some)
+        ability::read_validator(&site, h, v, &mut Vec::new()).map(Some)
     };
     let trigger = d
         .declares("_trigger")
@@ -210,10 +209,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
     };
     if let Some(c) = counter {
         if !is_counter(c.name) {
-            return Err(own.reject(
-                &format!("_progressSource.{}", c.name),
-                Skills("no registered progress counter"),
-            ));
+            return Err(own.below("_progressSource").unregistered(c.name));
         }
         let count = h.components.values().filter(|v| is_counter(v.name)).count();
         if count != 1 {
@@ -473,7 +469,7 @@ fn read(f: &Faults<'_>, h: &Hierarchy<'_>, skill: &Component<'_>) -> Checked<Ski
             preview_buff.get_or_insert(start);
         }
         if c.name.starts_with("Torappu.Battle.Skills.") {
-            f.reject(c.name, Skills("no registered skill behaviour"));
+            f.unregistered(c.name);
         }
     }
     let scale = ability::preview(main).1;

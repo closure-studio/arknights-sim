@@ -6,7 +6,6 @@ use super::*;
 use crate::entity::{EnemySkillBehaviour, EnemySkillClass};
 use crate::parts::find;
 use crate::parts::{ENEMY_SKILL_BEHAVIOURS, ENEMY_SKILLS};
-use crate::read::Rule::Skills;
 
 /// See the fields of [`crate::entity::EnemySkillSpec`].
 pub(in crate::stage) struct EnemySkillPrefab {
@@ -31,8 +30,7 @@ impl EnemySkillPrefab {
     pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>, part: &EnemySkillPart) -> Checked<Self> {
         let component = &h.components[&h.ids[&part.path_id]];
         let (d, name) = (&component.data, short(component.name));
-        let read = find(ENEMY_SKILLS, name)
-            .ok_or_else(|| f.reject(component.name, Skills("no registered skill of an enemy")))?;
+        let read = find(ENEMY_SKILLS, name).ok_or_else(|| f.unregistered(component.name))?;
         let own = &f.below(&format!("{} {name}.", part.key));
         let mut raw = Raw(own, d);
         let class = read(&mut raw)?;

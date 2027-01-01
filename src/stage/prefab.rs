@@ -6,7 +6,7 @@ use crate::parts::tile::TILES;
 use crate::parts::unit::{UNITS, UnitKind};
 use crate::read::Rule::{Abilities, Cards, Data, Enemies};
 use crate::read::{
-    self, Broken, Failure, Faults, Field, Fields, Log, MASK, Reader, ReferenceError,
+    self, Broken, Failure, Fault, Faults, Field, Fields, Log, MASK, Reader, ReferenceError,
     ReferenceProblem, Reported, Rule, Topic, Unused, every, known_bits, shape,
 };
 use serde_json::Value;
@@ -1527,9 +1527,13 @@ impl<'a> PrefabObject<'a> {
             UnitKind::Character => {
                 let refund = f32::from_bits(d.bits("_withdrawCostRecoverRatio")?);
                 let class = class.map_err(|broken| {
-                    let (field, rule) = &broken[0];
+                    let (field, fault) = &broken[0];
                     let path = format!("{}.{field}", d.field.path);
-                    shape(d.field.file, path, rule.map(Rule::text).unwrap_or_default())
+                    let expected = match fault {
+                        Fault::Rule(rule) => rule.text(),
+                        Fault::Unread | Fault::Unregistered(_) => "",
+                    };
+                    shape(d.field.file, path, expected)
                 })?;
                 if !refund.is_finite() {
                     return Err(shape(

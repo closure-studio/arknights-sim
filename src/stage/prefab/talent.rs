@@ -4,7 +4,6 @@ use super::*;
 use crate::engine::RangeData;
 use crate::entity::BuffData;
 use crate::parts::buff::Place;
-use crate::read::Rule::Skills;
 
 pub(in crate::stage) struct TalentPrefab {
     pub dummy: bool,
@@ -68,7 +67,7 @@ impl TalentPrefab {
         let component = &h.components[&h.ids[&talent.path_id]];
         let d = &component.data;
         let read = crate::parts::find(crate::parts::TALENTS, short(&talent.class))
-            .ok_or_else(|| f.reject(&talent.class, Skills("no registered talent component")))?;
+            .ok_or_else(|| f.unregistered(&talent.class))?;
         let own = f.below(&format!("{}.", short(component.name)));
         let mut grants = Vec::new();
         let class = read(&mut Raw(&own, d), &mut grants)?;

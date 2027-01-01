@@ -87,7 +87,7 @@ pub(super) fn any_trigger(
     let name = short(component.name);
     let read = find(TRIGGERS, name)
         .and_then(|row| row.1)
-        .ok_or_else(|| f.reject(name, Scope("not registered")))?;
+        .ok_or_else(|| f.unregistered(name))?;
     // It searches on below the object of a mode that is off, once it has awoken.
     awakes(f, h, component.owner);
     let d = &component.data;
@@ -152,7 +152,7 @@ fn read_selector(
         "Torappu.Battle.Tiles.RootTileSelector" => "Tiles.RootTileSelector",
         other => short(other),
     };
-    let read = find(SELECTORS, name).ok_or_else(|| f.reject(name, Scope("not registered")))?;
+    let read = find(SELECTORS, name).ok_or_else(|| f.unregistered(name))?;
     awakes(f, h, component.owner);
     let d = &component.data;
     if d.declares("_maxTargetModifier")
@@ -166,8 +166,8 @@ fn read_selector(
     let mut class = if name == "ChainedSelectorWithFilter" {
         crate::parts::target::selector::chain_with_validators(
             &mut Raw(f, d),
-            ability::validator(f, h, d, "_freeJumpValidator", None)?,
-            ability::validator(f, h, d, "_extraValidator", None)?,
+            ability::validator(f, h, d, "_freeJumpValidator")?,
+            ability::validator(f, h, d, "_extraValidator")?,
         )?
     } else {
         read(&mut Raw(f, d))?
@@ -182,13 +182,8 @@ fn read_selector(
             let component = ability::reference(&at, h, &item, "validator")?
                 .and_then(|k| h.components.get(&k))
                 .ok_or_else(|| at.reject("validator", Data("require a local validator")))?;
-            let validator = ability::read_validator(
-                &at.below("validator."),
-                h,
-                component,
-                None,
-                &mut Vec::new(),
-            )?;
+            let validator =
+                ability::read_validator(&at.below("validator."), h, component, &mut Vec::new())?;
             let mut raw = Raw(&at, &item);
             settings.push((
                 validator,
@@ -427,7 +422,7 @@ fn read_range(
     let owner = range.owner;
     let class = short(range.name);
     let own = &f.below(&format!("{class}."));
-    let read = find(RANGES, class).ok_or_else(|| f.reject(class, Scope("not registered")))?;
+    let read = find(RANGES, class).ok_or_else(|| f.unregistered(class))?;
     let d = &range.data;
     let reads_board = d.on(own, Scope, "_useBlackboardRangeId");
     // EntityLocateRange.FetchColliders 2AA6068 takes those of the object itself alone.
@@ -443,13 +438,7 @@ fn read_range(
                     .components
                     .get(&k)
                     .ok_or_else(|| own.reject(field, Data("require a local validator")))?;
-                *slot = Some(ability::read_validator(
-                    own,
-                    h,
-                    component,
-                    None,
-                    &mut Vec::new(),
-                )?);
+                *slot = Some(ability::read_validator(own, h, component, &mut Vec::new())?);
             }
         }
     }
