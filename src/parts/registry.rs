@@ -1050,6 +1050,7 @@ nodes! {
     ("RandomAction", super::node::flow::random_action),
     ("IfConditions", super::node::flow::if_conditions),
     ("ForEachTargetInRange", super::node::flow::for_each_target),
+    ("IfElse", if_else),
     ("IfContainsTargetsInAttackRange", super::node::flow::if_contains_targets_in_attack_range),
     ("Loop", super::node::flow::repeat),
     ("IfNot", if_not),

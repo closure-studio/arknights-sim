@@ -592,7 +592,10 @@ impl ActionNode for ContainsTargetsInAttackRange {
         let options = TargetOptions::bind(self.options.clone(), b, source);
         b.tables().all().iter().copied().any(|id| {
             id != source
-                && b.attack_contains(source, b.root_position(id), false)
+                && {
+                    let [x, y, _] = b.root_position(id);
+                    b.attack_contains(source, (x, y), false)
+                }
                 && options.verify(b, id)
         })
     }
