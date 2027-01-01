@@ -740,14 +740,9 @@ impl ShotRow for Row<'_, '_, '_> {
             false,
         )
     }
-    fn actions(&mut self) -> Checked<ActionList> {
+    fn actions(&mut self, preprocess: bool) -> Checked<ActionList> {
         let by = &mut *self.by;
         let templates = by.templates.as_deref_mut();
-        // ProjectileActionBehaviour registers only this list with the cache flag (2EB3854).
-        let preprocess = self
-            .c
-            .data
-            .on(self.f, Projectiles, "_preprocessActionsForProjectile")?;
         use crate::parts::node::Preprocess;
         component_actions(
             self.f,
@@ -779,8 +774,7 @@ impl ShotRow for Row<'_, '_, '_> {
         let templates = self.by.templates.as_ref().ok_or_else(missing)?;
         templates.forces(self.by.user.log, "pullForces", "pullForceZeroIndex")
     }
-    fn launched(&mut self, name: &'static str) -> Checked<Arc<ProjectileData>> {
-        let key = self.raw().word(name)?.unwrap_or_default();
+    fn child(&mut self, key: &str) -> Checked<Arc<ProjectileData>> {
         let within = Within {
             key: self.key,
             by: self.by.within,
@@ -789,6 +783,6 @@ impl ShotRow for Row<'_, '_, '_> {
             within: Some(&within),
             ..reborrow(self.by)
         };
-        self.prefabs.projectile(self.f, &key, by)
+        self.prefabs.projectile(self.f, key, by)
     }
 }

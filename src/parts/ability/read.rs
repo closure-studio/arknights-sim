@@ -3048,7 +3048,7 @@ pub(in crate::parts) fn funnels(r: &mut Row<'_>) -> Result<Class> {
 fn read_funnels(r: &mut Row<'_>) -> Result<funnel::Funnels> {
     r.add_children("_funnelActions")?;
     let extra = r.truth("_useExtraActiveCntAbility")?;
-    let base = shooter(r, Ok(ranged::Plain))?;
+    let base = ranged(r)?;
     Ok(funnel::Funnels { base, extra })
 }
 pub(in crate::parts) fn remote(r: &mut Row<'_>) -> Result<Class> {
