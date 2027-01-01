@@ -17,6 +17,7 @@ mod actions;
 pub(crate) mod avalanche;
 pub(super) mod balloon;
 pub(crate) mod carnival;
+pub(crate) mod dream;
 pub(crate) mod gems;
 pub(super) mod kingdom;
 pub(super) mod lrdead;
@@ -24,7 +25,7 @@ pub(super) mod mainline17;
 pub(crate) mod music;
 pub(crate) mod paint;
 pub(crate) mod pollute;
-pub(super) mod rope;
+pub(crate) mod rope;
 pub(super) mod rush;
 pub(crate) mod shadow;
 pub(crate) mod shooting;
@@ -154,8 +155,11 @@ impl Env {
                 return Err(field.unregistered(class));
             }
         }
-        let side = BattleSide::from_mask(root.int("_sideType")?)
-            .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?;
+        let side = match root.int("_sideType")? {
+            0 => BattleSide::Neutral,
+            mask => BattleSide::from_mask(mask)
+                .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?,
+        };
         root.close();
         Ok(Self {
             key: key.into(),

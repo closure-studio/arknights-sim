@@ -770,6 +770,18 @@ impl Animations {
             .mixes
             .iter()
             .filter_map(|m| {
+                let [Some(from), Some(to)] = &m.pair else {
+                    return None;
+                };
+                if m.illegal {
+                    return Some(crate::entity::Transition {
+                        from: from.into(),
+                        to: to.into(),
+                        intro: None,
+                        front: None,
+                        attack: None,
+                    });
+                }
                 let [from, to, via] = self.transition(m)?;
                 let intro = build(via, 1., false);
                 let front = if let Some((_, _, cause)) = &m.down {

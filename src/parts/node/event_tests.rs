@@ -43,6 +43,7 @@ mod b6;
 mod b6_nodes;
 mod by_card;
 mod character_info;
+mod dream;
 mod durcar;
 mod enemy_facing;
 mod enemy_words;

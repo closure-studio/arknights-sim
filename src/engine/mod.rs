@@ -10,6 +10,7 @@ mod fixed;
 mod frame;
 mod game_mode;
 pub(crate) mod heap;
+pub(crate) use modifier::DeltaType;
 mod modifier;
 mod object;
 mod random;

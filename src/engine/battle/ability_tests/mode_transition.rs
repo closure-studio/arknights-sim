@@ -90,9 +90,11 @@ fn down_melee_forces_front_and_carries_both_mode_transitions_into_the_hit() {
 /// 3116A60 uses facing for a targeted attack, 3116A98 uses deployment otherwise.
 #[test]
 fn a_direct_down_mix_checks_the_target_face_only_when_requested() {
-    let (b, id) = akkord(1);
+    let (mut b, id) = akkord(1);
     let attack = b.unit(id).modes[1].attack.clone().unwrap();
     let path = b.ability(&attack).path;
+    b.unit_mut(id).modes[1].combat = Some(attack.clone());
+    b.unit_mut(id).modes[1].attack = None;
     let key = "Skill_Down_2_Loop";
     for (targeted, aimed_down, accepted) in [
         (true, true, true),
