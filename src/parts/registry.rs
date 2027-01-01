@@ -55,6 +55,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("FeverSystemManager", env::fever),
     ("OxiFireRainSlotManager", env::rain),
     ("EmitGameEventManager", env::events),
+    ("Act47SideBattleManager", env::balloon::manager),
     ("UnitBornFinishManager", env::births),
     ("DummyBornFinishManager", env::dummy_births),
     ("Act41SideManager", env::view::sight),
@@ -77,12 +78,14 @@ pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvToEmitBranch", env::branch),
     ("EnvActionToGlobal", env::global_actions),
     ("EnvActionToTile", env::tile_actions),
+    ("EnvActionToSetTileGraphicPos", env::balloon::position),
     ("EnvActionToUnit", env::unit_actions),
     ("EnvActionToUnitOnTile", env::on_tile),
     ("EnvEnableBuffToTargetsOnTile", env::buff_tiles),
     ("EnvRegisterViewHitRange", env::view::register),
 ];
 pub(crate) const VISUAL_ENV: &[&str] = &[
+    "EnvSetTileGraphicMat", // 280848C: renderer material only.
     "UnitHudPluginManager",
     "EnvFeverDuckingMusic",
     // 280825C / 2808380: scene meshes only, released on destroy.
@@ -856,6 +859,12 @@ nodes! {
     ("CheckEnemyCurrentCheckpoint",super::node::enemy::current),
     ("CheckEnemyWhetherReachedSomeCheckPoint",super::node::enemy::checkpoint),
     ("CheckEnemyIsTracingTarget",super::node::enemy::check_tracing),
+    ("Act47SideAddForceToBalloon",env::balloon::force),
+    ("MoveEnemyToTargetDirPos",super::node::enemy::move_direction),
+    ("CheckEnemySkillReady",super::node::enemy::skill_ready),
+    ("AdjustVisualObjectHeight",super::node::enemy::adjust_height),
+    ("FilterRootTileMotionModePassable",super::node::enemy::passable),
+    ("MarkEnemyHeightChanged",super::node::enemy::mark_height),
     ("EnemyForceTracePosition",super::node::enemy::force_trace),
     ("StopEnemyForceTracePosition",super::node::enemy::stop_trace),
     ("UpdateEnemyCurrentTile",super::node::enemy::update_tile),
@@ -2267,6 +2276,7 @@ static SORTS: &[Sort] = &[
     kind(66, sort::ammo_not_full),
     kind(68, sort::res_des),
     kind(70, sort::exit_farthest),
+    kind(71, sort::melee_hatred),
     kind(73, sort::sleeping_last),
     kind(74, sort::hp_then_hatred),
     kind(75, sort::hp_fly_first),

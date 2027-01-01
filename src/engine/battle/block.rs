@@ -154,6 +154,15 @@ impl BattleController {
     pub(crate) fn block_mode(&self, id: InstanceId) -> MotionMode {
         match self.is_enemy(id) {
             true => self.enemy(id).motion(),
+            // Character.get_blockMode 2B536B8 / TileDynamicPositionController 29C7C54.
+            false
+                if self.is_character(id)
+                    && self
+                        .root_tile(id)
+                        .is_some_and(|at| self.map().tile(at).rise > 0.1) =>
+            {
+                MotionMode::Fly
+            }
             false => self.unit(id).block.mode,
         }
     }
