@@ -118683,15 +118683,6 @@
       ],
       "children": []
     },
-    "map_v080_trap_01": {
-      "bundle": "battle/prefabs/effects/map.3bed45.ab",
-      "scripts": [
-        "FxLODSetting",
-        "ParticleEffect",
-        "FollowTileHeight"
-      ],
-      "children": []
-    },
     "map_wind_01_down": {
       "bundle": "battle/prefabs/effects/map.3bed45.ab",
       "scripts": [
