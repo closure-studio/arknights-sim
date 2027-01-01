@@ -286,10 +286,10 @@ impl BehaviourClass for MultiHit {
         let owner = b.ability_owner(a);
         let face = usize::from(parse_direction(b.unit(owner).face_to, 0.));
         for hit in self.groups.get(group).into_iter().flatten() {
-            let key = if hit.direction == 0 {
-                hit.keys.first()
-            } else {
-                hit.keys.get(face)
+            let key = match hit.direction {
+                0 => hit.keys.first(),
+                3 => hit.keys.get(face),
+                _ => hit.keys.first(),
             };
             if let Some(key) = key {
                 play(b, key, owner, Some(target), false);

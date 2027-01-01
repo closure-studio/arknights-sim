@@ -3207,11 +3207,8 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
         group.each("effects", &mut |hit| {
             let direction = hit.whole("_directionType")?;
             let keys = hit.words("_effects")?;
-            if !((direction == 0 && keys.len() == 1) || (direction == 3 && keys.len() == 4)) {
-                return Err(hit.reject(
-                    "_directionType",
-                    Abilities("require a single effect or four face directions"),
-                ));
+            if keys.is_empty() {
+                return Err(hit.reject("_effects", Abilities("require a named effect option")));
             }
             hit.ignore(
                 Unused::Battle,
