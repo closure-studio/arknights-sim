@@ -9,15 +9,18 @@ alternate skin puts in the place of another. What cannot be verified is left out
 with its reason, the most frequent first.
 """
 import argparse
+import ctypes
 import gc
 import hashlib
 import json
+import os
 import re
 from collections import Counter
-from graphlib import TopologicalSorter
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 from check import Check, COSMETIC, ROOTS, visual_redirect
 from export import Bundle, Bundles, KEY, check_environment, dumps, fnv1a64
@@ -38,6 +41,24 @@ def referenced(root, data, holder):
     return {key for key in map(bytes.decode, words) if prefab(key) in holder}
 
 
+class Progress:
+    def __init__(self, phase, effects, bundles):
+        self.phase, self.effects, self.bundles = phase, effects, bundles
+        self.start = monotonic()
+        self.next = 0
+
+    def show(self, done, count, name):
+        now = monotonic()
+        if now < self.next:
+            return
+        self.next = now + 3
+        elapsed = now - self.start
+        eta = f'{elapsed * (self.bundles - count) / count:.0f}s' if count else '?'
+        counts = (f'prefabs {count}/{self.bundles}' if self.phase == 'routing' else
+                  f'effects {done}/{self.effects}, bundles {count}/{self.bundles}')
+        print(f'{self.phase}: {counts}, elapsed {elapsed:.0f}s, ETA {eta}, {name}', file=sys.stderr, flush=True)
+
+
 def routing(root, manifest):
     """The effect whitelists, the effects that a default skin replaces, and what the alternate skins put for others."""
     data = (root / 'schema.json').read_bytes()
@@ -45,10 +66,12 @@ def routing(root, manifest):
         raise ValueError('schema digest differs from the manifest')
     fields = {s['type']: [f[1] for f in s['tree'][3]] for s in json.loads(data)}
     whitelist, replaced, skins = {}, {}, set()
-    for row in manifest['prefabs']:
+    progress = Progress('routing', 0, len(manifest['prefabs']))
+    for number, row in enumerate(manifest['prefabs']):
         kind, key = row['kind'], row['key']
         if kind not in ('skin', 'enemy', 'token', 'character'):
             continue
+        progress.show(0, number, key)
         data = (root / kind / f'{key}.json').read_bytes()
         if fnv1a64(data) != row['fnv1a64']:
             raise ValueError(f'{key}: prefab digest differs from the manifest')
@@ -229,10 +252,15 @@ def read_bundle(bundles, name):
     return data
 
 
-def reusable_bundles(bundles, pins, verify):
+def reusable_bundles(bundles, pins, old, verify):
     # Reuse proves the input bytes, not that today's inspect() would produce the same rows.
     reusable = set()
-    for name, pin in pins.items():
+    counts = Counter(row['bundle'] for row in old.values())
+    progress = Progress('hash', len(old), len(pins))
+    done = 0
+    for number, (name, pin) in enumerate(pins.items()):
+        progress.show(done, number, name)
+        done += counts[name]
         if bundles.listed.get(name, {}).get('abSize') != pin[0]:
             raise ValueError(f'{name}: recorded size differs from the listing')
         if name.endswith('.idx'):
@@ -252,37 +280,43 @@ def closure(bundles, keys, old, replaced, reusable, refused=None):
         if row['bundle'] in reusable:
             rows[key] = row
 
-    def read(key, parsed):
-        if not isinstance(key, str) or not KEY.fullmatch(key):
-            raise ValueError(f'invalid effect key: {key!r}')
-        path = prefab(key)
-        name = bundles.index.holder.get(path)
-        if not name:
-            raise ValueError(f'{key}: missing effect prefab')
-        if name not in parsed:
-            parsed.clear()  # one bundle at a time: together they do not fit in 3 GB
-            gc.collect()
-            data = read_bundle(bundles, name)
-            parsed[name] = Bundle(name, data, scripts) if data is not None else None
-        if parsed[name] is None:
-            raise ValueError(f'{key}: {name}: {bundles.missing[name]}')
-        return inspect(parsed[name], path, key)
-
     pending = (keys | old.keys()) - rows.keys()
     scripts = bundles.scripts() if pending else None
-    parsed = {}
+    bundle = None
     while pending:
-        # The children wait for the next pass, so that each pass opens a bundle once.
-        wave, pending = pending, set()
-        for key in sorted(wave, key=lambda key: (bundles.index.holder.get(prefab(key), ''), key)):
-            try:
-                rows[key] = read(key, parsed)
-            except ValueError as error:
-                if key in old:
-                    raise
-                reasons[key] = str(error)
+        groups = {}
+        for key in sorted(pending):
+            if not KEY.fullmatch(key):
+                reasons[key] = f'invalid effect key: {key!r}'
+            elif name := bundles.index.holder.get(prefab(key)):
+                groups.setdefault(name, []).append(key)
             else:
-                pending.update(rows[key]['children'])
+                reasons[key] = f'{key}: missing effect prefab'
+        progress = Progress('parse', sum(map(len, groups.values())), len(groups))
+        done, pending = 0, set()
+        for number, (name, group) in enumerate(sorted(groups.items())):
+            progress.show(done, number, name)
+            done += len(group)
+            if bundle is None or bundle.name != name:
+                bundle = None
+                gc.collect()  # release UnityPy's cycles before loading the next bundle
+                try:
+                    data = read_bundle(bundles, name)
+                    if data is None:
+                        raise ValueError(f'{name}: {bundles.missing[name]}')
+                    bundle = Bundle(name, data, scripts)
+                except ValueError as error:
+                    reasons.update({key: f'{key}: {error}' for key in group})
+                    continue
+            for key in group:
+                try:
+                    rows[key] = inspect(bundle, prefab(key), key)
+                except KeyError as error:
+                    reasons[key] = f'{key}: missing {error}'
+                except ValueError as error:
+                    reasons[key] = str(error)
+                else:
+                    pending.update(rows[key]['children'])
         pending -= rows.keys() | reasons.keys()
     while True:
         bad = {}
@@ -297,13 +331,22 @@ def closure(bundles, keys, old, replaced, reusable, refused=None):
         if not bad:
             break
         for key, reason in bad.items():
-            if key in old:
-                raise ValueError(reason)
             reasons[key] = reason
             del rows[key]
-    TopologicalSorter({k: r['children'] for k, r in rows.items()}).prepare()
-    if refused is None and reasons:
-        raise ValueError('\n'.join(f'{key}: {reasons[key]}' for key in sorted(reasons)))
+    graph = TopologicalSorter({k: r['children'] for k, r in rows.items()})
+    try:
+        graph.prepare()
+    except CycleError:
+        if refused is not None:
+            raise
+        blocked = set(rows)
+        while ready := graph.get_ready():
+            blocked.difference_update(ready)
+            graph.done(*ready)
+        for key in blocked:
+            reasons[key] = f'{key}: cycle in effect children'
+    if reasons and (refused is None or old.keys() & reasons.keys()):
+        raise ValueError('\n'.join(reasons[key] for key in sorted(reasons)))
     if refused is not None:
         refused.update(reasons)
     return dict(sorted(rows.items()))
@@ -339,14 +382,15 @@ def export(apk, pulled, root, keys, data=None, skins=False, verify=False):
         pins, old = sources['pins'], sources['effects']
         if not bundles.pins.keys() <= pins.keys() or 'common_empty' not in old:
             raise ValueError('actions: missing recorded index or whitelist fallback')
-    reusable = reusable_bundles(bundles, pins, verify)
+    reusable = reusable_bundles(bundles, pins, old, verify)
     whitelist, replaced, redirected = routing(root, manifest)
     refused = None
     if data is not None:
         keys, refused = referenced(root, data, bundles.index.holder), {}
     elif skins:
         keys, refused = redirected, {}
-    rows = closure(bundles, set(keys) | {'common_empty'}, old, replaced, reusable, refused)  # whitelist fallback, 26E24E8
+    # Include the whitelist fallback (26E24E8).
+    rows = closure(bundles, set(keys) | {'common_empty'}, old, replaced, reusable, refused)
     for name, pin in bundles.pins.items():
         if name in pins and list(pin) != pins[name]:
             raise ValueError(f'{name}: digest differs from the recorded pin')
@@ -358,12 +402,8 @@ def export(apk, pulled, root, keys, data=None, skins=False, verify=False):
     used = {row['bundle'] for row in rows.values()}
     pins = {name: pin for name, pin in (pins | bundles.pins).items() if name in used or name.endswith('.idx')}
     output = render(bundles.resource, pins, rows, whitelist)
-    with TemporaryDirectory(dir=root) as tmp:
-        for file, data in zip(files, output):
-            (Path(tmp) / file.name).write_bytes(data)
-        target.mkdir(exist_ok=True)
-        for file in files:
-            (Path(tmp) / file.name).replace(file)
+    if output != before:
+        publish(target, files, output)
     if refused is not None:
         # The reason without the names of the effects on the way to it.
         causes = {key: 'missing bundle' if ' bytes' in reason else reason.rsplit(': ', 1)[-1] for key, reason in refused.items()}
@@ -371,6 +411,23 @@ def export(apk, pulled, root, keys, data=None, skins=False, verify=False):
         print(f'{len(rows)} effects exported, {len(refused)} refused')
         for key in sorted(refused, key=lambda key: (-count[causes[key]], causes[key], key)):
             print(count[causes[key]], causes[key], refused[key], sep='\t')
+
+
+def publish(target, files, output):
+    # Two independent renames can leave a mixed pair on SIGKILL. Exchange whole directories on Linux.
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        staged = Path(tmp) / 'actions'
+        staged.mkdir()
+        for file, data in zip(files, output):
+            (staged / file.name).write_bytes(data)
+        if not target.exists():
+            staged.rename(target)
+            return
+        if target.is_symlink() or set(target.iterdir()) != set(files) or not all(f.is_file() for f in files):
+            raise ValueError(f'{target}: expected only the two action files')
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+        if renameat2(-100, os.fsencode(staged), -100, os.fsencode(target), 2):  # AT_FDCWD, RENAME_EXCHANGE
+            raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), target)
 
 
 if __name__ == '__main__':
