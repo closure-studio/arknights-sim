@@ -589,15 +589,21 @@ impl ActionNode for ContainsTargetsInAttackRange {
         let Some(source) = b.action_target(s, self.source) else {
             return false;
         };
+        let Some(range) = (if b.has_skill(source) {
+            b.skill(source).ranges.get(b.unit(source).mode, 4)
+        } else {
+            b.unit(source).modes[b.unit(source).mode]
+                .general_range
+                .id
+                .as_deref()
+        }) else {
+            return false;
+        };
         let options = TargetOptions::bind(self.options.clone(), b, source);
-        b.tables().all().iter().copied().any(|id| {
-            id != source
-                && {
-                    let [x, y, _] = b.root_position(id);
-                    b.attack_contains(source, (x, y), false)
-                }
-                && options.verify(b, id)
-        })
+        let source_layer = b.unit(source).map_layer;
+        b.find_on_tiles(range, b.grid(source), b.unit(source).direction, &options)
+            .into_iter()
+            .any(|id| b.unit(id).map_layer == source_layer)
     }
 }
 
