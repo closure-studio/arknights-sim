@@ -3201,10 +3201,37 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
             ("_oncePerTarget", 0),
         ],
     );
-    let mut groups = 0;
+    let mut groups = Vec::new();
     r.each("_hitGroups", &mut |group| {
-        group.ignore(Unused::Battle, &["effects"]);
-        groups += 1;
+        let mut hits = Vec::new();
+        group.each("effects", &mut |hit| {
+            let direction = hit.whole("_directionType")?;
+            let keys = hit.words("_effects")?;
+            if !((direction == 0 && keys.len() == 1) || (direction == 3 && keys.len() == 4)) {
+                return Err(hit.reject(
+                    "_directionType",
+                    Abilities("require a single effect or four face directions"),
+                ));
+            }
+            hit.ignore(
+                Unused::Battle,
+                &[
+                    "_oneshot",
+                    "_endEvent",
+                    "_onlyOnce",
+                    "_useFourDirectionalFace",
+                    "_useOwnerToTargetDirection",
+                    "_playIfNotInputTarget",
+                    "_playOnlyIfInputTarget",
+                ],
+            );
+            hits.push(emitters::HitEffect {
+                direction: direction as u32,
+                keys,
+            });
+            Ok(())
+        })?;
+        groups.push(hits);
         Ok(())
     })?;
     let mut times = Vec::new();
@@ -3222,8 +3249,9 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
         "_useTimesBasedHitEffect",
         Abilities("require no random hit effects beside those by times"),
     );
-    Ok(Arc::new(effect::Shown {
-        random: if random { groups } else { 0 },
+    Ok(Arc::new(emitters::MultiHit {
+        random: if random { groups.len() as i32 } else { 0 },
+        groups,
     }))
 }
 pub(in crate::parts) fn channeling_effect(r: &mut Row<'_>) -> Result<Behaviour> {
