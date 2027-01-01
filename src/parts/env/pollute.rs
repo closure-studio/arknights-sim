@@ -1,5 +1,7 @@
 //! PollutedAreaManager (cs 788576): water tiles that touch are an area, whose value they follow.
 use super::*;
+#[cfg(test)]
+pub(in crate::parts) mod tests;
 use crate::engine::{Arg, PeriodicTimer};
 use crate::entity::Dictionary;
 use crate::math::EPS;
@@ -345,5 +347,3 @@ impl B {
         *self.manager_state(POLLUTED).expect("water") = own;
     }
 }
-#[cfg(test)]
-pub(in crate::parts) mod tests;

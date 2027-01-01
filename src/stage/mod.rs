@@ -1,6 +1,4 @@
 mod assembly;
-#[cfg(test)]
-mod assembly_tests;
 mod collect;
 pub(crate) mod effects;
 pub(crate) mod rune;

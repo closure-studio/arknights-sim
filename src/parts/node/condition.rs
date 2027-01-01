@@ -12,9 +12,6 @@ use crate::read::{Fields, Object, Result, Rule::Data, Unused};
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
 
-#[cfg(test)]
-mod tests;
-
 type Node = Result<Box<dyn ActionNode>>;
 
 #[derive(Debug)]

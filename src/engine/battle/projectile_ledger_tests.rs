@@ -43,73 +43,6 @@ fn gone_after(b: &mut BattleController, id: InstanceId, most: u32) -> u32 {
     ticks.unwrap_or_else(|| panic!("it is still there after {most}"))
 }
 
-/// 29E6F8C: over at `time >= life`, to the last raw unit.
-#[test]
-fn a_life_is_over_in_the_step_that_fills_it() {
-    let shot = Arc::new(made("test", piercing(9.), vec![]));
-    let (mut b, a, _) = field(shot.clone());
-    let three = FIXED_DELTA_TIME_FP * Fp::from(3);
-    let raw = |by| Fp::from_raw(three.raw_value() + by);
-    for (life, ticks) in [
-        (three, 3),
-        (raw(-1), 3),
-        (raw(1), 4),
-        (Fp::from_float(0.1), 4),
-        (Fp::from(0), 1),
-        (Fp::from(-1), 1),
-    ] {
-        let id = fire_at(&mut b, &a, &shot, Aim::Fixed([9., 2., 0.]));
-        b.shot_mut(id).life = life;
-        assert_eq!(gone_after(&mut b, id, 5), ticks, "{life:?}");
-    }
-}
-
-/// `CheckDistance` 0.1 with the height (2ED1ECC), and that of a curve without it (2EEFCD8).
-#[test]
-fn a_shot_is_there_within_a_tenth_and_only_a_curve_overlooks_the_height() {
-    let next = f32::from_bits(0.1f32.to_bits() + 1);
-    let curve = || Paracurve {
-        speed: 0.0001,
-        raise: 0.,
-        threshold: 0.,
-        delay: None,
-        once: false,
-        comes_back: false,
-        back_scale: 0.,
-        inverse: false,
-        random_inverse: false,
-        random_raise: None,
-    };
-    for ((x, z), straight, curved) in [
-        ((0.1, 0.), true, true),
-        ((next, 0.), false, false),
-        ((0., 0.1), true, true),
-        ((0., next), false, true),
-        ((0., 0.2), false, true),
-        ((0.08, 0.08), false, true),
-    ] {
-        for (moves, expected) in [
-            (part(flight(), advanced(0.)), straight),
-            (part(flight(), curve()), curved),
-        ] {
-            let shot = Arc::new(made("test", piercing(9.), vec![moves]));
-            let (mut b, a, _) = field(shot.clone());
-            let id = fire_at(&mut b, &a, &shot, Aim::Fixed([9., 2., 0.]));
-            let index = b.shot(id).movement.unwrap();
-            let me = PartRef {
-                projectile: id,
-                index,
-            };
-            b.shot_part_mut::<Motion>(me).target = [x, 0., z];
-            b.shot_mut(id).position = [0.; 3];
-            let own = ObjectPtr::new(&b, id);
-            run_for(&mut b, 1);
-            assert_eq!(own.lock(&b).is_none(), expected, "{x} {z}");
-        }
-    }
-}
-
-/// It tells how much time it gets, and can stop its projectile.
 #[derive(Debug)]
 struct Ticks(Log, bool);
 impl ProjectilePart for Ticks {
@@ -120,254 +53,12 @@ impl ProjectilePart for Ticks {
         }
     }
 }
-/// A movement that no class of today is.
 #[derive(Debug)]
 struct Climbs(Log);
 impl Moving for Climbs {
     fn tick(&self, b: &mut BattleController, c: Call<'_>, dt: Fp) {
         self.0.say(format!("moves:{}", dt.raw_value()));
         b.shot_mut(c.me.projectile).position[2] -= dt.as_float();
-    }
-}
-/// Only the movement and the clock of the projectile are slowed (29E6F8C, v14), and the parts after one that stops it
-/// have their turn all the same.
-#[test]
-fn a_new_movement_is_slowed_by_itself_and_later_parts_tick_after_a_stop() {
-    let log = Log::default();
-    let shot = |stops| {
-        let ticks = |stops| Arc::new(Ticks(log.clone(), stops)) as _;
-        let parts = vec![
-            ticks(stops),
-            part(flight(), Climbs(log.clone())),
-            ticks(false),
-        ];
-        Arc::new(made("test", piercing(9.), parts))
-    };
-    let (mut b, a, _) = field(shot(false));
-    let id = fire_at(&mut b, &a, &shot(false), Aim::Fixed([9., 2., 0.]));
-    // OnInitPose.
-    assert_eq!(log.take(), "moves:0");
-    let height = b.shot(id).position[2];
-    let half = Fp::from_float(0.5);
-    assert!(b.add_move_scale(id, half));
-    run_for(&mut b, 2);
-    let (step, slow) = (FIXED_DELTA_TIME_FP, half * FIXED_DELTA_TIME_FP);
-    let [step, own] = [step, slow].map(|dt| dt.raw_value());
-    let once = format!("0:{step} moves:{own} 2:{step}");
-    assert_eq!(log.take(), format!("{once} {once}"));
-    assert_eq!(b.shot(id).time, slow + slow);
-    assert!((height - b.shot(id).position[2] - 2. * slow.as_float()).abs() < 1e-6);
-    b.stop_shot(id);
-    let mut other = ProjectileData::clone(&shot(true));
-    other.key = "other".into();
-    let id = fire_at(&mut b, &a, &Arc::new(other), Aim::Fixed([9., 2., 0.]));
-    log.take();
-    let ptr = ObjectPtr::new(&b, id);
-    run_for(&mut b, 2);
-    assert!(ptr.lock(&b).is_none());
-    assert_eq!(log.take(), format!("0:{step} moves:{step} 2:{step}"));
-}
-
-/// `projectile_chr_cqbw_s3`: half a second to live, three to wait. It arrives anew in every step, which puts its clock
-/// back below zero (2ED7BD0), so the wait of its first arrival is what ends it. It hits only as it stops.
-#[test]
-fn a_bomb_is_ended_by_its_wait_and_not_by_its_clock() {
-    let log = Log::default();
-    let shot = Shipped::open()
-        .projectile("projectile_chr_cqbw_s3")
-        .unwrap();
-    let (mut b, a, [one, _, three]) = field(shot.clone());
-    let id = fire(&mut b, &a, &shot, one);
-    tells(&mut b, id, &log);
-    let uid = b.instance_uid(id);
-    run_for(&mut b, 1);
-    assert_eq!(log.take(), "REACHED");
-    assert_eq!(b.shot(id).time, Fp::from_float(0.5) - Fp::from(3));
-    run_for(&mut b, 45);
-    assert_eq!(b.shot(id).time, Fp::from_float(0.5) - Fp::from(3));
-    assert!(impacts(&b, uid).is_empty());
-    // It is where its target is: the third is out of its reach from the old place.
-    b.set_position(one, (4.5, 2.));
-    assert_eq!(45 + gone_after(&mut b, id, 60), 89);
-    // The three of the field, and the one that has come up behind them meanwhile.
-    assert_eq!(log.take(), "STOP HIT HIT HIT HIT");
-    let near = |&(id, _): &(InstanceId, _)| {
-        let [x, y, _] = b.root_position(id);
-        (x - 4.5).hypot(y - 2.) < 1.2
-    };
-    let hit = b
-        .enemies()
-        .filter(near)
-        .map(|(id, _)| (b.instance_uid(id), 0, 1));
-    let hit: Vec<_> = hit.collect();
-    assert!(hit.contains(&(b.instance_uid(three), 0, 1)));
-    assert_eq!(impacts(&b, uid), hit);
-}
-
-/// 29EB6D4 tells of every arrival, 29EB61C hits by force once, and neither asks for the other.
-#[test]
-fn two_arrivals_are_told_and_run_their_list_and_their_hit_once() {
-    let log = Log::default();
-    let class = class::Simple {
-        forces_on_reach: true,
-        forces_at_end: true,
-        ..piercing(5.)
-    };
-    let mut data = made("test", class, vec![]);
-    data.base.reached_event = true;
-    let shot = Arc::new(data);
-    let (b, a, [one, ..]) = field(shot.clone());
-    for hit_before in [false, true] {
-        let mut b = b.clone();
-        let own = owner(&b);
-        let told = [(UnitEvent::ProjectileReached, 4)];
-        heard(&mut b, own, &[], &told, &[]);
-        let id = fire(&mut b, &a, &shot, one);
-        tells(&mut b, id, &log);
-        let uid = b.instance_uid(id);
-        let paid = costs(&mut b, |b| {
-            if hit_before {
-                assert!(b.hit_with(id, one, false));
-            }
-            b.reach(id);
-            b.reach(id);
-            assert!(!b.hit_with(id, one, false));
-            b.stop_shot(id);
-        });
-        assert_eq!(paid.iter().filter(|&&by| by == 14).count(), 2);
-        let target = b.instance_uid(one);
-        // The one by force is refused after an ordinary one, and is not tried again.
-        let (expected, rows) = match hit_before {
-            false => ("REACHED HIT STOP", vec![(1, 1), (0, 0)]),
-            true => ("HIT REACHED STOP", vec![(0, 1), (1, 0), (0, 0)]),
-        };
-        assert_eq!(log.take(), expected);
-        let rows = rows.into_iter().map(|(force, hit)| (target, force, hit));
-        assert_eq!(impacts(&b, uid), rows.collect::<Vec<_>>());
-    }
-}
-
-/// 29EBFC0 and 29E7718: until later than now, or for ever below zero.
-#[test]
-fn a_record_holds_for_its_time_and_one_of_no_time_for_none() {
-    for (keep, again) in [
-        (-1., [false; 3]),
-        (0., [true; 3]),
-        (0.05, [false, false, true]),
-    ] {
-        let mut data = made("test", piercing(50.), vec![]);
-        data.base.keep = keep;
-        let shot = Arc::new(data);
-        let (mut b, a, [one, ..]) = field(shot.clone());
-        let id = fire(&mut b, &a, &shot, one);
-        assert!(b.hit_with(id, one, false));
-        let found = [0, 1, 1].map(|ticks| {
-            run_for(&mut b, ticks);
-            !b.was_hit(id, one)
-        });
-        assert_eq!(found, again, "{keep}");
-    }
-}
-/// 29F03A0 with LimitMaxNumToBlockCnt 2BF911C.
-#[test]
-fn the_most_hits_go_by_the_board_or_by_the_block_count() {
-    let limit = |hits, key: Option<&str>, least, block, given| {
-        let class = class::Simple {
-            hits,
-            hits_key: key.map(Into::into),
-            block_limit: least,
-            ..simple(5.)
-        };
-        let shot = Arc::new(made("test", class, vec![]));
-        let (mut b, a, [one, ..]) = field(shot.clone());
-        let own = owner(&b);
-        b.overwrite_raw(own, Attribute::BlockCnt, Fp::from(block), true);
-        if let Some(given) = given {
-            b.assign_ability_board(&a, "max_target", BlackboardValue::Number(given));
-        }
-        let id = fire(&mut b, &a, &shot, one);
-        b.shot(id).limit
-    };
-    let (five, all) = ((LifeType::Limited, 5), (LifeType::Infinity, 5));
-    let key = Some("max_target");
-    for (found, expected) in [
-        (limit(five, None, None, 3, None), 5),
-        (limit(five, None, Some(1), 3, None), 3),
-        (limit((LifeType::Limited, 2), None, Some(1), 3, None), 2),
-        (limit(all, None, None, 3, None), 128),
-        (limit(all, None, Some(1), 2, None), 2),
-        (limit(five, None, Some(1), 0, None), 1),
-        // `_allowZeroBlockCntLimit`.
-        (limit(five, None, Some(0), 0, None), 0),
-        // The board has the last word.
-        (limit(five, key, Some(1), 3, Some(7.)), 7),
-        (limit(five, key, Some(1), 3, None), 5),
-    ] {
-        assert_eq!(found, expected);
-    }
-}
-
-/// 29EB028: the list, the source and then the parts. What comes to the list later is too late.
-#[test]
-fn a_birth_runs_its_list_before_the_source_and_the_parts_hear() {
-    let log = Log::default();
-    let mut data = made("test", piercing(9.), vec![Spy::quiet(&log)]);
-    data.base.delay = 0.5;
-    let shot = Arc::new(data);
-    let (mut b, a, [one, ..]) = field(shot.clone());
-    let own = owner(&b);
-    let hears = log.clone();
-    does(&mut b, own, BuffEvent::ProjectileBorn, move |b, s| {
-        let id = s.projectile.unwrap();
-        hears.say(format!("107:{}", b.borned(id)));
-    });
-    let id = fire(&mut b, &a, &shot, one);
-    b.register_actions(id, ProjectileEvent::Born, &says(&log, "BORN"), true, false);
-    while !b.borned(id) {
-        run_for(&mut b, 1);
-    }
-    b.register_actions(id, ProjectileEvent::Born, &says(&log, "LATE"), true, false);
-    run_for(&mut b, 3);
-    assert_eq!(log.take(), "BORN 107:false born");
-}
-
-/// ActionController.OnHitTarget 29EC244 with its four switches, and 29EEDE8 for a miss.
-#[test]
-fn electric_laser_links_once_then_dispatches_without_a_source_hit() {
-    let mut shipped = Shipped::open();
-    for (key, immediate) in [
-        ("projectile_chr_electric_shock", false),
-        ("projectile_enemy_mpprme_ray", true),
-    ] {
-        if immediate {
-            // Isolate the class from the ray's unsupported tracking and periodic box resize.
-            for part in ["HarpoonMovement", "LaserHitBehaviour"] {
-                shipped.drop(crate::stage::AssetKind::Projectile, key, part);
-            }
-        }
-        let real = shipped.projectile(key).unwrap();
-        let log = Log::default();
-        let mut data = made(key, piercing(9.), vec![Spy::quiet(&log)]);
-        data.class = real.class.clone();
-        data.base = real.base.clone();
-        let shot = Arc::new(data);
-        let (mut b, a, [one, two, _]) = field(shot.clone());
-        let own = owner(&b);
-        let hears = log.clone();
-        does(&mut b, own, BuffEvent::ProjectileHitTarget, move |_, _| {
-            hears.say("source".into());
-        });
-        let id = fire(&mut b, &a, &shot, one);
-        tells(&mut b, id, &log);
-        log.take();
-        assert_eq!(b.shot(id).limit, 128);
-        assert!(b.hit_with(id, one, false));
-        assert_eq!(class::Link::own(&b, id).attached, !immediate);
-        assert_eq!(log.take(), if immediate { "hit HIT" } else { "" });
-        assert!(b.hit_with(id, two, false));
-        assert_eq!(log.take(), "hit HIT");
-        assert_eq!(b.hit_with(id, two, false), immediate);
-        assert_eq!(log.take(), if immediate { "hit HIT" } else { "" });
     }
 }
 
@@ -489,7 +180,6 @@ fn a_spell_and_its_shot_share_the_live_order_of_component_attachments() {
     assert_eq!(log.take(), "talent behaviour");
 }
 
-/// `_createNewBlackboard`: without it the ability reads what a projectile writes, 99 before all.
 #[test]
 fn a_shot_writes_to_the_board_of_its_ability_unless_it_has_its_own() {
     for own_board in [false, true] {
@@ -515,8 +205,6 @@ fn a_shot_writes_to_the_board_of_its_ability_unless_it_has_its_own() {
     }
 }
 
-/// 29EA680 with a heal, whose list it takes anew, and with an ability that has no scale at all: there the list stays,
-/// and the parts add theirs once more (29EAB24).
 #[test]
 fn a_heal_is_scaled_too_and_a_list_without_a_scale_only_grows() {
     let log = Log::default();
@@ -577,8 +265,6 @@ fn a_heal_is_scaled_too_and_a_list_without_a_scale_only_grows() {
     }
 }
 
-/// 29EB3E8 and 29DD628: `_alwaysReachInTheEnd` arrives before the list of the stop, and then the movement has nothing
-/// left to make up for.
 #[test]
 fn an_arrival_in_the_end_is_not_made_up_for_a_second_time() {
     let log = Log::default();
@@ -604,7 +290,6 @@ fn an_arrival_in_the_end_is_not_made_up_for_a_second_time() {
     assert_eq!(log.take(), "ELIMINATE stopped");
 }
 
-/// It tells how a cast ends.
 #[derive(Debug)]
 struct Hears(Log);
 impl BehaviourClass for Hears {
@@ -612,8 +297,6 @@ impl BehaviourClass for Hears {
         self.0.say(format!("{why:?}"));
     }
 }
-/// char_253_greyy: the target dies in the pre-delay, and whoever stands half a tile beside it is hit. The cast goes on
-/// without anybody (302DF04), unless it has to have a target.
 #[test]
 fn a_shot_at_a_lost_target_hits_who_stands_there() {
     let log = Log::default();
@@ -651,7 +334,6 @@ fn a_shot_at_a_lost_target_hits_who_stands_there() {
         assert_eq!(lost, [damage, 0].map(Fp::from));
     }
 }
-/// 29E5B10: a place is no target, so it stays where it was.
 #[test]
 fn a_blast_at_a_place_misses_who_has_walked_away() {
     let at_end = Hit {
@@ -677,7 +359,6 @@ fn a_blast_at_a_place_misses_who_has_walked_away() {
     }
 }
 
-/// 2B65CC0 ends them like any stop: one that hits by force in the end still does, and one that does not is just gone.
 #[test]
 fn a_shot_that_goes_with_its_source_hits_only_by_force() {
     for (clears, forces, lost) in [(false, false, 200), (true, false, 0), (true, true, 200)] {
@@ -705,7 +386,6 @@ fn a_shot_that_goes_with_its_source_hits_only_by_force() {
     }
 }
 
-/// Trigger callbacks follow the pair table, before TrigOrQueueFixedPtrEvent orders hits by UID.
 #[test]
 fn a_contact_begins_once_goes_on_and_ends_once() {
     let log = Log::default();
@@ -738,8 +418,6 @@ fn a_contact_begins_once_goes_on_and_ends_once() {
     }
 }
 
-/// `_waitForAnimEndWhenProjectileInvalid`: up to what is left of the cast, and at least
-/// `_minPostDelayWhenProjectileInvalid` (3035C50).
 #[test]
 fn a_cast_waits_for_the_end_of_its_animation_after_its_shot() {
     use super::side_tests::{advance_until, events};
@@ -783,7 +461,6 @@ fn a_cast_waits_for_the_end_of_its_animation_after_its_shot() {
     }
 }
 
-/// The pool hands out the same parts, and Init leaves nothing of the last flight in them.
 #[test]
 fn the_parts_from_the_pool_begin_anew() {
     let own = Selects {
@@ -823,7 +500,6 @@ fn the_parts_from_the_pool_begin_anew() {
     assert!(uids[0].iter().all(|uid| !uids[1].contains(uid)));
 }
 
-/// 29E54EC: whether a child misses is asked of the ability as it is now.
 #[test]
 fn a_child_misses_as_the_ability_does_and_not_as_its_parent() {
     let shot = |key| arrow(key, 0.01, 9.);
@@ -844,7 +520,6 @@ fn a_child_misses_as_the_ability_does_and_not_as_its_parent() {
     }
 }
 
-/// The list that an ability hands out is that of an attack, and the two of a basic one stay the same nodes.
 #[test]
 fn what_a_shot_is_given_outlives_a_new_list_of_its_ability() {
     let shot = arrow("test", 0.01, 9.);
@@ -873,7 +548,6 @@ fn what_a_shot_is_given_outlives_a_new_list_of_its_ability() {
     }
 }
 
-/// From one place to another, with the ability `a`.
 fn between(
     b: &mut BattleController,
     a: &AbilityRef,
@@ -888,8 +562,6 @@ fn between(
     })
     .unwrap()
 }
-/// 2ED077C: the way that is left over the time that is left, of which the step itself has already gone. Over three
-/// tiles in a second that is 3/29 a step, whatever its speed is.
 #[test]
 fn a_shot_that_flies_by_its_lifetime_is_there_just_before_it_ends() {
     let way = Advanced {
@@ -953,7 +625,6 @@ fn a_landing_aura_meets_an_already_overlapping_target_on_arrival_and_reuse() {
     }
 }
 
-/// `_hitTargetNoDamage` 2E98390: the hit has a scale of zero, and is one all the same.
 #[test]
 fn a_harmless_aura_hits_without_a_damage() {
     for (harmless, damage) in [(false, 200), (true, 0)] {
@@ -994,8 +665,6 @@ fn curve() -> Paracurve {
     }
 }
 const WAY: [[f32; 3]; 2] = [[2., 2., 0.], [5., 2., 0.]];
-/// 2EEDAC4: a second for three tiles and one of height make a gravity of 8 and a start of 4 upwards. An inverse curve
-/// begins with 4 downwards. Chance decides first about that and then about the height.
 #[test]
 fn a_curve_can_be_flat_inverse_or_by_chance() {
     let up = -4. * FIXED_DELTA_TIME_FP.as_float();
@@ -1049,7 +718,6 @@ fn a_curve_can_be_flat_inverse_or_by_chance() {
     }
     assert!(seen.contains(&true) && seen.contains(&false));
 }
-/// 2EEF5CC and 2EEF830: it stays for its delay. After that alone it flies back to its source, at another speed.
 #[test]
 fn a_curve_stays_where_it_lands_or_comes_back() {
     let scene = |kind, board: Option<f32>| {

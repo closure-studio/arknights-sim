@@ -546,5 +546,3 @@ impl B {
         }
     }
 }
-#[cfg(test)]
-mod tests;

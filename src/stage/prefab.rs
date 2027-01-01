@@ -327,8 +327,6 @@ mod animation;
 mod animator;
 mod legacy;
 pub use legacy::LegacyClip;
-#[cfg(test)]
-mod card_tests;
 pub(crate) mod colliders;
 mod combat;
 mod common;

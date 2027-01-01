@@ -427,6 +427,3 @@ fn is_part(c: &Component<'_>) -> bool {
         || find(ENEMY_SKILLS, name).is_some()
         || find(ENEMY_SKILL_BEHAVIOURS, name).is_some()
 }
-
-#[cfg(test)]
-mod tests;

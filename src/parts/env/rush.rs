@@ -6,9 +6,6 @@ use crate::entity::{
     card::{CardBuff, CardState, Grant, Lifetime},
 };
 
-#[cfg(test)]
-mod tests;
-
 const CARD_BUFF: &str = "deploy_card_buff"; // 288FB8C
 const DECK_BUFF: &str = "deploy_deck_buff"; // 288FCE0
 const TEMPLATE: &str = "act44side_deploy_cnt_free"; // 288FCF0

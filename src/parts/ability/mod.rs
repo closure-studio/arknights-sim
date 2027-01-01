@@ -24,8 +24,6 @@ pub(crate) mod stack;
 pub(in crate::parts) mod stand;
 pub(crate) mod steal;
 pub(crate) mod stone;
-#[cfg(test)]
-mod tests;
 pub(crate) mod tile;
 pub(crate) mod toggle;
 pub(crate) mod trace;

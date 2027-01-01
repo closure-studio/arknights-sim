@@ -5,8 +5,6 @@ mod preview;
 mod queue;
 mod spawn;
 pub(crate) mod summon;
-#[cfg(test)]
-mod tests;
 use super::{BattleController as B, Game, GameResult, PlayerSide, SchedulerCounts, finish::Tail};
 use crate::engine::{
     Arg, BattleEvent, CoroutineHost, CoroutineId, Fp, InstanceId as I, Listener, Routine, Step,

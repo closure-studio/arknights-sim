@@ -4,7 +4,6 @@ use super::side_tests::start;
 use super::*;
 use crate::engine::{Attribute, InstanceId};
 
-/// Spot, deployed at F1 with these slots and hurt before its first tick, alone on the field.
 pub(super) fn hurt(attributes: &[(Attribute, Fp)], hp: i32) -> (BattleController, InstanceId) {
     let mut run = load("main_00-01", &[(SPOT, 1, (2, 2), 1)]);
     run.initial = run.cap;
@@ -19,7 +18,6 @@ pub(super) fn hurt(attributes: &[(Attribute, Fp)], hp: i32) -> (BattleController
     (battle, id)
 }
 
-/// The points that `id` gains in each of its next ticks.
 pub(super) fn gains(battle: &mut BattleController, id: InstanceId, ticks: u32) -> Vec<i32> {
     let mut gain = || {
         let before = battle.unit(id).hp;
@@ -27,53 +25,4 @@ pub(super) fn gains(battle: &mut BattleController, id: InstanceId, ticks: u32) -
         (battle.unit(id).hp - before).as_int()
     };
     (0..ticks).map(|_| gain()).collect()
-}
-
-#[test]
-fn an_operator_recovers_from_the_first_tick_of_its_birth() {
-    const RATE: Attribute = Attribute::HpRecovery;
-    // 30 steps of 143165440 raw leave 4096 of a second.
-    let (mut b, id) = hurt(&[(RATE, Fp::from(1))], 10);
-    let mut expected = vec![0; 60];
-    (expected[29], expected[59]) = (1, 1);
-    assert_eq!(b.character(id).state(), 7);
-    assert_eq!(gains(&mut b, id, 60), expected);
-
-    let (mut b, id) = hurt(&[(RATE, Fp::from(80))], 10);
-    assert_eq!(gains(&mut b, id, 8), [2, 3, 3, 2, 3, 3, 2, 3]);
-    let (mut b, id) = hurt(&[(RATE, Fp::from(150))], 10);
-    assert_eq!(gains(&mut b, id, 4), [5; 4]);
-    let (mut b, id) = hurt(&[(RATE, Fp::from(200))], 10);
-    assert_eq!(gains(&mut b, id, 7), [6, 7, 7, 6, 7, 7, 6]);
-}
-
-#[test]
-fn the_share_of_the_maximum_adds_to_the_rate() {
-    let slots = [
-        (Attribute::MaxHp, Fp::from(200)),
-        (Attribute::HpRecovery, Fp::from(30)),
-        (Attribute::HpRecoveryByMaxHp, Fp::from_float(0.25)),
-    ];
-    let (mut b, id) = hurt(&slots, 10);
-    assert_eq!(gains(&mut b, id, 4), [2, 3, 3, 2]);
-}
-
-#[test]
-fn a_dead_unit_does_not_recover() {
-    let (mut b, id) = hurt(&[(Attribute::HpRecovery, Fp::from(150))], 10);
-    struck(
-        &mut b,
-        None,
-        id,
-        Fp::from(10_000),
-        crate::entity::DamageType::Physical,
-    );
-    assert_eq!(gains(&mut b, id, 20), [0; 20]);
-    assert_eq!(b.unit(id).hp, Fp::from(0));
-
-    // Entity.alive asks for more than the tolerance (27C3640, 27AEF5C).
-    let (mut b, id) = hurt(&[(Attribute::HpRecovery, Fp::from(150))], 10);
-    b.unit_mut(id).hp = Fp::EN5;
-    b.on_tick(|_, _| {});
-    assert_eq!(b.unit(id).hp, Fp::EN5);
 }

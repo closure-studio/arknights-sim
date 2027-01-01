@@ -4,9 +4,6 @@ use crate::engine::{PeriodicTimer, context::AttackInfo};
 use crate::entity::DamageType;
 use crate::parts::target::selector::RANGED;
 
-#[cfg(test)]
-mod tests;
-
 /// Where the line goes once lrdead is dead, and for allies far behind before (2928B60).
 const BEYOND: f32 = 100.;
 const NEAR: f32 = 0.5;

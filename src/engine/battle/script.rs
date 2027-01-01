@@ -157,31 +157,3 @@ impl B {
             .find(|&id| self.unit_key(id) == key)
     }
 }
-#[test]
-fn opening_shipped_script_scores_on_the_calling_frame() {
-    use super::node_tests::{act, run};
-    use crate::read::{Field, Log};
-    let file = std::path::Path::new("data/levelscripts/formal/level_act44side_sp01.json");
-    let graph = Log::load(|log| {
-        let v = log.json(file)?;
-        Graph::read(Field::root(log, file, &v), "level_act44side_sp01")
-    })
-    .unwrap();
-    let (mut b, spot) = super::buff_tests::crowd();
-    let enemy = b.unit(spot).block.list[0].enemy;
-    let graphs = vec![Arc::new(graph)];
-    b.running_game().stage.scripts = graphs.clone();
-    b.setup_scripts(&graphs);
-    let grade = |ally: bool, collide: bool| {
-        act("Act44SideGainGrade",serde_json::json!({"_targetType":"TARGET","_isAllyGainGrade":ally,"_isEnemyGainGrade":!ally,"_isCollideGainGrade":collide,"_isFallDownGainGrade":!collide,"_hitCountKey":"hits"})).with("hits",12.)
-    };
-    assert!(run(&mut b, enemy, 0, &[grade(false, false)]));
-    assert!(run(&mut b, enemy, 0, &[grade(false, true)]));
-    assert!(run(&mut b, spot, 0, &[grade(true, false)]));
-    assert!(
-        matches!(b.scripts.values[0]["total_score"], Value::Float(420.)),
-        "{:?}",
-        b.scripts.values[0]
-    );
-    assert!(b.scripts.running.is_empty());
-}

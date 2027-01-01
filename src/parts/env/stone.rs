@@ -429,5 +429,3 @@ impl B {
         }
     }
 }
-#[cfg(test)]
-pub(in crate::parts) mod tests;

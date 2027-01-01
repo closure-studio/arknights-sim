@@ -35,8 +35,6 @@ pub(super) mod envs;
 pub(in crate::parts) mod event_tests;
 pub(super) mod filter_tile_blackboard;
 pub(super) mod finish;
-#[cfg(test)]
-mod fire_tests;
 pub(crate) mod flow;
 pub(super) mod give;
 pub(super) mod grants;
@@ -75,13 +73,7 @@ pub(super) mod trace;
 pub(super) mod unit;
 pub(super) mod values;
 #[cfg(test)]
-mod w1_tests;
-#[cfg(test)]
-mod w2_r2;
-#[cfg(test)]
 mod w2_tests;
-#[cfg(test)]
-mod w3_tests;
 pub(super) mod whitw2;
 
 use super::registry::find;

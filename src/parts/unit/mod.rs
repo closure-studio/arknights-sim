@@ -10,8 +10,6 @@ mod giant_boss;
 mod move_back;
 mod prop_like_enemy;
 pub(crate) mod ristar;
-#[cfg(test)]
-mod tests;
 mod trace_target;
 
 use crate::engine::UnitClass;

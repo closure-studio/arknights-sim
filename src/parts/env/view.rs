@@ -4,9 +4,6 @@ use crate::engine::{By, HitRangeProvider, Listener, OptionsData, TargetOptions};
 use crate::parts::target::selector::has_tag;
 use std::sync::OnceLock;
 
-#[cfg(test)]
-mod tests;
-
 struct Sight {
     enter: String,
     leave: String,

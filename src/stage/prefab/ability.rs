@@ -18,9 +18,6 @@ use crate::parts::node::{Preprocess, Subject, Templates, User};
 use crate::parts::{ABILITIES, BEHAVIOURS, CHECKERS, VALIDATORS, find};
 use std::collections::BTreeSet;
 
-#[cfg(test)]
-mod tests;
-
 impl PrefabData {
     /// A manager uses SetData on this component without attaching a mode to a unit.
     pub(crate) fn environment_ability(

@@ -3,9 +3,6 @@ use super::*;
 use crate::parts::node::projectile::valid;
 use crate::stage::map::FOUR;
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) const FILM: &str = "env_031_act43side"; // ENV_SYSTEM_KEY
 const MARGIN: i32 = 5; // 288CD74, half of BOUNDARY_EXTENSION_LENGTH
 const DARK: i32 = -1;

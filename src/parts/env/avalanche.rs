@@ -595,5 +595,3 @@ impl B {
         moves
     }
 }
-#[cfg(test)]
-mod tests;

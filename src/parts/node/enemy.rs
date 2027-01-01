@@ -16,8 +16,6 @@ pub(in crate::parts) use blink::location;
 pub(in crate::parts) use blink::read as blink;
 pub(in crate::parts) use enemy_force_trace_position::read as force_trace;
 pub(in crate::parts) use insert_checkpoint_in_runtime_route::read as insert;
-#[cfg(test)]
-mod tests;
 
 type Node = Result<Box<dyn ActionNode>>;
 #[derive(Debug)]

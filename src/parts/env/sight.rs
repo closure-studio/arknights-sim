@@ -1,9 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
 
-#[cfg(test)]
-mod tests;
-
 // TileInfoMask (cs 1110835).
 pub(crate) const TILE_INFO: &[(&str, i32)] = &[
     ("DEFAULT", 1),

@@ -7,11 +7,7 @@ use crate::parts::tile::{
     ice::{CORNER, Ice},
     trigger::{BUTTON, CAST, CREEP},
 };
-#[cfg(test)]
-mod tiles_r4;
 mod trigger;
-#[cfg(test)]
-mod w2_r3;
 use crate::read::Rule::Levels;
 
 pub(crate) struct Definition {

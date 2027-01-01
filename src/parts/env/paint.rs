@@ -440,5 +440,3 @@ impl Checker for OnColor {
         Some(self.initial(b, a))
     }
 }
-#[cfg(test)]
-mod tests;

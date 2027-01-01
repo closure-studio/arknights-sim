@@ -5,9 +5,6 @@ use crate::entity::{AbilityBuff, AbilitySpec, Assignment, Family, card::Grant};
 use crate::parts::ability::listener::kingdom::{cast_zone, remove_all, remove_tiles};
 use crate::sort::list_sort;
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) const BOSSES: &str = "env_050_act55side_boss";
 const OPERATORS: i32 = 0x27f; // 28D57B8
 

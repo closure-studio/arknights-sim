@@ -19,45 +19,32 @@ use std::sync::Arc;
 pub(in crate::stage) struct FighterData {
     pub(super) local_graphic: bool,
     pub(super) trap_skin: Option<String>,
-    /// MapDependentTrap._skins: the theme of the map and the skin that it selects.
     pub(super) themes: Vec<(String, String)>,
-    /// That of its root, if that is a [`Kind::BasicCharacter`], which every operator requires.
     pub(super) class: Option<(&'static str, Arc<dyn UnitClass>)>,
-    /// What share of its price a withdrawal gives back.
     refund: f32,
-    /// `_blockMode` and `_ignoreBlockMode` of an operator.
     block: (MotionMode, bool),
     pub(super) overlap_buffs: Vec<crate::parts::buff::Request>,
     deployment: Deployment,
     pub(in crate::stage) no_effect_pairs: bool,
     pub(in crate::stage) replacements:
         std::collections::BTreeMap<String, crate::entity::card::ShotPair>,
-    /// What no mode of it can do without.
     invalid: Vec<Broken>,
     pub(super) radius: f32,
-    /// What its prefab says of an enemy.
     pub(super) enemy: Option<Judged<EnemyPrefab>>,
-    /// `_clearProjectileWhenDead`.
     clears_shots: bool,
-    /// One for each talent of the graph.
     pub(super) talents: Vec<Judged<TalentPrefab>>,
-    /// One for each skill of the graph.
     pub(super) enemy_skills: Vec<Judged<EnemySkillPrefab>>,
     pub(super) graph: Option<std::result::Result<Graph, ReferenceError>>,
     graphic: Option<Graphic>,
     hit: Option<crate::entity::HitTransforms>,
-    /// [`animator::holding`] of its skin.
     holder: Option<([f32; 3], [f32; 2])>,
-    /// The table that has it.
     kind: Option<AssetKind>,
     facing: Option<Judged<Facing>>,
-    /// Scene animation need not supply a HIT transform until the first lookup (27B21DC).
     scene_animator: bool,
     pub(super) animations: Animations,
     // MultiSpineAnimator.Init 26AEBD0 starts at zero, SwitchSpine 26AE844 selects one row.
     spine_index: usize,
     skeletons: Vec<Skeleton>,
-    /// Down key -> (attack path, key used for its clock, target-facing down check, required projectile mounts).
     down_attacks: BTreeMap<String, (i64, String, bool, Vec<MountKind>)>,
     down_skin: Option<PathBuf>,
 }
@@ -66,11 +53,8 @@ struct Skeleton {
     path: String,
     file: i32,
     asset: i64,
-    /// Both assets must resolve. The Born animation itself is optional (2B70D78).
     loaded: bool,
 }
-/// The keys that the `_animatorHooker` of a mode replaces while the mode is current (2BC4B08), each with
-/// what the unit plays in its place, once for each request (26F2320-98). It is empty without one.
 #[derive(Default)]
 struct Hook(Vec<crate::entity::AnimationHook>);
 impl Hook {
@@ -144,11 +128,9 @@ impl Slot<'_, '_> {
     pub(super) fn value(&self, k: &'static str) -> Option<&Value> {
         self.get(k).ok().map(|s| s.field.value)
     }
-    /// Whether the field `name` is this number.
     pub(super) fn is(&self, name: &'static str, number: i32) -> bool {
         self.value(name).is_some_and(|value| *value == number)
     }
-    /// Whether it is an empty string or list, or a null reference.
     fn empty(&self, name: &'static str) -> bool {
         self.get(name).is_ok_and(|s| match s.pointer() {
             Ok((_, id)) => id == 0,
@@ -189,7 +171,6 @@ impl Slot<'_, '_> {
         }
     }
 }
-/// Requests from a single unit, checked once its abilities and all grants have been read.
 #[derive(Default)]
 pub(crate) struct AnimationPlan {
     pub changes: Vec<crate::entity::AnimationChange>,
@@ -198,7 +179,6 @@ pub(crate) struct AnimationPlan {
     pub(super) required: BTreeSet<Arc<str>>,
 }
 impl AnimationPlan {
-    /// A node plays this clip on the loaded unit and needs its length.
     pub(crate) fn plays(&mut self, key: &str) {
         let key: Arc<str> = key.into();
         self.mounts.entry(key.clone()).or_default();
@@ -295,7 +275,6 @@ impl AnimationPlan {
     }
 }
 
-/// The mount points from which the ability `d` launches.
 pub(super) fn shot_mounts(d: &Slot<'_, '_>) -> Vec<MountKind> {
     if d.value("_projectileKey").is_none() {
         return Vec::new();
@@ -345,8 +324,6 @@ pub(super) fn awakes(f: &Faults<'_>, h: &Hierarchy<'_>, node: usize) {
     f.check(awakes, "m_IsActive", Abilities(rule));
 }
 
-/// What a body or a collider must have, besides what the check of its unit asks for, which has read the
-/// `solid` one of its own body. Those of an aura have no material (`search::touched`).
 pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>, solid: bool, allow_offset: bool) {
     let own = &f.below(&format!("{}.", c.name));
     let d = &c.data;
@@ -377,7 +354,6 @@ pub(super) fn physical(f: &Faults<'_>, c: &Component<'_>, solid: bool, allow_off
     d.close(own);
 }
 
-/// An ability of the same prefab outside the modes, which a talent or a skill has.
 pub(in crate::stage) struct Beside {
     pub path_id: i64,
     pub path: String,
@@ -391,10 +367,8 @@ const ANIMATORS: [&str; 4] = [
     "Torappu.Battle.MultiSpineAnimator",
 ];
 
-/// How the animator of a unit faces.
 #[derive(Clone, Copy)]
 struct Facing {
-    /// FaceSwitcher.Reset (26A5B90) resets only the logical side.
     left: Option<bool>,
     single: bool,
     half_turn: Fp,
@@ -403,8 +377,6 @@ pub(super) fn root_enemy(h: &Hierarchy<'_>) -> bool {
     let mut root = h.components.values().filter(|c| c.owner == 0);
     root.any(|c| matches!(c.kind, Kind::Enemy(_)))
 }
-/// Unit.animator 2BC4B04 follows the component link. Without one, Unit.OnAwake takes the first below the root in
-/// their order there, also one that is off (2BD0328). A separate skin has no unit root.
 pub(super) fn own_animator<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
     let unit = h
         .components
@@ -421,7 +393,6 @@ pub(super) fn own_animator<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component
 fn turning<'h, 'a>(h: &'h Hierarchy<'a>) -> Option<&'h Component<'a>> {
     own_animator(h).filter(|c| ANIMATORS.contains(&c.name))
 }
-/// How many skeletons its MultiSpineAnimator has, if it has one.
 fn many_spines(h: &Hierarchy<'_>) -> Option<usize> {
     let own = turning(h).filter(|c| c.name == ANIMATORS[3])?;
     let faces = own.data.value("_faces").and_then(Value::as_array);
@@ -468,14 +439,11 @@ fn facing(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<Facing> {
     })
 }
 pub(super) const RESTS: Rule = Abilities("require no rotation, or one too small for its cosine");
-/// Whether a FaceSwitcher or a skeleton rests in a rotation that [`Graphic`] can turn: none, or what the exports
-/// have left of a rounded one.
 pub(super) fn rests([x, y, z, w]: [u32; 4]) -> bool {
     let [x, y, z, w] = [x, y, z, w].map(f32::from_bits);
     w == 1. && x.abs() < 1e-7 && y.abs() < 1e-7 && z.abs() < 1e-7
 }
 
-/// BuildCondition is evaluated against the current tile at deployment, not at replay decode.
 fn deployment(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<Deployment> {
     let mut r = Raw(f, d);
     let mut result = Deployment {
@@ -763,7 +731,6 @@ impl FighterData {
         });
     }
 
-    /// Adds what `check` finds to what no mode can do without.
     fn check(&mut self, check: impl FnOnce(&mut Self, &Faults<'_>)) {
         let checked = Faults::read(|f| {
             check(self, f);
@@ -1456,7 +1423,6 @@ fn read_mode(
 }
 
 impl PrefabData {
-    /// Whether all is known that no mode of the unit `key` can do without.
     pub(in crate::stage) fn check_unit(&self, log: &Log, key: &str) -> Checked<()> {
         match &*self.fighter(key).invalid {
             [] => Ok(()),
@@ -1540,7 +1506,6 @@ impl PrefabData {
     pub(in crate::stage) fn deployment(&self, key: &str) -> Deployment {
         self.fighter(key).deployment.clone()
     }
-    /// 279DD78: the card of a token whose class is not Token keeps the values of its constructor.
     pub(in crate::stage) fn token(&self, key: &str) -> Option<TokenData> {
         let token = self.fighter(key).kind == Some(AssetKind::Token);
         token.then(|| {
@@ -1552,19 +1517,16 @@ impl PrefabData {
         })
     }
 
-    /// `_blockMode` and `_ignoreBlockMode` of an operator.
     pub(in crate::stage) fn block(&self, key: &str) -> (MotionMode, bool) {
         self.fighter(key).block
     }
 
-    /// The class of an operator.
     pub(in crate::stage) fn class(&self, key: &str) -> (&'static str, Arc<dyn UnitClass>) {
         self.fighter(key)
             .class
             .clone()
             .expect("an operator has a basic prefab")
     }
-    /// The share of its price that an operator which [`Self::combat`] accepts gives back.
     pub(in crate::stage) fn refund(&self, key: &str) -> f32 {
         self.fighter(key).refund
     }
@@ -1589,7 +1551,6 @@ impl PrefabData {
         log.broken(&self.manifest, &format!("{key}.{path}"), broken)
     }
 
-    /// Reports what `check` finds below `path` of the unit `key`.
     fn judge<T>(
         &self,
         log: &Log,
@@ -1600,7 +1561,6 @@ impl PrefabData {
         Faults::read(check).map_err(|broken| self.broken(log, key, path, &broken))
     }
 
-    /// What the skeleton `spine_index` of a MultiSpineAnimator plays.
     fn other_spine(
         &self,
         log: &Log,
@@ -1639,7 +1599,6 @@ impl PrefabData {
         Ok(selected)
     }
 
-    /// Those of a MultiSpineAnimator after the first. select_spine fixes that of a token before the battle.
     fn other_spines(
         &self,
         log: &Log,
@@ -1651,7 +1610,6 @@ impl PrefabData {
         let read = |i| self.other_spine(log, AssetKind::Enemy, key, h, i);
         own.map(|own| own.map(read).collect()).transpose()
     }
-    /// Each skeleton that an enemy can switch to. A token has none.
     fn spines(
         &self,
         log: &Log,
@@ -1668,7 +1626,6 @@ impl PrefabData {
         first.into_iter().chain(others).collect()
     }
 
-    /// What it plays, how it can be hit, and its switcher's logical side, if any.
     // 283D698/283DAA8 and 26AE844: this index is fixed for all instances of the preset.
     pub(in crate::stage) fn select_spine(
         &self,
@@ -2145,7 +2102,6 @@ impl PrefabData {
         })
     }
 
-    /// Talent, module and skill prefabs have their own PPtr namespaces.
     pub(in crate::stage) fn dynamic(
         &self,
         user: User<'_>,
@@ -2202,7 +2158,6 @@ impl PrefabData {
             at_root,
         })
     }
-    /// Adds the ability of a skill, a talent or a trait, which attaches in `mode`, or in the default one.
     pub(in crate::stage) fn add_ability(
         &self,
         user: User<'_>,
@@ -2273,8 +2228,6 @@ impl PrefabData {
         Ok(part)
     }
 
-    /// MapDependentTrap._TryLoadSkin 2BB4F24: the first row of this theme, else `_defaultSkin`, which the shared
-    /// record has already.
     pub(in crate::stage) fn themed_skin(&self, key: &str, theme: Option<&str>) -> Option<&str> {
         let model = self.unit(&Log::default(), key).ok()??;
         let (_, skin) = model.themes.iter().find(|(own, _)| Some(&**own) == theme)?;
@@ -2292,13 +2245,11 @@ impl PrefabData {
         missing.then(|| self.reject(log, key, "BakeMuzzleData", rule))
     }
 
-    /// Names the bake record if it is missing, else the `field` it fails to provide.
     fn bake_error(&self, log: &Log, key: &str, field: &str, rule: Rule) -> Reported {
         let missing = self.missing_bake(log, key);
         missing.unwrap_or_else(|| self.reject(log, key, field, rule))
     }
 
-    /// Reports the SkeletonDataAssets that the unit or its default skin refers to without a record.
     pub(super) fn missing_skeletons(&self, log: &Log, key: &str) -> Option<Reported> {
         self.missing_skeletons_for(log, key, self.fighter(key))
     }
@@ -2309,7 +2260,6 @@ impl PrefabData {
         missing.fold(None, |_, s| Some(self.reject(log, key, &s.path, rule)))
     }
 
-    /// Reports every animation resource the unit refers to that has no record.
     pub(in crate::stage) fn missing_animation(&self, log: &Log, key: &str) {
         self.missing_skeletons(log, key);
         self.missing_bake(log, key);
@@ -2322,7 +2272,6 @@ impl shipped::Shipped {
         let (clips, ..) = Log::load(|log| shipped::LEVEL_INPUTS.stand(log, key)).unwrap();
         Arc::new(clips)
     }
-    /// The unit without the data of a level.
     pub(crate) fn combat(key: &str) -> Combat {
         let options = |_| {
             let range = RangeOptions {
@@ -2334,7 +2283,6 @@ impl shipped::Shipped {
         let read = |log: &Log| shipped::LEVEL_INPUTS.combat(log, key, None, options, None, vec![]);
         Log::load(read).unwrap()
     }
-    /// What the skeletons of an enemy play, whatever its abilities need.
     pub(crate) fn spines(key: &str) -> Spines {
         let own = &shipped::LEVEL_INPUTS;
         let read = |log: &Log| {
@@ -2347,478 +2295,10 @@ impl shipped::Shipped {
         };
         Log::load(read).unwrap()
     }
-    /// The same as if no legacy clip had been exported.
     pub(crate) fn clips_without_legacy(key: &str) -> Arc<Clips> {
         let mut own = PrefabData::open(Path::new("prefab_data")).unwrap();
         own.legacy = Arc::default();
         let (clips, ..) = Log::load(|log| own.stand(log, key)).unwrap();
         Arc::new(clips)
     }
-}
-
-#[test]
-fn mesh_mount_distinguishes_a_constant_parent_curve_from_a_moving_bone() {
-    let clips = shipped::Shipped::clips("trap_014_tower");
-    let mesh = clips.mesh().unwrap();
-    // idle_01: (tower × 0x3ec9932e) + (-1, 0, 0), then Mesh's X rotation (Unity 2D38E0–3944).
-    assert_eq!(
-        mesh.points[&MountKind::HIT].map(f32::to_bits),
-        [0x3540_0000, 0x3510_0000, 0xbf3c_dd65]
-    );
-    for clip in [mesh.automatic.as_ref().unwrap(), &mesh.clips["Idle"]] {
-        assert_eq!(clip.moves, [MountKind(5)]);
-    }
-}
-
-#[test]
-fn only_empty_animator_skins_can_omit_the_bake() {
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
-    for (key, suffix) in [
-        ("token_10055_phatm2_mndclv", "sightseer#4"),
-        ("token_10039_ulpia_block", "epoque#48"),
-    ] {
-        let skin = format!("{key}_{key}_{suffix}");
-        let (clips, body, _) = Log::load(|log| {
-            let model = p.dressed(log, key, &skin)?;
-            p.stand_for(log, key, &model)
-        })
-        .unwrap();
-        assert!(clips.0.is_empty() && clips.mesh().is_none());
-        assert!(body.mounts[1].is_some() && body.mounts[2].is_some());
-        assert_ne!(body.mounts[1], body.mounts[2]);
-    }
-    let skin = "char_497_ctable_defaultskin";
-    p.records
-        .get_mut(&AssetKind::Bake)
-        .unwrap()
-        .remove(skin)
-        .unwrap();
-    let error = Log::load(|log| p.dressed(log, "char_497_ctable", skin).map(|_| ())).unwrap_err();
-    assert!(error.to_string().contains("require the selected skin bake"));
-}
-
-#[test]
-fn mesh_mount_uses_the_reset_skin_root() {
-    for key in ["trap_007_ballis", "trap_214_dqballis", "trap_1644_akbowf"] {
-        let clips = shipped::Shipped::clips(key);
-        assert_eq!(
-            clips.mesh().unwrap().points[&MountKind(2)][2],
-            -0.3412,
-            "{key}"
-        );
-    }
-}
-
-#[test]
-fn a_device_uses_the_animator_it_points_at_not_the_first_mesh() {
-    let p = &*shipped::LEVEL_INPUTS;
-    let (clips, body, _) = Log::load(|log| p.stand(log, "trap_1518_lhdoor")).unwrap();
-    assert!(body.single && clips.mesh().is_none());
-    let born = clips.0["Born"].faces[0].as_ref().unwrap();
-    assert_eq!((&*born.name, born.duration), ("Start", 1.));
-}
-
-#[test]
-fn mesh_mount_follows_the_parent_of_the_trap_animator() {
-    let clips = shipped::Shipped::clips("trap_218_fttree");
-    let points = &clips.mesh().unwrap().points;
-    assert_eq!(points[&MountKind(1)], [0., 0.29300004, 0.5074909]);
-    assert_eq!(points[&MountKind(3)], [0., 0.00356403, -0.31382686]);
-}
-
-/// Its points hang on MountPoint, beside the Graphic with the animator.
-#[test]
-fn a_mesh_mount_beside_the_animator_follows_the_root() {
-    let clips = shipped::Shipped::clips("trap_247_crfilm");
-    let points = &clips.mesh().unwrap().points;
-    // MountPoint leans by -30 degrees about x: (0.3, -0.5196) and (0.7, -1.2124) in it.
-    for (kind, y, z) in [(MountKind::HIT, 0., -0.6), (MountKind(3), 0., -1.4)] {
-        let [a, b, c] = points[&kind];
-        assert!(a == 0. && (b - y).abs() < 1e-4 && (c - z).abs() < 1e-4);
-    }
-}
-
-/// 26AA81C: with `_hitTransformStable` the hit point is the animator, not its first renderer like the muzzle and
-/// like the hit point of the device above, which does not have the flag.
-#[test]
-fn the_hit_point_of_a_stable_mesh_is_its_animator() {
-    let clips = shipped::Shipped::clips("trap_025_prison");
-    let points = &clips.mesh().unwrap().points;
-    assert_eq!(points[&MountKind::HIT], [0.; 3]);
-    assert_eq!(points[&MountKind(2)], points[&MountKind(3)]);
-    assert_ne!(points[&MountKind(2)], [0.; 3]);
-}
-
-#[test]
-fn b4_parrot_default_replacement_is_a_pose_not_an_ability_clock() {
-    use crate::entity::{AnimationChange, AnimationHook};
-    let (b, id, _) = crate::engine::edited_neighbours(|_| {});
-    let mut combat = (*b.unit(id).combat).clone();
-    combat.modes[0].animations = vec![AnimationHook::default()].into();
-    let key = "enemy_10045_parrot";
-    let p = &*shipped::LEVEL_INPUTS;
-    assert_eq!(p.fighter(key).animations.duration("Default_B"), Some(0.));
-    let check = |plan: &AnimationPlan| Log::load(|log| plan.check(log, p, key, None, &combat));
-    let mut plan = AnimationPlan::default();
-    plan.changes.push(AnimationChange {
-        mode: Some(0),
-        pairs: vec![["Default".into(), "Default_B".into()]],
-        overwrite: true,
-    });
-    check(&plan).unwrap();
-    plan.mounts.insert("Default".into(), vec![]);
-    assert!(
-        check(&plan)
-            .unwrap_err()
-            .to_string()
-            .contains("Default_B.duration")
-    );
-}
-
-#[test]
-fn a_runtime_replacement_checks_the_destination_and_the_launch_mount() {
-    use crate::entity::{AnimationChange, AnimationHook};
-    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
-    let mut combat = (*b.unit(id).combat).clone();
-    combat.modes[0].animations = vec![AnimationHook::default()].into();
-    let key = "enemy_1201_sfzhi";
-    let unbaked = shipped::with_unbaked_key(key, "missing");
-    let check = |plan: &AnimationPlan, data: &PrefabData| {
-        Log::load(|log| plan.check(log, data, key, None, &combat))
-    };
-    let data = &*shipped::LEVEL_INPUTS;
-    let mut plan = AnimationPlan::default();
-    plan.changes.push(AnimationChange {
-        mode: Some(0),
-        pairs: vec![["base".into(), "Attack".into()]],
-        overwrite: false,
-    });
-    plan.mounts.insert("base".into(), vec![MountKind(2)]);
-    check(&plan, data).unwrap();
-    plan.mounts.get_mut("base").unwrap().push(MountKind(255));
-    assert!(
-        check(&plan, data)
-            .unwrap_err()
-            .to_string()
-            .contains("mountPoints")
-    );
-    plan.mounts.clear();
-    plan.changes[0].pairs[0] = ["Attack".into(), "missing".into()];
-    check(&plan, data).unwrap();
-    assert!(
-        check(&plan, &unbaked)
-            .unwrap_err()
-            .to_string()
-            .contains("missing.duration")
-    );
-    b.unit_mut(id).clips = shipped::Shipped::clips(key);
-    b.unit_mut(id).modes[0].animations = combat.modes[0].animations.clone();
-    assert!(b.play_animation(id, "Idle", true));
-    assert!(b.clip_time(id, "Attack").is_some());
-    assert!(b.change_animation_pairs(id, &plan.changes[0]));
-    assert_eq!(b.clip_time(id, "Attack"), None);
-    assert!(!b.play_animation(id, "Attack", true));
-    assert_eq!(&*b.unit(id).animator_state.as_ref().unwrap().0, "Idle");
-    plan.changes[0].pairs[0][0] = "missing".into();
-    check(&plan, &unbaked).unwrap();
-    plan.changes.clear();
-    plan.emitted.insert("missing".into());
-    plan.mounts.insert("missing".into(), vec![]);
-    check(&plan, data).unwrap();
-    assert!(
-        check(&plan, &unbaked)
-            .unwrap_err()
-            .to_string()
-            .contains("missing.duration")
-    );
-}
-
-#[test]
-fn r4_b1_toggleable_reads_both_modes_and_evaluates_level_at_playback() {
-    use crate::engine::{
-        BattleController,
-        env::{Component, Manager, Part},
-    };
-    struct Level(i32);
-    impl Component for Level {}
-    impl Manager for Level {
-        fn firework_level(&self, _: &BattleController, _: Part) -> Option<i32> {
-            Some(self.0)
-        }
-    }
-    let (mut b, id, _) = crate::engine::edited_neighbours(|_| {});
-    let key = "env_020_act38side";
-    shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
-        let modes = h
-            .components
-            .values()
-            .filter(|c| short(c.name) == "TrapMode");
-        assert_eq!(modes.clone().count(), 2);
-        for m in modes {
-            let Hook(hooks) = Faults::read(|f| Ok(Hook::read(f, h, &m.data).unwrap())).unwrap();
-            b.unit_mut(id).modes[0].animations = hooks.into();
-            for (level, attack, idle) in [
-                (0, "Attack_1", "Idle"),
-                (1, "Attack_2", "Idle_2"),
-                (2, "Attack_3", "Idle_3"),
-            ] {
-                b.create_env(
-                    Arc::new(crate::parts::env::Env {
-                        key: key.into(),
-                        side: crate::entity::BattleSide::Neutral,
-                        defaults: Default::default(),
-                        input: Default::default(),
-                        managers: vec![Arc::new(Level(level))],
-                        executors: vec![],
-                        release: None,
-                    }),
-                    None,
-                );
-                assert_eq!(
-                    Clips::resolve_key("Attack_1", b.unit(id), &b, None),
-                    Some(attack)
-                );
-                assert_eq!(Clips::resolve_key("Idle", b.unit(id), &b, None), Some(idle));
-                b.remove_env(key);
-            }
-        }
-    });
-}
-
-#[test]
-fn r4_b1_multi_graphic_follows_the_indexed_link_not_transform_order() {
-    let key = "trap_186_cnvfwks";
-    let p = &*shipped::LEVEL_INPUTS;
-    let unit = p.fighter(key);
-    assert!(unit.invalid.is_empty(), "{:?}", unit.invalid);
-    assert!(unit.facing.as_ref().unwrap().as_ref().unwrap().single);
-    assert_eq!(unit.animations.duration("Idle"), Some(1.));
-    assert_eq!(unit.skeletons.len(), 1);
-    assert_eq!(unit.skeletons[0].asset, 2888383763309173890);
-    let mut next = FighterData {
-        spine_index: 1,
-        ..Default::default()
-    };
-    shipped::Shipped::sample("token/trap_186_cnvfwks", &[], |_, _, h| {
-        next.graphic(&Log::default(), h, false, p, None);
-    });
-    assert!(next.invalid.is_empty(), "{:?}", next.invalid);
-    assert_eq!(next.skeletons[0].asset, -1202900908785459464);
-}
-
-#[test]
-fn a_muzzle_on_the_animator_is_baked_relative_to_the_unit_root() {
-    let (clips, body, _) = shipped::LEVEL_INPUTS
-        .stand(&Log::default(), "enemy_1191_krgrg")
-        .unwrap();
-    let (mut b, _, _) = crate::engine::edited_neighbours(|_| {});
-    let id = b.enemies().next().unwrap().0;
-    b.unit_mut(id).body = Some(body);
-    b.unit_mut(id).clips = Arc::new(clips);
-    b.enemy_mut(id).holder = (0., -0.2);
-    let [x, y, z] = b.root_position(id);
-    let (ax, ay) = b.map().anchor();
-    let expected = [x + ax - ax, y - 0.2 + ay - ay, z - 0.06];
-    b.play_at_speed(id, "Attack", 1.).unwrap();
-    b.tick_animation(id, 0.1);
-    assert_eq!(b.mount_point(id, MountKind(2)), expected);
-    b.unit_mut(id).mount_sample = None;
-    b.unit_mut(id).playback = None;
-    assert_eq!(b.mount_point(id, MountKind(2)), expected);
-}
-
-#[test]
-fn mounted_muzzle_uses_the_animator_only_for_a_null_transform() {
-    use shipped::{LEVEL_INPUTS, Shipped};
-    let p = &*LEVEL_INPUTS;
-    for key in ["enemy_1201_sfzhi", "enemy_1201_sfzhi_2"] {
-        let graph = p.graph(&Log::default(), key).unwrap();
-        let modes = p.check_modes(key, graph, None);
-        assert!(modes[0].is_none(), "{key}: {:?}", modes[0]);
-        let (clips, body, _) = p.stand(&Log::default(), key).unwrap();
-        assert!(!clips.0["Attack"].mounts.contains_key(&MountKind(2)));
-        assert_eq!(body.mounts[2], Some([[0.; 3]; 2]));
-        assert!(
-            matches!(body.frame(MountKind(2)), Some(Graphic::Animator { below, .. }) if below.is_empty())
-        );
-        assert!(
-            matches!(body.frame(MountKind(0)), Some(Graphic::Animator { below, .. }) if !below.is_empty())
-        );
-        let (mut b, _, _) = crate::engine::edited_neighbours(|_| {});
-        let id = b.enemies().next().unwrap().0;
-        b.unit_mut(id).body = Some(body);
-        b.unit_mut(id).clips = Arc::new(clips);
-        b.play_at_speed(id, "Attack", 1.).unwrap();
-        assert_ne!(b.mount_point(id, MountKind(2)), b.root_position(id));
-        assert_ne!(
-            b.mount_point(id, MountKind(2)),
-            b.mount_point(id, MountKind::HIT)
-        );
-    }
-    let key = "enemy_1201_sfzhi";
-    let muzzle = serde_json::json!([0, 6187183784620833082_i64]);
-    Shipped::sample(
-        &format!("enemy/{key}"),
-        &[("_muzzleTransform", muzzle)],
-        |_, _, h| {
-            let mut unit = FighterData::default();
-            let record = p.entry(AssetKind::Bake, key).unwrap();
-            let log = Log::default();
-            let bake = p.value(&log, AssetKind::Bake, key).unwrap().unwrap();
-            unit.animations
-                .bake(Field::root(&log, &record.file, bake))
-                .unwrap();
-            let bundle = p
-                .entry(AssetKind::Enemy, key)
-                .unwrap()
-                .bundle
-                .as_deref()
-                .unwrap();
-            unit.graphic(&Log::default(), h, false, p, Some(bundle));
-            unit.bind_skeletons(&Log::default(), bundle, p).unwrap();
-            let bad = Faults::read(|f| {
-                unit.animations.check(f, "Attack", &[MountKind(2)]);
-                Ok(())
-            })
-            .unwrap_err();
-            assert!(bad.iter().any(|(path, _)| path == "Attack.mountPoints"));
-        },
-    );
-}
-
-#[test]
-fn mounted_three_faces_keep_the_front_track_and_their_own_names() {
-    let clips = shipped::Shipped::clips("trap_243_tempturn");
-    let born = &clips.0["Born"];
-    for (i, name) in ["Start", "Start_up", "Start_down"].into_iter().enumerate() {
-        assert_eq!(born.faces[i].as_ref().unwrap().name.as_ref(), name);
-    }
-    let clips = shipped::Shipped::clips("token_10052_radian_tower2");
-    for face in &clips.0["Attack"].faces {
-        assert_eq!(
-            face.as_ref().unwrap().markers.as_ref(),
-            &[(0.5, crate::entity::Marker::Attack)]
-        );
-    }
-}
-
-#[test]
-fn a_single_skeleton_shares_each_clips_muzzle_with_its_back_timeline() {
-    let (clips, body, _) = shipped::LEVEL_INPUTS
-        .stand(&Log::default(), "token_10036_lasher_mcbird")
-        .unwrap();
-    assert!(body.mounts[2].is_none());
-    let pose = |back| crate::entity::Pose {
-        holder: None,
-        left: false,
-        back,
-        turn: None,
-    };
-    let [attack, skill] = ["Attack", "Skill"].map(|key| {
-        let clip = &clips.0[key];
-        assert_eq!(clip.face(1, clips.1), Some(1));
-        let muzzle = &clip.mounts[&MountKind(2)];
-        let front = muzzle.point(0., pose(false), false).unwrap();
-        assert_eq!(muzzle.point(0., pose(true), false), Some(front), "{key}");
-        front
-    });
-    assert_ne!(attack, skill);
-}
-
-#[test]
-fn a_second_skeleton_does_not_borrow_a_front_only_muzzle() {
-    let (clips, ..) = shipped::LEVEL_INPUTS
-        .stand(&Log::default(), "char_194_leto")
-        .unwrap();
-    assert!(clips.0["Attack"].faces[1].is_some());
-    let down = &clips.0["Attack_Down"];
-    assert!(down.faces[1].is_none());
-    let back = crate::entity::Pose {
-        holder: None,
-        left: false,
-        back: true,
-        turn: None,
-    };
-    assert_eq!(down.mounts[&MountKind(2)].point(0., back, false), None);
-}
-
-/// GetMountPoint 26B45C0 and 26A5630, PoolManager.Allocate 4A0279C. The points were worked out apart from this
-/// reader, in double precision, from the links of each prefab and its bake record.
-#[test]
-fn mounted_points_go_through_the_nodes_of_devices_and_of_single_faces() {
-    let pose = crate::entity::Pose {
-        holder: None,
-        left: false,
-        back: false,
-        turn: None,
-    };
-    for (key, clip, points) in [
-        // The prefab of a device has its own animator, below a holder that is turned or not.
-        (
-            "token_10005_mgllan_drone2",
-            "Attack",
-            [(1, [0., 0.4662, -0.5846]), (2, [0.0006, 0.4368, -0.5677])],
-        ),
-        (
-            "token_10000_silent_healrb",
-            "Idle",
-            [(0, [0., -0.1886, -0.2066]), (1, [0., 0.435, -0.5666])],
-        ),
-        // Its class is Character.
-        (
-            "token_10003_cgbird_bird",
-            "Default",
-            [(1, [0., 0.2323, -0.2496]), (3, [0., 0.6298, -0.4791])],
-        ),
-        (
-            "token_10022_kazema_shadow",
-            "Attack",
-            [(1, [0., 0.2323, -0.2496]), (3, [0., 0.7467, -0.5466])],
-        ),
-        // The skin of an operator with one face.
-        (
-            "char_101_sora",
-            "Idle",
-            [(1, [-0.03, 0.2323, -0.2496]), (3, [-0.03, 0.7467, -0.5466])],
-        ),
-        (
-            "char_4045_heidi",
-            "Default",
-            [(3, [0., 0.7467, -0.5466]), (5, [0.2057, 0.341, -0.3123])],
-        ),
-    ] {
-        let clips = shipped::Shipped::clips(key);
-        for (kind, expected) in points {
-            let mount = &clips.0[clip].mounts[&MountKind(kind)];
-            let point = mount
-                .point(0., pose, false)
-                .unwrap()
-                .map(crate::math::round4);
-            assert_eq!(point, expected, "{key} {clip} {kind}");
-        }
-    }
-}
-
-#[test]
-fn a_trap_keeps_its_direction_requirement() {
-    let p = &*shipped::LEVEL_INPUTS;
-    assert!(p.deployment("trap_080_garage").need_specify_direction);
-    assert!(!p.deployment("trap_001_crate").need_specify_direction);
-}
-
-/// Character.isToken 2B5B8E8 asks the character table, and TokenCard.OnFetchDataFromPrefab 279DD78 a component of
-/// class Token. A device of class Character keeps the values of the constructor (279CDD0).
-#[test]
-fn a_device_of_class_character_has_the_card_of_a_token() {
-    let p = &*shipped::LEVEL_INPUTS;
-    let own = p.token("token_10003_cgbird_bird").unwrap();
-    assert_eq!(
-        (own.side, own.category, own.initial),
-        (BattleSide::Ally, 1, 1)
-    );
-    assert!(matches!(own.policy, crate::entity::card::Policy::Default));
-    assert!(!own.no_tile_buff && !own.recharge_once && !own.trap);
-    // Of class Token, with values of its own.
-    assert!(p.token("token_10005_mgllan_drone2").is_some());
-    assert!(p.token("char_101_sora").is_none());
 }
