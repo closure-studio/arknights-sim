@@ -279,6 +279,10 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
     ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
     ("ReadySkillEffect", Plain(skill::ready)),
     ("Kalts2StatesRecorder", Plain(skill::kalts2::read)),
+    (
+        "MoveLikeRespawnByProjectileBehaviour",
+        Plain(skill::move_like_respawn),
+    ),
 ];
 macro_rules! talents {
     ($(($name:literal, $read:path $(,)?),)*) => {

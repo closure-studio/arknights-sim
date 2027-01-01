@@ -613,6 +613,24 @@ pub(in crate::parts) fn tile_once(r: &mut Row<'_>) -> Result<Class> {
 }
 
 pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
+    if r.word("_projectileKey")?.is_none() {
+        let base = r.attack(true)?;
+        r.ignore(
+            Unused::Native,
+            &[
+                "_useCachedAtkOnly",
+                "_mountPointType",
+                "_transferSource",
+                "_finishProjectileWhenCastStart",
+                "_notClearProjectileOnCastStart",
+                "_waitForProjectileInvalid",
+                "_fireAttackFinishWhenProjectileInvalid",
+                "_minPostDelayWhenProjectileInvalid",
+                "_notClearProjectileOnCastStart",
+            ],
+        );
+        return tiles(r, base.base.force_face, tile::Trigger(base.base));
+    }
     let projectile = read_tile_projectile(r)?;
     tiles(r, projectile.base.base.base.force_face, projectile)
 }
