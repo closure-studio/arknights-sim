@@ -59,8 +59,7 @@ fn a3_ftshad_self_validator_only_accepts_owner() {
         .values()
         .find(|c| c.name.ends_with(".SelfValidator"))
         .unwrap();
-    let v =
-        Faults::read(|f| super::ability::read_validator(f, &h, c, None, &mut Vec::new())).unwrap();
+    let v = Faults::read(|f| super::ability::read_validator(f, &h, c, &mut Vec::new())).unwrap();
     let (mut b, owner, other) = edited_neighbours(|_| {});
     assert!(takes(&mut b, &v, owner, owner));
     assert!(!takes(&mut b, &v, owner, other));
@@ -74,7 +73,7 @@ fn botany_ep_break_recovery_validator_through_loader() {
             .values()
             .find(|c| c.name.ends_with("FilterIsInEpBreakRecoveryValidator"))
             .expect("char_4223_botany has FilterIsInEpBreakRecoveryValidator");
-        Faults::read(|f| super::ability::read_validator(f, h, c, None, &mut Vec::new())).unwrap()
+        Faults::read(|f| super::ability::read_validator(f, h, c, &mut Vec::new())).unwrap()
     });
     let (mut b, owner, _) = edited_neighbours(|_| {});
     let target = b.enemies().next().unwrap().0;

@@ -130,6 +130,40 @@ impl Effects {
         self.delays.merge(t.delays);
     }
 
+    /// What `read` makes with the templates of all that is given, which are then those of the battle too.
+    fn gather<'a, T>(
+        &mut self,
+        (data, p): (&GameData, &PrefabData),
+        user: User<'_>,
+        requests: impl Iterator<Item = &'a buff::Request>,
+        records: impl Iterator<Item = serde_json::Value>,
+        bb: &'a Blackboard,
+        read: impl FnOnce(&mut Templates<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let boards = std::iter::once(bb);
+        let raw = collect::templates(user.log, data, requests, p, records, boards)?;
+        let tables = (&data.buffs, &data.breaks);
+        let mut t = Templates::new(NODES, &raw.templates, tables, (&data.root, p));
+        let made = read(&mut t)
+            .inspect_err(|_| raw.inventory(user.log, (data, p), user.file, std::iter::empty()))?;
+        self.include(t);
+        Ok(made)
+    }
+
+    /// Reports what the `record` of a refused part needs and nothing has.
+    pub(crate) fn inventory(
+        (data, p): (&GameData, &PrefabData),
+        log: &Log,
+        file: &std::path::Path,
+        record: &serde_json::Value,
+    ) {
+        let records = std::iter::once(record.clone());
+        let none = std::iter::empty();
+        if let Ok(raw) = collect::templates(log, data, none, p, records, std::iter::empty()) {
+            raw.inventory(log, (data, p), file, std::iter::empty());
+        }
+    }
+
     pub(super) fn terrain(
         &mut self,
         data: &GameData,
@@ -138,25 +172,24 @@ impl Effects {
         g: &super::prefab::tile::Grants,
         bb: &Blackboard,
     ) -> Result<Arc<Terrain>> {
-        let raw = collect::templates(
-            user.log,
-            data,
+        let groups = self.gather(
+            (data, p),
+            user,
             g.groups.iter().flatten(),
-            p,
             std::iter::empty(),
-            std::iter::once(bb),
+            bb,
+            |t| {
+                every(g.groups.iter().map(|requests| {
+                    every(requests.iter().map(|request| {
+                        let grant = t.buffs.resolve(user, request)?;
+                        if let Some(name) = t.buff_template(&grant, user) {
+                            t.read(&[(name, Subject { own: false })], &grant.join(bb), user)?;
+                        }
+                        Ok(grant)
+                    }))
+                }))
+            },
         )?;
-        let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
-        let groups = every(g.groups.iter().map(|requests| {
-            every(requests.iter().map(|request| {
-                let grant = t.buffs.resolve(user, request)?;
-                if let Some(name) = t.buff_template(&grant, user) {
-                    t.read(&[(name, Subject { own: false })], &grant.join(bb), user)?;
-                }
-                Ok(grant)
-            }))
-        }))?;
-        self.include(t);
         Ok(Arc::new(Terrain {
             options: g.options.clone(),
             side: g.side,
@@ -321,19 +354,12 @@ impl Effects {
             file: f.file,
             path: &f.path,
         };
-        let raw = collect::templates(
-            f.log,
-            data,
-            std::iter::empty(),
-            p,
-            // EnvActionToUnit.GatherActionNodes 27FFFC0 → CreateNoSourceBuff.GatherBuffs 31C51A8.
-            std::iter::once(f.value.clone()),
-            std::iter::once(bb),
-        )?;
-        let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
-        let actions = t.ability_actions(f.clone(), bb, user)?;
-        self.include(t);
-        Ok(actions)
+        // EnvActionToUnit.GatherActionNodes 27FFFC0 → CreateNoSourceBuff.GatherBuffs 31C51A8.
+        let nodes = std::iter::once(f.value.clone());
+        let none = std::iter::empty();
+        self.gather((data, p), user, none, nodes, bb, |t| {
+            t.ability_actions(f.clone(), bb, user)
+        })
     }
     pub(crate) fn projectiles(
         &mut self,
@@ -343,20 +369,10 @@ impl Effects {
         bb: &Blackboard,
         keys: &[&str],
     ) -> Result<()> {
-        let raw = collect::templates(
-            user.log,
-            data,
-            std::iter::empty(),
-            p,
-            keys.iter().map(|&key| key.into()),
-            std::iter::once(bb),
-        )?;
-        let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
-        for &key in keys {
-            t.projectile(key, bb, user)?;
-        }
-        self.include(t);
-        Ok(())
+        let (none, names) = (std::iter::empty(), keys.iter().map(|&key| key.into()));
+        self.gather((data, p), user, none, names, bb, |t| {
+            keys.iter().try_for_each(|key| t.projectile(key, bb, user))
+        })
     }
     pub(crate) fn compile(
         &mut self,
@@ -367,25 +383,17 @@ impl Effects {
         requests: &[buff::Request],
         o: &Object<'_>,
     ) -> Result<Vec<Arc<BuffData>>> {
-        let raw = collect::templates(
-            user.log,
-            data,
-            requests.iter(),
-            p,
-            std::iter::empty(),
-            std::iter::once(bb),
-        )?;
-        let mut t = Templates::new(NODES, &raw, (&data.buffs, &data.breaks), (&data.root, p));
-        let buffs = every(requests.iter().map(|request| {
-            let grant = t.buffs.resolve(user, request)?;
-            let joined = grant.join(bb);
-            o.judge(|f| buff::check(f, &grant, &joined))?;
-            if let Some(name) = t.buff_template(&grant, user) {
-                t.read(&[(name, Subject { own: false })], &joined, user)?;
-            }
-            Ok(grant)
-        }))?;
-        self.include(t);
-        Ok(buffs)
+        let none = std::iter::empty();
+        self.gather((data, p), user, requests.iter(), none, bb, |t| {
+            every(requests.iter().map(|request| {
+                let grant = t.buffs.resolve(user, request)?;
+                let joined = grant.join(bb);
+                o.judge(|f| buff::check(f, &grant, &joined))?;
+                if let Some(name) = t.buff_template(&grant, user) {
+                    t.read(&[(name, Subject { own: false })], &joined, user)?;
+                }
+                Ok(grant)
+            }))
+        })
     }
 }

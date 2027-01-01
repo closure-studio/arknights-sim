@@ -404,7 +404,8 @@ impl Shipped {
             let boards = std::iter::once(board);
             let raw = collect::templates(log, data, requests.iter(), prefabs, launchers, boards)?;
             let tables = (&data.buffs, &data.breaks);
-            let mut templates = Templates::new(NODES, &raw, tables, (&data.root, prefabs));
+            let mut templates =
+                Templates::new(NODES, &raw.templates, tables, (&data.root, prefabs));
             let file = Path::new("shipped");
             let user = User {
                 log,
@@ -2092,9 +2093,8 @@ pub(crate) fn character_filter(changes: &[(&str, Value)]) -> crate::engine::Vali
     Shipped::sample("enemy/enemy_10028_vtswd", changes, |_, _, h| {
         let id = -2194919829962096393_i64;
         let c = &h.components[&h.ids[&id]];
-        validator = Some(
-            Faults::read(|f| ability::read_validator(f, h, c, None, &mut Vec::new())).unwrap(),
-        );
+        validator =
+            Some(Faults::read(|f| ability::read_validator(f, h, c, &mut Vec::new())).unwrap());
     });
     validator.unwrap()
 }
@@ -2664,7 +2664,7 @@ fn the_templates_of_a_projectile_are_collected_along_the_way_to_it() {
         let boards = std::iter::once(board);
         let found =
             Log::load(|log| collect::templates(log, data, requests, prefabs, launchers, boards));
-        found.unwrap().contains_key("amgoat_s_2")
+        found.unwrap().templates.contains_key("amgoat_s_2")
     };
     assert!(found(&own, &board));
     assert!(!found(&own, &Blackboard::default()));

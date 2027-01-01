@@ -8,7 +8,7 @@ use crate::engine::{
 use crate::entity::{AbilityEvent, AbilityRef, FLAGS};
 use crate::math::{EPS, Vec2};
 use crate::parts::sorts;
-use crate::read::Rule::Scope;
+use crate::read::Rule::{Abilities, Scope};
 use crate::read::{Fields, Result};
 use crate::sort::legacy_sort;
 use std::cmp::Ordering;
@@ -74,7 +74,8 @@ impl Advanced {
             Ok(sort)
         } else {
             f.whole("_postFilter").and_then(|number| {
-                sorts(number.into()).ok_or_else(|| f.reject("_postFilter", Scope("not registered")))
+                sorts(number.into())
+                    .ok_or_else(|| f.reject("_postFilter", Abilities("not registered")))
             })
         };
         let taunt_last = f.truth("_sortByTauntAtLast");
@@ -1651,7 +1652,7 @@ fn preference(f: &mut dyn Fields) -> Result<Preference> {
     let (_, read) = crate::parts::registry::SECONDARY
         .iter()
         .find(|row| row.0 == number)
-        .ok_or_else(|| f.reject("_secondaryFilter", Scope("not registered")))?;
+        .ok_or_else(|| f.reject("_secondaryFilter", Abilities("not registered")))?;
     let mut preference = read(
         f.word("_filterTag")?.unwrap_or_default(),
         f.word("_buffKey")?.unwrap_or_default(),

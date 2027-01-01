@@ -299,17 +299,51 @@ impl Log {
 
     /// Reports what a check found in a record, now that `path` names who uses it.
     pub fn broken(&self, file: &Path, path: &str, broken: &[Broken]) -> Reported {
-        self.report_all(broken.iter().map(|(field, rule)| {
+        self.report_all(broken.iter().map(|(field, fault)| {
             let (file, path) = (file.into(), format!("{path}{field}"));
-            match *rule {
-                Some(rule) => Failure::Refused { file, path, rule },
-                None => Failure::Unread { file, path },
+            match fault {
+                Fault::Rule(rule) => Failure::Refused {
+                    file,
+                    path,
+                    rule: *rule,
+                },
+                Fault::Unread => Failure::Unread { file, path },
+                Fault::Unregistered(class) => Failure::Unregistered {
+                    file,
+                    path: path.trim_end_matches(['.', ' ']).into(),
+                    class: class.clone(),
+                },
             }
         }))
     }
 
     pub fn shape(&self, file: &Path, path: String, expected: &'static str) -> Reported {
         self.report(shape(file, path, expected))
+    }
+
+    pub fn failed(&self) -> bool {
+        !self.0.borrow().1.is_empty()
+    }
+
+    /// Reports the classes and events in `found` that nothing has, but for those that a failure so far or one of
+    /// `allowed` tells.
+    pub fn report_missing<'a>(
+        &self,
+        found: &LoadError,
+        allowed: impl Iterator<Item = &'a Failure>,
+    ) {
+        let missing = |failure: &Failure| match failure {
+            Failure::Unregistered { class, .. } => Some(class.clone()),
+            Failure::Unwired { event, .. } => Some(event.clone()),
+            _ => None,
+        };
+        let mut known: BTreeSet<_> = allowed.filter_map(missing).collect();
+        known.extend(self.0.borrow().1.iter().filter_map(missing));
+        for failure in found.failures() {
+            if missing(failure).is_some_and(|name| known.insert(name)) {
+                self.report(failure.clone());
+            }
+        }
     }
 
     /// The failures so far.
@@ -352,8 +386,18 @@ pub(crate) fn every<T>(values: impl Iterator<Item = Result<T>>) -> Result<Vec<T>
 /// Makes the rule of one task out of its text.
 pub(crate) type Topic = fn(&'static str) -> Rule;
 
-/// A field below a stored record, and the rule that it breaks, or none if nobody reads it.
-pub(crate) type Broken = (String, Option<Rule>);
+/// What is wrong with a field of a stored record.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Fault {
+    Rule(Rule),
+    /// Nobody reads it.
+    Unread,
+    /// No table of parts has this class.
+    Unregistered(String),
+}
+
+/// A field below a stored record, and its fault.
+pub(crate) type Broken = (String, Fault);
 
 /// The [`Log`] of a check whose user is not known yet: what it finds is below `path` in the record.
 pub(crate) struct Faults<'a> {
@@ -386,16 +430,21 @@ impl Faults<'_> {
     }
 
     pub fn reject(&self, field: &str, rule: Rule) -> Reported {
-        self.add(field, Some(rule))
+        self.add(field, Fault::Rule(rule))
+    }
+
+    /// Refuses a class that no table of parts has.
+    pub fn unregistered(&self, class: &str) -> Reported {
+        self.add("", Fault::Unregistered(class.into()))
     }
 
     /// Reports a field that nobody has read.
     pub fn unread(&self, field: &str) -> Reported {
-        self.add(field, None)
+        self.add(field, Fault::Unread)
     }
 
-    fn add(&self, field: &str, rule: Option<Rule>) -> Reported {
-        let broken = (format!("{}{field}", self.path), rule);
+    fn add(&self, field: &str, fault: Fault) -> Reported {
+        let broken = (format!("{}{field}", self.path), fault);
         let mut list = self.list.borrow_mut();
         if !list.contains(&broken) {
             list.push(broken);
@@ -412,8 +461,8 @@ impl Faults<'_> {
 
     /// Takes over at least one that another check found.
     pub fn reject_all(&self, broken: &[Broken]) -> Reported {
-        for (field, rule) in broken {
-            self.add(field, *rule);
+        for (field, fault) in broken {
+            self.add(field, fault.clone());
         }
         Reported(())
     }

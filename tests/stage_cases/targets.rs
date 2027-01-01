@@ -501,7 +501,9 @@ fn an_attack_with_a_selector_of_its_own_and_a_common_ability_are_refused_by_thei
         let error = popukar(&prefabs).unwrap_err();
         let expected = if path == common("templateKey") {
             format!("{POPUKAR}._commonAbilities template other: require a template of this name")
-        } else if field.ends_with("_postFilter") || field.ends_with("PassiveBuffAbility") {
+        } else if let Some(place) = field.strip_suffix(".PassiveBuffAbility") {
+            format!("{POPUKAR}.{place}: no part is registered for PassiveBuffAbility")
+        } else if field.ends_with("_postFilter") {
             format!("{POPUKAR}.{field}: not registered")
         } else {
             format!("{POPUKAR}.{field}: require")

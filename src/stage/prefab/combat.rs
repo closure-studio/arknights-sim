@@ -910,7 +910,7 @@ impl FighterData {
                 // 26A7C84–26A7EBC: no clip clock or events; 26A781C–26A7AB0 use fixed transforms.
                 if selected.is_some()
                     && baked.is_none()
-                    && !own_animator(&h).is_some_and(|c| c.name == "Torappu.Battle.EmptyAnimator")
+                    && own_animator(&h).is_none_or(|c| c.name != "Torappu.Battle.EmptyAnimator")
                 {
                     return Err(p.reject(
                         log,

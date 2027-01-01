@@ -868,7 +868,7 @@ fn unsupported_filter_settings_name_the_shipped_field() {
             let component = &h.components[&h.ids[&path]];
             let errors = Faults::read(|f| {
                 if component.name.ends_with("Validator") {
-                    super::super::ability::read_validator(f, h, component, None, &mut Vec::new())?;
+                    super::super::ability::read_validator(f, h, component, &mut Vec::new())?;
                 } else {
                     super::super::selector(
                         f,

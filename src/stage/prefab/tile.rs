@@ -208,7 +208,7 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
                 c.data.close(part);
                 continue;
             }
-            return Err(own.reject(c.name, Levels("require a registered tile behaviour")));
+            return Err(own.unregistered(c.name));
         }
         base.data.flags(own, Levels, &[("_mapLayer", 0)]);
         let inject = Raw(own, &base.data).truth("_injectEnvDmgFlagToBlackboard")?;

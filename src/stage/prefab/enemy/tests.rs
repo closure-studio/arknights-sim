@@ -314,7 +314,10 @@ fn dufrbl_import_metadata_does_not_admit_an_unknown_script() {
     unknown[2][0] = import[2][0].clone();
     *import = unknown;
     let error = within(rows, read).err().unwrap().to_string();
-    assert!(error.contains("no reader of this component"), "{error}");
+    assert!(
+        error.contains("no part is registered for Torappu.Battle.Act47SideBattleManager"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -357,7 +360,10 @@ fn what_no_table_has_is_refused_at_the_root_too() {
             r.push(script);
         });
         let why = why.err().unwrap().to_string();
-        assert!(why.contains("no reader of this component"), "{node}: {why}");
+        assert!(
+            why.contains(&format!("no part is registered for {class}")),
+            "{node}: {why}"
+        );
     }
 }
 

@@ -61,13 +61,7 @@ fn pick(b: &mut BattleController, s: &SelectorRef, ids: &[InstanceId]) -> Vec<In
 fn validator(key: &str, path: i64) -> Validator {
     Shipped::sample(key, &[], |_, _, h| {
         Faults::read(|f| {
-            super::ability::read_validator(
-                f,
-                h,
-                &h.components[&h.ids[&path]],
-                None,
-                &mut Vec::new(),
-            )
+            super::ability::read_validator(f, h, &h.components[&h.ids[&path]], &mut Vec::new())
         })
         .unwrap()
     })
@@ -673,7 +667,7 @@ fn w3_invalid_parameters_name_the_shipped_field() {
             let component = &h.components[&h.ids[&path]];
             let errors = Faults::read(|f| {
                 if component.name.ends_with("Validator") {
-                    super::ability::read_validator(f, h, component, None, &mut Vec::new())?;
+                    super::ability::read_validator(f, h, component, &mut Vec::new())?;
                 } else {
                     super::selector(f, h, Some(path), component.name.ends_with("TileSelector"))?;
                 }
@@ -1013,7 +1007,7 @@ fn b2_closur_takes_the_enemies_that_her_friends_block() {
     let v = validator(key, -3989557548788298222);
     let without = Shipped::sample(key, &[("_excludeKey", json!(1))], |_, _, h| {
         let c = &h.components[&h.ids[&-3989557548788298222]];
-        Faults::read(|f| super::ability::read_validator(f, h, c, None, &mut Vec::new())).unwrap()
+        Faults::read(|f| super::ability::read_validator(f, h, c, &mut Vec::new())).unwrap()
     });
     let (mut b, owner, friend) = edited_neighbours(|_| {});
     let id = enemy(&b);

@@ -119,7 +119,7 @@ fn exported_deck_talents_and_link_queries() {
                 } else if find(VALIDATORS, name).is_some() {
                     Ok(format!(
                         "{:?}",
-                        ability::read_validator(f, h, c, None, &mut Vec::new())?.class
+                        ability::read_validator(f, h, c, &mut Vec::new())?.class
                     ))
                 } else {
                     Ok(format!("{:?}", search::range(f, h, c.owner)?.1.class))

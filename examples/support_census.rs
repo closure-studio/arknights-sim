@@ -1,9 +1,14 @@
-//! What loads and what does not, with every reason: each stage row, each enemy prefab and each operator.
+//! What loads and what does not, with every reason: each stage row, each enemy prefab and each operator, or
+//! instead each recording of a directory.
+#[allow(dead_code)] // `batch` is for the other examples.
+mod trace_files;
+
 use arknights_sim::each;
 use arknights_sim::stage::{
     AssetKind, Failure, GameData, Input, LoadError, Member, Module, PrefabData, ReferenceProblem,
     Run, Stage,
 };
+use arknights_sim::trace::{self, Header};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -48,6 +53,23 @@ impl Census {
     }
 }
 
+impl Census {
+    /// Each reason with the number of its entries and of those that have no other, the most first.
+    fn shared(&self) -> Vec<(&str, usize, usize)> {
+        let mut causes: BTreeMap<&str, usize> = BTreeMap::new();
+        for entry in self.reasons.values().flat_map(|(_, entries)| entries) {
+            *causes.entry(entry).or_default() += 1;
+        }
+        let rows = self.reasons.iter().map(|(reason, (_, entries))| {
+            let alone = entries.iter().filter(|own| causes[own.as_str()] == 1);
+            (reason.as_str(), entries.len(), alone.count())
+        });
+        let mut rows: Vec<_> = rows.collect();
+        rows.sort_by_key(|&(_, all, alone)| std::cmp::Reverse((all, alone)));
+        rows
+    }
+}
+
 /// The last member that a path names, without the ID of an object.
 fn field(path: &str) -> &str {
     let field = path.rsplit('.').next().unwrap_or(path);
@@ -78,6 +100,32 @@ fn table(root: &Path, name: &str) -> Result<Value, Box<dyn Error>> {
     let file = root.join(name);
     let text = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(serde_json::from_slice(&text)?)
+}
+
+/// Each recording in `dir`, then by reason how many it keeps from loading and how many of these nothing else does.
+fn recordings(data: &GameData, prefabs: &PrefabData, dir: &Path) -> Result<(), Box<dyn Error>> {
+    let (paths, errors) = trace_files::files(dir);
+    if errors != 0 || paths.is_empty() {
+        return Err(format!("{}: require a directory of recordings", dir.display()).into());
+    }
+    let paths: Vec<_> = paths.into_iter().collect();
+    let results = each(&paths, |path| {
+        let header = Header::open(&dir.join(path)).map_err(|e| e.to_string())?;
+        Ok::<_, String>(trace::load(&header, data, prefabs).map(|_| ()))
+    });
+    let mut census = Census::default();
+    for (path, result) in paths.iter().zip(results) {
+        let name = path.display().to_string();
+        let result = result.map_err(|e| format!("{name}: {e}"))?;
+        census.add("recording", &name, name.clone(), result);
+    }
+    let (loaded, all) = census.counts["recording"];
+    println!("\nrecording: {loaded} of {all} load");
+    println!("\nreasons (recordings, recordings with no other reason)");
+    for (reason, all, alone) in census.shared() {
+        println!("{all} {alone} {reason}");
+    }
+    Ok(())
 }
 
 /// The phase and level that something takes.
@@ -173,12 +221,21 @@ fn builds(character: &str, row: &Value, modules: &[Fitted]) -> Option<Vec<Member
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [root, dir] = args.as_slice() else {
-        return Err("usage: support_census <data root> <prefab data dir>".into());
+    let (root, dir, replays) = match args.as_slice() {
+        [root, dir] => (root, dir, None),
+        [root, dir, replays] => (root, dir, Some(replays)),
+        _ => {
+            return Err(
+                "usage: support_census <data root> <prefab data dir> [recordings dir]".into(),
+            );
+        }
     };
     let root = Path::new(root);
     let data = GameData::open(root)?;
     let prefabs = PrefabData::open(Path::new(dir))?;
+    if let Some(replays) = replays {
+        return recordings(&data, &prefabs, Path::new(replays));
+    }
     let mut census = Census::default();
     let rows = table(root, "excel/stage_table.json")?;
     let ids: Vec<_> = data.stage_ids().collect();
@@ -290,6 +347,20 @@ fn main() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_reason_counts_the_entries_that_it_alone_refuses() {
+        let entries = |names: &[&str]| (1, names.iter().map(|own| own.to_string()).collect());
+        let census = Census {
+            reasons: [
+                ("x".to_owned(), entries(&["a", "b"])),
+                ("y".to_owned(), entries(&["b"])),
+            ]
+            .into(),
+            ..Census::default()
+        };
+        assert_eq!(census.shared(), [("x", 2, 1), ("y", 1, 0)]);
+    }
 
     fn at(phase: i32, level: i32) -> Value {
         json!({ "unlockCond": { "phase": phase, "level": level } })
