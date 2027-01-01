@@ -65,7 +65,10 @@ done
 
 ```sh
 cargo run --release --locked --offline --example support_census -- data prefab_data
+cargo run --release --locked --offline --example support_census -- data prefab_data tests/references
 ```
+
+第二条只普查一个目录的录像：每局的全部原因，然后按原因列出影响的局数和只差这一项的局数。加载失败时，除了读取器遇到的错误，还会单独试读收集到的每个 Buff 模板和弹道，报出没有登记的节点、组件和没有接通的事件（[Collected::inventory](../src/stage/collect.rs)）。这样补报的项（位置以 `template`、`projectile`、`record` 或 `inventory` 开头）是可能用到的，不一定都挡住加载；未登记部件里面的参数问题仍要等部件实现后才看得到。
 
 | 范围 | 结果与依据 |
 |---|---|

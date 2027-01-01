@@ -113,8 +113,7 @@ fn read(
     let own = root.find(|c| c.owner == 0 && c.data.declares("_actionController"));
     let own = own.ok_or_else(|| f.reject("class", Data("require a Projectile on the root")))?;
     let name = short(own.name);
-    let (name, class) =
-        named(PROJECTILES, name).ok_or_else(|| f.reject(name, Projectiles("not registered")))?;
+    let (name, class) = named(PROJECTILES, name).ok_or_else(|| f.unregistered(name))?;
     let path = f.below(&format!("{name}."));
     let children = own
         .data
@@ -181,8 +180,7 @@ fn read(
         }
         let Some((part_name, part)) = part(c) else {
             if !read_elsewhere(c.name) {
-                let rule = Projectiles("not registered");
-                broken = Some(f.reject(short(c.name), rule));
+                broken = Some(f.unregistered(short(c.name)));
             }
             continue;
         };
@@ -726,7 +724,7 @@ impl ShotRow for Row<'_, '_, '_> {
         read.transpose()
     }
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
-        validator(self.f, self.h, &self.c.data, name, self.by.user)
+        validator(self.f, self.h, &self.c.data, name)
     }
     fn buffs(&mut self, field: &'static str) -> Checked<crate::engine::ability::BuffList> {
         let rows = talent::buffs(self.f, self.c, field, talent::anywhere)?;

@@ -94,13 +94,7 @@ fn pick(b: &mut BattleController, s: &SelectorRef, ids: &[InstanceId]) -> Vec<In
 fn validator(key: &str, path: i64) -> Validator {
     Shipped::sample(key, &[], |_, _, h| {
         Faults::read(|f| {
-            super::ability::read_validator(
-                f,
-                h,
-                &h.components[&h.ids[&path]],
-                None,
-                &mut Vec::new(),
-            )
+            super::ability::read_validator(f, h, &h.components[&h.ids[&path]], &mut Vec::new())
         })
         .unwrap()
     })

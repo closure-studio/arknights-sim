@@ -254,7 +254,7 @@ pub(super) fn faces(
         }
         "CharacterAnimator" => &["_front", "_back"],
         "ThreeFaceAnimator" => &["_front", "_back", "_down"],
-        _ => return Err(f.reject("_animator", Abilities("no reader of this animator"))),
+        _ => return Err(f.below("_animator").unregistered(short(c.name))),
     };
     every(sides.iter().map(|side| {
         let own = c

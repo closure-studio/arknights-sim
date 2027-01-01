@@ -261,8 +261,8 @@ fn shipped_skill_components_and_nodes() {
                 row.loaded += 1;
             }
             Err(faults) => {
-                for (field, rule) in &faults {
-                    if rule.is_none() {
+                for (field, fault) in &faults {
+                    if *fault == crate::read::Fault::Unread {
                         missed.insert(format!("{name}.{field}"));
                     }
                 }

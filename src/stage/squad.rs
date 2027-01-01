@@ -817,7 +817,7 @@ pub(super) fn fighters(
         prefabs,
         templates: Templates::new(
             NODES,
-            &raw,
+            &raw.templates,
             (&data.buffs, &data.breaks),
             (&data.root, prefabs),
         ),
@@ -913,40 +913,53 @@ pub(super) fn fighters(
         {
             continue;
         }
-        let conversion = super::parameters::Conversion {
-            token: true,
-            ..Default::default()
+        let mut read = || {
+            let conversion = super::parameters::Conversion {
+                token: true,
+                ..Default::default()
+            };
+            let row = data.members.convert(log, &m, &origin, conversion)?;
+            if row.id != m.character || !matches!(row.profession, "TRAP" | "TOKEN") {
+                return Err(log.refuse(&origin, "_tokenToSpawn", Data("require a token or trap")));
+            }
+            let raw = collect::templates(
+                log,
+                data,
+                std::iter::empty(),
+                prefabs,
+                prefabs
+                    .launchers(log, &m.character, &row.parameters, &row.prefabs)
+                    .map(|record| prefabs.named(record)),
+                row.parameters.boards(),
+            )?;
+            let mut nested = Loader {
+                templates: Templates::new(
+                    NODES,
+                    &raw.templates,
+                    (&data.buffs, &data.breaks),
+                    (&data.root, prefabs),
+                ),
+                file: &origin,
+                ..loader
+            };
+            let token = nested.character(&m, row).inspect_err(|_| {
+                raw.inventory(log, (data, prefabs), &origin, std::iter::empty())
+            })?;
+            if !token.is_token() {
+                return Err(log.refuse(&origin, "_tokenToSpawn", Data("require a token prefab")));
+            }
+            loader.templates.merge(nested.templates);
+            Ok(token)
         };
-        let row = data.members.convert(log, &m, &origin, conversion)?;
-        if row.id != m.character || !matches!(row.profession, "TRAP" | "TOKEN") {
-            return Err(log.refuse(&origin, "_tokenToSpawn", Data("require a token or trap")));
-        }
-        let raw = collect::templates(
-            log,
-            data,
-            std::iter::empty(),
-            prefabs,
-            prefabs
-                .launchers(log, &m.character, &row.parameters, &row.prefabs)
-                .map(|record| prefabs.named(record)),
-            row.parameters.boards(),
-        )?;
-        let mut nested = Loader {
-            templates: Templates::new(
-                NODES,
-                &raw,
-                (&data.buffs, &data.breaks),
-                (&data.root, prefabs),
-            ),
-            file: &origin,
-            ..loader
-        };
-        let token = nested.character(&m, row)?;
-        if !token.is_token() {
-            return Err(log.refuse(&origin, "_tokenToSpawn", Data("require a token prefab")));
-        }
-        squad.push(Ok(token));
-        loader.templates.merge(nested.templates);
+        squad.push(read());
+    }
+    if log.failed() {
+        let combats = squad.iter().flatten().map(|own| &own.combat);
+        let combats = combats.chain(enemies.iter().flatten().map(|own| &own.combat));
+        let modes = combats.flat_map(|own| &own.modes);
+        let allowed = modes.filter_map(|mode| mode.refusal.as_ref());
+        let allowed = allowed.flat_map(|refusal| refusal.0.failures());
+        raw.inventory(log, (data, prefabs), file, allowed);
     }
     let Templates {
         delays,

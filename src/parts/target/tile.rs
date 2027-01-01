@@ -10,7 +10,7 @@ use crate::engine::{
 };
 use crate::parts::node::angel2::DeployPoint;
 use crate::parts::tile_filters;
-use crate::read::Rule::{Levels, Scope};
+use crate::read::Rule::{Abilities, Levels, Scope};
 use crate::read::{Fields, Result, Unused};
 use crate::sort::legacy_sort;
 use crate::stage::{GridPosition, Tile};
@@ -1165,7 +1165,7 @@ fn read_tiles(
         Ok(tile_filters(0).expect("ALL"))
     } else {
         f.whole("_filterType").and_then(|number| {
-            tile_filters(number).ok_or_else(|| f.reject("_filterType", Scope("not registered")))
+            tile_filters(number).ok_or_else(|| f.reject("_filterType", Abilities("not registered")))
         })
     };
     let blacklist = f.truth("_ignoreBlackList");
