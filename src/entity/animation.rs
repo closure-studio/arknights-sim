@@ -172,7 +172,19 @@ impl Clips {
             return Some(key);
         };
         let pairs = unit.animation_pairs.get(&h.path).unwrap_or(&h.pairs);
-        let target = h.replace(key, pairs)?;
+        if unit
+            .animation_excluded
+            .get(&h.path)
+            .unwrap_or(&h.excluded)
+            .iter()
+            .any(|k| k == key)
+        {
+            return None;
+        }
+        let target = pairs
+            .iter()
+            .find(|p| p[0] == key)
+            .map_or(key, |p| p[1].as_str());
         // 26B0824: only playback checks the current raw name against the replaced key.
         if target.is_empty()
             || h.when.is_none()

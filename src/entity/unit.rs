@@ -232,6 +232,7 @@ pub(crate) struct Kept {
     pub moved: BTreeMap<MountKind, Arc<str>>,
     pub mesh_direction: Option<u8>,
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub animation_excluded: BTreeMap<i64, Vec<String>>,
     pub skins: Vec<Arc<str>>,
     pub parts: Vec<AbilityRef>,
     /// Its raw data, which only the next Init replaces (27BCBF4): the constructor leaves zeros (26FBD38), and no
@@ -329,6 +330,7 @@ pub(crate) struct Unit {
     pub mesh_direction: Option<u8>,
     /// 26B3108 builds the hooker's list at Awake, not on reuse.
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub animation_excluded: BTreeMap<i64, Vec<String>>,
     pub skins: Vec<Arc<str>>,
     pub buffs: Buffs,
     pub sp_showed_buff: Option<BuffId>,
@@ -428,6 +430,7 @@ impl Unit {
             moved: self.moved.clone(),
             mesh_direction: self.mesh_direction,
             animation_pairs: self.animation_pairs.clone(),
+            animation_excluded: self.animation_excluded.clone(),
             skins,
             parts: self.parts.clone(),
             attributes: self.attributes.raw,
@@ -704,6 +707,7 @@ impl Unit {
             moved: kept.moved,
             mesh_direction: kept.mesh_direction,
             animation_pairs: kept.animation_pairs,
+            animation_excluded: kept.animation_excluded,
             skins: if kept.skins.is_empty() {
                 combat
                     .clips

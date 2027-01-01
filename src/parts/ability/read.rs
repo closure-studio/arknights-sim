@@ -3203,8 +3203,11 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
         group.each("effects", &mut |hit| {
             let direction = hit.whole("_directionType")?;
             let keys = hit.words("_effects")?;
-            if keys.is_empty() {
-                return Err(hit.reject("_effects", Abilities("require a named effect option")));
+            if direction != 0 && !(direction == 3 && keys.len() == 4) {
+                return Err(hit.reject(
+                    "_directionType",
+                    Abilities("require faceLOrR or four face directions"),
+                ));
             }
             hit.ignore(
                 Unused::Battle,
@@ -3233,9 +3236,10 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
         times.push(entry.whole("times")?);
         Ok(())
     })?;
-    let (random, timed) = (
+    let (random, timed, loop_hit) = (
         r.truth("_useRandomHitEffect")?,
         r.truth("_useTimesBasedHitEffect")?,
+        r.truth("_useLoopHitEffect")?,
     );
     r.check(
         !(random && timed && !times.is_empty()),
@@ -3243,7 +3247,8 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
         Abilities("require no random hit effects beside those by times"),
     );
     Ok(Arc::new(emitters::MultiHit {
-        random: if random { groups.len() as i32 } else { 0 },
+        random,
+        loop_hit,
         groups,
     }))
 }
