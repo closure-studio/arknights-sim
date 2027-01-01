@@ -320,6 +320,7 @@ talents! {
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
+    ("BuffBlackboardStateHudPluginTalent", talent::makoto_hud), // 2A92340/2A92440: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     ("CommonUICardPluginTalent", talent::card_hud),
     ("Svash2Skchr3CardIconPluginTalent", talent::card_icon_swap_hud),
@@ -1059,6 +1060,7 @@ nodes! {
     ("IfConditions", super::node::flow::if_conditions),
     ("ForEachTargetInRange", super::node::flow::for_each_target),
     ("IfElse", if_else),
+    ("IfContainsTargetsInAttackRange", super::node::flow::if_contains_targets_in_attack_range),
     ("Loop", super::node::flow::repeat),
     ("IfNot", if_not),
     ("IfTarget", if_target),
@@ -1209,6 +1211,7 @@ nodes! {
     ("TriggerHostsBuffsByKeys", super::node::change::trigger_host_buffs),
     ("TriggerBuff", palsy::trigger_buff),
     ("PalsyBuffAdd", palsy::add),
+    ("PalsyBuffMaxCntUpdate", palsy::max_cnt_update),
     ("TriggerPalsy", palsy::trigger),
     ("UpdatePalsyDecayInterval", palsy::decay),
     ("UpdateAbnormalResistanceModifier", set_resistance),

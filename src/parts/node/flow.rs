@@ -556,6 +556,57 @@ enum VerifySource {
     Side(BattleSide),
 }
 
+/// IfContainsTargetsInAttackRange 31B52F4.
+pub(in crate::parts) fn if_contains_targets_in_attack_range(
+    node: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
+    Ok(Box::new(ContainsTargetsInAttackRange {
+        source: target(node, "_sourceType")?,
+        options: options(node)?,
+    }))
+}
+
+#[derive(Debug)]
+struct ContainsTargetsInAttackRange {
+    source: ActionTargetType,
+    options: Arc<OptionsData>,
+}
+
+impl ActionNode for ContainsTargetsInAttackRange {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        _: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(source) = b.action_target(s, self.source) else {
+            return false;
+        };
+        let Some(range) = (if b.has_skill(source) {
+            b.skill(source).ranges.get(b.unit(source).mode, 4)
+        } else {
+            b.unit(source).modes[b.unit(source).mode]
+                .general_range
+                .id
+                .as_deref()
+        }) else {
+            return false;
+        };
+        let options = TargetOptions::bind(self.options.clone(), b, source);
+        let source_layer = b.unit(source).map_layer;
+        b.find_on_tiles(range, b.grid(source), b.unit(source).direction, &options)
+            .into_iter()
+            .any(|id| b.unit(id).map_layer == source_layer)
+    }
+}
+
 /// VertifyTarget 32F6DDC and VerifyTargetWithCertainSource 32F6BCC.
 #[derive(Debug)]
 struct VerifyTarget {
