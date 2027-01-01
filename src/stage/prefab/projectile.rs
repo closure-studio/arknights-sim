@@ -657,7 +657,7 @@ impl ShotRow for Row<'_, '_, '_> {
     }
     fn searches_on_body(&self) -> bool {
         let mut parts = self.h.components.values();
-        self.body != 0 && parts.any(|c| modes::is_selector(c.name) && self.on_body(c))
+        parts.any(|c| modes::is_selector(c.name) && self.on_body(c))
     }
     fn has_loose_body(&self) -> Checked<bool> {
         let mut found = false;
