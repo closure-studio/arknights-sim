@@ -188,7 +188,8 @@ pub(in crate::parts) struct HitEffect {
 }
 #[derive(Debug)]
 pub(in crate::parts) struct MultiHit {
-    pub random: i32,
+    pub random: bool,
+    pub loop_hit: bool,
     pub groups: Vec<Vec<HitEffect>>,
 }
 
@@ -278,10 +279,18 @@ pub(in crate::parts) fn in_mode(r: &mut Row<'_>) -> Result<Behaviour> {
 impl BehaviourClass for MultiHit {
     fn cast_on_target(&self, b: &mut B, a: &AbilityRef, _: usize, target: Option<InstanceId>) {
         let Some(target) = target else { return };
-        let group = if self.random > 0 {
-            b.random_imp().range_int(0, self.random) as usize
+        if self.groups.is_empty() {
+            return;
+        }
+        let group = if self.random {
+            b.random_imp().range_int(0, self.groups.len() as i32) as usize
         } else {
-            0
+            let spell = b.ability(a).cast.spells.max(0) as usize;
+            if self.loop_hit {
+                spell % self.groups.len()
+            } else {
+                spell.min(self.groups.len() - 1)
+            }
         };
         let owner = b.ability_owner(a);
         let face = usize::from(parse_direction(b.unit(owner).face_to, 0.));
@@ -289,7 +298,7 @@ impl BehaviourClass for MultiHit {
             let key = match hit.direction {
                 0 => hit.keys.first(),
                 3 => hit.keys.get(face),
-                _ => hit.keys.first(),
+                _ => None,
             };
             if let Some(key) = key {
                 play(b, key, owner, Some(target), false);

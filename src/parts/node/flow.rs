@@ -589,14 +589,7 @@ impl ActionNode for ContainsTargetsInAttackRange {
         let Some(source) = b.action_target(s, self.source) else {
             return false;
         };
-        let Some(range) = (if b.has_skill(source) {
-            b.skill(source).ranges.get(b.unit(source).mode, 4)
-        } else {
-            b.unit(source).modes[b.unit(source).mode]
-                .general_range
-                .id
-                .as_deref()
-        }) else {
+        let Some(range) = b.mode_range_id(source, b.unit(source).mode) else {
             return false;
         };
         let options = TargetOptions::bind(self.options.clone(), b, source);
