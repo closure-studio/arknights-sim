@@ -1239,8 +1239,7 @@ impl Run {
                         .clone()
                         .find(|d| d.placed.is_none() && !d.npc && d.member.card == op.card);
                     // 26DB694 numbers a device of the level when it places it, and that has no card to deploy.
-                    let numbered =
-                        (deck.card_counter + 1..1 << 28).contains(&(op.card & 0x0fff_ffff));
+                    let numbered = (deck.card_counter + 1..1 << 28).contains(&op.card);
                     let device = !matches!(command, Ok(Command::Spawn))
                         && numbered
                         && own.any(|d| d.placed.is_some());
