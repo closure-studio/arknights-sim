@@ -396,7 +396,7 @@ pub(in crate::parts) fn assign_all(
     Ok(Box::new(AssignAll {
         target: target(o, "_targetType")?,
         source: target(o, "_sourceType")?,
-        buff: o.word("_buffKey")?.unwrap_or_default().into(),
+        buff: o.word("_buffKey")?.unwrap_or_default(),
         filter_source: o.bool("_filterBuffSource")?,
         snapshot: o.bool("_writeToSnapshotBuffBlackboard")?,
         execute: o.bool("_writeToExecuteBlackboard")?,
@@ -466,7 +466,7 @@ pub(in crate::parts) fn create_uid(
     let buff = o.get("_buff")?.object()?;
     Ok(Box::new(CreateUid {
         source,
-        uid: o.word("_uidKey")?.unwrap_or_default().into(),
+        uid: o.word("_uidKey")?.unwrap_or_default(),
         string: o.bool("_getStrInsteadOfInt")?,
         enemy: o.bool("_getFromEnemy")?,
         data: super::buff::new_buff(o, buff, source, site)?,
