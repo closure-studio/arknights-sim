@@ -628,7 +628,10 @@ impl BattleController {
             };
             let index = if let Some(cause) = &edge.front {
                 let matches = edge.attack.is_none_or(|(path, targeted)| {
-                    let attack = unit.modes[unit.mode].attack.as_ref();
+                    let attack = unit.modes[unit.mode]
+                        .attack
+                        .as_ref()
+                        .or(unit.modes[unit.mode].combat.as_ref());
                     key == edge.to
                         && by.as_ref().is_some_and(|a| {
                             self.ability(a).path == path

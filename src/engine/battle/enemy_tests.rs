@@ -1370,6 +1370,10 @@ fn a_risen_tile_releases_blockees_and_raises_block_mode_changed() {
     assert_eq!(log.take(), "changed");
     assert_eq!(b.block_mode(spot), MotionMode::Fly);
     assert!(b.blocker(enemy).is_none());
+    log.take();
+    b.change_block_mode(spot, Some(MotionMode::Walk));
+    b.change_block_mode(spot, None);
+    assert_eq!(log.take(), "");
 }
 /// 2BA1CF0 with the prefab of enemy_10153_nsblon_2: a flier takes on a quarter of what its tile rises.
 #[test]

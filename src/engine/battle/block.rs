@@ -235,19 +235,8 @@ impl BattleController {
     pub fn change_block_mode(&mut self, id: InstanceId, mode: Option<MotionMode>) {
         let own = || self.running_block(id);
         let mode = mode.unwrap_or_else(own);
-        let changed = {
-            let block = &mut self.unit_mut(id).block;
-            let changed = block.mode != mode;
-            block.mode = mode;
-            if changed {
-                block.old_mode = mode;
-            }
-            changed
-        };
-        if changed {
-            self.clear_blockees(id);
-            self.raise(BuffEvent::OwnerBlockModeChanged, id, Layer::default());
-        }
+        self.unit_mut(id).block.mode = mode;
+        self.update_block_mode(id);
     }
     /// `_blockMode` of the operator `id`.
     fn running_block(&self, id: InstanceId) -> MotionMode {
