@@ -255,7 +255,10 @@ fn only_a_built_in_skin_has_known_effects() {
         "_toWriteKey",
     );
     let (base, _, _, mut s) = owner();
-    for skin in ["char_1045_svash2#1", "char_1045_svash2@sale#20"] {
+    for (skin, known) in [
+        ("char_1045_svash2#1", true),
+        ("char_1045_svash2@sale#20", false),
+    ] {
         let mut b = base.clone();
         let board = b.boards.insert(Blackboard::default());
         let effect = || V::String("svash2_skill_02_range_01".into());
@@ -263,7 +266,7 @@ fn only_a_built_in_skin_has_known_effects() {
         b.write(Some(&board), "skin_id", V::String(skin.into()));
         assert!(b.run_actions(&list, Some(&board), BUFF, &mut s));
         assert_eq!(b.board(Some(&board)).get("effect"), Some(&effect()));
-        assert!(b.game().unwrap().checked_result().is_ok());
+        assert_eq!(b.game().unwrap().checked_result().is_ok(), known);
     }
 }
 

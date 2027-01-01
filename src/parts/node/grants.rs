@@ -128,9 +128,13 @@ impl ActionNode for Override {
         let named = Self::named(self.key.as_deref(), bb);
         if let (Some(field), Some(named)) = (&self.skin, named) {
             let skin = bb.text(field).unwrap_or_default();
-            if let Some(hooked) = self.index.hooked(skin, named) {
-                key = hooked;
-            }
+            // 279F5DC, 27A8720: a skin without registered pairs keeps the key.
+            let Some(hooked) = self.index.hooked(skin, named) else {
+                let key = named.to_owned();
+                b.refuse_effect(key);
+                return false;
+            };
+            key = hooked;
         }
         let effect = (!key.is_empty()).then(|| (Arc::from(key), self.index.clone()));
         let copy = self.grant.data.join(bb);

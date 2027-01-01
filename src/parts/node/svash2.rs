@@ -201,7 +201,10 @@ impl ActionNode for EffectKey {
                 let key = key.to_owned();
                 b.write(board, &self.effect, Value::String(key));
             }
-            None => {}
+            None => {
+                let key = origin.to_owned();
+                b.refuse_effect(key);
+            }
         }
         true
     }
