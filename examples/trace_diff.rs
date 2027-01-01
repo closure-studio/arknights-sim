@@ -105,7 +105,7 @@ fn main() -> Result<ExitCode, Error> {
 fn independent_diff_reports_input_first_change_and_settlement() {
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
-    let path = Path::new("tests/references/40-p51-a.4.main_00-01.trace.gz");
+    let path = Path::new("tests/references/sql500-AJlSp4Gp-0078-skin100.trace.gz");
     let output = std::env::temp_dir().join(format!("trace-diff-{}.trace.gz", std::process::id()));
     let mut trace = Trace::open(path).unwrap();
     trace.header.seed ^= 1;
@@ -130,7 +130,7 @@ fn independent_diff_reports_input_first_change_and_settlement() {
         "input seed",
         "offset.y",
         "first for unit",
-        "Win F2377 -> Lose F2377",
+        "Win F5554 -> Lose F5554",
     ] {
         assert!(message.contains(part), "{message}");
     }

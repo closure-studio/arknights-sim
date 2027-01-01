@@ -115,7 +115,7 @@ fn main() -> Result<ExitCode, Error> {
 
 #[test]
 fn batch_recordings_are_complete_and_never_replaced() {
-    let input = Path::new("tests/references/40-p51-a.4.main_00-01.trace.gz");
+    let input = Path::new("tests/references/sql500-AJlSp4Gp-0078-skin100.trace.gz");
     let root = std::env::temp_dir().join(format!("stage-sim-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let relative = PathBuf::from("batch-0001/a.trace.gz");

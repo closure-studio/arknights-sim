@@ -15,28 +15,48 @@ use Phase::CoroutineSimulateTick as P7;
 
 const REFERENCES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/references");
 
-/// The smallest of them, for the tests that change one.
-const SMALLEST: &str = "40-p51-a.4.main_00-01.trace.gz";
+/// Those that match. One that starts to is added; none is ever taken out.
+const MATCHED: &str = include_str!("../baseline/references.txt");
+
+/// The smallest of those, for the tests that change one.
+const SMALLEST: &str = "sql500-AJlSp4Gp-0078-skin100.trace.gz";
 
 fn open(path: &Path) -> Trace {
     Trace::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 #[test]
-fn every_reference_matches_an_independent_simulation() {
+fn exactly_the_baseline_of_the_references_matches_an_independent_simulation() {
     let files: Vec<_> = fs::read_dir(REFERENCES)
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
-    assert_eq!(files.len(), 13);
-    arknights_sim::each(&files, |path| {
+    assert_eq!(files.len(), 99);
+    let verdicts = arknights_sim::each(&files, |path| {
         let reference = open(path);
-        let run = simulate(&reference.header, &MIRROR, &PREFABS, 100_000, true).unwrap();
-        assert!(run.result.unwrap().is_some(), "{}", path.display());
-        if let Some(diff) = compare(&reference.records, &run.trace.unwrap().records) {
-            panic!("{}: {diff}", path.display());
+        // The others do not load yet, refuse an action or differ: P7_FRAME_MATCH.md.
+        match simulate(&reference.header, &MIRROR, &PREFABS, 100_000, true) {
+            Err(e) => Err(format!("load: {e}")),
+            Ok(run) => match run.result {
+                Err(e) => Err(format!("refused: {e}")),
+                Ok(None) => Err("frame limit".into()),
+                Ok(Some(_)) => match compare(&reference.records, &run.trace.unwrap().records) {
+                    Some(diff) => Err(diff.to_string()),
+                    None => Ok(()),
+                },
+            },
         }
     });
+    let baseline: BTreeSet<_> = MATCHED.lines().collect();
+    let mut matched = BTreeSet::new();
+    for (path, verdict) in files.iter().zip(&verdicts) {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        match verdict {
+            Ok(()) => assert!(matched.insert(name)),
+            Err(why) => assert!(!baseline.contains(name), "{name}: {why}"),
+        }
+    }
+    assert_eq!(matched, baseline, "tests/baseline/references.txt");
 }
 
 #[test]
@@ -157,10 +177,10 @@ fn lethal_frame_still_reaches_late_update() {
 
 /// Those of the whole baseline are in `keys.rs`.
 #[test]
-fn every_enemy_of_the_references_is_admitted() {
+fn every_enemy_of_the_matched_references_is_admitted() {
     let mut replayed = BTreeSet::new();
-    for entry in fs::read_dir(REFERENCES).unwrap() {
-        let records = open(&entry.unwrap().path()).records.into_iter();
+    for name in MATCHED.lines() {
+        let records = open(&Path::new(REFERENCES).join(name)).records.into_iter();
         replayed.extend(records.filter_map(|r| match r.event {
             Event::Create { key, .. } => Some(key),
             _ => None,
@@ -171,7 +191,7 @@ fn every_enemy_of_the_references_is_admitted() {
             .admit_enemy(key)
             .unwrap_or_else(|e| panic!("{key}: {e}"));
     }
-    assert_eq!(replayed.len(), 34);
+    assert_eq!(replayed.len(), 36);
 }
 
 fn finish(battle: &mut BattleController, end: u32) {

@@ -28,7 +28,7 @@
 
 ## batch-0002 实测（2026-12-29）
 
-按 [README](../README.md#离线验证) 分两步运行，参考目录为 `../battle-recordings/batch-0002`。
+按 [README](../README.md#离线验证) 分两步运行，参考目录为 `../battle-recordings/batch-0002`（已于 2027-01-01 删除，以下为历史结果）。
 
 | 结果 | 场数 | 产物 |
 |---|---:|---|
