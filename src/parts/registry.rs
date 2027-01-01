@@ -700,6 +700,7 @@ nodes! {
     ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
     ("CheckTargetTokenOrHost", super::node::condition::linked),
     ("FilterModifierTargetType", super::node::condition::modifier_target),
+    ("AssignAllBlackboardFromAnotherBuff", super::node::dream::assign_all),
     ("ChangeCharBlockMode", super::node::unit::change_block_mode),
     ("CheckBlockMode", super::node::unit::block_mode),
     ("CheckMotionMode", super::node::condition::motion),
