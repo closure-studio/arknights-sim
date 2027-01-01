@@ -583,9 +583,6 @@ impl FighterData {
             // 3116A40–3116A98: ThreePartOneshotAnimation chooses by its own _faceToTarget.
             for mode in &graph.modes {
                 let Some(a) = &mode.attack else { continue };
-                if mode.combat.is_some() {
-                    continue;
-                }
                 let attack = &h.components[&h.ids[&a.path_id]];
                 let ranged = attack.name == "Torappu.Battle.Abilities.AbilitySelectableGroup";
                 let child = || {
@@ -600,7 +597,7 @@ impl FighterData {
                     let only = children.next()?;
                     children.next().is_none().then_some(only)
                 };
-                let attack = if ranged {
+                let mut attack = if ranged {
                     let Some(c) = child() else { continue };
                     c
                 } else if matches!(
@@ -612,6 +609,21 @@ impl FighterData {
                 } else {
                     continue;
                 };
+                if attack
+                    .data
+                    .value("_downAnimKey")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                {
+                    if let Some(a) = &mode.combat {
+                        let combat = &h.components[&h.ids[&a.path_id]];
+                        if combat.name == "Torappu.Battle.Abilities.MeleeAttack"
+                            || combat.name == "Torappu.Battle.Abilities.RangedAttack"
+                        {
+                            attack = combat;
+                        }
+                    }
+                }
                 let d = &attack.data;
                 // The down key belongs to a ranged attack itself, whether or not a group chooses it.
                 let ranged = ranged
@@ -636,10 +648,9 @@ impl FighterData {
                     && d.is("_timeMode", 0)
                     && d.bits("_maxAnimScale").ok() == Some(1f32.to_bits())
                     && turns.iter().all(|key| d.is(key, 0))
-                    && d.is("_faceToTarget", i32::from(ranged))
                     && shots.is_empty() != ranged
                 {
-                    entry = Some((base.to_owned(), down.to_owned(), ranged));
+                    entry = Some((base.to_owned(), down.to_owned(), d.is("_faceToTarget", 1)));
                 } else if !ranged
                     && down.is_empty()
                     && base.is_empty()
