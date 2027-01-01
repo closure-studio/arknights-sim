@@ -48,11 +48,9 @@ impl ActionNode for Act56Call {
             return false;
         };
         match self.kind {
-            Call::ProxyDamage => crate::parts::env::dream::handle_proxy_damage(
-                b,
-                id,
-                &mut s.modifier,
-            ),
+            Call::ProxyDamage => {
+                crate::parts::env::dream::handle_proxy_damage(b, id, &mut s.modifier)
+            }
             Call::Create => crate::parts::env::dream::create_proxy_for_character(b, id),
             Call::Finish => crate::parts::env::dream::finish_proxy_for_character(b, id),
             Call::Refresh => crate::parts::env::dream::refresh_character_state(b, id),
@@ -78,19 +76,34 @@ fn call(o: &mut Object<'_>, name: &'static str, kind: Call) -> Result<Box<dyn Ac
         kind,
     }))
 }
-pub(in crate::parts) fn iter2_create(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_create(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", Call::Create)
 }
-pub(in crate::parts) fn iter2_finish(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_finish(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", Call::Finish)
 }
-pub(in crate::parts) fn iter2_refresh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_refresh(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", Call::Refresh)
 }
-pub(in crate::parts) fn iter2_burst(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_burst(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", Call::Burst)
 }
-pub(in crate::parts) fn iter2_heal(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_heal(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_targetType", Call::Healing)
 }
 
@@ -478,7 +491,6 @@ impl ActionNode for AssignAll {
         true
     }
 }
-use crate::engine::By;
 
 pub(in crate::parts) fn create_uid(
     o: &mut Object<'_>,
