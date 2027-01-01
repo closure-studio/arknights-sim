@@ -115782,6 +115782,18 @@
       ],
       "children": []
     },
+    "makoto_skill_02_start_01": {
+      "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
+      "scripts": [
+        "FxDelay",
+        "ParticleEffect",
+        "SetAnimatorTriggerByCondition",
+        "BuffsKeyAnimatorTrigger",
+        "FxUVRotation",
+        "FxUVRotation"
+      ],
+      "children": []
+    },
     "makoto_skill_02_start_01_p3r#1": {
       "bundle": "battle/prefabs/effects/makoto.b5d629.ab",
       "scripts": [
@@ -118668,15 +118680,6 @@
       "bundle": "battle/prefabs/effects/map.3bed45.ab",
       "scripts": [
         "ProjectileEffect"
-      ],
-      "children": []
-    },
-    "map_v080_trap_01": {
-      "bundle": "battle/prefabs/effects/map.3bed45.ab",
-      "scripts": [
-        "FxLODSetting",
-        "ParticleEffect",
-        "FollowTileHeight"
       ],
       "children": []
     },

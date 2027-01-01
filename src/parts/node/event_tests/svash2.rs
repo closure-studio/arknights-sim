@@ -255,10 +255,7 @@ fn only_a_built_in_skin_has_known_effects() {
         "_toWriteKey",
     );
     let (base, _, _, mut s) = owner();
-    for skin in [
-        "char_1045_svash2#1",
-        "char_1045_svash2@sale#20",
-    ] {
+    for skin in ["char_1045_svash2#1", "char_1045_svash2@sale#20"] {
         let mut b = base.clone();
         let board = b.boards.insert(Blackboard::default());
         let effect = || V::String("svash2_skill_02_range_01".into());
