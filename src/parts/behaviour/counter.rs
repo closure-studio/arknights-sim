@@ -31,34 +31,6 @@ impl BehaviourClass for Link {
 }
 
 #[derive(Debug)]
-pub(crate) struct DiscardRemaining {
-    pub event: AbilityEvent,
-    pub counters: Vec<i64>,
-}
-
-impl BehaviourClass for DiscardRemaining {
-    fn event(&self, b: &mut BattleController, a: &AbilityRef, _: usize, event: AbilityEvent) {
-        if event != self.event {
-            return;
-        }
-        let owner = b.ability_owner(a);
-        for &path in &self.counters {
-            let parts = &b.unit(owner).parts;
-            let Some(host) = parts.iter().find(|p| b.ability(p).path == path).cloned() else {
-                continue;
-            };
-            let Some(i) = b.behaviour_index::<Count>(&host) else {
-                continue;
-            };
-            if b.behaviour::<Count>(&host, i).event != Some(event) {
-                continue;
-            }
-            b.behaviour_mut::<Count>(&host, i).discard(false);
-            Count::sync(b, &host, i);
-        }
-    }
-}
-#[derive(Debug)]
 pub(crate) struct EventCounter {
     pub event: AbilityEvent,
     pub alternate: bool,
