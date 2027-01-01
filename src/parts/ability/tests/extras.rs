@@ -961,6 +961,12 @@ fn shared_extra_damage_can_force_the_cache_and_keep_the_source() {
         let json = serde_json::to_string(&list).unwrap();
         let fields = [("_actions", json!([json, []]))];
         let edited = changed(from, ACTIONS, &fields);
+        if from_board {
+            // 3036D90 preprocesses this list for its projectile, whose handout is the only cache. No record asks for more.
+            let why = edited.ability(from.0, from.1, from.2).err().unwrap();
+            assert!(why.to_string().contains("carrier's handout cache"), "{why}");
+            continue;
+        }
         let (mut b, owner, target) = both();
         let a = attach_of(&edited, &mut b, owner, from, &[]);
         let actions = b.shot_actions(&a, 0).unwrap();

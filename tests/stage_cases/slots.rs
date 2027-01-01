@@ -1374,7 +1374,8 @@ fn a_mixed_pair_of_animations_is_refused_only_if_the_unit_plays_both() {
         // `acceptAllSource`.
         (json!(["Skill", "Move_Loop", "Default", "", "", 1]), true),
         (json!(["Attack", "Skill", "Default", "", "", 1]), false),
-        (json!(["", "", "", "Attack", "Move_Loop", 0]), true),
+        // 26BBB08: the old clip stays.
+        (json!(["", "", "", "Attack", "Move_Loop", 0]), false),
         (json!(["", "", "", "Skill", "Move_Loop", 0]), false),
         (json!(["", "", "", "Skill", "Move_Loop", 1]), true),
     ] {
