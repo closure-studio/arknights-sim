@@ -90,6 +90,7 @@ enum Condition {
     Alive(Target),
     CanAttack(Target),
     Character(Target),
+    TargetCategory(Target, i32),
     CharacterOrTokenOrTrap(Target),
     Family(i32),
     AbilityName(String, bool),
@@ -634,6 +635,19 @@ pub(in crate::parts) fn can_attack(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 
 pub(in crate::parts) fn character(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Character(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn target_category(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let category = match o.string("_category")? {
+        "DEFAULT" => OptionsData::DEFAULT,
+        "TRAP_OR_ITEM" => 2,
+        "OBSTACLE" => 4,
+        _ => return Err(o.reject("_category", Data("require an EntityCategory"))),
+    };
+    Ok(Box::new(Condition::TargetCategory(
+        target(o, "_targetType")?,
+        category,
+    )))
 }
 
 pub(in crate::parts) fn character_or_token_or_trap(
@@ -1440,6 +1454,14 @@ impl ActionNode for Condition {
             Self::Character(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id) && b.profession(id) & !639 == 0),
+            Self::TargetCategory(who, category) => b.action_target(s, *who).is_some_and(|id| {
+                let actual = if b.is_enemy(id) {
+                    OptionsData::DEFAULT
+                } else {
+                    b.character(id).category
+                };
+                actual & category != 0
+            }),
             // 32DAD84 casts to Character, including its Token and Trap subclasses.
             Self::CharacterOrTokenOrTrap(who) => b
                 .action_target(s, *who)

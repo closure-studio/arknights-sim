@@ -7,7 +7,7 @@ use crate::engine::{
     projectile::{Launch, Origin},
     scheduler::summon::{RouteSpawn, RuntimeSpawn},
 };
-use crate::entity::{AbilitySpec, Aim, ProjectileEvent};
+use crate::entity::{AbilitySpec, ProjectileEvent};
 use crate::stage::{
     SkillType,
     effects::{Global, Input},
@@ -195,7 +195,11 @@ fn edit(b: &mut B) -> &mut State {
 }
 
 pub(in crate::parts) fn create_proxy_for_character(b: &mut B, id: Id) -> bool {
-    state(b).is_some_and(|st| valid(b, id) && st.member(id).is_some()) && create(b, id)
+    if !valid(b, id) {
+        return false;
+    }
+    register(b, id, None);
+    create(b, id)
 }
 pub(in crate::parts) fn finish_proxy_for_character(b: &mut B, id: Id) -> bool {
     remove(b, id)
@@ -526,8 +530,8 @@ fn commit(b: &mut B, p: Pair) -> bool {
     let Some(shot) = b.launch(Launch {
         data: &data,
         from: Origin::Unit(p.from, ability),
-        start: Aim::Unit(ObjectPtr::new(b, p.from)),
-        target: Aim::Unit(ObjectPtr::new(b, p.to)),
+        start: b.hit_mount(p.from),
+        target: b.hit_mount(p.to),
     }) else {
         return false;
     };

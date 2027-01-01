@@ -894,6 +894,10 @@ nodes! {
     ("CheckBlocked", check_blocked),
     ("CheckBlockerContainsBuff", super::node::query::blocker_contains),
     ("CheckContainsBuff", check_contains),
+    ("CheckTargetCategory", super::node::condition::target_category),
+    ("CheckContainsBuffWithBlackboard", super::node::dream::check_contains_buff_with_blackboard),
+    ("SetEnemyBossCountDown", super::node::dream::set_enemy_boss_countdown),
+    ("AssignEnemySkillCoolDownToBB", super::node::dream::assign_enemy_skill_cooldown),
     ("CheckContainsStatusResistableBuff", super::node::condition::resistable),
     ("CheckHostContainsBuff", super::node::query::host_contains),
     ("CheckModifierContainsKey", check_key),
@@ -1448,6 +1452,10 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
 
 /// `Torappu.Battle.<class>` of the validators.
 pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
+    (
+        "FilterAbnormalComboTargetValidator",
+        validator::filter_abnormal_combo,
+    ),
     ("FilterBuffTargetValidator", validator::filter_buff),
     ("BlockedByTargetWithBuffValidator", validator::blocker_buff),
     (

@@ -18,13 +18,6 @@ use std::sync::Arc;
 pub(crate) type ShotCallback = crate::engine::tween::Callback<InstanceId>;
 impl BattleController {
     /// 29EA570: append, including a callback identical to an earlier one.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "29EA570: Act56SideChainLinkController belongs to P6"
-        )
-    )]
     pub(crate) fn register_shot_callback(
         &mut self,
         id: InstanceId,
