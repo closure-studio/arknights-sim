@@ -1448,7 +1448,10 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
 
 /// `Torappu.Battle.<class>` of the validators.
 pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
-    ("FilterAbnormalComboTargetValidator", validator::filter_abnormal_combo),
+    (
+        "FilterAbnormalComboTargetValidator",
+        validator::filter_abnormal_combo,
+    ),
     ("FilterBuffTargetValidator", validator::filter_buff),
     ("BlockedByTargetWithBuffValidator", validator::blocker_buff),
     (

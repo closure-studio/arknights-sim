@@ -1455,7 +1455,11 @@ impl ActionNode for Condition {
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id) && b.profession(id) & !639 == 0),
             Self::TargetCategory(who, category) => b.action_target(s, *who).is_some_and(|id| {
-                let actual = if b.is_enemy(id) { OptionsData::DEFAULT } else { b.character(id).category };
+                let actual = if b.is_enemy(id) {
+                    OptionsData::DEFAULT
+                } else {
+                    b.character(id).category
+                };
                 actual & category != 0
             }),
             // 32DAD84 casts to Character, including its Token and Trap subclasses.

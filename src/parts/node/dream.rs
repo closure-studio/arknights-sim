@@ -1,11 +1,11 @@
 #![allow(dead_code)]
 //! Actions used by dream enemies.
 use super::{Site, target};
-use std::fmt;
 use crate::engine::action::{ALL, ActionNode, BoardRef, NodeRef, SourceType};
 use crate::engine::context::{ActionTargetType, Snapshot};
 use crate::engine::{BattleController, BlackboardValue, By, Fp, TargetOptions};
 use crate::read::{Fields, Object, Result};
+use std::fmt;
 
 const KEY: &str = "env_056_act56side_dreamkeeper_manager_iter2";
 
@@ -60,11 +60,9 @@ impl ActionNode for Act56Call {
             return false;
         };
         match self.call.kind {
-            CallKind::ProxyDamage => crate::parts::env::dream::handle_proxy_damage(
-                b,
-                id,
-                &mut s.modifier,
-            ),
+            CallKind::ProxyDamage => {
+                crate::parts::env::dream::handle_proxy_damage(b, id, &mut s.modifier)
+            }
             CallKind::Create => crate::parts::env::dream::create_proxy_for_character(b, id),
             CallKind::Finish => crate::parts::env::dream::finish_proxy_for_character(b, id),
             CallKind::Refresh => crate::parts::env::dream::refresh_character_state(b, id),
@@ -109,7 +107,9 @@ pub(in crate::parts) fn check_contains_buff_with_blackboard(
     }))
 }
 impl ActionNode for CheckContainsBuffWithBlackboard {
-    fn allowed_source(&self) -> SourceType { ALL }
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
     fn execute(
         &self,
         b: &mut BattleController,
@@ -118,19 +118,34 @@ impl ActionNode for CheckContainsBuffWithBlackboard {
         _: SourceType,
         s: &mut Snapshot,
     ) -> bool {
-        let Some(target) = b.action_target(s, self.target) else { return false };
+        let Some(target) = b.action_target(s, self.target) else {
+            return false;
+        };
         b.enabled_buffs(target, &self.key, By::Anyone).any(|buff| {
-            let Some(values) = b.unit(buff.target).buffs.board(buff.uid) else { return false };
+            let Some(values) = b.unit(buff.target).buffs.board(buff.uid) else {
+                return false;
+            };
             let values = b.board(Some(values));
             self.settings.iter().all(|setting| {
                 if setting.only_key {
                     return values.has(&setting.key);
                 }
-                let expected = board.and_then(|board| b.board(Some(board)).get(&setting.key)).cloned()
-                    .or_else(|| setting.default.as_ref().map(|value| BlackboardValue::String(value.clone())));
+                let expected = board
+                    .and_then(|board| b.board(Some(board)).get(&setting.key))
+                    .cloned()
+                    .or_else(|| {
+                        setting
+                            .default
+                            .as_ref()
+                            .map(|value| BlackboardValue::String(value.clone()))
+                    });
                 match expected {
-                    Some(BlackboardValue::String(expected)) => values.text(&setting.key) == Some(expected.as_str()),
-                    Some(BlackboardValue::Number(expected)) => values.number(&setting.key).is_some_and(|actual| actual == expected),
+                    Some(BlackboardValue::String(expected)) => {
+                        values.text(&setting.key) == Some(expected.as_str())
+                    }
+                    Some(BlackboardValue::Number(expected)) => values
+                        .number(&setting.key)
+                        .is_some_and(|actual| actual == expected),
                     None => values.has(&setting.key),
                 }
             })
@@ -146,7 +161,10 @@ struct SetEnemyBossCountDown {
     disable: bool,
     reset: bool,
 }
-pub(in crate::parts) fn set_enemy_boss_countdown(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn set_enemy_boss_countdown(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     Ok(Box::new(SetEnemyBossCountDown {
         from_board: o.bool("_loadFromBlackboard")?,
         key: o.string("_countDownKey")?.into(),
@@ -156,12 +174,25 @@ pub(in crate::parts) fn set_enemy_boss_countdown(o: &mut Object<'_>, _: &mut Sit
     }))
 }
 impl ActionNode for SetEnemyBossCountDown {
-    fn allowed_source(&self) -> SourceType { ALL }
-    fn execute(&self, b: &mut BattleController, _: NodeRef<'_>, board: Option<&BoardRef>, _: SourceType, _: &mut Snapshot) -> bool {
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        _: &mut Snapshot,
+    ) -> bool {
         let _ = self.reset;
         let time = if self.from_board && !self.key.is_empty() {
-            board.and_then(|h| b.board(Some(h)).number(&self.key)).unwrap_or(self.time)
-        } else { self.time };
+            board
+                .and_then(|h| b.board(Some(h)).number(&self.key))
+                .unwrap_or(self.time)
+        } else {
+            self.time
+        };
         let _ = (time, self.disable);
         true
     }
@@ -175,7 +206,10 @@ struct AssignEnemySkillCoolDownToBB {
     output: String,
     initial: bool,
 }
-pub(in crate::parts) fn assign_enemy_skill_cooldown(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn assign_enemy_skill_cooldown(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     Ok(Box::new(AssignEnemySkillCoolDownToBB {
         owner: target(o, "_ownerType")?,
         skill: o.string("_skillName")?.into(),
@@ -185,14 +219,37 @@ pub(in crate::parts) fn assign_enemy_skill_cooldown(o: &mut Object<'_>, _: &mut 
     }))
 }
 impl ActionNode for AssignEnemySkillCoolDownToBB {
-    fn allowed_source(&self) -> SourceType { ALL }
-    fn execute(&self, b: &mut BattleController, _: NodeRef<'_>, board: Option<&BoardRef>, _: SourceType, s: &mut Snapshot) -> bool {
-        let Some(id) = b.action_target(s, self.owner).filter(|&id| b.is_enemy(id)) else { return false };
-        let name = board.and_then(|h| b.board(Some(h)).text("skill_name")).unwrap_or(&self.skill);
-        let Some(i) = b.find_enemy_skill(id, name, self.active) else { return false };
-        let value = if self.initial { Fp::from_float(b.enemy(id).skills[i].spec.initial) } else { b.enemy(id).skills[i].timer.remaining };
+    fn allowed_source(&self) -> SourceType {
+        ALL
+    }
+    fn execute(
+        &self,
+        b: &mut BattleController,
+        _: NodeRef<'_>,
+        board: Option<&BoardRef>,
+        _: SourceType,
+        s: &mut Snapshot,
+    ) -> bool {
+        let Some(id) = b.action_target(s, self.owner).filter(|&id| b.is_enemy(id)) else {
+            return false;
+        };
+        let name = board
+            .and_then(|h| b.board(Some(h)).text("skill_name"))
+            .unwrap_or(&self.skill);
+        let Some(i) = b.find_enemy_skill(id, name, self.active) else {
+            return false;
+        };
+        let value = if self.initial {
+            Fp::from_float(b.enemy(id).skills[i].spec.initial)
+        } else {
+            b.enemy(id).skills[i].timer.remaining
+        };
         let Some(board) = board else { return false };
-        b.write(Some(board), &self.output, BlackboardValue::Number(value.as_float()));
+        b.write(
+            Some(board),
+            &self.output,
+            BlackboardValue::Number(value.as_float()),
+        );
         true
     }
 }
@@ -221,19 +278,34 @@ fn call(o: &mut Object<'_>, name: &'static str, kind: CallKind) -> Result<Box<dy
         },
     }))
 }
-pub(in crate::parts) fn iter2_create(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_create(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", CallKind::Create)
 }
-pub(in crate::parts) fn iter2_finish(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_finish(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", CallKind::Finish)
 }
-pub(in crate::parts) fn iter2_refresh(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_refresh(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", CallKind::Refresh)
 }
-pub(in crate::parts) fn iter2_burst(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_burst(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_characterType", CallKind::Burst)
 }
-pub(in crate::parts) fn iter2_heal(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Result<Box<dyn ActionNode>> {
+pub(in crate::parts) fn iter2_heal(
+    o: &mut Object<'_>,
+    _: &mut Site<'_, '_>,
+) -> Result<Box<dyn ActionNode>> {
     call(o, "_targetType", CallKind::Healing)
 }
 
