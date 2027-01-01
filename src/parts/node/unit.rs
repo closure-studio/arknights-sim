@@ -219,7 +219,7 @@ impl ActionNode for OnCharacter {
                 );
             }
             // 32F1428 / 2B536B8: block mode, not the character's own movement.
-            CharacterAction::BlockMode(mode) => return b.unit(id).block.mode == *mode,
+            CharacterAction::BlockMode(mode) => return b.block_mode(id) == *mode,
             // 333D344: reset never consults the board, including when it holds a mode.
             CharacterAction::ChangeBlockMode(mode) => {
                 let mode = match mode.map(|m| b.board(board).int("block_mode").unwrap_or(m as i32))

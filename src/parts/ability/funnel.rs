@@ -244,7 +244,7 @@ impl AbilityClass for Funnel {
 /// MultiFunnelsNormalAttack: an attack that sends its funnels at its input target.
 #[derive(Debug)]
 pub(crate) struct Funnels {
-    pub base: Ranged<Plain>,
+    pub base: super::read::Class,
     /// `_useExtraActiveCntAbility`
     pub extra: bool,
 }
@@ -291,7 +291,7 @@ impl Funnels {
 }
 impl AbilityClass for Funnels {
     fn base(&self) -> Option<&dyn AbilityClass> {
-        Some(&self.base)
+        Some(self.base.as_ref())
     }
     fn init_state(&self, own: &mut States) {
         self.base.init_state(own);

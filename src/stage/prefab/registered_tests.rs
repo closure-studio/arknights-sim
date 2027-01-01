@@ -79,6 +79,7 @@ fn assert_class(name: &str, part: &dyn std::fmt::Debug) {
         "ChantBeforeSkill" => "Chant ",
         "Talent" | "ConstrainedTalent" | "HlslpSpHudPluginTalent" => "Ordinary",
         "EnergyHudPluginTalent" | "CardIconWithNumPluginTalent" => "Ordinary",
+        "BuffBlackboardStateHudPluginTalent" => "Ordinary",
         "HunterBulletBarPluginTalent" => "Ordinary",
         "CommonUICardPluginTalent" | "Svash2Skchr3CardIconPluginTalent" => "Ordinary",
         "LpeoplFearHudPluginTalent" => "Ordinary",
@@ -260,8 +261,8 @@ fn shipped_skill_components_and_nodes() {
                 row.loaded += 1;
             }
             Err(faults) => {
-                for (field, rule) in &faults {
-                    if rule.is_none() {
+                for (field, fault) in &faults {
+                    if *fault == crate::read::Fault::Unread {
                         missed.insert(format!("{name}.{field}"));
                     }
                 }
@@ -454,6 +455,21 @@ fn b2_lpeopl_hud_plugin_name_has_no_battle_effect() {
             assert_class(name, &part.class);
         });
     }
+}
+
+#[test]
+fn a_makoto_buff_blackboard_hud_plugin_ignores_battle_fields() {
+    record("character/char_4217_makoto", &[], |_, h| {
+        let name = "BuffBlackboardStateHudPluginTalent";
+        let c = h
+            .components
+            .values()
+            .find(|c| common::short(c.name) == name)
+            .unwrap();
+        let talent = modes::talent(h, c, &[], None).unwrap();
+        let part = Faults::read(|f| TalentPrefab::read(f, h, &talent)).unwrap();
+        assert_class(name, &part.class);
+    });
 }
 
 #[test]

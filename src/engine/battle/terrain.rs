@@ -25,8 +25,8 @@ struct Shared {
 }
 #[derive(Clone, Default)]
 struct Grants {
-    base: Vec<BuffId>,
-    dynamic: Vec<BuffId>,
+    base: Vec<u32>,
+    dynamic: Vec<u32>,
 }
 #[derive(Clone)]
 struct Cell {
@@ -39,7 +39,8 @@ struct Cell {
     shared: BTreeMap<String, Shared>,
     triggers: i32,
     current: usize,
-    grants: Vec<(ObjectPtr, Grants)>,
+    // 298C914/298CA88: all character slots share one list pair; enemies have their own.
+    grants: Vec<(Option<ObjectPtr>, Grants)>,
 }
 fn change(list: &mut Vec<Handler>, h: &Handler, add: bool) {
     if add {
@@ -258,16 +259,18 @@ impl B {
                 self.grant_tile(g, id, false, false);
                 self.grant_tile(g, id, true, false);
             }
-        } else {
-            let p = ObjectPtr::new(self, id);
-            if let Some(i) = self.live(g).grants.iter().position(|(key, _)| *key == p) {
-                self.clear_dynamic_grants(g, i);
-            }
+        } else if let Some(i) = self
+            .live(g)
+            .grants
+            .iter()
+            .position(|(key, _)| key.is_none())
+        {
+            self.clear_dynamic_grants(g, i, id);
         }
     }
-    fn clear_dynamic_grants(&mut self, g: Grid, i: usize) {
-        for buff in std::mem::take(&mut self.live(g).grants[i].1.dynamic) {
-            self.remove_buff(buff);
+    fn clear_dynamic_grants(&mut self, g: Grid, i: usize, target: Id) {
+        for uid in std::mem::take(&mut self.live(g).grants[i].1.dynamic) {
+            self.remove_buff(BuffId { target, uid });
         }
     }
     pub(crate) fn grant_tile(&mut self, g: Grid, id: Id, entered: bool, switch: bool) {
@@ -275,8 +278,9 @@ impl B {
             return;
         };
         let p = ObjectPtr::new(self, id);
+        let owner = self.is_enemy(id).then_some(p);
         let cell = &self.terrain.cells[&g];
-        let index = cell.grants.iter().position(|(key, _)| *key == p);
+        let index = cell.grants.iter().position(|(key, _)| *key == owner);
         let blocked = self.is_character(id)
             && self
                 .character_data(id)
@@ -293,12 +297,10 @@ impl B {
                     .verify(self, id))
         {
             if let Some(i) = index {
-                let (_, mut grants) = self.live(g).grants.remove(i);
-                if def.clear {
-                    grants.dynamic.extend(grants.base);
-                }
-                for buff in grants.dynamic {
-                    self.remove_buff(buff);
+                // 298779C/298D374: clear even on a miss in the departing unit's container.
+                let (_, grants) = self.live(g).grants.remove(i);
+                for uid in grants.base.into_iter().chain(grants.dynamic) {
+                    self.remove_buff(BuffId { target: id, uid });
                 }
             }
             return;
@@ -314,9 +316,9 @@ impl B {
                 return;
             }
             // 298CD7C: a mode switch clears only the dynamic IDs.
-            self.clear_dynamic_grants(g, i);
+            self.clear_dynamic_grants(g, i, id);
         } else {
-            self.live(g).grants.push((p, Grants::default()));
+            self.live(g).grants.push((owner, Grants::default()));
         }
         let board = Arc::new(self.tile(g).board.clone());
         for i in [0, mode.saturating_add(1)] {
@@ -327,7 +329,7 @@ impl B {
                 if p.lock(self).is_none() {
                     return;
                 }
-                let Some(uid) = self.new_buff(
+                let Some(buff) = self.new_buff(
                     id,
                     Some(id),
                     &AbilityBuff {
@@ -338,12 +340,16 @@ impl B {
                 ) else {
                     continue;
                 };
-                if let Some((_, grants)) = self.live(g).grants.iter_mut().find(|(own, _)| *own == p)
+                if let Some((_, grants)) = self
+                    .live(g)
+                    .grants
+                    .iter_mut()
+                    .find(|(own, _)| *own == owner)
                 {
-                    if i == 0 {
-                        grants.base.push(uid)
-                    } else {
-                        grants.dynamic.push(uid)
+                    if i != 0 {
+                        grants.dynamic.push(buff.uid);
+                    } else if def.clear {
+                        grants.base.push(buff.uid);
                     }
                 }
             }

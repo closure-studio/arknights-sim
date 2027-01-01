@@ -3,9 +3,22 @@ use super::GameData;
 use super::prefab::{AssetKind, PrefabData};
 use crate::engine::{Blackboard, BlackboardValue};
 use crate::parts::buff::Request;
-use crate::read::{Log, Result};
+use crate::parts::node::{Subject, Templates, User, node_name};
+use crate::parts::{NODES, find};
+use crate::read::{Failure, Log, Result, every};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::Path;
+
+/// What a run can need by what names it, used or not.
+pub(super) struct Collected {
+    /// The buff templates by name.
+    pub templates: BTreeMap<String, Value>,
+    /// The projectiles that something launches.
+    shots: Vec<String>,
+    /// The classes of the nodes, each with the template, projectile or else record where it is first.
+    nodes: BTreeMap<String, String>,
+}
 
 /// The buff templates of these `requests`, those of the breaks of the elements and those that they create, each
 /// once, by name, with those of the projectiles that these decoded records or actions and these `boards` name. One that
@@ -17,16 +30,10 @@ pub(super) fn templates<'a>(
     prefabs: &PrefabData,
     launchers: impl Iterator<Item = Value>,
     boards: impl Iterator<Item = &'a Blackboard>,
-) -> Result<BTreeMap<String, Value>> {
+) -> Result<Collected> {
     let mut found = BTreeMap::new();
     let mut wanted = Vec::new();
-    let mut shots = Shots {
-        prefabs,
-        buffs: Default::default(),
-        keys: Vec::new(),
-        next: 0,
-        element: false,
-    };
+    let mut shots = Shots::new(prefabs);
     for request in requests {
         let board = match request {
             Request::Own(own) => {
@@ -50,7 +57,7 @@ pub(super) fn templates<'a>(
     shots.look_into(log, data, &mut wanted)?;
     // 3019378: an attack can create its element hit without requesting any buffs.
     if wanted.is_empty() && !shots.element {
-        return Ok(found);
+        return Ok(shots.collected(found));
     }
     for key in data.breaks.values().flat_map(|row| &row.buffs) {
         shots.buff(log, data, key, &mut wanted)?;
@@ -62,12 +69,51 @@ pub(super) fn templates<'a>(
         let Some(template) = data.templates.get(log, &name)? else {
             continue;
         };
+        shots.place = format!("template {name}");
         shots.references(log, data, &template, &mut wanted)?;
         shots.launches(&template);
         shots.look_into(log, data, &mut wanted)?;
         found.insert(name, template);
     }
-    Ok(found)
+    Ok(shots.collected(found))
+}
+
+impl Collected {
+    /// Reports what a refused load lacks beside what refused it. A reader stops at its first fault, and nobody
+    /// reads what only a refused part names. So each template and projectile is read here by itself, and of its
+    /// faults only a class or event that nothing has counts: the others can come from the empty board. What only
+    /// the modes in `allowed` lack keeps nothing from loading.
+    pub fn inventory<'a>(
+        &self,
+        log: &Log,
+        (data, prefabs): (&GameData, &PrefabData),
+        file: &Path,
+        allowed: impl Iterator<Item = &'a Failure>,
+    ) {
+        let found = Log::load::<()>(|log| {
+            for (class, place) in &self.nodes {
+                if find(NODES, class).is_none() {
+                    log.report(Failure::Unregistered {
+                        file: file.into(),
+                        path: place.clone(),
+                        class: class.clone(),
+                    });
+                }
+            }
+            let tables = (&data.buffs, &data.breaks);
+            let mut t = Templates::new(NODES, &self.templates, tables, (&data.root, prefabs));
+            let (board, path) = (Blackboard::default(), "inventory");
+            let user = User { log, file, path };
+            let templates = self.templates.keys();
+            let read = templates.map(|name| t.read(&[(name, Subject { own: true })], &board, user));
+            let read = every(read);
+            let shots = self.shots.iter().map(|key| t.projectile(key, &board, user));
+            read.and(every(shots)).map(|_| ())
+        });
+        if let Err(found) = found {
+            log.report_missing(&found, allowed);
+        }
+    }
 }
 
 /// The projectiles that something launches, each once, and how many of them have been looked into.
@@ -77,8 +123,29 @@ struct Shots<'p> {
     keys: Vec<String>,
     next: usize,
     element: bool,
+    /// What is being looked through.
+    place: String,
+    nodes: BTreeMap<String, String>,
 }
-impl Shots<'_> {
+impl<'p> Shots<'p> {
+    fn new(prefabs: &'p PrefabData) -> Self {
+        Self {
+            prefabs,
+            buffs: Default::default(),
+            keys: Vec::new(),
+            next: 0,
+            element: false,
+            place: "record".into(),
+            nodes: BTreeMap::new(),
+        }
+    }
+    fn collected(self, templates: BTreeMap<String, Value>) -> Collected {
+        Collected {
+            templates,
+            shots: self.keys,
+            nodes: self.nodes,
+        }
+    }
     /// Adds the projectile `key`, if there is one.
     fn add(&mut self, key: &str) {
         let known = self.prefabs.contains(AssetKind::Projectile, key);
@@ -107,6 +174,7 @@ impl Shots<'_> {
             let record = self
                 .prefabs
                 .named(record.expect("only such keys are added"));
+            self.place = format!("projectile {key}");
             self.next += 1;
             self.references(log, data, &record, names)?;
             self.launches(&record);
@@ -160,6 +228,11 @@ impl Shots<'_> {
         let below: Vec<_> = match value {
             Value::Object(members) => {
                 let text = |name| members.get(name).and_then(Value::as_str);
+                let node = text("$type").filter(|t| t.starts_with("Torappu.Battle.Action.Nodes+"));
+                if let Some(class) = node {
+                    let place = self.nodes.entry(node_name(class).into());
+                    place.or_insert_with(|| self.place.clone());
+                }
                 if let Some(nodes) = nodes(members) {
                     self.references(log, data, &nodes, names)?;
                 }
@@ -224,7 +297,8 @@ fn the_unit_index_covers_effects_of_every_element_break() {
         })
         .collect();
     let raw = Log::load(|log| templates(log, &data, buffs.iter(), &LEVEL_INPUTS, empty(), empty()))
-        .unwrap();
+        .unwrap()
+        .templates;
     let index = LEVEL_INPUTS.action_effects.as_ref().unwrap();
     let mut pending: Vec<_> = raw.values().collect();
     let mut keys = std::collections::BTreeSet::new();
@@ -270,6 +344,7 @@ fn pollution_collects_the_template_from_decoded_environment_actions() {
             )
         })
         .unwrap()
+        .templates
     };
     let found = collect(&nodes);
     for key in [
@@ -287,13 +362,7 @@ fn pollution_collects_the_template_from_decoded_environment_actions() {
 fn only_grants_follow_buff_ids_including_board_fallbacks() {
     use super::prefab::shipped::LEVEL_INPUTS;
     let data = GameData::open(std::path::Path::new("data")).unwrap();
-    let mut shots = Shots {
-        prefabs: &LEVEL_INPUTS,
-        buffs: Default::default(),
-        keys: Vec::new(),
-        next: 0,
-        element: false,
-    };
+    let mut shots = Shots::new(&LEVEL_INPUTS);
     Log::load(|log| {
         let mut names = Vec::new();
         for (template, path) in [
@@ -348,7 +417,7 @@ fn a_board_buff_key_brings_its_template_into_the_run() {
         )
     })
     .unwrap();
-    assert!(raw.contains_key("limit_bonus[def]"));
+    assert!(raw.templates.contains_key("limit_bonus[def]"));
 }
 
 #[test]
@@ -422,4 +491,40 @@ fn tknogi_aura_triggers_the_db_buff_only_up_to_its_hp_threshold() {
         b.raise_modifier(BuffEvent::TakeDamage, target, &mut hit);
         assert_eq!(hit.value(), if protected { one - resistance } else { one });
     }
+}
+
+#[test]
+fn a_refused_load_is_told_every_class_that_its_templates_lack() {
+    use super::prefab::shipped::LEVEL_INPUTS;
+    let data = GameData::open(Path::new("data")).unwrap();
+    let node = |class: &str| format!("Torappu.Battle.Action.Nodes+{class}, Assembly-CSharp");
+    let template = serde_json::json!({
+        "templateKey": "own", "effectKey": "", "onEventPriority": "DEFAULT",
+        "eventToActions": {"ON_BUFF_START": [
+            {"$type": node("Outer"), "_succeedNodes": [{"$type": node("Inner")}]},
+            {"$type": node("Known")},
+            {"$type": node("Allowed")},
+        ]}
+    });
+    let mut shots = Shots::new(&LEVEL_INPUTS);
+    let refused = |class: &str| Failure::Unregistered {
+        file: "file".into(),
+        path: "mode".into(),
+        class: class.into(),
+    };
+    let error = Log::load::<()>(|log| {
+        shots.references(log, &data, &template, &mut Vec::new())?;
+        let raw = shots.collected([("own".to_owned(), template)].into());
+        let first = log.report(refused("Known"));
+        let allowed = refused("Allowed");
+        let from = (&data, &*LEVEL_INPUTS);
+        raw.inventory(log, from, Path::new("file"), std::iter::once(&allowed));
+        Err(first)
+    })
+    .unwrap_err();
+    let classes = error.failures().iter().map(|failure| match failure {
+        Failure::Unregistered { class, .. } => class.as_str(),
+        other => panic!("{other}"),
+    });
+    assert_eq!(classes.collect::<Vec<_>>(), ["Known", "Inner", "Outer"]);
 }

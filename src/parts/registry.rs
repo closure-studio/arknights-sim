@@ -55,6 +55,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("FeverSystemManager", env::fever),
     ("OxiFireRainSlotManager", env::rain),
     ("EmitGameEventManager", env::events),
+    ("Act47SideBattleManager", env::balloon::manager),
     ("UnitBornFinishManager", env::births),
     ("DummyBornFinishManager", env::dummy_births),
     ("Act41SideManager", env::view::sight),
@@ -62,6 +63,7 @@ pub(crate) const ENV_MANAGERS: &[(&str, env::ManagerReader)] = &[
     ("Act29SideManager", env::music::music),
     ("Act27SideBattleManager", env::paint::paint),
     ("Act33SideManager", env::rope::ropes),
+    ("Act56SideBattleManagerIter2", env::dream::read),
     ("Act38SideBattleManager", env::carnival::read),
     ("Act35SideBattleManager", env::gems::gems),
     ("Act42SideBattleManager", env::sleep),
@@ -77,12 +79,14 @@ pub(crate) const ENV_EXECUTORS: &[(&str, env::ExecutorReader)] = &[
     ("EnvToEmitBranch", env::branch),
     ("EnvActionToGlobal", env::global_actions),
     ("EnvActionToTile", env::tile_actions),
+    ("EnvActionToSetTileGraphicPos", env::balloon::position),
     ("EnvActionToUnit", env::unit_actions),
     ("EnvActionToUnitOnTile", env::on_tile),
     ("EnvEnableBuffToTargetsOnTile", env::buff_tiles),
     ("EnvRegisterViewHitRange", env::view::register),
 ];
 pub(crate) const VISUAL_ENV: &[&str] = &[
+    "EnvSetTileGraphicMat", // 280848C: renderer material only.
     "UnitHudPluginManager",
     "EnvFeverDuckingMusic",
     // 280825C / 2808380: scene meshes only, released on destroy.
@@ -275,6 +279,10 @@ pub(crate) const SKILL_BEHAVIOURS: &[(&str, skill::BehaviourReader)] = &[
     ("ModifySpDataAfterSkillCast", Plain(skill::modify_sp)),
     ("ReadySkillEffect", Plain(skill::ready)),
     ("Kalts2StatesRecorder", Plain(skill::kalts2::read)),
+    (
+        "MoveLikeRespawnByProjectileBehaviour",
+        Plain(skill::move_like_respawn),
+    ),
 ];
 macro_rules! talents {
     ($(($name:literal, $read:path $(,)?),)*) => {
@@ -317,6 +325,7 @@ talents! {
     ("SilenceableTalent", talent::silence),
     ("SandboxHudPluginTalent", talent::sandbox_hud),
     ("EnergyHudPluginTalent", talent::sandbox_hud), // 2A89EFC/2A8A0FC: HUD only
+    ("BuffBlackboardStateHudPluginTalent", talent::makoto_hud), // 2A92340/2A92440: HUD only
     ("CardIconWithNumPluginTalent", talent::card_icon_hud), // 2A88EE4/2A88FF8/2A890A4: HUD only
     ("CommonUICardPluginTalent", talent::card_hud),
     ("Svash2Skchr3CardIconPluginTalent", talent::card_icon_swap_hud),
@@ -696,6 +705,22 @@ nodes! {
     ("CheckTheLeftSameDeployedToken", super::node::condition::other_tokens),
     ("CheckTargetTokenOrHost", super::node::condition::linked),
     ("FilterModifierTargetType", super::node::condition::modifier_target),
+    ("FilterByModifierDeltaType", super::node::condition::modifier_delta),
+    ("CheckCanUseAbility", super::node::dream::check_can_use),
+    ("CreateBuffToUid", super::node::dream::create_uid),
+    ("FaceToLOrRViaMoreTargets", super::node::dream::face_more),
+    ("AssignAllBlackboardFromAnotherBuff", super::node::dream::assign_all),
+    ("Act56SideIter2SetDreamkeeperState", super::node::dream::manager_read),
+    ("Act56SideAssignSpRecoveryCompensation", super::node::dream::compensation),
+    ("Act56SideHandleProxyDamageTransfer", super::node::dream::proxy),
+    ("Act56SideIter2HandleProxyDamage", super::node::dream::proxy),
+    ("Act56SideIter2CreateProxyForCharacter", super::node::dream::iter2_create),
+    ("Act56SideIter2FinishProxyForCharacter", super::node::dream::iter2_finish),
+    ("Act56SideIter2RefreshCharacterState", super::node::dream::iter2_refresh),
+    ("Act56SideIter2ApplySkillStartBurst", super::node::dream::iter2_burst),
+    ("Act56SideIter2HandleHealing", super::node::dream::iter2_heal),
+    ("CreateBuffToCertainGroupId", super::node::dream::create_to_group),
+    ("SplitDamageByMultiAttack", super::node::dream::split_damage),
     ("ChangeCharBlockMode", super::node::unit::change_block_mode),
     ("CheckBlockMode", super::node::unit::block_mode),
     ("CheckMotionMode", super::node::condition::motion),
@@ -726,6 +751,8 @@ nodes! {
     ("SwitchDirection", super::node::spatial::switch_direction),
     ("SwitchSourceDirection", super::node::spatial::switch),
     ("ModifyAnimatorHookerReplacePair", super::node::effect::replace_pairs),
+    ("ModifyAnimatorHookerExcludeKey", super::node::effect::exclude_keys),
+    ("RemoveAnimatorHookerExcludeKey", super::node::effect::remove_exclude_keys),
     ("SetSpineSkin", super::node::effect::skin),
     ("FilterAbilitySpellCnt", super::node::condition::spell_count),
     ("FilterAbilityValidCastTargetCnt", super::node::condition::valid_targets),
@@ -856,6 +883,12 @@ nodes! {
     ("CheckEnemyCurrentCheckpoint",super::node::enemy::current),
     ("CheckEnemyWhetherReachedSomeCheckPoint",super::node::enemy::checkpoint),
     ("CheckEnemyIsTracingTarget",super::node::enemy::check_tracing),
+    ("Act47SideAddForceToBalloon",env::balloon::force),
+    ("MoveEnemyToTargetDirPos",super::node::enemy::move_direction),
+    ("CheckEnemySkillReady",super::node::enemy::skill_ready),
+    ("AdjustVisualObjectHeight",super::node::enemy::adjust_height),
+    ("FilterRootTileMotionModePassable",super::node::enemy::passable),
+    ("MarkEnemyHeightChanged",super::node::enemy::mark_height),
     ("EnemyForceTracePosition",super::node::enemy::force_trace),
     ("StopEnemyForceTracePosition",super::node::enemy::stop_trace),
     ("UpdateEnemyCurrentTile",super::node::enemy::update_tile),
@@ -865,6 +898,10 @@ nodes! {
     ("CheckBlocked", check_blocked),
     ("CheckBlockerContainsBuff", super::node::query::blocker_contains),
     ("CheckContainsBuff", check_contains),
+    ("CheckTargetCategory", super::node::condition::target_category),
+    ("CheckContainsBuffWithBlackboard", super::node::dream::check_contains_buff_with_blackboard),
+    ("SetEnemyBossCountDown", super::node::dream::set_enemy_boss_countdown),
+    ("AssignEnemySkillCoolDownToBB", super::node::dream::assign_enemy_skill_cooldown),
     ("CheckContainsStatusResistableBuff", super::node::condition::resistable),
     ("CheckHostContainsBuff", super::node::query::host_contains),
     ("CheckModifierContainsKey", check_key),
@@ -1050,6 +1087,7 @@ nodes! {
     ("IfConditions", super::node::flow::if_conditions),
     ("ForEachTargetInRange", super::node::flow::for_each_target),
     ("IfElse", if_else),
+    ("IfContainsTargetsInAttackRange", super::node::flow::if_contains_targets_in_attack_range),
     ("Loop", super::node::flow::repeat),
     ("IfNot", if_not),
     ("IfTarget", if_target),
@@ -1200,6 +1238,7 @@ nodes! {
     ("TriggerHostsBuffsByKeys", super::node::change::trigger_host_buffs),
     ("TriggerBuff", palsy::trigger_buff),
     ("PalsyBuffAdd", palsy::add),
+    ("PalsyBuffMaxCntUpdate", palsy::max_cnt_update),
     ("TriggerPalsy", palsy::trigger),
     ("UpdatePalsyDecayInterval", palsy::decay),
     ("UpdateAbnormalResistanceModifier", set_resistance),
@@ -1417,6 +1456,10 @@ pub(crate) const TRIGGERS: &[(&str, (SelectorSource, Option<TriggerReader>))] = 
 
 /// `Torappu.Battle.<class>` of the validators.
 pub(crate) const VALIDATORS: &[(&str, ValidatorReader)] = &[
+    (
+        "FilterAbnormalComboTargetValidator",
+        validator::filter_abnormal_combo,
+    ),
     ("FilterBuffTargetValidator", validator::filter_buff),
     ("BlockedByTargetWithBuffValidator", validator::blocker_buff),
     (
@@ -1983,6 +2026,7 @@ pub(crate) const PROJECTILE_PARTS: &[(&str, ShotPart)] = &[
     ),
     ("HarpoonRenderer", Shown),
     ("HitBehaviour", Shaped(projectile::hit)),
+    ("GdglowHitBehaviour", Acts(projectile::bursting_funnel)),
     ("FunnelHitbehaviour", Acts(projectile::single_funnel)),
     (
         "MultiFunnelHitBehaviour",
@@ -2266,6 +2310,7 @@ static SORTS: &[Sort] = &[
     kind(66, sort::ammo_not_full),
     kind(68, sort::res_des),
     kind(70, sort::exit_farthest),
+    kind(71, sort::melee_hatred),
     kind(73, sort::sleeping_last),
     kind(74, sort::hp_then_hatred),
     kind(75, sort::hp_fly_first),

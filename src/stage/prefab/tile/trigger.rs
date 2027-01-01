@@ -94,6 +94,9 @@ fn list(f: &Faults<'_>, base: &Component<'_>, key: &'static str) -> Checked<Acti
                     Failure::Unread { path, .. } => {
                         own.unread(path);
                     }
+                    Failure::Unregistered { path, class, .. } => {
+                        own.below(path).unregistered(class);
+                    }
                     _ => {}
                 }
             }

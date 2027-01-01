@@ -37,7 +37,7 @@ pub(in crate::parts) fn sfsui(f: &mut dyn Fields) -> Result<Arc<dyn SelectorClas
         2 => Kind::WithoutBuff(key),
         3 => Kind::LowlandColumn,
         4 => Kind::Rows(rows),
-        _ => return Err(f.reject("_filter", Scope("not registered"))),
+        _ => return Err(f.reject("_filter", Abilities("not registered"))),
     };
     Ok(Arc::new(Sfsui {
         base,

@@ -24,6 +24,7 @@ pub(super) mod clemnt;
 pub(super) mod condition;
 pub(super) mod damage;
 pub(super) mod deck;
+pub(super) mod dream;
 pub(super) mod durcar;
 pub(super) mod effect;
 pub(super) mod element;

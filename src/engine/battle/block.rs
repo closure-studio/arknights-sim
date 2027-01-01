@@ -154,6 +154,15 @@ impl BattleController {
     pub(crate) fn block_mode(&self, id: InstanceId) -> MotionMode {
         match self.is_enemy(id) {
             true => self.enemy(id).motion(),
+            // Character.get_blockMode 2B536B8 / TileDynamicPositionController 29C7C54.
+            false
+                if self.is_character(id)
+                    && self
+                        .root_tile(id)
+                        .is_some_and(|at| self.map().tile(at).rise > 0.1) =>
+            {
+                MotionMode::Fly
+            }
             false => self.unit(id).block.mode,
         }
     }
@@ -226,10 +235,8 @@ impl BattleController {
     pub fn change_block_mode(&mut self, id: InstanceId, mode: Option<MotionMode>) {
         let own = || self.running_block(id);
         let mode = mode.unwrap_or_else(own);
-        if std::mem::replace(&mut self.unit_mut(id).block.mode, mode) != mode {
-            self.clear_blockees(id);
-            self.raise(BuffEvent::OwnerBlockModeChanged, id, Layer::default());
-        }
+        self.unit_mut(id).block.mode = mode;
+        self.update_block_mode(id);
     }
     /// `_blockMode` of the operator `id`.
     fn running_block(&self, id: InstanceId) -> MotionMode {
@@ -256,6 +263,15 @@ impl BattleController {
         };
         let mut found: Vec<_> = found.map(candidate).collect();
         select(&mut found, free).collect()
+    }
+
+    /// Revalidate blockees and raise the native event when the effective mode changes, including tile height.
+    pub(crate) fn update_block_mode(&mut self, id: InstanceId) {
+        let mode = self.block_mode(id);
+        if std::mem::replace(&mut self.unit_mut(id).block.old_mode, mode) != mode {
+            self.clear_blockees(id);
+            self.raise(BuffEvent::OwnerBlockModeChanged, id, Layer::default());
+        }
     }
 
     /// The OnTick of what blocks (2B68D70-E30, 2B8D5F4-684): the flags are asked for, not the state.

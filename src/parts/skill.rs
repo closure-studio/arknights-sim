@@ -1,11 +1,13 @@
 //! Overrides of BasicSkill and its behaviours. The state machine and callbacks live on the owner.
 use crate::engine::{
-    Arg, BattleController as Battle, Blackboard, BuffEvent, Flag, Fp, InstanceId as Id, UnitEvent,
-    Validator, ability::Channel,
+    Arg, BattleController as Battle, Blackboard, BlackboardValue, BuffEvent, Flag, Fp,
+    InstanceId as Id, ObjectPtr, UnitEvent, Validator,
+    ability::Channel,
+    projectile::{Launch, Origin},
 };
 use crate::entity::{
-    AbilityBuff, AbilityRef, Character, FinishReason, Refusal, Registrant, Replaced,
-    SkillBehaviour, SkillClass, SkillEvent,
+    AbilityBuff, AbilityRef, Aim, Character, FinishReason, MountKind, Refusal, Registrant,
+    Replaced, SkillBehaviour, SkillClass, SkillEvent,
 };
 mod ammo;
 mod chen3;
@@ -18,6 +20,176 @@ pub(super) use ammo::{AmmoChange, ammo, burst, counter, stones};
 pub(super) use chen3::chen3;
 use std::sync::Arc;
 pub(super) use ulpia::{demetr, leaving, ulpia};
+
+#[derive(Clone, Debug)]
+struct MoveLikeRespawn {
+    projectile: String,
+    tile_ability: String,
+    mount: MountKind,
+    restore: i64,
+    row: String,
+    col: String,
+    dir: String,
+}
+#[derive(Clone, Debug)]
+struct MoveLikeState {
+    projectile: Option<ObjectPtr>,
+    tile: Option<crate::stage::GridPosition>,
+    direction: u8,
+}
+pub(super) fn move_like_respawn(d: &mut dyn Fields) -> Result<Behaviour> {
+    let projectile = d.word("_projectileKey")?.unwrap_or_default();
+    let tile_ability = d.word("_tileSelectorAbilityName")?.unwrap_or_default();
+    let mount = MountKind(d.number("_mountPointType", &[])? as u8);
+    let class = MoveLikeRespawn {
+        projectile,
+        tile_ability,
+        mount,
+        restore: extra(d, "_restoreAbility")?,
+        row: d.word("_locatedRowBBKey")?.unwrap_or_default(),
+        col: d.word("_locatedColBBKey")?.unwrap_or_default(),
+        dir: d.word("_locatedDirBBKey")?.unwrap_or_default(),
+    };
+    d.ignore(
+        Unused::Native,
+        &[
+            "_availableValidator",
+            "_attackCooldownProgress",
+            "_buffWhenProjectileEmit",
+            "_buildCheckParam",
+            "_ignoreAdvancedBuildableMask",
+            "_allowBuildOnNoneType",
+            "_placeholderTokenKey",
+            "_refreshTokenCardCooldown",
+            "_placeholderTokenSpawnedBBKey",
+            "_respawnFlagBBKey",
+            "_respawnedInPlaceBBKey",
+            "_inheritedSkillProgressBBKey",
+            "_restoreBBKey",
+            "_respawnTargetRowBBKey",
+            "_respawnTargetColBBKey",
+            "_originHPBBKey",
+            "_respawnResetSharedBlackboard",
+            "_keepTileSharedBlackboard",
+            "_releaseTileSharedBlackboard",
+            "_overrideModeIndex",
+            "_ammoRemainingCountBBKey",
+        ],
+    );
+    Ok(Arc::new(class))
+}
+impl MoveLikeRespawn {
+    fn put(&self, b: &mut Battle, id: Id, key: &str, value: f32) {
+        if !key.is_empty() {
+            b.shared_data(id).put(key, BlackboardValue::Number(value));
+        }
+    }
+    fn born(&self, b: &mut Battle, id: Id) {
+        if b.shared_data(id).int(&self.row).is_none() {
+            let at = b.character(id).tile;
+            self.put(b, id, &self.row, at.row as f32);
+            self.put(b, id, &self.col, at.col as f32);
+            self.put(b, id, &self.dir, b.unit(id).direction as f32);
+        }
+    }
+    fn emit(&self, b: &mut Battle, id: Id, state: &mut MoveLikeState) {
+        let Some(selector) = b
+            .named_ability(id, &self.tile_ability)
+            .and_then(|a| b.ability_selector(&a))
+        else {
+            return;
+        };
+        let Some(tile) = b.find_tiles(&selector).into_iter().next() else {
+            return;
+        };
+        let ability = b.main_skill(id);
+        let data = b.projectile_data(&self.projectile);
+        let Some(data) = data else { return };
+        b.clear_blockees(id);
+        let _ = b.interrupt_ability(&ability);
+        let start = b.aim_at(id, self.mount);
+        let target = Aim::Fixed(b.tile_point(tile));
+        let Some(projectile) = b.launch(Launch {
+            data: &data,
+            from: Origin::Ability(ability),
+            start,
+            target,
+        }) else {
+            return;
+        };
+        state.projectile = Some(ObjectPtr::new(b, projectile));
+        state.tile = Some(tile);
+        state.direction = match (
+            tile.row - b.character(id).tile.row,
+            tile.col - b.character(id).tile.col,
+        ) {
+            (dr, dc) if dr.abs() >= dc.abs() && dr < 0 => 0,
+            (dr, dc) if dr.abs() >= dc.abs() && dr > 0 => 2,
+            (_, dc) if dc < 0 => 3,
+            _ => 1,
+        };
+    }
+    fn stop(&self, b: &mut Battle, id: Id, state: &mut MoveLikeState) {
+        let Some(ptr) = state.projectile.take() else {
+            return;
+        };
+        let Some(projectile) = ptr.lock(b) else {
+            return;
+        };
+        if !b.shot(projectile).stopped {
+            state.projectile = Some(ptr);
+            return;
+        }
+        let Some(tile) = state.tile.take() else {
+            return;
+        };
+        let direction = state.direction;
+        let card = b.character(id).card_uid;
+        let result = b.move_like_respawn(id, tile, direction, false, false);
+        if let crate::engine::SpawnResult::Succeeded(Some(next)) = result {
+            if self.restore != 0 {
+                if let Some(a) = extra_ability(b, next, self.restore) {
+                    let _ = b.cast_direct(&a, None, true);
+                }
+            }
+        } else {
+            let _ = card;
+        }
+    }
+}
+impl SkillBehaviour for MoveLikeRespawn {
+    fn event(&self, b: &mut Battle, id: Id, _: usize, event: SkillEvent) {
+        match event {
+            SkillEvent::Init => b.skill_mut(id).state.own.add(MoveLikeState {
+                projectile: None,
+                tile: None,
+                direction: 0,
+            }),
+            SkillEvent::Born => self.born(b, id),
+            SkillEvent::Tick(_) => {
+                let mut state = b.skill_mut(id).state.own.find::<MoveLikeState>().cloned();
+                if let Some(mut state) = state.take() {
+                    if state.projectile.is_some() {
+                        self.stop(b, id, &mut state);
+                    } else {
+                        self.emit(b, id, &mut state);
+                    }
+                    if b.alive(id) {
+                        if let Some(own) = b.skill_mut(id).state.own.find_mut::<MoveLikeState>() {
+                            *own = state;
+                        }
+                    }
+                }
+            }
+            SkillEvent::Leave => {
+                if let Some(state) = b.skill_mut(id).state.own.find_mut::<MoveLikeState>() {
+                    state.projectile = None;
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 type Class = Arc<dyn SkillClass>;
 type Behaviour = Arc<dyn SkillBehaviour>;
@@ -972,7 +1144,7 @@ impl SkillBehaviour for ModifySp {
         }
     }
 }
-use crate::engine::{BlackboardValue, PeriodicTimer};
+use crate::engine::PeriodicTimer;
 use crate::entity::ProgressAction;
 
 #[derive(Debug)]

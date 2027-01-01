@@ -146,29 +146,17 @@ pub(super) fn preview(c: &Component<'_>) -> (bool, Option<&'static str>) {
         _ => (false, None),
     }
 }
-fn missing(c: &Component<'_>, user: User<'_>) -> crate::read::Reported {
-    Field {
-        log: user.log,
-        file: c.data.field.file,
-        value: c.data.field.value,
-        path: c.data.field.path.to_string(),
-    }
-    .unregistered(c.name)
-}
 pub(super) fn read_validator(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     v: &Component<'_>,
-    user: Option<User<'_>>,
     path: &mut Vec<i64>,
 ) -> Checked<Validator> {
     if path.contains(&v.id) {
         return Err(f.reject("_validators", Data("require acyclic validator references")));
     }
-    let read = find(VALIDATORS, super::common::short(v.name)).ok_or_else(|| match user {
-        Some(user) => missing(v, user),
-        None => f.reject(v.name, Rule::Skills("no registered skill validator")),
-    })?;
+    let read =
+        find(VALIDATORS, super::common::short(v.name)).ok_or_else(|| f.unregistered(v.name))?;
     let mut validator = read(&mut Raw(f, &v.data))?;
     if validator.class.combine().is_some() {
         path.push(v.id);
@@ -189,7 +177,7 @@ pub(super) fn read_validator(
                     .ok_or_else(missing)?;
                 validator
                     .children
-                    .push((inverted, read_validator(f, h, child, user, path)?));
+                    .push((inverted, read_validator(f, h, child, path)?));
             }
         }
         path.pop();
@@ -280,12 +268,11 @@ pub(super) fn component_actions(
         .component_actions(field, board, user, preprocess)
 }
 /// The validator that the field `key` refers to.
-pub(super) fn validator<'a>(
+pub(super) fn validator(
     f: &Faults<'_>,
     h: &Hierarchy<'_>,
     data: &Slot<'_, '_>,
     key: &'static str,
-    user: impl Into<Option<User<'a>>>,
 ) -> Checked<Option<Validator>> {
     let Some(k) = reference(f, h, data, key)? else {
         return Ok(None);
@@ -293,7 +280,7 @@ pub(super) fn validator<'a>(
     let missed = || f.reject(key, Data("require a target validator"));
     let v = h.components.get(&k).ok_or_else(missed)?;
     let own = f.below(&format!("{key}."));
-    read_validator(&own, h, v, user.into(), &mut Vec::new()).map(Some)
+    read_validator(&own, h, v, &mut Vec::new()).map(Some)
 }
 impl Slot<'_, '_> {
     // 3137BC8, 312C538: the groups contain the same options as the base emitter.
@@ -461,7 +448,7 @@ impl Components {
             .ok_or_else(|| f.reject("ability", Data("require a component, not a GameObject")))?;
         let (name, Plain(read) | Buff(read) | Scaled(read, _)) = class(c)
             .and_then(|key| crate::parts::registry::named(ABILITIES, key))
-            .ok_or_else(|| missing(c, s.user))?;
+            .ok_or_else(|| f.unregistered(c.name))?;
         super::combat::awakes(f, h, c.owner);
         if let Some(t) = s.templates.as_deref_mut() {
             c.data.visual_keys(
@@ -617,7 +604,7 @@ impl Components {
                 continue;
             }
             let Some(read) = find(BEHAVIOURS, name) else {
-                errors = Some(missing(part, row.sources.user));
+                errors = Some(f.unregistered(part.name));
                 continue;
             };
             // HP scaling dereferences the heal node (303DEAC); neither form creates it (303D880, 303F438).
@@ -1003,10 +990,8 @@ impl AbilityRow for Row<'_, '_, '_> {
         // BslimeTalent_1 and RangedAttackWithExtraActions preprocess the list for their projectile (30BF68C, 3036D90).
         let preprocess = match (class(self.c), name) {
             (Some("BslimeTalent_1"), "_projectileActions") => Preprocess::Carrier,
-            (
-                Some("RangedAttackWithExtraActions" | "ProjectileToTileWithExtraActionsAbility"),
-                _,
-            )
+            (Some("RangedAttackWithExtraActions"), _) => Preprocess::Carrier,
+            (Some("ProjectileToTileWithExtraActionsAbility"), _)
             | (Some("WangVisualStoneMarkAbility"), "_extraActions")
             | (_, "_projectileActions") => Preprocess::Shared,
             (Some("AnimatedActionToTargetAbility"), "_actions") => Preprocess::Aimed,
@@ -1024,7 +1009,7 @@ impl AbilityRow for Row<'_, '_, '_> {
     }
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
         let h = self.sources.hierarchy;
-        validator(self.f, h, &self.c.data, name, self.sources.user)
+        validator(self.f, h, &self.c.data, name)
     }
     fn each_item(
         &mut self,
@@ -1034,12 +1019,11 @@ impl AbilityRow for Row<'_, '_, '_> {
     ) -> Checked<()> {
         let missing = |_| self.f.reject(name, Data("require a list"));
         let h = self.sources.hierarchy;
-        let user = self.sources.user;
         let list = self.c.data.get(name).map_err(missing)?;
         let items = list.elements().map_err(missing)?;
         for (i, item) in items.enumerate() {
             let own = self.f.below(&format!("{name}[{i}]."));
-            let check = validator(&own, h, &item, validator_field, user)?;
+            let check = validator(&own, h, &item, validator_field)?;
             read(&mut Raw(&own, &item), check)?;
             item.close(&own);
         }
@@ -1099,7 +1083,7 @@ impl AbilityRow for Row<'_, '_, '_> {
                     touches: false,
                 })?
             } else {
-                let check = validator(f, h, &c.data, "_targetValidator", self.sources.user)?;
+                let check = validator(f, h, &c.data, "_targetValidator")?;
                 find(LISTENERS, name).expect("it is in one of them")(&mut Raw(f, &c.data), check)?
             });
             c.data.close(f);
@@ -1144,7 +1128,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             .ok_or_else(|| self.f.reject(name, Data("require a toggle checker")))?;
         let read = class(c)
             .and_then(|key| find(CHECKERS, key))
-            .ok_or_else(|| missing(c, self.sources.user))?;
+            .ok_or_else(|| self.f.below(name).unregistered(c.name))?;
         let f = self.f.below(&format!("{name}."));
         let checker = read(&mut Row {
             c,
@@ -1428,7 +1412,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             }
             let index = Raw(self.f, &row).whole("loopIndex")?;
             let h = self.sources.hierarchy;
-            let check = validator(self.f, h, &row, "validator", self.sources.user)?;
+            let check = validator(self.f, h, &row, "validator")?;
             let missing = || self.f.reject("validator", Data("require a loop validator"));
             loops.push((index, check.ok_or_else(missing)?));
         }
@@ -1445,7 +1429,7 @@ impl AbilityRow for Row<'_, '_, '_> {
         let from = &mut self.sources;
         for (i, row) in rows.elements().map_err(missing)?.enumerate() {
             let f = &self.f.below(&format!("{name}[{i}]."));
-            let check = validator(f, from.hierarchy, &row, "ownerValidator", from.user)?;
+            let check = validator(f, from.hierarchy, &row, "ownerValidator")?;
             let event = Raw(f, &row).whole("actionEvent")?;
             // GetProjectileActions 30361EC preprocesses them for the projectile together with its own (30364CC).
             let actions = component_actions(

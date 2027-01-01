@@ -57,6 +57,7 @@ enum Condition {
     },
     Born(Target),
     ModifierTarget(crate::engine::TargetType),
+    ModifierDelta(Option<crate::engine::TargetType>, crate::engine::DeltaType),
     RootHeight(Target, bool),
     Dice(String),
     Flag(Target, Flag, bool),
@@ -89,6 +90,7 @@ enum Condition {
     Alive(Target),
     CanAttack(Target),
     Character(Target),
+    TargetCategory(Target, i32),
     CharacterOrTokenOrTrap(Target),
     Family(i32),
     AbilityName(String, bool),
@@ -498,8 +500,24 @@ pub(in crate::parts) fn born(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
 }
 
 pub(in crate::parts) fn modifier_target(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Condition::ModifierTarget(modifier_kind(o)?)))
+}
+
+pub(in crate::parts) fn modifier_delta(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    use crate::engine::DeltaType::*;
+    let target = o.bool("_filterTargetType")?.then_some(modifier_kind(o)?);
+    let delta = one_of(
+        o,
+        "_deltaType",
+        &[("ADD", Add), ("MINUS", Minus), ("CANCELLED", Cancelled)],
+        Data("require ADD, MINUS or CANCELLED"),
+    )?;
+    Ok(Box::new(Condition::ModifierDelta(target, delta)))
+}
+
+fn modifier_kind(o: &mut Object<'_>) -> crate::read::Result<crate::engine::TargetType> {
     use crate::engine::TargetType::*;
-    Ok(Box::new(Condition::ModifierTarget(one_of(
+    one_of(
         o,
         "_modifierTargetType",
         &[
@@ -508,9 +526,10 @@ pub(in crate::parts) fn modifier_target(o: &mut Object<'_>, _: &mut Site<'_, '_>
             ("EP", Ep),
             ("COST", Cost),
             ("LIFE_POINT", LifePoint),
+            ("TRY_SET_HP_ZERO", TrySetHpZero),
         ],
-        Data("require HP, SP, EP, COST or LIFE_POINT"),
-    )?)))
+        Data("require HP, SP, EP, COST, LIFE_POINT or TRY_SET_HP_ZERO"),
+    )
 }
 
 fn highland(o: &mut Object<'_>) -> Result<bool> {
@@ -616,6 +635,19 @@ pub(in crate::parts) fn can_attack(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
 
 pub(in crate::parts) fn character(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Condition::Character(target(o, "_targetType")?)))
+}
+
+pub(in crate::parts) fn target_category(o: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    let category = match o.string("_category")? {
+        "DEFAULT" => OptionsData::DEFAULT,
+        "TRAP_OR_ITEM" => 2,
+        "OBSTACLE" => 4,
+        _ => return Err(o.reject("_category", Data("require an EntityCategory"))),
+    };
+    Ok(Box::new(Condition::TargetCategory(
+        target(o, "_targetType")?,
+        category,
+    )))
 }
 
 pub(in crate::parts) fn character_or_token_or_trap(
@@ -1274,6 +1306,10 @@ impl ActionNode for Condition {
                 .is_some_and(|id| b.is_enemy(id) && b.enemy(id).state() == Some(EnemyState::Born)),
             // 3278F40 does not test cancellation or the sign of the change.
             Self::ModifierTarget(kind) => s.modifier.target_type() == *kind,
+            Self::ModifierDelta(kind, delta) => {
+                kind.is_none_or(|k| k == s.modifier.target_type())
+                    && s.modifier.effective_delta() == *delta
+            }
             // 32F850C accepts enemies as well as characters.
             Self::RootHeight(who, high) => b
                 .action_target(s, *who)
@@ -1418,6 +1454,14 @@ impl ActionNode for Condition {
             Self::Character(who) => b
                 .action_target(s, *who)
                 .is_some_and(|id| b.is_character(id) && b.profession(id) & !639 == 0),
+            Self::TargetCategory(who, category) => b.action_target(s, *who).is_some_and(|id| {
+                let actual = if b.is_enemy(id) {
+                    OptionsData::DEFAULT
+                } else {
+                    b.character(id).category
+                };
+                actual & category != 0
+            }),
             // 32DAD84 casts to Character, including its Token and Trap subclasses.
             Self::CharacterOrTokenOrTrap(who) => b
                 .action_target(s, *who)

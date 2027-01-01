@@ -586,6 +586,26 @@ fn a_changed_hook_is_shared_by_mode_and_kept_by_the_pooled_object() {
 }
 
 #[test]
+fn animator_exclude_key_changes_runtime_resolution_and_can_be_removed() {
+    use crate::entity::AnimationHook;
+    let mut run = load("main_00-01", &[]);
+    for enemy in &mut run.enemies {
+        enemy.combat.modes[0].animations = vec![AnimationHook {
+            path: 19,
+            ..Default::default()
+        }]
+        .into();
+    }
+    let mut b = start(run);
+    advance_until(&mut b, |b| b.enemies().next().is_some());
+    let id = b.enemies().next().unwrap().0;
+    assert!(b.has_clip(id, "Idle"));
+    assert!(b.modify_animation_excluded(id, &["Idle".into()], false));
+    assert!(!b.has_clip(id, "Idle"));
+    assert!(b.remove_animation_excluded(id, &["Idle".into()]));
+    assert!(b.has_clip(id, "Idle"));
+}
+#[test]
 fn a_skin_key_is_not_a_path_and_the_animator_decides_what_the_pool_keeps() {
     use crate::stage::prefab::shipped::Shipped;
     for (key, initial, skin, reset, faces) in [

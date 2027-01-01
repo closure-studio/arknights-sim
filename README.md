@@ -2,15 +2,15 @@
 
 ## 目前的进度
 
-截至 2026-12-29（提交 `ed744183`，数据 `e21283f9`）：
+截至 2026-12-30（提交 `83e2aa0b`，数据 `e21283f9`）：
 
 | 项目 | 已支持 | 总数 | 口径 |
 |---|---:|---:|---|
-| 零件 | 608 | — | [`registry.rs`](src/parts/registry.rs) 中按类名登记、可装配的零件，其中动作节点 314 个 |
-| P6 待补零件 | 170 | 1,922 | [P6 清单](P6_BATTLE_PARTS.md)中已完成的项，还差 1,752 项 |
-| 地图 | 1,486 | 3,509 | 可加载的关卡条目，不含 211 个纯剧情条目 |
-| 干员 | 264 | 443 | 至少一种配置可加载；其中 129 名的全部受测配置可加载。含阿米娅的 2 个其他形态，不含不可获取的干员 |
-| 敌人 | 1,986 | 2,245 | 可加载的敌人预制体 |
+| 零件 | 925 | — | [`registry.rs`](src/parts/registry.rs) 中按类名登记、可装配的零件，其中动作节点 533 个 |
+| P6 待补零件 | 501 | 1,922 | [P6 清单](P6_BATTLE_PARTS.md)中已完成的项，还差 1,421 项 |
+| 地图 | 2,515 | 3,509 | 地图和波次可加载的关卡条目，不含 211 个纯剧情条目；连同敌人能整场载入的有 1,357 个 |
+| 干员 | 386 | 443 | 至少一种配置可加载；其中 294 名的全部受测配置可加载。含阿米娅的 2 个其他形态，不含不可获取的干员 |
+| 敌人 | 2,013 | 2,245 | 可加载的敌人预制体 |
 
 ## 一帧的执行顺序
 
@@ -67,7 +67,7 @@ Unit（两者共用的结构，每个单位各有一份）
 cargo fmt --check && cargo clippy --locked --offline --all-targets -- -D warnings && cargo test --locked --offline
 ```
 
-`cargo test` 用 `tests/references/` 中的 13 份录像做严格回归。仓库外的批次分两步处理：
+`cargo test` 模拟 `tests/references/` 中的 99 份录像，逐帧一致的须与 [references.txt](tests/baseline/references.txt) 的名单完全相同，其余见 [P7](P7_FRAME_MATCH.md)。仓库外的批次分两步处理：
 
 ```sh
 cargo run --release --locked --offline --example stage_sim -- data prefab_data reference/ --output actual/ --max-frames 100000

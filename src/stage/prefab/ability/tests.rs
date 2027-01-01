@@ -1051,7 +1051,7 @@ fn link_validator_distinguishes_enemy_and_operator_links() {
         let path = "TokenOrHostTargetValidator";
         assert_eq!(super::super::common::short(v.name), path);
         let loaded = Log::load(|log| {
-            Faults::read(|f| read_validator(f, &h, v, Some(User { log, file, path }), &mut vec![]))
+            Faults::read(|f| read_validator(f, &h, v, &mut vec![]))
                 .map_err(|why| log.broken(file, path, &why))
         });
         let expected = if enemy {

@@ -51,6 +51,15 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 
 `actions.py` 只读同版的安装包、资源清单、索引和已有的全量导出。只生成 `actions/effect_index.json` 和来源摘要 `actions/sources.json`，不启用弹道等使用的全局索引。首次导出时 `actions/` 不存在；已有这两个文件时，同一命令只需列出要补的键。
 
+默认增量。`--keys-file` 可和命令行混用（UTF-8，每行一键，保留空格和 `#`，忽略空行和重复键）。有拒收就列出原因，整批不写。进度发到标准错误，规则 SHA-256 只打印到标准输出。Linux 下用 `renameat2` 原子交换整个 `actions/`，请保持它是只含这两个文件的独立目录。
+
+```sh
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --keys-file keys.txt 'common_ resistance_01'
+/tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --verify
+```
+
+增量核对来源，不证明当前 `inspect()` 仍会导出相同旧行。`--verify` 可带键或单独用，和 `--all`、`--skins` 一样重新解析本地所有已收录的包。改过 `inspect()`、`check.py` 或 `export.py` 后，集成前须备齐包跑一次 `--verify`。实测 21,751 键、606 包：补一键从约 30 分钟降至 19 秒，随机补 50 键 76 秒，单进程全量复核 7 分 19 秒。
+
 ```sh
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data \
   akkord_skill_02_range_01 'common_ resistance_01' tomimi_skill_02_hit_02 pedro_skill_02_hit_01 \
@@ -74,13 +83,13 @@ python3 tools/prefab-export/check.py <新目录>/prefab_data
 diff -r prefab_data/actions <新目录>/prefab_data/actions
 ```
 
-现有索引是在首次 `--all` 的结果上按键补导的。用扩展后的规则重跑 `--all` 可能收录更多键。`--all` 收集预制体导出和 `data/`（buff 表、`battle/`、`levels/`）里所有是特效键的字符串，连同子特效一起导出。只指定键时，遇到不能核对的特效就整批报错；`--all` 跳过它，在标准输出按原因列出，影响最多的在前。已有的行仍须原样重现，否则报错。单进程约 80 分钟，内存约 0.7 GB。
+现有索引是在首次 `--all` 的结果上按键补导的。用扩展后的规则重跑 `--all` 可能收录更多键。`--all` 收集预制体导出和 `data/`（buff 表、`battle/`、`levels/`）里所有是特效键的字符串，连同子特效一起导出。只指定键时，遇到不能核对的特效就整批报错；`--all` 跳过它，在标准输出按原因列出，影响最多的在前。已有的行仍须原样重现，否则报错。旧版单进程约 80 分钟。
 
 ```sh
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --all data
 ```
 
-`--skins` 收集所有可选（`#`）皮肤 `_replaceEffectPairs` 的非空目标，连同子特效一起补导；不能核对的同样跳过并列出，已有的行仍须原样重现。只重读拉取目录里有的包，所以可以只放这些目标所在的包、资源清单和索引。单进程约 45 分钟。
+`--skins` 收集所有可选（`#`）皮肤 `_replaceEffectPairs` 的非空目标，连同子特效一起补导；不能核对的同样跳过并列出，已有的行仍须原样重现。只重读拉取目录里有的包，所以可以只放这些目标所在的包、资源清单和索引。旧版单进程约 45 分钟。
 
 ```sh
 /tmp/prefab-venv/bin/python tools/prefab-export/actions.py <安装包> <拉取目录> <新目录>/prefab_data --skins
@@ -92,7 +101,7 @@ diff -r prefab_data/actions <新目录>/prefab_data/actions
 
 `SwitchableMultiEffectByBuffStackCnt` 按层数取第一个满足比较条件的候选（33ADB4C–33ADC20），没有随机选择。索引按 `GatherEffects`（33AE01C）顺序收录非空的 `_switchEffect` 和 `_effects[].effect`；任一子键有战斗随机步骤就拒绝。
 
-补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。仅原包完全缺失时沿用已验证的旧行，不能用错版包代替或据此新增键。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
+补导时先核对旧版来源和索引，再按资源索引核对每个键的归属包。资源版本、索引及重读包的字节数和 SHA-256 必须与记录一致。包完全缺失时只能保留已验证的旧行，不能据此新增键；增量还复用摘要一致的包，错版包报错。新旧键一起检查子键闭包、皮肤替换和白名单；重新生成的旧部分须与原文件逐字节相同才写入。
 
 版本 `26-12-23-16-37-55-81331393`：首次 `--all` 导出 14,311 键，跳过 554 键；补导上述 12 键后共 14,323 键。`--skins` 补导可选皮肤的 6,760 个目标及其他单键后共 21,575 键，其中 92 个目标（60 个皮肤）不能核对，没有行。首次导出时拒绝最多的组件是 `SwitchableBackEffect`（180）、`SwitchableRightEffect`（37）、`PauseEffectWithAnimation`（32）、`CameraEffect`（23）和 `FollowTileHeight`（22）。`sources.json` 记录索引及各包的字节数、SHA-256、逐键组件和直接子键；不含素材。
 

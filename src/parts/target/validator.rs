@@ -3,7 +3,7 @@ use super::options::target_options;
 use crate::engine::{
     BattleController, Blackboard, By, Fp, InstanceId, ObjectPtr, Validator, ValidatorClass,
 };
-use crate::entity::{ELEMENTS, Element, States};
+use crate::entity::{COMBOS, ELEMENTS, Element, States};
 use crate::read::{Fields, Result};
 use crate::stage::map::MotionMode;
 use std::sync::Arc;
@@ -30,7 +30,51 @@ fn options(f: &mut dyn Fields, class: Arc<dyn ValidatorClass>) -> Result<Validat
     })
 }
 
-/// SelfValidator 2B53230 bypasses TargetValidator.Validate.
+/// FilterAbnormalComboTargetValidator.Validate 2B4E15C.
+#[derive(Debug)]
+struct FilterAbnormalCombo {
+    combos: u64,
+    immune: bool,
+    excluded: bool,
+}
+impl ValidatorClass for FilterAbnormalCombo {
+    fn check(
+        &self,
+        b: &mut BattleController,
+        _: &mut States,
+        _: Option<InstanceId>,
+        id: InstanceId,
+    ) -> bool {
+        if self.combos == 0 {
+            return true;
+        }
+        let has = if self.immune {
+            b.unit(id).attributes.flags.combo_immune(self.combos)
+        } else {
+            b.unit(id).attributes.flags.combo(self.combos, true)
+        };
+        has ^ self.excluded
+    }
+}
+pub(in crate::parts) fn filter_abnormal_combo(f: &mut dyn Fields) -> Result<Validator> {
+    let combos = f
+        .numbers("_abnormalCombos")?
+        .into_iter()
+        .filter_map(|n| u32::try_from(n).ok())
+        .filter(|&n| (n as usize) < COMBOS.len())
+        .fold(0, |mask, n| mask | (1u64 << n));
+    let excluded = f.truth("_abnormalComboExcluded")?;
+    let immune = f.truth("_filterAbnormalComboImmune")?;
+    options(
+        f,
+        Arc::new(FilterAbnormalCombo {
+            combos,
+            immune,
+            excluded,
+        }),
+    )
+}
+
 #[derive(Debug)]
 struct SelfOnly;
 
@@ -357,7 +401,7 @@ impl ValidatorClass for BlockMode {
         false
     }
     fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
-        b.is_character(id) && b.unit(id).block.mode == self.0
+        b.is_character(id) && b.block_mode(id) == self.0
     }
 }
 

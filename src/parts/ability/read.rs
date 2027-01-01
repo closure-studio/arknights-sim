@@ -613,6 +613,24 @@ pub(in crate::parts) fn tile_once(r: &mut Row<'_>) -> Result<Class> {
 }
 
 pub(in crate::parts) fn tile_projectile(r: &mut Row<'_>) -> Result<Class> {
+    if r.word("_projectileKey")?.is_none() {
+        let base = r.attack(true)?;
+        r.ignore(
+            Unused::Native,
+            &[
+                "_useCachedAtkOnly",
+                "_mountPointType",
+                "_transferSource",
+                "_finishProjectileWhenCastStart",
+                "_notClearProjectileOnCastStart",
+                "_waitForProjectileInvalid",
+                "_fireAttackFinishWhenProjectileInvalid",
+                "_minPostDelayWhenProjectileInvalid",
+                "_notClearProjectileOnCastStart",
+            ],
+        );
+        return tiles(r, base.base.force_face, tile::Trigger(base.base));
+    }
     let projectile = read_tile_projectile(r)?;
     tiles(r, projectile.base.base.base.force_face, projectile)
 }
@@ -2290,11 +2308,7 @@ pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
         Unused::Battle,
         &["_tileAttachAudioSignal", "_tileEffectsPerTick"],
     );
-    let field = "_excludeUnbuildableTilesExceptOwner";
-    if r.truth(field)? {
-        // VerifyTarget 307C544 would ask for the tile of each target too.
-        return Err(r.reject(field, Abilities("require a foam on every tile")));
-    }
+    let exclude = r.truth("_excludeUnbuildableTilesExceptOwner")?;
     shown_effects(
         r,
         &[
@@ -2303,7 +2317,7 @@ pub(in crate::parts) fn foam(r: &mut Row<'_>) -> Result<Class> {
             "_tileEndEffectKey",
         ],
     )?;
-    Ok(Arc::new(aura::tiles::Foam(contact(r, true)?)))
+    Ok(Arc::new(aura::tiles::Foam(contact(r, true)?, exclude)))
 }
 pub(in crate::parts) fn random_aura(r: &mut Row<'_>) -> Result<Class> {
     Ok(Arc::new(aura::Random {
@@ -3048,7 +3062,7 @@ pub(in crate::parts) fn funnels(r: &mut Row<'_>) -> Result<Class> {
 fn read_funnels(r: &mut Row<'_>) -> Result<funnel::Funnels> {
     r.add_children("_funnelActions")?;
     let extra = r.truth("_useExtraActiveCntAbility")?;
-    let base = shooter(r, Ok(ranged::Plain))?;
+    let base = ranged(r)?;
     Ok(funnel::Funnels { base, extra })
 }
 pub(in crate::parts) fn remote(r: &mut Row<'_>) -> Result<Class> {
@@ -3201,10 +3215,37 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
             ("_oncePerTarget", 0),
         ],
     );
-    let mut groups = 0;
+    let mut groups = Vec::new();
     r.each("_hitGroups", &mut |group| {
-        group.ignore(Unused::Battle, &["effects"]);
-        groups += 1;
+        let mut hits = Vec::new();
+        group.each("effects", &mut |hit| {
+            let direction = hit.whole("_directionType")?;
+            let keys = hit.words("_effects")?;
+            if direction != 0 && !(direction == 3 && keys.len() == 4) {
+                return Err(hit.reject(
+                    "_directionType",
+                    Abilities("require faceLOrR or four face directions"),
+                ));
+            }
+            hit.ignore(
+                Unused::Battle,
+                &[
+                    "_oneshot",
+                    "_endEvent",
+                    "_onlyOnce",
+                    "_useFourDirectionalFace",
+                    "_useOwnerToTargetDirection",
+                    "_playIfNotInputTarget",
+                    "_playOnlyIfInputTarget",
+                ],
+            );
+            hits.push(emitters::HitEffect {
+                direction: direction as u32,
+                keys,
+            });
+            Ok(())
+        })?;
+        groups.push(hits);
         Ok(())
     })?;
     let mut times = Vec::new();
@@ -3213,17 +3254,20 @@ pub(in crate::parts) fn multi_hit_effects(r: &mut Row<'_>) -> Result<Behaviour> 
         times.push(entry.whole("times")?);
         Ok(())
     })?;
-    let (random, timed) = (
+    let (random, timed, loop_hit) = (
         r.truth("_useRandomHitEffect")?,
         r.truth("_useTimesBasedHitEffect")?,
+        r.truth("_useLoopHitEffect")?,
     );
     r.check(
         !(random && timed && !times.is_empty()),
         "_useTimesBasedHitEffect",
         Abilities("require no random hit effects beside those by times"),
     );
-    Ok(Arc::new(effect::Shown {
-        random: if random { groups } else { 0 },
+    Ok(Arc::new(emitters::MultiHit {
+        random,
+        loop_hit,
+        groups,
     }))
 }
 pub(in crate::parts) fn channeling_effect(r: &mut Row<'_>) -> Result<Behaviour> {

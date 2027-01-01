@@ -235,7 +235,7 @@ fn stand(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<(Vec2, Vec<[Vec2; 2]>)> {
                 .map(|row| row.ignore(Unused::Battle, &["animations"]))
                 .count()
         }
-        _ => return Err(shape()),
+        name => return Err(f.below("_animator").unregistered(name)),
     };
     let own = &f.below(&format!("{}.", short(animator.name)));
     let foot = |face| {
@@ -276,12 +276,36 @@ fn block(f: &Faults<'_>, d: &Slot<'_, '_>) -> Checked<BlockCondition> {
     read().map_err(|_| f.reject(name, Data("require a SpecialBlockCondition")))
 }
 
+// A base MonoBehaviour without a MonoScript or any serialized script fields.
+fn null_script(name: &str, data: &serde_json::Value) -> bool {
+    name == "md4:00000000000000000000000000000000"
+        && data.as_array().is_some_and(|fields| {
+            fields.len() == 4 && fields[2] == serde_json::json!([0, 0]) && fields[3] == ""
+        })
+}
+
+#[test]
+fn missing_script_requires_an_empty_component_and_null_pointer() {
+    let name = "md4:00000000000000000000000000000000";
+    assert!(null_script(
+        name,
+        &serde_json::json!([[0, 42], 1, [0, 0], ""])
+    ));
+    assert!(!null_script(
+        name,
+        &serde_json::json!([[0, 42], 1, [1, 0], ""])
+    ));
+    assert!(!null_script(
+        name,
+        &serde_json::json!([[0, 42], 1, [0, 0], "", 1])
+    ));
+}
+
 pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
     let unit = own(h, 0).find(|c| c.data.declares("_modes"));
     let unit = unit.expect("the graph has found it");
     let Kind::Enemy(own) = &unit.kind else {
-        let rule = Enemies("no registered class of enemies");
-        return Err(f.reject(unit.name, rule));
+        return Err(f.unregistered(unit.name));
     };
     let class = own.class.as_ref().map_err(|broken| f.reject_all(broken))?;
     // 49FC6AC / 29FC974 replace the enemy root's rotation and scale before _InitPhysics.
@@ -291,15 +315,20 @@ pub(super) fn read(f: &Faults<'_>, h: &Hierarchy<'_>) -> Checked<EnemyPrefab> {
         let name = short(c.name);
         let main = [Some(unit), controller].into_iter().flatten();
         let referred = is_part(c) || main.map(|own| own.id).any(|id| id == c.id);
-        let known = referred || SHOWN.contains(&name) || c.name.starts_with("Spine.Unity.");
-        f.check(known, c.name, Enemies("no reader of this component"));
+        let known = referred
+            || SHOWN.contains(&name)
+            || c.name.starts_with("Spine.Unity.")
+            || null_script(c.name, c.data.field.value);
+        if !known {
+            f.unregistered(c.name);
+        }
     }
     let controller =
         controller.ok_or_else(|| f.reject("MoveController", Data("require a move controller")));
     let controller = controller.and_then(|c| {
         let class = short(c.name);
         let read = find(MOVE_CONTROLLERS, class);
-        let read = read.ok_or_else(|| f.reject(class, Enemies("no registered controller")))?;
+        let read = read.ok_or_else(|| f.unregistered(class))?;
         let below = &f.below(&format!("{class}."));
         let read = read(&mut Raw(below, &c.data));
         c.data.close(below);

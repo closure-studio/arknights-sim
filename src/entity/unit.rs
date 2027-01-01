@@ -213,6 +213,8 @@ impl BattleSide {
 /// ID then; whoever refers to the object goes by `object`.
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
+    /// extraSpineControl survives HeightController.Reset (2BA1718).
+    pub extra_spine: [f32; 3],
     pub hp: Fp,
     pub es: Fp,
     pub ep: [Fp; ELEMENTS.len() + 1],
@@ -230,6 +232,7 @@ pub(crate) struct Kept {
     pub moved: BTreeMap<MountKind, Arc<str>>,
     pub mesh_direction: Option<u8>,
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub animation_excluded: BTreeMap<i64, Vec<String>>,
     pub skins: Vec<Arc<str>>,
     pub parts: Vec<AbilityRef>,
     /// Its raw data, which only the next Init replaces (27BCBF4): the constructor leaves zeros (26FBD38), and no
@@ -277,6 +280,7 @@ pub(crate) struct Unit {
     pub combat: Arc<Combat>,
     pub parts: Vec<AbilityRef>,
     pub attached: Vec<AbilityRef>,
+    pub prd_counter: i32,
     pub aura_attachments: u32,
     /// m_managedProjectiles of an enemy. That of an operator is with its card.
     pub managed: Vec<ObjectPtr>,
@@ -326,6 +330,7 @@ pub(crate) struct Unit {
     pub mesh_direction: Option<u8>,
     /// 26B3108 builds the hooker's list at Awake, not on reuse.
     pub animation_pairs: BTreeMap<i64, Vec<[String; 2]>>,
+    pub animation_excluded: BTreeMap<i64, Vec<String>>,
     pub skins: Vec<Arc<str>>,
     pub buffs: Buffs,
     pub sp_showed_buff: Option<BuffId>,
@@ -409,6 +414,7 @@ impl Unit {
             skins[index] = data.initial[index].clone();
         }
         Kept {
+            extra_spine: [0.; 3],
             hp: self.hp,
             es: self.es,
             ep: self.ep.left,
@@ -424,6 +430,7 @@ impl Unit {
             moved: self.moved.clone(),
             mesh_direction: self.mesh_direction,
             animation_pairs: self.animation_pairs.clone(),
+            animation_excluded: self.animation_excluded.clone(),
             skins,
             parts: self.parts.clone(),
             attributes: self.attributes.raw,
@@ -660,6 +667,7 @@ impl Unit {
             holder_tween: None,
             parts: kept.parts,
             attached: Vec::new(),
+            prd_counter: 0,
             aura_attachments: 0,
             managed: Vec::new(),
             attachments: Vec::new(),
@@ -699,6 +707,7 @@ impl Unit {
             moved: kept.moved,
             mesh_direction: kept.mesh_direction,
             animation_pairs: kept.animation_pairs,
+            animation_excluded: kept.animation_excluded,
             skins: if kept.skins.is_empty() {
                 combat
                     .clips
@@ -979,6 +988,19 @@ fn mesh_direction(to: Vec2) -> u8 {
 }
 
 impl Character {
+    // 2BC3274–B4: tagged traps ignore SetHeight after initialization.
+    pub(crate) fn set_height(&mut self, height: f32, init: bool) {
+        let locked = self.unit.class.token_data().is_some_and(|t| {
+            t.trap
+                && t.filter_tags
+                    .iter()
+                    .any(|tag| tag == "is_height_unchangeable_trap")
+        });
+        if init || !locked {
+            self.height = height;
+        }
+    }
+
     /// Character.States.State.
     pub(crate) const IDLE: i32 = 1;
     pub(crate) const ATTACK: i32 = 2;

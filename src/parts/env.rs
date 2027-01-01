@@ -1,4 +1,4 @@
-use super::registry::{ENV_EXECUTORS, ENV_MANAGERS, VISUAL_ENV};
+use super::registry::{ABILITIES, ENV_EXECUTORS, ENV_MANAGERS, VISUAL_ENV};
 use crate::engine::{
     BattleController as B, BattleEvent, Blackboard, BlackboardValue, BoardRef, Fp,
     InstanceId as Id, ObjectPtr,
@@ -15,7 +15,9 @@ use crate::stage::{
 use std::sync::Arc;
 mod actions;
 pub(crate) mod avalanche;
+pub(super) mod balloon;
 pub(crate) mod carnival;
+pub(crate) mod dream;
 pub(crate) mod gems;
 pub(super) mod kingdom;
 pub(super) mod lrdead;
@@ -23,7 +25,7 @@ pub(super) mod mainline17;
 pub(crate) mod music;
 pub(crate) mod paint;
 pub(crate) mod pollute;
-pub(super) mod rope;
+pub(crate) mod rope;
 pub(super) mod rush;
 pub(crate) mod shadow;
 pub(crate) mod shooting;
@@ -148,13 +150,24 @@ impl Env {
             item.close();
         }
         // A manager's referenced ability may precede the manager in the hierarchy.
-        for (i, field, class) in unbound {
-            if Some(i) != load.ability {
-                return Err(field.unregistered(class));
-            }
+        let unbound = unbound
+            .into_iter()
+            .filter(|own| Some(own.0) != load.ability);
+        // An ability that nothing refers to belongs to what is missing, if anything is.
+        let (abilities, others): (Vec<_>, Vec<_>) =
+            unbound.partition(|own| super::find(ABILITIES, own.2).is_some());
+        for missing in [others, abilities] {
+            every(missing.into_iter().map(|(_, field, class)| {
+                let refused = field.unregistered(class);
+                Effects::inventory((data, p), log, file, field.value);
+                Err::<(), _>(refused)
+            }))?;
         }
-        let side = BattleSide::from_mask(root.int("_sideType")?)
-            .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?;
+        let side = match root.int("_sideType")? {
+            0 => BattleSide::Neutral,
+            mask => BattleSide::from_mask(mask)
+                .ok_or_else(|| root.reject("_sideType", Data("require one environment side")))?,
+        };
         root.close();
         Ok(Self {
             key: key.into(),

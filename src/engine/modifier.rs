@@ -22,7 +22,7 @@ pub enum TargetType {
 
 /// Modifier.DeltaType (cs 682675).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum DeltaType {
+pub(crate) enum DeltaType {
     #[default]
     Cancelled,
     Add,
@@ -201,6 +201,13 @@ impl Modifier {
     /// isCancelled 29CEE7C, which holds for a value of zero as well.
     pub fn is_cancelled(&self) -> bool {
         self.delta == DeltaType::Cancelled || self.value.near(Fp::from(0))
+    }
+    pub(crate) fn effective_delta(&self) -> DeltaType {
+        if self.is_cancelled() {
+            DeltaType::Cancelled
+        } else {
+            self.delta
+        }
     }
     /// The reason of the first [`Self::cancel`], which a value of zero has not.
     pub fn cancel_reason(&self) -> CancelReason {

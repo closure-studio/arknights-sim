@@ -886,22 +886,15 @@ fn a_selector_a_trigger_and_a_range_are_refused_only_by_what_no_run_reads() {
     // Another class is not run as a plain search or range.
     for (class, other, place) in [
         (SECONDARY, "ArkDexAdvancedSelector", "selector"),
-        (
-            BOX,
-            "HollowInfiniteLineRange",
-            "selector.HollowInfiniteLineRange",
-        ),
-        (
-            TRIGGER,
-            "LegionFindLibraryCardTrigger",
-            "LegionFindLibraryCardTrigger",
-        ),
+        (BOX, "HollowInfiniteLineRange", "selector"),
+        (TRIGGER, "LegionFindLibraryCardTrigger", ""),
     ] {
         let named = format!("Torappu.Battle.{other}");
         let error = refusal(RANG, RANG, |r| component(r, class)[1] = json!(named)).unwrap();
-        let expected = format!("{RANG}._modes[0]._attackTrigger.{place}");
-        let why = "not registered";
-        assert!(error.contains(&expected) && error.contains(why), "{error}");
+        let place = format!("{RANG}._modes[0]._attackTrigger.{place}");
+        let place = place.trim_end_matches('.');
+        let expected = format!("{place}: no part is registered for {other}");
+        assert!(error.contains(&expected), "{error}");
     }
     // A second selector searches again for the cast.
     let shoot = "Torappu.Battle.Abilities.RangedAttack";

@@ -558,7 +558,7 @@ impl BattleController {
     }
 
     /// Every registered unit in UID order, whatever its type and side.
-    pub(super) fn units(&self) -> impl Iterator<Item = (InstanceId, &Unit)> + '_ {
+    pub(crate) fn units(&self) -> impl Iterator<Item = (InstanceId, &Unit)> + '_ {
         let manager = &self.object_manager;
         manager
             .objects

@@ -583,9 +583,6 @@ impl FighterData {
             // 3116A40–3116A98: ThreePartOneshotAnimation chooses by its own _faceToTarget.
             for mode in &graph.modes {
                 let Some(a) = &mode.attack else { continue };
-                if mode.combat.is_some() {
-                    continue;
-                }
                 let attack = &h.components[&h.ids[&a.path_id]];
                 let ranged = attack.name == "Torappu.Battle.Abilities.AbilitySelectableGroup";
                 let child = || {
@@ -600,7 +597,7 @@ impl FighterData {
                     let only = children.next()?;
                     children.next().is_none().then_some(only)
                 };
-                let attack = if ranged {
+                let mut attack = if ranged {
                     let Some(c) = child() else { continue };
                     c
                 } else if matches!(
@@ -612,6 +609,21 @@ impl FighterData {
                 } else {
                     continue;
                 };
+                if attack
+                    .data
+                    .value("_downAnimKey")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                {
+                    if let Some(a) = &mode.combat {
+                        let combat = &h.components[&h.ids[&a.path_id]];
+                        if combat.name == "Torappu.Battle.Abilities.MeleeAttack"
+                            || combat.name == "Torappu.Battle.Abilities.RangedAttack"
+                        {
+                            attack = combat;
+                        }
+                    }
+                }
                 let d = &attack.data;
                 // The down key belongs to a ranged attack itself, whether or not a group chooses it.
                 let ranged = ranged
@@ -636,10 +648,9 @@ impl FighterData {
                     && d.is("_timeMode", 0)
                     && d.bits("_maxAnimScale").ok() == Some(1f32.to_bits())
                     && turns.iter().all(|key| d.is(key, 0))
-                    && d.is("_faceToTarget", i32::from(ranged))
                     && shots.is_empty() != ranged
                 {
-                    entry = Some((base.to_owned(), down.to_owned(), ranged));
+                    entry = Some((base.to_owned(), down.to_owned(), d.is("_faceToTarget", 1)));
                 } else if !ranged
                     && down.is_empty()
                     && base.is_empty()
@@ -879,11 +890,10 @@ impl FighterData {
         let themed = selected.filter(|_| self.trap_skin.is_some());
         let selected = selected.filter(|_| themed.is_none());
         let bake = selected.unwrap_or(&default);
-        if let Some(data) = p.load(log, Bake, bake)? {
+        let baked = p.load(log, Bake, bake)?;
+        if let Some(data) = baked {
             let file = &p.entry(Bake, bake).unwrap().file;
             self.bake(h, Field::root(log, file, &data.value))?;
-        } else if selected.is_some() {
-            return Err(p.reject(log, bake, "bake", Data("require the selected skin bake")));
         }
         let mut bundle = p.entry(kind, key).unwrap().bundle.as_deref();
         let skin = selected
@@ -897,6 +907,18 @@ impl FighterData {
                 let seen = Seen::default();
                 let mut h = hierarchy(&source.file, &data.value, &p.schema, &seen)
                     .map_err(|e| log.report(e))?;
+                // 26A7C84–26A7EBC: no clip clock or events; 26A781C–26A7AB0 use fixed transforms.
+                if selected.is_some()
+                    && baked.is_none()
+                    && own_animator(&h).is_none_or(|c| c.name != "Torappu.Battle.EmptyAnimator")
+                {
+                    return Err(p.reject(
+                        log,
+                        bake,
+                        "bake",
+                        Data("require the selected skin bake"),
+                    ));
+                }
                 // PoolManager.Allocate 4A0279C, MapDependentTrap._TryLoadSkin 2BB5080 → 9A1305C.
                 let root = &mut h.nodes[0];
                 root.position = [0; 3];
@@ -2343,6 +2365,33 @@ fn mesh_mount_distinguishes_a_constant_parent_curve_from_a_moving_bone() {
     for clip in [mesh.automatic.as_ref().unwrap(), &mesh.clips["Idle"]] {
         assert_eq!(clip.moves, [MountKind(5)]);
     }
+}
+
+#[test]
+fn only_empty_animator_skins_can_omit_the_bake() {
+    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    for (key, suffix) in [
+        ("token_10055_phatm2_mndclv", "sightseer#4"),
+        ("token_10039_ulpia_block", "epoque#48"),
+    ] {
+        let skin = format!("{key}_{key}_{suffix}");
+        let (clips, body, _) = Log::load(|log| {
+            let model = p.dressed(log, key, &skin)?;
+            p.stand_for(log, key, &model)
+        })
+        .unwrap();
+        assert!(clips.0.is_empty() && clips.mesh().is_none());
+        assert!(body.mounts[1].is_some() && body.mounts[2].is_some());
+        assert_ne!(body.mounts[1], body.mounts[2]);
+    }
+    let skin = "char_497_ctable_defaultskin";
+    p.records
+        .get_mut(&AssetKind::Bake)
+        .unwrap()
+        .remove(skin)
+        .unwrap();
+    let error = Log::load(|log| p.dressed(log, "char_497_ctable", skin).map(|_| ())).unwrap_err();
+    assert!(error.to_string().contains("require the selected skin bake"));
 }
 
 #[test]

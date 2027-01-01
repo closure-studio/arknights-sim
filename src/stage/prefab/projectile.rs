@@ -113,8 +113,7 @@ fn read(
     let own = root.find(|c| c.owner == 0 && c.data.declares("_actionController"));
     let own = own.ok_or_else(|| f.reject("class", Data("require a Projectile on the root")))?;
     let name = short(own.name);
-    let (name, class) =
-        named(PROJECTILES, name).ok_or_else(|| f.reject(name, Projectiles("not registered")))?;
+    let (name, class) = named(PROJECTILES, name).ok_or_else(|| f.unregistered(name))?;
     let path = f.below(&format!("{name}."));
     let children = own
         .data
@@ -181,8 +180,7 @@ fn read(
         }
         let Some((part_name, part)) = part(c) else {
             if !read_elsewhere(c.name) {
-                let rule = Projectiles("not registered");
-                broken = Some(f.reject(short(c.name), rule));
+                broken = Some(f.unregistered(short(c.name)));
             }
             continue;
         };
@@ -657,7 +655,7 @@ impl ShotRow for Row<'_, '_, '_> {
     }
     fn searches_on_body(&self) -> bool {
         let mut parts = self.h.components.values();
-        self.body != 0 && parts.any(|c| modes::is_selector(c.name) && self.on_body(c))
+        parts.any(|c| modes::is_selector(c.name) && self.on_body(c))
     }
     fn has_loose_body(&self) -> Checked<bool> {
         let mut found = false;
@@ -726,7 +724,7 @@ impl ShotRow for Row<'_, '_, '_> {
         read.transpose()
     }
     fn validator(&self, name: &'static str) -> Checked<Option<Validator>> {
-        validator(self.f, self.h, &self.c.data, name, self.by.user)
+        validator(self.f, self.h, &self.c.data, name)
     }
     fn buffs(&mut self, field: &'static str) -> Checked<crate::engine::ability::BuffList> {
         let rows = talent::buffs(self.f, self.c, field, talent::anywhere)?;
@@ -740,14 +738,9 @@ impl ShotRow for Row<'_, '_, '_> {
             false,
         )
     }
-    fn actions(&mut self) -> Checked<ActionList> {
+    fn actions(&mut self, preprocess: bool) -> Checked<ActionList> {
         let by = &mut *self.by;
         let templates = by.templates.as_deref_mut();
-        // ProjectileActionBehaviour registers only this list with the cache flag (2EB3854).
-        let preprocess = self
-            .c
-            .data
-            .on(self.f, Projectiles, "_preprocessActionsForProjectile")?;
         use crate::parts::node::Preprocess;
         component_actions(
             self.f,
@@ -779,8 +772,7 @@ impl ShotRow for Row<'_, '_, '_> {
         let templates = self.by.templates.as_ref().ok_or_else(missing)?;
         templates.forces(self.by.user.log, "pullForces", "pullForceZeroIndex")
     }
-    fn launched(&mut self, name: &'static str) -> Checked<Arc<ProjectileData>> {
-        let key = self.raw().word(name)?.unwrap_or_default();
+    fn child(&mut self, key: &str) -> Checked<Arc<ProjectileData>> {
         let within = Within {
             key: self.key,
             by: self.by.within,
@@ -789,6 +781,6 @@ impl ShotRow for Row<'_, '_, '_> {
             within: Some(&within),
             ..reborrow(self.by)
         };
-        self.prefabs.projectile(self.f, &key, by)
+        self.prefabs.projectile(self.f, key, by)
     }
 }

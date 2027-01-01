@@ -182,6 +182,18 @@ impl BehaviourClass for Area {
 }
 
 #[derive(Debug)]
+pub(in crate::parts) struct HitEffect {
+    pub direction: u32,
+    pub keys: Vec<String>,
+}
+#[derive(Debug)]
+pub(in crate::parts) struct MultiHit {
+    pub random: bool,
+    pub loop_hit: bool,
+    pub groups: Vec<Vec<HitEffect>>,
+}
+
+#[derive(Debug)]
 struct Mode {
     active: usize,
     hits: Vec<Vec<String>>,
@@ -264,6 +276,37 @@ pub(in crate::parts) fn in_mode(r: &mut Row<'_>) -> Result<Behaviour> {
         casts,
     }))
 }
+impl BehaviourClass for MultiHit {
+    fn cast_on_target(&self, b: &mut B, a: &AbilityRef, _: usize, target: Option<InstanceId>) {
+        let Some(target) = target else { return };
+        if self.groups.is_empty() {
+            return;
+        }
+        let group = if self.random {
+            b.random_imp().range_int(0, self.groups.len() as i32) as usize
+        } else {
+            let spell = b.ability(a).cast.spells.max(0) as usize;
+            if self.loop_hit {
+                spell % self.groups.len()
+            } else {
+                spell.min(self.groups.len() - 1)
+            }
+        };
+        let owner = b.ability_owner(a);
+        let face = usize::from(parse_direction(b.unit(owner).face_to, 0.));
+        for hit in self.groups.get(group).into_iter().flatten() {
+            let key = match hit.direction {
+                0 => hit.keys.first(),
+                3 => hit.keys.get(face),
+                _ => None,
+            };
+            if let Some(key) = key {
+                play(b, key, owner, Some(target), false);
+            }
+        }
+    }
+}
+
 impl Mode {
     // 313B0E4: currentModeIndex identifies the mode, even when two slots share it.
     fn owner(&self, b: &B, a: &AbilityRef) -> Option<(InstanceId, usize)> {

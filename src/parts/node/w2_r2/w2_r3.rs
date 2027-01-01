@@ -84,9 +84,13 @@ fn fthlgj_changes_the_route_and_an_explicit_board_mode_overrides_flight() {
 fn override_effect_uses_the_parent_board_and_releases_the_child_effect() {
     use crate::engine::By;
     let (key, e) = ("override_effect", Event::BuffStart);
-    let loaded = read(key, e, &["empty"], |_| {}).unwrap();
-    let (base, owner, from) = edited_neighbours(|r| r.templates.extend(loaded));
     let effect = "sensi_skill_02_emoji_01";
+    let loaded = read(key, e, &["empty"], |l| {
+        // 31B224C overwrites even a valid serialized key when the board is empty.
+        l[0]["_buff"]["overrideEffectKey"] = json!(effect);
+    })
+    .unwrap();
+    let (base, owner, from) = edited_neighbours(|r| r.templates.extend(loaded));
     for enabled in [true, false] {
         let mut b = base.clone();
         let mut bb = Blackboard::default();

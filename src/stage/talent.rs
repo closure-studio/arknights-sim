@@ -54,7 +54,7 @@ impl Talents {
                     .1
             };
             Ok((t, prefab))
-        }))?;
+        }));
         let selected = parameters.skill.as_ref().zip(plan.selected.as_ref());
         let mut combat = prefabs.combat(
             log,
@@ -66,7 +66,8 @@ impl Talents {
         )?;
         combat.default_mode = plan.default_mode;
         let mut result = Self::default();
-        if let Some((s, resolved)) = selected {
+        // One that is refused leaves the others to be read, so that all their faults are told.
+        let skill = selected.map(|(s, resolved)| {
             let key = s.prefab_key.as_deref().expect("resolved skill");
             let prefab = resolved.prefab;
             let part = prefab.part.as_ref().expect("resolved skill");
@@ -219,7 +220,7 @@ impl Talents {
                 minimum: board.int("skill_cost_min_sp").unwrap_or(-1),
                 ..Default::default()
             };
-            result.skill = Some(Skill {
+            Ok(Skill {
                 tree: prefabs.tree(log, AssetKind::Skill, key)?,
                 ranges,
                 class: part.class.clone(),
@@ -240,32 +241,33 @@ impl Talents {
                 behaviours,
                 state,
                 discard,
-            });
-        }
-        for (t, prefab) in active {
-            let origin = format!("squad[{}].{}", m.card, t.raw.source);
-            let user = User {
-                log,
-                file,
-                path: &origin,
-            };
-            let radius = t.raw.blackboard.number("range_radius").unwrap_or(-1.);
-            let range = reach(t.range.as_deref(), radius)?;
-            let data = Assignment {
-                family: Family::Talent,
-                signal: Some(format!("{}.T.{}", m.character, t.def.key).into()), // 2BCA014
-                board: Arc::new(t.working.clone()),
-                range,
-            };
-            Arc::make_mut(&mut combat.searches).module = t.module;
-            let ability = t.def.ability.as_ref().map(|a| {
-                let at = (Some(a.path_id), t.mode);
-                prefabs.add_ability(user, &t.asset, at, data.clone(), &mut combat, templates)
-            });
-            let ability = ability.transpose()?;
-            let spec = talent(user, t, prefab, data, ability, &mut combat, templates)?;
-            result.active.push(spec);
-        }
+            })
+        });
+        let active = active.and_then(|own| {
+            every(own.into_iter().map(|(t, prefab)| {
+                let origin = format!("squad[{}].{}", m.card, t.raw.source);
+                let user = User {
+                    log,
+                    file,
+                    path: &origin,
+                };
+                let radius = t.raw.blackboard.number("range_radius").unwrap_or(-1.);
+                let range = reach(t.range.as_deref(), radius)?;
+                let data = Assignment {
+                    family: Family::Talent,
+                    signal: Some(format!("{}.T.{}", m.character, t.def.key).into()), // 2BCA014
+                    board: Arc::new(t.working.clone()),
+                    range,
+                };
+                Arc::make_mut(&mut combat.searches).module = t.module;
+                let ability = t.def.ability.as_ref().map(|a| {
+                    let at = (Some(a.path_id), t.mode);
+                    prefabs.add_ability(user, &t.asset, at, data.clone(), &mut combat, templates)
+                });
+                let ability = ability.transpose()?;
+                talent(user, t, prefab, data, ability, &mut combat, templates)
+            }))
+        });
         Arc::make_mut(&mut combat.searches).module =
             parts.trait_ability.as_ref().map(|_| plan.modules.len());
         let own = graph.abilities.iter().find(|a| a.field == "_traitAbility");
@@ -318,6 +320,8 @@ impl Talents {
             // 2B5CE00: the row as it is, without what the talents and the flow make of it for a trait ability.
             combat.trait_board = row.map(|c| Arc::new(c.board.blackboard.clone()));
         }
+        result.skill = skill.transpose()?;
+        result.active = active?;
         if combat
             .abilities
             .iter()

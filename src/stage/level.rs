@@ -9,7 +9,7 @@ use crate::entity::{ELEMENT_NAMES, Element, ElementBreak};
 use crate::parts::buff::{BuffTable, in_range};
 use crate::read::Rule::{self, Abilities, Data, Enemies, Levels, Scope};
 use crate::read::{
-    Dict, Failure, Field, Fields, Log, Object, Result, Rows, Table, Unused, Whole, every,
+    Dict, Failure, Fault, Field, Fields, Log, Object, Result, Rows, Table, Unused, Whole, every,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -392,7 +392,13 @@ impl GameData {
         )? as u8;
         input.diff_group = fields.number(
             "diffGroup",
-            &[("NONE", 0), ("EASY", 1), ("NORMAL", 2), ("TOUGH", 4)],
+            &[
+                ("NONE", 0),
+                ("EASY", 1),
+                ("NORMAL", 2),
+                ("TOUGH", 4),
+                ("ALL", 7),
+            ],
         )?;
         input.mode = crate::parts::mode::activity_mode(row["zoneId"].as_str());
         Ok(input)
@@ -1035,7 +1041,7 @@ fn read_tile(
     let mut tile = t.object()?;
     let key = tile.string("tileKey");
     let class = key.and_then(|name| {
-        let missing = [(String::new(), Some(Data("require a tile prefab")))];
+        let missing = [(String::new(), Fault::Rule(Data("require a tile prefab")))];
         let class = prefabs.tile(log, name)?.map_or(Err(&missing[..]), |class| {
             class.as_ref().map_err(Vec::as_slice)
         });

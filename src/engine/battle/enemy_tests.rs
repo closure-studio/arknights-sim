@@ -1354,6 +1354,27 @@ fn a_push_by_the_direction_of_its_source_is_weaker_from_too_near() {
     assert_eq!([0.25, 0.26].map(|away| speed(away).round()), [200., 450.]);
 }
 
+/// A tile-derived block mode is rechecked on every character tick, not only after an action changes the raw mode.
+#[test]
+fn a_risen_tile_releases_blockees_and_raises_block_mode_changed() {
+    let (mut b, spot, enemy) = fight(|_, _| {});
+    let log = Log::default();
+    does(&mut b, spot, BuffEvent::OwnerBlockModeChanged, {
+        let log = log.clone();
+        move |_, _| log.say("changed".into())
+    });
+    let tile = b.root_tile(spot).unwrap();
+    b.tile_mut(tile).rise = 0.2;
+    run_for(&mut b, 10);
+    assert!(b.blocked_by(spot).is_empty());
+    assert_eq!(log.take(), "changed");
+    assert_eq!(b.block_mode(spot), MotionMode::Fly);
+    assert!(b.blocker(enemy).is_none());
+    log.take();
+    b.change_block_mode(spot, Some(MotionMode::Walk));
+    b.change_block_mode(spot, None);
+    assert_eq!(log.take(), "");
+}
 /// 2BA1CF0 with the prefab of enemy_10153_nsblon_2: a flier takes on a quarter of what its tile rises.
 #[test]
 fn a_flier_that_leans_goes_up_with_its_tile_in_part() {
