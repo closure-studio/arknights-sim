@@ -1750,6 +1750,12 @@ pub(in crate::parts) fn owner_buffs(r: &mut Row<'_>) -> Result<Behaviour> {
         buffs: r.buffs("_buffs")?,
     }))
 }
+pub(in crate::parts) fn discard_remaining(r: &mut Row<'_>) -> Result<Behaviour> {
+    Ok(Arc::new(counter::DiscardRemaining {
+        event: r.event("_discardEvent")?,
+        counters: r.linked_counters()?,
+    }))
+}
 pub(in crate::parts) fn behaviour_link(r: &mut Row<'_>) -> Result<Behaviour> {
     Ok(Arc::new(counter::Link {
         counters: r.linked_counters()?,
@@ -3001,6 +3007,20 @@ fn projectile_event(r: &mut Row<'_>, field: &'static str) -> Result<u8> {
         .ok()
         .filter(|&event| usize::from(event) < ProjectileEvent::ALL.len())
         .ok_or_else(|| r.reject(field, rule))
+}
+pub(in crate::parts) fn burst_ranged(r: &mut Row<'_>) -> Result<Class> {
+    let keys = r.words("_burstProjectiles")?;
+    let projectiles = keys
+        .iter()
+        .map(|key| r.projectile("_burstProjectiles", key))
+        .collect::<Result<Vec<_>>>()?;
+    if projectiles.is_empty() {
+        return Err(r.reject("_burstProjectiles", Data("require burst projectiles")));
+    }
+    Ok(Arc::new(ranged::Burst {
+        base: shooter(r, Ok(ranged::Plain))?,
+        projectiles,
+    }))
 }
 pub(in crate::parts) fn ranged_with_actions(r: &mut Row<'_>) -> Result<Class> {
     let kind = r.damage("_damageType")?;
