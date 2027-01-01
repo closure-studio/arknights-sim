@@ -17,7 +17,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from check import Check, COSMETIC, ROOTS
+from check import Check, COSMETIC, ROOTS, visual_redirect
 from export import Bundle, Bundles, KEY, check_environment, dumps, fnv1a64
 
 
@@ -42,7 +42,7 @@ def routing(root, manifest):
     if fnv1a64(data) != manifest['schema']:
         raise ValueError('schema digest differs from the manifest')
     fields = {s['type']: [f[1] for f in s['tree'][3]] for s in json.loads(data)}
-    whitelist, replaced, skins = {}, set(), set()
+    whitelist, replaced, skins = {}, {}, set()
     for row in manifest['prefabs']:
         kind, key = row['kind'], row['key']
         if kind not in ('skin', 'enemy', 'token', 'character'):
@@ -57,7 +57,9 @@ def routing(root, manifest):
                 if kind == 'skin' and '#' in key:
                     skins.update(new for _, new in pairs if new)
                 else:
-                    replaced.update(old for old, new in pairs if old != new)
+                    for old, new in pairs:
+                        if old != new:
+                            replaced.setdefault(old, set()).add(new)
             elif name == 'Torappu.Battle.EmptyAnimator':
                 allowed = values[fields[name].index('_effectWhiteList')]
                 if allowed:
@@ -115,14 +117,23 @@ def inspect(bundle, path, key):
             for field in ('_selfExcluded', '_dontCheckOwner', '_useMainEffectPos', '_finishEffectWhenSelfFinish'):
                 step[field] = bool(tree[field])
             steps.append(step)
-        elif root and name in ('Torappu.Battle.Effects.OnPlayEmitter', 'Torappu.Battle.Effects.OnFinishEmitter'):
-            # OnFinish 33981B4/824C/82D8/8310 only varies placement, not selection or battle RNG.
-            # GatherEffects 33983BC takes every child; closure rejects children with battle steps.
-            delayed = scripts[-1] == 'OnPlayEmitter' and tree['_preDelay'] != 0
-            # An empty list creates nothing on any path (3398D10; 3398264, 26E2BC0, 26E2FF4, 26E3220).
-            if delayed or not isinstance(tree['_effects'], list):
-                raise ValueError(f'{key}: require immediate emitter with named children')
+        elif root and name in ('Torappu.Battle.Effects.OnPlayEmitter', 'Torappu.Battle.Effects.OnPlayEmitterIf',
+                               'Torappu.Battle.Effects.OnFinishEmitter'):
+            # 3399750 gates the same children (33992D4). Pre-delay is Unity WaitForSeconds (3398BDC,
+            # 3399570) before the same _DoEmit (33995A0); closure still requires draw-free children.
+            if not isinstance(tree['_effects'], list):
+                raise ValueError(f'{key}: require emitter with named children')
             children.extend(tree['_effects'])
+        elif root and name in ('Torappu.Battle.Effects.SwitchableEffectByModeIndex',
+                               'Torappu.Battle.Effects.SwitchableWhenContainsEquipment'):
+            # 33ACBC4 and 33B03C4 select by mode or equipment; gather all candidates (33AC8EC, 33B0D2C).
+            if scripts[-1] == 'SwitchableEffectByModeIndex':
+                options = [item['effectId'] for item in tree['_optionalEffects']]
+            else:
+                options = [item['hookEffectKey'] for item in tree['_equipmentEffectHookSchemas']]
+            if not all(isinstance(k, str) and k for k in options):
+                raise ValueError(f'{key}: require named switch effects')
+            children.extend(options)
         elif root and name == 'Torappu.Battle.Effects.SwitchableWhenContainsBuff':
             # 33AFEAC/33AFF64/33B0038: a buff gates the single gathered child; closure checks its draws.
             hook = tree['_hookEffect']
@@ -135,8 +146,8 @@ def inspect(bundle, path, key):
             if not isinstance(back, str) or not back:
                 raise ValueError(f'{key}: require a named back effect')
             children.append(back)
-        elif root and name == 'Torappu.Battle.Effects.SwitchableRightEffect':
-            # 33AE8B0: every frame of Unity the side of the owner pauses it or makes the single child (33AEB44).
+        elif root and name in ('Torappu.Battle.Effects.SwitchableRightEffect', 'Torappu.Battle.Effects.SwitchableLREffectVarDir'):
+            # 33AE8B0/33AEB44 and 33AD480/33AD510: a single child on the right.
             right = tree['_rightEffect']
             if not isinstance(right, str) or not right:
                 raise ValueError(f'{key}: require a named right effect')
@@ -215,8 +226,6 @@ def closure(bundles, keys, old, replaced, refused=None):
     def read(key, parsed):
         if not isinstance(key, str) or not KEY.fullmatch(key):
             raise ValueError(f'invalid effect key: {key!r}')
-        if key in replaced:
-            raise ValueError(f'{key}: selected effect requires skin replacement')
         path = prefab(key)
         name = bundles.index.holder.get(path)
         if not name:
@@ -257,6 +266,8 @@ def closure(bundles, keys, old, replaced, refused=None):
     while True:
         bad = {}
         for key, row in rows.items():
+            if any(not visual_redirect(rows, key, to) for to in replaced.get(key, ())):
+                bad[key] = f'{key}: require draw-free default skin replacements'
             for child in row['children']:
                 if child in reasons:
                     bad[key] = f'{key}: refused child {reasons[child]}'

@@ -42,11 +42,17 @@ class ActionEffects(unittest.TestCase):
                                types={2: 'Torappu.Battle.Effects.EmptyEffect', 3: f'Torappu.Battle.Effects.{name}'},
                                trees={2: root, 3: dict(root, **fields)})
 
-    def test_an_immediate_emitter_can_be_empty(self):
+    def test_emitters_gather_children_even_if_conditional_or_delayed(self):
         self.assertEqual(inspect(self.of('OnFinishEmitter', _effects=[]), 'path', 'key')['children'], [])
-        self.assertEqual(inspect(self.of('OnPlayEmitter', _effects=[], _preDelay=0), 'path', 'key')['children'], [])
-        with self.assertRaisesRegex(ValueError, 'immediate emitter'):
-            inspect(self.of('OnPlayEmitter', _effects=[], _preDelay=1), 'path', 'key')
+        for name in ('OnPlayEmitter', 'OnPlayEmitterIf'):
+            bundle = self.of(name, _effects=['walk', 'fly'], _preDelay=1)
+            self.assertEqual(inspect(bundle, 'path', 'key')['children'], ['walk', 'fly'])
+        for name, field, key in [('SwitchableEffectByModeIndex', '_optionalEffects', 'effectId'),
+                                 ('SwitchableWhenContainsEquipment', '_equipmentEffectHookSchemas', 'hookEffectKey')]:
+            bundle = self.of(name, **{field: [{key: 'a'}, {key: 'b'}]})
+            self.assertEqual(inspect(bundle, 'path', 'key')['children'], ['a', 'b'])
+            with self.assertRaisesRegex(ValueError, 'named'):
+                inspect(self.of(name, **{field: [{key: ''}]}), 'path', 'key')
 
     def test_a_switch_by_face_gathers_every_named_candidate(self):
         fields = dict(_upEffect='up', _downEffect='', _leftEffect='left')
