@@ -545,12 +545,10 @@ impl ActionNode for SplitDamage {
             .number(&self.atk_scale)
             .unwrap_or(self.default_scale);
         let final_ratio = b.board(board).number(&self.ratio);
-        let (scale, divisor) = if total > 1 && final_ratio.is_some() && triggered < total - 1 {
-            (total_scale * (1. - final_ratio.unwrap()), total - 1)
-        } else if total > 1 && final_ratio.is_some() {
-            (total_scale * final_ratio.unwrap(), 1)
-        } else {
-            (total_scale, total)
+        let (scale, divisor) = match final_ratio.filter(|_| total > 1) {
+            Some(ratio) if triggered < total - 1 => (total_scale * (1. - ratio), total - 1),
+            Some(ratio) => (total_scale * ratio, 1),
+            None => (total_scale, total),
         };
         let scale = Fp::from_float(scale / divisor as f32);
         let targets = b
