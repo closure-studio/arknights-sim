@@ -15,6 +15,7 @@ use crate::stage::{
 use std::sync::Arc;
 mod actions;
 pub(crate) mod avalanche;
+pub(super) mod balloon;
 pub(crate) mod carnival;
 pub(crate) mod gems;
 pub(super) mod kingdom;

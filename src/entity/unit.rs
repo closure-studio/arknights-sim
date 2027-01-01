@@ -213,6 +213,8 @@ impl BattleSide {
 /// ID then; whoever refers to the object goes by `object`.
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
+    /// extraSpineControl survives HeightController.Reset (2BA1718).
+    pub extra_spine: [f32; 3],
     pub hp: Fp,
     pub es: Fp,
     pub ep: [Fp; ELEMENTS.len() + 1],
@@ -277,6 +279,7 @@ pub(crate) struct Unit {
     pub combat: Arc<Combat>,
     pub parts: Vec<AbilityRef>,
     pub attached: Vec<AbilityRef>,
+    pub prd_counter: i32,
     pub aura_attachments: u32,
     /// m_managedProjectiles of an enemy. That of an operator is with its card.
     pub managed: Vec<ObjectPtr>,
@@ -409,6 +412,7 @@ impl Unit {
             skins[index] = data.initial[index].clone();
         }
         Kept {
+            extra_spine: [0.; 3],
             hp: self.hp,
             es: self.es,
             ep: self.ep.left,
@@ -660,6 +664,7 @@ impl Unit {
             holder_tween: None,
             parts: kept.parts,
             attached: Vec::new(),
+            prd_counter: 0,
             aura_attachments: 0,
             managed: Vec::new(),
             attachments: Vec::new(),
@@ -979,6 +984,19 @@ fn mesh_direction(to: Vec2) -> u8 {
 }
 
 impl Character {
+    // 2BC3274–B4: tagged traps ignore SetHeight after initialization.
+    pub(crate) fn set_height(&mut self, height: f32, init: bool) {
+        let locked = self.unit.class.token_data().is_some_and(|t| {
+            t.trap
+                && t.filter_tags
+                    .iter()
+                    .any(|tag| tag == "is_height_unchangeable_trap")
+        });
+        if init || !locked {
+            self.height = height;
+        }
+    }
+
     /// Character.States.State.
     pub(crate) const IDLE: i32 = 1;
     pub(crate) const ATTACK: i32 = 2;

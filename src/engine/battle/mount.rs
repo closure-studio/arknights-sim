@@ -154,6 +154,48 @@ impl BattleController {
         Ok(baked.or_else(still).unwrap_or([0.; 3]))
     }
 
+    /// MountPoint.faceTo 29D33DC: map-space Transform.up, without scale or translation.
+    pub(crate) fn mount_face(&self, aim: &Aim) -> Option<[f32; 3]> {
+        let (ptr, kind) = match *aim {
+            Aim::Mount(ptr, kind) => (ptr, kind),
+            Aim::FaceHit(ptr, _) => (ptr, MountKind::HIT),
+            _ => return None,
+        };
+        let id = ptr.lock(self)?;
+        let up = [0., 1., 0.];
+        let unit = self.unit(id);
+        if matches!(aim, Aim::Mount(..)) {
+            if let Some(axis) = self.socket_axis(id, kind, up, false) {
+                return Some(axis);
+            }
+        }
+        // FOOT is the skeleton itself (26B3588); static points use their prefab parent.
+        let frame = unit.body.as_ref().and_then(|body| match kind {
+            MountKind(0) => body.graphic.as_ref(),
+            _ => body.frame(kind),
+        });
+        Some(frame.map_or(up, |g| g.up(unit.pose())))
+    }
+
+    fn socket_axis(
+        &self,
+        id: InstanceId,
+        kind: MountKind,
+        v: [f32; 3],
+        scaled: bool,
+    ) -> Option<[f32; 3]> {
+        if kind == MountKind::GROUND || self.unparented_mount(id, kind) {
+            return Some(v);
+        }
+        let (track, sample) = self.baked_mount(id, kind)?;
+        track.vector(
+            (kind, sample.time, sample.face?, sample.from.as_ref()),
+            self.unit(id).pose(),
+            v,
+            scaled,
+        )
+    }
+
     fn socket_vector(&self, aim: &Aim, v: [f32; 3], scaled: bool) -> Result<Option<[f32; 3]>, ()> {
         let Aim::Mount(ptr, kind) = *aim else {
             return Ok(None);
@@ -161,21 +203,10 @@ impl BattleController {
         let Some(id) = ptr.lock(self) else {
             return Ok(None);
         };
-        if kind == MountKind::GROUND || self.unparented_mount(id, kind) {
-            return Ok(Some(v));
+        if let Some(axis) = self.socket_axis(id, kind, v, scaled) {
+            return Ok(Some(axis));
         }
         let unit = self.unit(id);
-        let pose = unit.pose();
-        if let Some(v) = self.baked_mount(id, kind).and_then(|(track, sample)| {
-            track.vector(
-                (kind, sample.time, sample.face?, sample.from.as_ref()),
-                pose,
-                v,
-                scaled,
-            )
-        }) {
-            return Ok(Some(v));
-        }
         self.refuse_action(BattleError::Mount {
             frame: self.fixed_frame_cnt(),
             unit: self.unit_key(id).into(),

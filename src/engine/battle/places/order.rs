@@ -115,6 +115,15 @@ impl Proxy {
         if self.is_flat() || other.is_flat() {
             return false;
         }
+        if let (Shape::Circle { radius: a, .. }, Shape::Circle { radius: b, .. }) =
+            (self.shape, other.shape)
+        {
+            let (x, y) = (
+                self.center().0 - other.center().0,
+                self.center().1 - other.center().1,
+            );
+            return (x * x + y * y).sqrt() - (a + b) < 10. * f32::EPSILON;
+        }
         if self.pose.slant != 0. || other.pose.slant != 0. {
             let ((a, near), (b, far)) = (self.hull(), other.hull());
             return gap(&a, &b) - (near + far) < 10. * f32::EPSILON;
@@ -1351,6 +1360,16 @@ fn a_box_that_a_camera_slants_touches_as_the_skewed_one_that_it_is() {
     for (own, right) in [(lower, (-1.322, -1.091)), (upper, (1.142, 1.091))] {
         assert!(within(own, right, 0.001), "{own:?}");
     }
+    // 587600 -> 587738: two circles use centre distance even when one camera-slants.
+    let slanted = Proxy {
+        pose,
+        shape: round(1.),
+        ..shot
+    };
+    let distant = at((5., 0.), round(1.));
+    assert!(!slanted.touches(&distant));
+    assert!(!distant.touches(&slanted));
+
     // 5736D8: straight at the camera's plane nothing of it is left.
     let mut flat = shot;
     flat.pose.tilt.1 = 0.;

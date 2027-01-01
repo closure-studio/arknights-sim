@@ -41,6 +41,11 @@ enum Action {
     PropLike(bool),
     StopTrace,
     HeightAtOnce,
+    MarkHeight,
+    AdjustHeight(f32, bool),
+    Passable(MotionMode),
+    MoveDirection(MotionMode, f32),
+    SkillReady(String, bool),
     ForceTrace(enemy_force_trace_position::Trace),
     Release,
     Passengers(Option<String>, PassengerAction),
@@ -274,6 +279,71 @@ pub(in crate::parts) fn stop_trace(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> 
     Ok(Box::new(Command(target(v, "_target")?, Action::StopTrace)))
 }
 
+pub(in crate::parts) fn mark_height(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::MarkHeight,
+    )))
+}
+pub(in crate::parts) fn adjust_height(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_ownerType")?,
+        Action::AdjustHeight(v.float("_newHeight")?, v.bool("_isDelta")?),
+    )))
+}
+fn mode(v: &mut Object<'_>, key: &'static str) -> Result<MotionMode> {
+    one_of(
+        v,
+        key,
+        &[("WALK", MotionMode::Walk), ("FLY", MotionMode::Fly)],
+        Data("require WALK or FLY"),
+    )
+}
+pub(in crate::parts) fn passable(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_targetType")?,
+        Action::Passable(mode(v, "_motionModeToCheck")?),
+    )))
+}
+pub(in crate::parts) fn move_direction(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_target")?,
+        Action::MoveDirection(mode(v, "_motionMode")?, v.float("_randomOffset")?),
+    )))
+}
+pub(in crate::parts) fn skill_ready(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+    Ok(Box::new(Command(
+        target(v, "_ownerType")?,
+        Action::SkillReady(
+            super::optional_key(v, "_skillName")?.unwrap_or_default(),
+            v.bool("_checkSkillActive")?,
+        ),
+    )))
+}
+
+// 3213730: step from the actual position; only the fallback starts at the tile centre.
+fn next_tile(
+    map: &crate::stage::map::TileMap,
+    root: GridPosition,
+    (x, y): crate::math::Vec2,
+    mode: MotionMode,
+) -> Option<GridPosition> {
+    let (a, b) = root.center();
+    let (dx, dy) = crate::math::norm((x - a, y - b));
+    let sign = |v: f32| if v > 0. { 1. } else { -1. };
+    let at = if dx.abs() >= dy.abs() {
+        GridPosition::from_vector_position(x + sign(dx), y)
+    } else {
+        GridPosition::from_vector_position(x, y + sign(dy))
+    };
+    std::iter::once(at)
+        .chain(crate::stage::map::FOUR.map(|(row, col)| GridPosition {
+            row: root.row + row,
+            col: root.col + col,
+        }))
+        .find(|&at| !map.obstructs(at, mode))
+}
+
 pub(in crate::parts) fn height_at_once(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     let who = target(v, "_target")?;
     Ok(Box::new(Command(who, Action::HeightAtOnce)))
@@ -457,7 +527,7 @@ impl ActionNode for Command {
         s: &mut Snapshot,
     ) -> bool {
         let Some(id) = b.action_target(s, self.0) else {
-            return false;
+            return matches!(self.1, Action::MarkHeight);
         };
         let bb = || b.board(board);
         let grid = |row: &str, col: &str| {
@@ -494,7 +564,45 @@ impl ActionNode for Command {
                     .and_then(|n| b.named_ability(id, n));
                 return ability.is_some_and(|a| action.run(b, &a, s.projectile));
             }
+            Action::Passable(mode) => {
+                return b
+                    .root_tile(id)
+                    .is_some_and(|at| b.map().passable(at, *mode));
+            }
+            Action::AdjustHeight(height, delta) if b.is_character(id) => {
+                let c = b.character_mut(id);
+                c.set_height(if *delta { c.height + height } else { *height }, false);
+            }
+            Action::MarkHeight if !b.is_enemy(id) => return true,
             _ if !b.is_enemy(id) => return false,
+            Action::AdjustHeight(height, delta) => {
+                let height = if *delta {
+                    b.enemy(id).high + height
+                } else {
+                    *height
+                };
+                b.set_height_offset(id, -height, false);
+            }
+            Action::MoveDirection(mode, radius) => {
+                let Some(at) = b
+                    .root_tile(id)
+                    .and_then(|root| next_tile(b.map(), root, b.enemy(id).map_position(), *mode))
+                else {
+                    return false;
+                };
+                let rng = b.random_imp();
+                let offset = (
+                    rng.range_float(-radius, *radius),
+                    rng.range_float(-radius, *radius),
+                );
+                b.move_route_target(id, at, offset);
+            }
+            Action::SkillReady(name, active) => {
+                let name = bb().text("skill_name").unwrap_or(name);
+                return !name.is_empty()
+                    && b.find_enemy_skill(id, name, *active)
+                        .is_some_and(|i| b.enemy_skill_available(id, i));
+            }
             // 32E15C0/32E15F0: the mode gate is optional, the class check is not.
             Action::PropLike(check) => {
                 let unit = b.unit(id);
@@ -532,8 +640,8 @@ impl ActionNode for Command {
             // 3364A44: a missing cursor is still success.
             Action::StopTrace => clear_trace(b, id),
             // 3351800 → 2BA169C: the next tick takes the height without steps.
-            Action::HeightAtOnce => b.enemy_mut(id).height.at_once = true,
-            Action::ForceTrace(trace) => return trace.execute(b, id, s),
+            Action::HeightAtOnce | Action::MarkHeight => b.enemy_mut(id).height.at_once = true,
+            Action::ForceTrace(trace) => return trace.execute(b, id, s, board),
             // 3346694 → 2B78BB0: replaces the condition until enemy reset, not buff end.
             Action::Block(condition) => b.enemy_mut(id).block_condition.clone_from(condition),
             // 336557C, 3343B70. The latter also kills an unfinished block slide.

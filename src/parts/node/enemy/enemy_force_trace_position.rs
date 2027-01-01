@@ -9,6 +9,7 @@ use crate::read::{Rule::Scope, Unused};
 
 #[derive(Debug)]
 pub(super) struct Trace {
+    grant: Option<super::super::grants::Grant>,
     source: Option<ActionTargetType>,
     stop: bool,
     reach: Vec2,
@@ -17,7 +18,7 @@ pub(super) struct Trace {
     max: f32,
 }
 
-pub(in crate::parts) fn read(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
+pub(in crate::parts) fn read(v: &mut Object<'_>, site: &mut Site<'_, '_>) -> Node {
     require(
         v,
         Scope,
@@ -25,8 +26,7 @@ pub(in crate::parts) fn read(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
             "_loadMapPosFromBlackboard": "false",
             "_loadPosFromBlackboard": "false",
             "_traceFarthestTile": "false",
-            "_assignTraceTargetPosToBlackboard": "false",
-            "_createBuffToTraceTarget": "false"
+            "_assignTraceTargetPosToBlackboard": "false"
         ),
     );
     v.ignore(
@@ -38,11 +38,31 @@ pub(in crate::parts) fn read(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
             "_loadPosRowKey",
             "_traceTargetRowKey",
             "_traceTargetColKey",
-            "_buffToTraceTarget",
-            "_isTraceTargetBuffDerived",
-            "_finishTraceTargetBuffIfParentFinish",
         ],
     );
+    let grant = if v.bool("_createBuffToTraceTarget")? {
+        let buff = v.get("_buffToTraceTarget")?.object()?;
+        let ends = if v.bool("_isTraceTargetBuffDerived")? {
+            Some(v.bool("_finishTraceTargetBuffIfParentFinish")?)
+        } else {
+            v.ignore(Unused::Native, &["_finishTraceTargetBuffIfParentFinish"]);
+            None
+        };
+        Some(super::super::grants::Grant {
+            data: super::super::buff::new_buff(v, buff, None, site)?,
+            ends,
+        })
+    } else {
+        v.ignore(
+            Unused::Native,
+            &[
+                "_buffToTraceTarget",
+                "_isTraceTargetBuffDerived",
+                "_finishTraceTargetBuffIfParentFinish",
+            ],
+        );
+        None
+    };
     let source = if v.bool("_useSelectorPosition")? {
         v.ignore(Unused::Native, &["_source"]);
         None
@@ -55,6 +75,7 @@ pub(in crate::parts) fn read(v: &mut Object<'_>, _: &mut Site<'_, '_>) -> Node {
     Ok(Box::new(Command(
         target(v, "_target")?,
         Action::ForceTrace(Trace {
+            grant,
             source,
             stop: v.bool("_stopTraceWhenNoTarget")?,
             reach,
@@ -90,7 +111,13 @@ impl Trace {
     }
 
     // EnemyForceTracePosition.Execute 335F6BC.
-    pub(super) fn execute(&self, b: &mut BattleController, id: InstanceId, s: &Snapshot) -> bool {
+    pub(super) fn execute(
+        &self,
+        b: &mut BattleController,
+        id: InstanceId,
+        s: &Snapshot,
+        board: Option<&super::BoardRef>,
+    ) -> bool {
         let missing = |b: &mut BattleController| {
             if self.stop {
                 super::clear_trace(b, id);
@@ -100,6 +127,11 @@ impl Trace {
         let Some(to) = self.destination(b, id, s) else {
             return missing(b);
         };
+        // 335FDB8: grant even if the subsequent route check fails.
+        if let Some(grant) = &self.grant {
+            let ability = s.buff.and_then(|parent| b.buff_ability(parent));
+            grant.give(b, to, id, b.board(board).clone(), ability.as_ref(), s.buff);
+        }
         let tile = b.grid(to);
         let route = b.trace_route(tile, b.enemy(id).motion(), false);
         if self.max > 0. {

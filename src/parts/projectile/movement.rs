@@ -566,6 +566,10 @@ impl Call<'_> {
             }
             Heading::TargetFace => heading(target),
             Heading::StartToTarget => normalized(difference(to, self.own(b).origin)).0,
+            // 29DCE20/29DD148: a mount is not its entity. Only XY passes to direction.
+            Heading::StartFace if self.flight.turns.is_some() => b
+                .mount_face(start)
+                .map_or_else(|| heading(start), |[x, y, _]| [x, y, 0.]),
             Heading::StartFace => heading(start),
         }
     }
