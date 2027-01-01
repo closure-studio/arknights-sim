@@ -1314,10 +1314,6 @@ fn created_template(
         .buff_template(&data, site.user)
         .expect("one that is read has it");
     if !site.t.has(next) {
-        if !site.t.launching.is_empty() {
-            // BuffDB.TryGetTemplate returns false for a projectile's absent template; the buff still exists, but has no event actions.
-            return Ok(data);
-        }
         let field = format!("{field} {next}");
         return Err(node.reject(&field, Data("require a template of this name")));
     }
