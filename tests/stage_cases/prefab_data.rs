@@ -236,7 +236,16 @@ fn a_component_without_a_reader_is_refused_by_name() {
         .unwrap()
         .push(json!([[0, script[0]]]));
     record.as_array_mut().unwrap().push(script);
-    rejects_edit(&record, class);
+    let error = open_saber(&record)
+        .1
+        .unwrap()
+        .admit_enemy(SABER)
+        .unwrap_err();
+    let first = error.failures()[0].to_string();
+    assert!(
+        first.contains(&format!("{SABER}: no part is registered for {class}")),
+        "{first}"
+    );
 }
 
 #[test]
