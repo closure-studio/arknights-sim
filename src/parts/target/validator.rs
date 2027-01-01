@@ -357,7 +357,7 @@ impl ValidatorClass for BlockMode {
         false
     }
     fn validates(&self, b: &BattleController, id: InstanceId) -> bool {
-        b.is_character(id) && b.unit(id).block.mode == self.0
+        b.is_character(id) && b.block_mode(id) == self.0
     }
 }
 

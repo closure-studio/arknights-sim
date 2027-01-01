@@ -165,6 +165,7 @@ impl UnitClass for CharacterClass {
             return;
         }
         Self::update_tile_height(battle, id);
+        battle.update_block_mode(id);
         // 2B68D94–E30: only regular block updates skip always-free traps.
         if !battle.always_block_free(id) {
             if battle.unit(id).blocks_none() {

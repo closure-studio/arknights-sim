@@ -133,7 +133,7 @@ pub(in crate::parts) fn hp_fly_first(
     source: &Reference,
 ) -> Own {
     let mut weights = hp_ratio_not_full_asc(b, id, source)?;
-    let fly = b.is_character(id) && b.unit(id).block.mode == crate::stage::map::MotionMode::Fly;
+    let fly = b.is_character(id) && b.block_mode(id) == crate::stage::map::MotionMode::Fly;
     weights.prior = Fp::from(i32::from(!fly));
     Some(weights)
 }
