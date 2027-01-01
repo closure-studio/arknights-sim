@@ -701,6 +701,8 @@ nodes! {
     ("CheckTargetTokenOrHost", super::node::condition::linked),
     ("FilterModifierTargetType", super::node::condition::modifier_target),
     ("AssignAllBlackboardFromAnotherBuff", super::node::dream::assign_all),
+    ("CreateBuffToCertainGroupId", super::node::dream::create_to_group),
+    ("SplitDamageByMultiAttack", super::node::dream::split_damage),
     ("ChangeCharBlockMode", super::node::unit::change_block_mode),
     ("CheckBlockMode", super::node::unit::block_mode),
     ("CheckMotionMode", super::node::condition::motion),
