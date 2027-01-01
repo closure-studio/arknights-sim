@@ -652,6 +652,48 @@ fn a_selector_below_the_body_searches_as_the_flight_turns_it() {
     assert_eq!(found((1., 0.)), found((0., 1.)).map(|on| !on));
 }
 
+#[test]
+fn a_turning_search_reads_mount_up_not_the_units_walking_direction() {
+    use crate::stage::prefab::shipped::Shipped;
+    let shipped = Shipped::open();
+    let mut found = Vec::new();
+    for (unit, key, kind, offset) in [
+        ("enemy_1520_empgrd", "projectile_enemy_empgrd", 0, (1., 2.)),
+        ("enemy_1517_xi", "projectile_enemy_xi_s", 2, (1., 1.)),
+    ] {
+        let shot = shipped.projectile(key).unwrap();
+        let (mut b, a, _) = field(shot.clone());
+        let owner = b.ability_owner(&a);
+        let u = b.unit_mut(owner);
+        u.clips = Shipped::clips(unit);
+        u.playback = None;
+        u.mount_sample = None;
+        u.face_to = (-2., 1.);
+        let clip = if kind == 0 { "Idle" } else { "Skill_01" };
+        b.play_at_speed(owner, clip, 1.).unwrap();
+        b.tick_animation(owner, 0.);
+        let id = b
+            .launch(Launch {
+                data: &shot,
+                from: Origin::Ability(a),
+                start: b.aim_at(owner, MountKind(kind)),
+                target: Aim::Fixed([4., 4., 0.]),
+            })
+            .unwrap();
+        for _ in 0..60 {
+            b.common_tick_shot(id, crate::engine::FIXED_DELTA_TIME_FP);
+            if b.shot(id).reached {
+                break;
+            }
+        }
+        let range = crate::parts::projectile::selector::range_of(&b, id, 1);
+        let shapes = b.searched(b.grid_range(&range));
+        assert!(shapes.iter().any(|s| s.touches((0., 0.), 0.25)));
+        found.push(shapes.iter().any(|s| s.touches(offset, 0.25)));
+    }
+    assert_eq!(found, [false, false]);
+}
+
 /// 2BFEA1C: up the camera leaves its x axis in the plane, to the right it tilts that by its own angle.
 #[test]
 fn a_box_that_turns_with_the_camera_is_searched_by_its_bounds() {
