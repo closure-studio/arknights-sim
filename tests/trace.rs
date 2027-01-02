@@ -1,7 +1,6 @@
 use arknights_sim::engine::{BattleController, Phase, SchedulerCounts};
 use arknights_sim::stage::{GameData, PrefabData, Run};
 use arknights_sim::trace::*;
-use flate2::{Compression, write::GzEncoder};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -954,17 +953,18 @@ F 2
 - snap - 3 10 8 0 0 0,0,0,0,0,0
 ";
 
-fn gzip(text: &str) -> Vec<u8> {
-    let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
-    gz.write_all(text.as_bytes()).unwrap();
-    gz.finish().unwrap()
+fn compress(text: &str) -> Vec<u8> {
+    let mut encoder = zstd::Encoder::new(Vec::new(), 0).unwrap();
+    encoder.include_checksum(true).unwrap();
+    encoder.write_all(text.as_bytes()).unwrap();
+    encoder.finish().unwrap()
 }
 
 #[test]
 fn a_file_holds_a_whole_battle() {
-    let file = std::env::temp_dir().join(format!("trace-{}.trace.gz", std::process::id()));
+    let file = std::env::temp_dir().join(format!("trace-{}.trace.zst", std::process::id()));
     let open = |text: &str| {
-        fs::write(&file, gzip(text)).unwrap();
+        fs::write(&file, compress(text)).unwrap();
         Trace::open(&file).map_err(|e| e.to_string())
     };
     // The dropped row is no reason, wherever a frame can have it.
@@ -1003,18 +1003,18 @@ fn a_file_holds_a_whole_battle() {
 }
 
 #[test]
-fn gzip_header_and_complete_trace_have_independent_validation() {
+fn compressed_header_and_complete_trace_have_independent_validation() {
     let dir = std::env::temp_dir().join(format!("trace-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let batch = dir.join("batch-0001");
     fs::create_dir(&batch).unwrap();
-    let file = batch.join("a.trace.gz");
-    let bytes = gzip(WHOLE);
-    let mut crc = bytes.clone();
-    crc[bytes.len() - 8] ^= 1;
+    let file = batch.join("a.trace.zst");
+    let bytes = compress(WHOLE);
+    let mut checksum = bytes.clone();
+    checksum[bytes.len() - 1] ^= 1;
     for damaged in [
         &bytes[..bytes.len() - 1],
-        &crc,
+        &checksum,
         &[bytes.as_slice(), b"junk"].concat(),
         WHOLE.as_bytes(),
         &[],
@@ -1023,7 +1023,7 @@ fn gzip_header_and_complete_trace_have_independent_validation() {
         assert!(Trace::open(&file).is_err());
     }
     let (first, second) = WHOLE.split_at(20);
-    fs::write(&file, [gzip(first), gzip(second)].concat()).unwrap();
+    fs::write(&file, [compress(first), compress(second)].concat()).unwrap();
     assert_eq!(Trace::open(&file).unwrap(), Trace::parse(WHOLE).unwrap());
     let data = GameData::open(Path::new("data")).unwrap();
     let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
@@ -1031,7 +1031,7 @@ fn gzip_header_and_complete_trace_have_independent_validation() {
     assert!(simulate(&header, &data, &prefabs, 100, true).is_err());
     let head = WHOLE.split_once("F 0").unwrap().0;
     for tail in ["", "F 0\n- broken", "F 0\n- state 0 1 0 0\n"] {
-        fs::write(&file, gzip(&format!("{head}{tail}"))).unwrap();
+        fs::write(&file, compress(&format!("{head}{tail}"))).unwrap();
         assert_eq!(Header::open(&file).unwrap(), header);
         assert!(Trace::open(&file).is_err());
     }
@@ -1046,7 +1046,7 @@ fn gzip_header_and_complete_trace_have_independent_validation() {
     }
     reference.records = battle.trace().unwrap().to_vec();
     relative(&mut reference.records);
-    fs::write(&file, gzip(&reference.to_string())).unwrap();
+    fs::write(&file, compress(&reference.to_string())).unwrap();
     let run = simulate(&Header::open(&file).unwrap(), &data, &prefabs, 10000, true).unwrap();
     let actual = run.trace.unwrap();
     assert_eq!(Trace::open(&file).unwrap().records, actual.records);

@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import argparse
 import base64
-import gzip
 import hashlib
 import io
 import json
 import math
 import re
 import struct
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -329,8 +329,7 @@ def write_input(
 ) -> dict[str, Any]:
     text, metadata = adapt_record(record, resource, favor_frames, equip_keys)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(output, "wb", compresslevel=6) as stream:
-        stream.write(text.encode())
+    subprocess.run(["zstd", "-qf", "-o", output], input=text.encode(), check=True)
     metadata["simulator_input"] = str(output)
     metadata["simulator_input_sha256"] = sha256_bytes(output.read_bytes())
     return metadata
@@ -338,11 +337,14 @@ def write_input(
 
 def read_header(path: Path) -> dict[str, Any]:
     lines: list[str] = []
-    with gzip.open(path, "rt", encoding="utf-8") as stream:
-        for line in stream:
+    with subprocess.Popen(["zstd", "-dcq", path], stdout=subprocess.PIPE, encoding="utf-8") as process:
+        for line in process.stdout:
             if line.startswith("F "):
                 break
             lines.append(line.rstrip("\n"))
+        else:
+            if process.wait():
+                raise ValueError(f"{path}: invalid zstd file")
     if len(lines) < 3 or not lines[0].startswith("trace 4 "):
         raise ValueError(f"{path}: invalid trace header")
     header: dict[str, Any] = {
@@ -466,14 +468,14 @@ def build_manifest(args: argparse.Namespace) -> int:
     entries: list[tuple[str, dict[str, Any], Path, str]] = []
     original_without_golden = 0
     for task_id, record in original.items():
-        golden = args.golden_dir / f"{task_id}.trace.gz"
+        golden = args.golden_dir / f"{task_id}.trace.zst"
         if golden.exists():
             entries.append((task_id, record, golden, "original"))
         else:
             original_without_golden += 1
     for retry_id, row in retry_map.items():
         record = retry.get(retry_id)
-        golden = args.retry_golden_dir / f"{retry_id}.trace.gz" if args.retry_golden_dir else None
+        golden = args.retry_golden_dir / f"{retry_id}.trace.zst" if args.retry_golden_dir else None
         if record is None or golden is None or not golden.exists():
             raise ValueError(f"missing retry record or golden trace for {retry_id}")
         canonical = row["original_id"]
@@ -491,7 +493,7 @@ def build_manifest(args: argparse.Namespace) -> int:
         resource = resource or golden_header["resource"]
         if resource != golden_header["resource"]:
             raise ValueError("golden traces contain multiple resource versions")
-        input_path = args.output / "inputs" / f"{canonical}.trace.gz"
+        input_path = args.output / "inputs" / f"{canonical}.trace.zst"
         metadata = write_input(record, resource, input_path, favor_frames, equip_keys)
         actual_header = read_header(input_path)
         mismatch = first_difference(golden_header, actual_header)

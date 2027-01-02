@@ -103,10 +103,8 @@ fn main() -> Result<ExitCode, Error> {
 
 #[test]
 fn independent_diff_reports_input_first_change_and_settlement() {
-    use flate2::{Compression, write::GzEncoder};
-    use std::io::Write;
-    let path = Path::new("tests/references/sql500-AJlSp4Gp-0078-skin100.trace.gz");
-    let output = std::env::temp_dir().join(format!("trace-diff-{}.trace.gz", std::process::id()));
+    let path = Path::new("tests/references/sql500-AJlSp4Gp-0078-skin100.trace.zst");
+    let output = std::env::temp_dir().join(format!("trace-diff-{}.trace.zst", std::process::id()));
     let mut trace = Trace::open(path).unwrap();
     trace.header.seed ^= 1;
     for r in &mut trace.records {
@@ -118,12 +116,8 @@ fn independent_diff_reports_input_first_change_and_settlement() {
             _ => {}
         }
     }
-    let mut gz = GzEncoder::new(
-        std::fs::File::create_new(&output).unwrap(),
-        Compression::fast(),
-    );
-    write!(gz, "{trace}").unwrap();
-    gz.finish().unwrap();
+    let bytes = zstd::encode_all(trace.to_string().as_bytes(), 0).unwrap();
+    std::fs::write(&output, bytes).unwrap();
     assert!(diff(&output, &output).is_ok());
     let message = diff(path, &output).unwrap_err().to_string();
     for part in [

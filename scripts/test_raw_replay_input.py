@@ -98,7 +98,7 @@ class RawReplayInputTests(unittest.TestCase):
 
     def test_header_gate_reports_missing_skin(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "input.trace.gz"
+            path = Path(directory) / "input.trace.zst"
             write_input(
                 self.record(),
                 "res-1",

@@ -19,7 +19,7 @@ const REFERENCES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/references"
 const MATCHED: &str = include_str!("../baseline/references.txt");
 
 /// The smallest of those, for the tests that change one.
-const SMALLEST: &str = "sql500-AJlSp4Gp-0078-skin100.trace.gz";
+const SMALLEST: &str = "sql500-AJlSp4Gp-0078-skin100.trace.zst";
 
 fn open(path: &Path) -> Trace {
     Trace::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))

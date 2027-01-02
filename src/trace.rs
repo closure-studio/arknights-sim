@@ -942,7 +942,7 @@ impl<'a> Lines<'a> {
 impl Header {
     /// A frame starts the opaque event body. Don't decode or validate it, even for a cut recording.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let mut reader = BufReader::new(flate2::read::MultiGzDecoder::new(File::open(path)?));
+        let mut reader = BufReader::new(zstd::Decoder::new(File::open(path)?)?);
         let mut text = String::new();
         while !matches!(reader.fill_buf()?.first(), None | Some(b'F')) {
             reader.read_line(&mut text)?;
@@ -967,7 +967,7 @@ impl Header {
 impl Trace {
     pub fn open(path: &Path) -> io::Result<Self> {
         let mut text = String::new();
-        flate2::read::MultiGzDecoder::new(File::open(path)?).read_to_string(&mut text)?;
+        zstd::Decoder::new(File::open(path)?)?.read_to_string(&mut text)?;
         let trace = Self::parse(&text).and_then(|trace| complete(&text).map(|()| trace));
         trace.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }

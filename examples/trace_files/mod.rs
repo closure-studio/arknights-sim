@@ -28,7 +28,7 @@ pub fn files(root: &Path) -> (BTreeSet<PathBuf>, usize) {
                 Ok((path, kind)) if kind.is_dir() => pending.push(path),
                 Ok((path, kind))
                     if kind.is_file()
-                        && path.as_os_str().as_encoded_bytes().ends_with(b".trace.gz") =>
+                        && path.as_os_str().as_encoded_bytes().ends_with(b".trace.zst") =>
                 {
                     files.insert(path.strip_prefix(root).unwrap().to_owned());
                 }

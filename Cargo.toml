@@ -16,7 +16,7 @@ name = "trace_diff"
 test = true
 
 [dependencies]
-flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
+zstd = { version = "0.13", default-features = false }
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 
 # Keep debug assertions and overflow checks from dev, without the cost of full debug info.

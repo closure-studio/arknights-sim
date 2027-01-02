@@ -2,7 +2,6 @@ mod trace_files;
 
 use arknights_sim::stage::{GameData, PrefabData};
 use arknights_sim::trace::{Header, Trace, simulate};
-use flate2::{Compression, write::GzEncoder};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -20,13 +19,15 @@ fn save(trace: &Trace, path: &Path, complete: bool) -> Result<(), Error> {
         return Err("output already exists".into());
     }
     fs::create_dir_all(path.parent().ok_or("expected an output file")?)?;
-    // Publish only a finished gzip; hard_link, unlike rename, cannot replace an existing file.
+    // Publish only a finished recording; hard_link, unlike rename, cannot replace an existing file.
     let temp = suffix(path, ".tmp");
     let file = File::create_new(&temp)?;
     let result = (|| -> Result<(), Error> {
-        let mut writer = BufWriter::new(GzEncoder::new(file, Compression::fast()));
+        let mut encoder = zstd::Encoder::new(file, zstd::DEFAULT_COMPRESSION_LEVEL)?;
+        encoder.include_checksum(true)?;
+        let mut writer = BufWriter::new(encoder);
         write!(writer, "{trace}")?;
-        writer.into_inner()?.finish()?;
+        writer.into_inner().map_err(|e| e.into_error())?.finish()?;
         if complete {
             Trace::open(&temp)?;
         }
@@ -115,10 +116,10 @@ fn main() -> Result<ExitCode, Error> {
 
 #[test]
 fn batch_recordings_are_complete_and_never_replaced() {
-    let input = Path::new("tests/references/sql500-AJlSp4Gp-0078-skin100.trace.gz");
+    let input = Path::new("tests/references/sql500-AJlSp4Gp-0078-skin100.trace.zst");
     let root = std::env::temp_dir().join(format!("stage-sim-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
-    let relative = PathBuf::from("batch-0001/a.trace.gz");
+    let relative = PathBuf::from("batch-0001/a.trace.zst");
     let path = root.join(&relative);
     let mut trace = Trace::open(input).unwrap();
     save(&trace, &path, true).unwrap();
@@ -127,7 +128,7 @@ fn batch_recordings_are_complete_and_never_replaced() {
     trace.records.truncate(5);
     assert!(save(&trace, &path, false).is_err());
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    let other = root.join("b.trace.gz");
+    let other = root.join("b.trace.zst");
     assert!(save(&trace, &other, true).is_err());
     assert!(!other.exists());
     save(&trace, &suffix(&other, ".partial"), false).unwrap();

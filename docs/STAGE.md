@@ -17,16 +17,16 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏�
 日常参考在 `tests/references/`，全部录像在仓库外，见「参考和回归」。关卡、种子和操作见各文件头；`log 1` 的 extra 是胜负（1 胜，2 负），同帧的 `snap` 有余命。下列命令按文件统计记录和单位帧末，不计文件头和帧标记；把 `unit_end` 换成其他类型即可统计该类行。
 
 ```sh
-for f in tests/references/*.trace.gz; do
-  zcat "$f" | awk -v f="$f" '
+for f in tests/references/*.trace.zst; do
+  zstdcat "$f" | awk -v f="$f" '
     $1 ~ /^[-1-9]$/ { rows++; if ($2 == "unit_end") ends++ }
     END { print f, rows, ends }'
 done
 ```
 
-**可加载不等于已回放。** 将下文 `support_census` 输出的可加载关卡与 `zcat tests/references/*.trace.gz | awk '$1 == "stage" {print $2}' | sort -u` 比较，即可找出日常参考没有的关卡。这条命令和下一条都只看日常参考；全部录像是 `../battle-recordings/batch-*/*.trace.gz`，其中有的加载失败或与模拟器不同。
+**可加载不等于已回放。** 将下文 `support_census` 输出的可加载关卡与 `zstdcat tests/references/*.trace.zst | awk '$1 == "stage" {print $2}' | sort -u` 比较，即可找出日常参考没有的关卡。这条命令和下一条都只看日常参考；全部录像是 `../battle-recordings/batch-*/*.trace.zst`，其中有的加载失败或与模拟器不同。
 
-**回放见过的只是一部分。** 用 `zcat tests/references/*.trace.gz | awk '$2 == "create" {print $4}' | sort -u` 取日常参考实际生成的敌人键，`stage_replay.rs` 的 `every_enemy_of_the_matched_references_is_admitted` 核对其中逐帧一致的各局生成的个数。其余准入的预制体每个字段都有读取者，但日常参考中没有。`Abilities.NoPreOneshotAnimation` 的见证仅来自 `main_04-02`。
+**回放见过的只是一部分。** 用 `zstdcat tests/references/*.trace.zst | awk '$2 == "create" {print $4}' | sort -u` 取日常参考实际生成的敌人键，`stage_replay.rs` 的 `every_enemy_of_the_matched_references_is_admitted` 核对其中逐帧一致的各局生成的个数。其余准入的预制体每个字段都有读取者，但日常参考中没有。`Abilities.NoPreOneshotAnimation` 的见证仅来自 `main_04-02`。
 
 参考轨迹之外的校准数据和 Python 模型的比对不属于 Rust 回归测试，不能据此扩展支持范围。
 
@@ -1243,11 +1243,11 @@ FaceSwitcher 每次重置逻辑侧为 `_defaultLOrR`（1 右，其余左，26A5B
 
 ## 轨迹、参考和验收
 
-一局一个文件 `<id>.trace.gz`，由 ArkHook 在设备上写成，模拟器直接读取，中间没有转换，也不手工修改。本节是格式四的说明；[src/trace.rs](../src/trace.rs) 的 `events!` 是它在模拟器中的唯一实现，读、写和比较都由这张表生成。改格式要同时改 ArkHook 和这里，并重录参考。
+一局一个文件 `<id>.trace.zst`，由 ArkHook 在设备上写成，模拟器直接读取，中间没有转换，也不手工修改。本节是格式四的说明；[src/trace.rs](../src/trace.rs) 的 `events!` 是它在模拟器中的唯一实现，读、写和比较都由这张表生成。改格式要同时改 ArkHook 和这里，并重录参考。
 
 ### 文件和头
 
-gzip 压缩的文本。行以 LF 结尾，字段之间一个空格，只用可打印的 ASCII（20–7E）；行尾没有空格，只有末尾的 `key` 为空时例外。键（`key`、关卡、干员、模组、皮肤）中的空格写成 `%0020`，`%` 写成 `%0025`，读入时还原；模拟器内部始终用原键比较。损坏或截断的文件是错误，不当作较短的录像。
+zstd 压缩的文本，帧尾带校验和。行以 LF 结尾，字段之间一个空格，只用可打印的 ASCII（20–7E）；行尾没有空格，只有末尾的 `key` 为空时例外。键（`key`、关卡、干员、模组、皮肤）中的空格写成 `%0020`，`%` 写成 `%0025`，读入时还原；模拟器内部始终用原键比较。损坏或截断的文件是错误，不当作较短的录像。
 
 头取自 LoadAutoReplayGame（26D2B4C）的入口：
 
