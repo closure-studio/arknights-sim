@@ -192,7 +192,7 @@ fn mortis_publishes_the_same_remaining_time_during_fever() {
     );
     let (mut b, id, mut s) = values::with_skill();
     let key = "env_033_fever";
-    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
     let manager = Log::load(|log| {
         crate::parts::env::Env::read(
             (&data, &LEVEL_INPUTS, &mut Default::default()),
@@ -203,7 +203,7 @@ fn mortis_publishes_the_same_remaining_time_during_fever() {
     })
     .unwrap();
     b.create_env(Arc::new(manager), None);
-    let skills = Table::new("data/excel/skill_table.json".into());
+    let skills = Table::new("data/gamedata/excel/skill_table.json".into());
     let mortis = Log::load(|log| skills.get(log, "skchr_mortis_1"))
         .unwrap()
         .unwrap();

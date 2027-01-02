@@ -227,7 +227,7 @@ fn read(
                             .unit_effects()
                             .is_some_and(|i| i.visual_on_any_unit(key)),
                         &format!("{field}.{key}"),
-                        Projectiles("require a draw-free hit effect in effect_index.json"),
+                        Projectiles("require a draw-free hit effect in effects/index.json"),
                     );
                 });
         }
@@ -450,10 +450,10 @@ impl<'a> Row<'_, 'a, '_> {
             let key = main.unwrap_or("EffectBehaviour");
             self.f.reject(
                 &format!("_randomDelayToBorn {key}"),
-                Projectiles("require effect_index.json"),
+                Projectiles("require effects/index.json"),
             )
         };
-        if self.prefabs.action_effects.is_none()
+        if self.prefabs.effects.is_none()
             || main.is_some_and(|key| !self.prefabs.visual_action(key))
         {
             return Err(missing());
@@ -492,9 +492,7 @@ impl<'a> Row<'_, 'a, '_> {
                     if !key.is_empty() && !self.prefabs.visual_action(&key) {
                         return Err(self.f.reject(
                             &format!("EffectBehaviour.{field}.{key}"),
-                            Projectiles(
-                                "require a purely visual effect in actions/effect_index.json",
-                            ),
+                            Projectiles("require a purely visual effect in effects/index.json"),
                         ));
                     }
                 }
@@ -530,7 +528,7 @@ impl<'a> Row<'_, 'a, '_> {
                 if let Some(key) = effect.as_ref().filter(|key| !index.knows(key)) {
                     return Err(self.f.reject(
                         &format!("_mainEffect {key}"),
-                        Projectiles("require an entry in effect_index.json"),
+                        Projectiles("require an entry in effects/index.json"),
                     ));
                 }
             }

@@ -75,7 +75,7 @@ fn r4_a1_humus_uses_both_indexed_peak_effects_and_rejects_unknown_ones() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("blackboard[effect]") && error.contains("effect_index.json"),
+        error.contains("blackboard[effect]") && error.contains("effects/index.json"),
         "{error}"
     );
 }
@@ -299,7 +299,7 @@ fn cjgtow_picks_the_branch_phase_even_if_the_index_misses() {
         stage::schedule::{Fragment, read_action},
     };
     use std::sync::{Arc, Mutex};
-    let file = Path::new("data/levels/activities/act40side/level_act40side_ex03.json");
+    let file = Path::new("data/gamedata/levels/activities/act40side/level_act40side_ex03.json");
     let log = Log::default();
     let level = log.json(file).unwrap();
     let key = level["predefines"]["tokenInsts"][1]["overrideSkillBlackboard"][0]["valueStr"]

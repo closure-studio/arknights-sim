@@ -535,7 +535,7 @@ fn b4_cnnon_releases_from_a_non_enemy_with_a_fresh_route_and_buffs() {
         schedule::{Fragment, read_action},
     };
     use serde_json::json;
-    let file = std::path::Path::new("data/levels/activities/act39side/level_act39side_02.json");
+    let file = std::path::Path::new("data/gamedata/levels/activities/act39side/level_act39side_02.json");
     let log = Log::default();
     let level = log.json(file).unwrap();
     let raw = &level["branches"]["route_1"]["phases"][0]["actions"][0];
@@ -653,7 +653,7 @@ fn b1_fyshp_requires_the_named_bus_and_releases_immediately() {
         GameData, Run,
         prefab::shipped::{LEVEL_INPUTS, scheduler_nodes},
     };
-    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
     let mut run = Run::load(&data, "act27side_05", &LEVEL_INPUTS, &Default::default()).unwrap();
     let actions = scheduler_nodes(
         &[("DurBusAbilityReleasePassenger", "enemy_fyshp_fly")],

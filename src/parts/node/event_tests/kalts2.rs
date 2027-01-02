@@ -27,7 +27,7 @@ const FREE: Spawn = Spawn {
 
 /// Her and two others, all of them deployed.
 fn squad(skill: i32) -> (Battle, [InstanceId; 3]) {
-    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data/gamedata")).unwrap());
     let member = |(card, key): (u32, &str)| Member {
         card,
         character: key.into(),

@@ -285,7 +285,7 @@ fn the_unit_index_covers_effects_of_every_element_break() {
     use super::prefab::shipped::LEVEL_INPUTS;
     use std::iter::empty;
 
-    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
     let buffs: Vec<_> = data
         .breaks
         .values()
@@ -299,7 +299,7 @@ fn the_unit_index_covers_effects_of_every_element_break() {
     let raw = Log::load(|log| templates(log, &data, buffs.iter(), &LEVEL_INPUTS, empty(), empty()))
         .unwrap()
         .templates;
-    let index = LEVEL_INPUTS.action_effects.as_ref().unwrap();
+    let index = LEVEL_INPUTS.effects.as_ref().unwrap();
     let mut pending: Vec<_> = raw.values().collect();
     let mut keys = std::collections::BTreeSet::new();
     while let Some(node) = pending.pop() {
@@ -324,7 +324,7 @@ fn the_unit_index_covers_effects_of_every_element_break() {
 fn pollution_collects_the_template_from_decoded_environment_actions() {
     use super::prefab::shipped::LEVEL_INPUTS;
     let key = "env_010_act31side_pollute";
-    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
     let record: Value = serde_json::from_str(
         LEVEL_INPUTS
             .asset_record(AssetKind::EnvSystem, key)
@@ -361,7 +361,7 @@ fn pollution_collects_the_template_from_decoded_environment_actions() {
 #[test]
 fn only_grants_follow_buff_ids_including_board_fallbacks() {
     use super::prefab::shipped::LEVEL_INPUTS;
-    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
     let mut shots = Shots::new(&LEVEL_INPUTS);
     Log::load(|log| {
         let mut names = Vec::new();
@@ -400,7 +400,7 @@ fn only_grants_follow_buff_ids_including_board_fallbacks() {
 fn a_board_buff_key_brings_its_template_into_the_run() {
     use super::prefab::shipped::LEVEL_INPUTS;
     // sandbox_1_food_38 gives create_buff_by_id this board entry.
-    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
     let mut board = Blackboard::default();
     board.put(
         "Buff_Key",
@@ -460,7 +460,7 @@ fn tknogi_aura_triggers_the_db_buff_only_up_to_its_hp_threshold() {
         squad: vec![ally, support],
         operations: vec![deploy(1, 3), deploy(2, 4)],
     };
-    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
     let mut run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
     run.initial = run.cap;
     let mut b = BattleController::new(0);
@@ -496,7 +496,7 @@ fn tknogi_aura_triggers_the_db_buff_only_up_to_its_hp_threshold() {
 #[test]
 fn a_refused_load_is_told_every_class_that_its_templates_lack() {
     use super::prefab::shipped::LEVEL_INPUTS;
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let node = |class: &str| format!("Torappu.Battle.Action.Nodes+{class}, Assembly-CSharp");
     let template = serde_json::json!({
         "templateKey": "own", "effectKey": "", "onEventPriority": "DEFAULT",

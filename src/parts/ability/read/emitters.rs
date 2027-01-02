@@ -14,7 +14,7 @@ fn play(b: &mut B, key: &str, owner: InstanceId, target: Option<InstanceId>, hol
     if key.is_empty() {
         return;
     }
-    // The shipped emitters have no random steps (actions/effect_index.json); a full index can supply them.
+    // The shipped emitters have no random steps (effects/index.json); a full index can supply them.
     if let Some(index) = b.game().unwrap().run.effects.clone() {
         if index.knows(key) {
             index.create(b, key, Some(owner), target, hold);

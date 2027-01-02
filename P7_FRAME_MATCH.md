@@ -13,10 +13,10 @@
 | 项 | 值 |
 |---|---|
 | 实机录像 | `tests/references/` 99 份，批次 `sql500-AJlSp4Gp`，编号 0001–0100，缺 0094。同一份在 `../battle-recordings/batch-0010/` |
-| 资源版本 | `26-12-23-16-37-55-81331393`，录像与 `prefab_data/` 相同 |
+| 资源版本 | `26-12-23-16-37-55-81331393`，录像与 `data/prefabs/` 相同 |
 | 模拟输入 | 由 `coverage/battle_records.sql.gz` 的原始回放和编队经 `scripts/raw_replay_input.py` 生成，不取自录像头部 |
 | 输入核对 | 99 局各对上唯一一条原始记录；关卡、种子、编队和操作与录像头部 99/99 一致 |
-| 基线代码 | `main` `12951dcd`；`data/buff_table.json` 有未提交的改动，只清除枚举字段的高位脏字节 |
+| 基线代码 | `main` `12951dcd`；`data/gamedata/buff_table.json` 有未提交的改动，只清除枚举字段的高位脏字节 |
 | 产物 | `coverage/runs/sql500-AJlSp4Gp-sim/`：`inputs/`、`manifest.jsonl`、`actual/`、`sim.log`、`diff.log` |
 
 - **一致**指 `trace_diff` 无差异。它不比 `snap` 的散列、`node` 的类名和部分 `log` 类型，见 [STAGE](docs/STAGE.md#比较和首差)。
@@ -112,7 +112,7 @@ T7、T8 的两个召唤物皮肤在资源索引中本来没有烘焙，用的是
 ```sh
 cargo test --locked --offline --test stage_cases stage_replay::
 # 看全部加载原因和每个单位的首差；输出目录须是新的
-cargo run --release --locked --offline --example stage_sim -- data prefab_data tests/references --output <新目录>
+cargo run --release --locked --offline --example stage_sim -- data/gamedata data/prefabs tests/references --output <新目录>
 cargo run --release --locked --offline --example trace_diff -- tests/references <新目录>
 ```
 

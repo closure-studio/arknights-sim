@@ -57,7 +57,7 @@ pub(super) fn input(squad: &[Deploy<'_>]) -> Input {
 /// F2, a shooter at F32: an operator of F1 is only then located, and can be shot.
 pub(super) fn stage(key: &str, edit: impl Fn(&mut Value, &mut Value)) -> (Root, GameData) {
     let mut cut = squad_cut();
-    let mut level = read("data/levels/obt/main/level_main_04-02.json");
+    let mut level = read("data/gamedata/levels/obt/main/level_main_04-02.json");
     level["options"] = cut[LEVEL]["options"].clone();
     level["enemyDbRefs"] =
         json!([{ "useDb": true, "id": key, "level": 0, "overwrittenData": null }]);

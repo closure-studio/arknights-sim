@@ -121,7 +121,7 @@ fn a0_shadow_pptr_is_local_to_the_bundle_not_the_prefab() {
     let (kind, key) = (AssetKind::Token, "trap_221_ftshad");
     let p = &*LEVEL_INPUTS;
     assert!(p.tree(&Log::default(), kind, key).unwrap().shadow);
-    let mut other = super::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
+    let mut other = super::PrefabData::open(std::path::Path::new("data/prefabs")).unwrap();
     other
         .records
         .get_mut(&kind)

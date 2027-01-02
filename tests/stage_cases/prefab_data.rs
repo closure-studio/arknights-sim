@@ -1,4 +1,4 @@
-use crate::common::export::{duplicate_root_component, export, replace, save};
+use crate::common::export::{directory, duplicate_root_component, export, replace, save};
 use crate::common::{PREFAB_DIR, PREFABS, Root, SABER, SLIME, fnv1a64, only};
 use arknights_sim::stage::{AssetKind, Failure, LoadError, PrefabData};
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ fn enemy_keys_are_sorted_and_whole() {
 fn real_directory_with_unread_json_opens_and_manifest_names_its_digest() {
     let manifest: Value =
         serde_json::from_slice(&fs::read(format!("{PREFAB_DIR}/manifest.json")).unwrap()).unwrap();
-    let unread = fs::read(format!("{PREFAB_DIR}/unread.json")).unwrap();
+    let unread = fs::read(format!("{PREFAB_DIR}/provenance/unread.json")).unwrap();
     assert_eq!(manifest["unread"], format!("{:016x}", fnv1a64(&unread)));
     PrefabData::open(Path::new(PREFAB_DIR)).unwrap();
 }
@@ -32,14 +32,26 @@ fn records_preserve_exact_bytes_even_when_rejected() {
         ("tile", "tile_acempty", PREFABS.tile_record("tile_acempty")),
         ("tile", "edge", PREFABS.tile_record("edge")),
     ] {
-        let bytes = fs::read(format!("{PREFAB_DIR}/{kind}/{key}.json")).unwrap();
+        let bytes = fs::read(format!("{PREFAB_DIR}/prefabs/{kind}/{key}.json")).unwrap();
         assert_eq!(text.unwrap().as_bytes(), bytes, "{key}");
     }
     assert_eq!(PREFABS.enemy_record("enemy_missing"), None);
     assert_eq!(PREFABS.tile_record("tile_missing"), None);
 }
 
-/// The first reason names the member at `path` of the prefab.
+#[test]
+fn only_the_current_manifest_and_record_paths_are_accepted() {
+    let (root, mut manifest) = export(&[SABER], &[]);
+    save(&root, &manifest);
+    let data = PrefabData::open(&root.0).unwrap();
+    assert_eq!(data.enemy_record(SABER), PREFABS.enemy_record(SABER));
+    fs::rename(root.0.join("prefabs/enemy"), root.0.join("enemy")).unwrap();
+    assert!(PrefabData::open(&root.0).unwrap().admit_enemy(SABER).is_err());
+    manifest.as_object_mut().unwrap().remove("format");
+    save(&root, &manifest);
+    assert!(PrefabData::open(&root.0).is_err());
+}
+
 #[track_caller]
 fn rejects_edit(record: &Value, path: &str) {
     let (_root, data) = open_saber(record);
@@ -342,7 +354,7 @@ fn missing_manifest_and_schema_report_the_unreadable_file() {
 fn missing_corrupt_and_rehashed_invalid_json_are_distinct() {
     let (root, mut manifest) = export(&[SABER], &[]);
     save(&root, &manifest);
-    let record = root.0.join(format!("enemy/{SABER}.json"));
+    let record = root.0.join(format!("prefabs/enemy/{SABER}.json"));
     let cached = PrefabData::open(&root.0).unwrap();
     let good = cached.record(AssetKind::Enemy, SABER).unwrap().unwrap();
     fs::remove_file(&record).unwrap();
@@ -439,7 +451,7 @@ fn record_shape(record: &Value, path: &str) {
     let (root, result) = open_saber(record);
     shape(
         result.unwrap().admit_enemy(SABER),
-        &root.0.join(format!("enemy/{SABER}.json")),
+        &root.0.join(format!("prefabs/enemy/{SABER}.json")),
         path,
     );
 }
@@ -588,7 +600,7 @@ fn asset_records_preserve_exact_bytes_by_kind_and_key() {
             .collect();
         assert_eq!(keys.len(), count, "{name}");
         assert!(keys.contains(&key), "{name} {key}");
-        let bytes = fs::read(format!("{PREFAB_DIR}/{name}/{key}.json")).unwrap();
+        let bytes = fs::read(Path::new(PREFAB_DIR).join(directory(name)).join(format!("{key}.json"))).unwrap();
         assert_eq!(
             PREFABS.record(kind, key).unwrap().map(str::as_bytes),
             Some(&bytes[..]),
@@ -610,7 +622,6 @@ fn asset_records_preserve_exact_bytes_by_kind_and_key() {
 
 fn export_asset(name: &str, key: &str, text: &str) -> (Root, Value) {
     let (root, mut manifest) = export(&[], &[]);
-    fs::create_dir(root.0.join(name)).unwrap();
     let mut entry = json!({"kind": name, "key": key});
     replace(&root, &mut entry, text);
     manifest["prefabs"] = json!([entry]);
@@ -626,7 +637,7 @@ fn bake_and_spine_records_check_digest_and_json_syntax_only() {
         let (root, mut manifest) =
             export_asset(name, key, PREFABS.asset_record(kind, key).unwrap());
         save(&root, &manifest);
-        let record = root.0.join(format!("{name}/{key}.json"));
+        let record = root.0.join(directory(name)).join(format!("{key}.json"));
         replace(&root, &mut manifest["prefabs"][0], "[");
         shape(
             PrefabData::open(&root.0).unwrap().record(kind, key),
@@ -688,7 +699,7 @@ fn broken_hierarchy_links_fail_prefab_kinds_but_not_bake_or_spine() {
                 };
                 assert_eq!(e.path, path);
             } else {
-                shape(result, &root.0.join(format!("{name}/{key}.json")), path);
+                shape(result, &root.0.join(directory(name)).join(format!("{key}.json")), path);
             }
             for (data, data_name) in [(AssetKind::Bake, "bake"), (AssetKind::Spine, "spine")] {
                 let (root, manifest) = export_asset(data_name, key, &text);
@@ -714,7 +725,7 @@ fn a_skill_record_can_be_a_root_talent_without_a_castable_skill() {
     let opened = PrefabData::open(&root.0).unwrap();
     shape(
         opened.record(kind, key),
-        &root.0.join(format!("skill/{key}.json")),
+        &root.0.join(format!("prefabs/skill/{key}.json")),
         "objects[0]",
     );
 }
@@ -722,7 +733,7 @@ fn a_skill_record_can_be_a_root_talent_without_a_castable_skill() {
 #[test]
 fn module_parts_open_only_with_a_whole_hierarchy() {
     let key = "ghost_equip_1_2_p1";
-    let text = fs::read_to_string(format!("{PREFAB_DIR}/module/{key}.json")).unwrap();
+    let text = fs::read_to_string(format!("{PREFAB_DIR}/prefabs/module/{key}.json")).unwrap();
     let mut record: Value = serde_json::from_str(&text).unwrap();
     let open = |record: &Value| {
         let (root, manifest) = export_asset("module", key, &record.to_string());

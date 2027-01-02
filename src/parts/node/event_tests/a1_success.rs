@@ -29,7 +29,7 @@ fn a_tile_keeps_its_mode_when_an_excluded_operator_leaves() {
         }],
         ..Input::default()
     };
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let run = Run::load(&data, "act12side_06", &LEVEL_INPUTS, &input).unwrap();
     let mut b = Battle::new(0);
     b.start_game(run.into());

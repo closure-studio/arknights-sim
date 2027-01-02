@@ -1202,7 +1202,7 @@ fn asking(board: &[(&str, f32)]) -> (Root, PrefabData) {
 /// The entry `one` of buff_table.json: that of a break without an end, but for these fields. The entry
 /// beside it is broken, of which nobody hears.
 fn entries(fields: Value) -> Value {
-    let real = read(&format!("data/{BUFFS}"))["ep_break_water"].take();
+    let real = read(&format!("data/gamedata/{BUFFS}"))["ep_break_water"].take();
     let mut one = real.clone();
     one["buffKey"] = json!("one");
     one["templateKey"] = json!("evade");

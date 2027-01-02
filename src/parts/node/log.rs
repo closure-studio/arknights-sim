@@ -420,10 +420,10 @@ mod tests {
         key: &str,
         edit: impl FnOnce(&mut Value),
     ) -> std::result::Result<BuffTemplate, LoadError> {
-        const FILE: &str = "data/battle/buff_template_data.json";
+        const FILE: &str = "data/gamedata/battle/buff_template_data.json";
         static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
         let file = Path::new(FILE);
-        let root = Path::new("data");
+        let root = Path::new("data/gamedata");
         Log::load(|log| {
             let mut row = TABLE.get(log, key)?.unwrap();
             edit(&mut row["eventToActions"]);
@@ -583,7 +583,7 @@ mod tests {
         .unwrap();
         let list = &row.lists[&BuffEvent::OwnerKilled];
         assert_eq!(list.shared(0).allowed_source(), BUFF);
-        let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+        let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
         let stage = crate::stage::Stage::load(&data, "act16d5_02", &LEVEL_INPUTS).unwrap();
         let at = crate::stage::GridPosition { row: 4, col: 3 };
         let (mut b, _, _) = edited_neighbours(|run| {
@@ -601,7 +601,7 @@ mod tests {
     fn reed_settlement_counts_the_current_mode_once_per_tile() {
         use crate::engine::GameResult;
         use crate::stage::{GameData, Input, Run};
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let run = Run::load(&data, "act22side_02", &LEVEL_INPUTS, &Input::default()).unwrap();
         let mut b = BattleController::new(0);
         b.start_game(run.into());

@@ -5,7 +5,7 @@ From the repository root:
 SHA256 events.jsonl    c5363a519c21c19ee953b0d7540ece169f7b10763be05ef3d969838d86678192
 SHA256 A-recycles.jsonl 58835c2b5550d7bbe496d1951942dc8ffaaacf09a2d57607752f56a5afe24f45
 
-V1: ASCII, LF, one space between fields, decimal integers, lists may be empty.
+CURRENT_FORMAT: ASCII, LF, one space between fields, decimal integers, lists may be empty.
 manual.txt starts with `V 1 manual`. Read each B..F section before executing:
  B 0 3978 168       battle, tick count, last issued ID
  U 930 940          sorted nonzero target UIDs (example abbreviated)

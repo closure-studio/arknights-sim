@@ -124,7 +124,7 @@ fn b5_esabr_hud_attaches_the_energy_ability_and_only_growth_to_max_casts() {
     };
     use std::path::Path;
 
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let mut run = Run::load(&data, "act28side_01", &LEVEL_INPUTS, &Default::default()).unwrap();
     let action = scheduler_nodes(
         &[("TriggerSpecifiedAbility", "enemy_esabr_add_energy")],

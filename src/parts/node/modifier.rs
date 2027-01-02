@@ -1801,9 +1801,9 @@ mod tests {
         event: BuffEvent,
         invalid: &str,
     ) -> (BattleController, InstanceId, InstanceId) {
-        let root = Path::new("data");
-        let file = Path::new("data/battle/buff_template_data.json");
-        let chars = Path::new("data/excel/character_table.json");
+        let root = Path::new("data/gamedata");
+        let file = Path::new("data/gamedata/battle/buff_template_data.json");
+        let chars = Path::new("data/gamedata/excel/character_table.json");
         let (data, board, mut template) = Log::load(|log| {
             let row = Table::new(chars.into()).get(log, character)?.unwrap();
             let field = &row["talents"][0]["candidates"][0]["blackboard"];

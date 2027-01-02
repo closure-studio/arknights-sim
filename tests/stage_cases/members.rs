@@ -28,7 +28,7 @@ const RESPAWN: usize = 21;
 /// No talents and no module parts, which hold some of them: nothing here asks for their templates.
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {
-        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/gamedata/{file}")).unwrap()).unwrap()
     };
     let mut cut = CUT.clone();
     cut[CHARS][CROISSANT] = read(CHARS)[CROISSANT].clone();

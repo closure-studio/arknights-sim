@@ -37,7 +37,7 @@ fn a6_dsjhye_refreshes_a_live_tile_grant_but_not_a_dead_owner() {
         "RefreshTileBuffsOnTarget",
         "_targetType",
     );
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let tile = GridPosition { row: 3, col: 2 };
     let input = Input {
         squad: vec![Member {

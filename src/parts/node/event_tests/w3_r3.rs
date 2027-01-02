@@ -8,7 +8,7 @@ mod state;
 
 pub(super) fn deployed(key: &str, skill: i32, row: i32) -> (Battle, InstanceId, Snapshot) {
     use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};
-    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data/gamedata")).unwrap());
     let input = Input {
         squad: vec![Member {
             card: 1,

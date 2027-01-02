@@ -40,7 +40,7 @@ fn save(trace: &Trace, path: &Path, complete: bool) -> Result<(), Error> {
 
 fn main() -> Result<ExitCode, Error> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: stage_sim <data> <prefab_data> <file|directory> [--output <file|directory>] [--max-frames <u32>]";
+    let usage = "usage: stage_sim <gamedata> <prefabs> <file|directory> [--output <file|directory>] [--max-frames <u32>]";
     let data = args.next().ok_or(usage)?;
     let prefabs = args.next().ok_or(usage)?;
     let input = PathBuf::from(args.next().ok_or(usage)?);

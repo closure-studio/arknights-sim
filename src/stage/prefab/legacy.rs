@@ -60,15 +60,9 @@ impl PrefabData {
     }
 }
 
-pub(super) fn open(log: &Log, dir: &Path, resource: &str) -> Checked<Option<Index>> {
-    let source = dir.join("legacy/sources.json");
-    let file = dir.join("legacy/clips.json");
-    if matches!(
-        (source.try_exists(), file.try_exists()),
-        (Ok(false), Ok(false))
-    ) {
-        return Ok(None);
-    }
+pub(super) fn open(log: &Log, dir: &Path, resource: &str) -> Checked<Index> {
+    let source = dir.join("provenance/legacy.json");
+    let file = dir.join("animation/legacy/clips.json");
     let raw = log.json(&source)?;
     let mut origin = Field::root(log, &source, &raw).object()?;
     let version = origin.get("resource")?;
@@ -80,7 +74,7 @@ pub(super) fn open(log: &Log, dir: &Path, resource: &str) -> Checked<Option<Inde
     origin.leave(&["pins", "bundles"]);
     origin.close();
     let (_, value) = checked(log, &file, &source, "fnv1a64".into(), digest)?;
-    read(Field::root(log, &file, &value), resource).map(Some)
+    read(Field::root(log, &file, &value), resource)
 }
 
 fn number(f: &Field<'_>) -> Checked<f32> {
@@ -232,7 +226,7 @@ impl LegacyClip {
 
 #[test]
 fn legacy_clip_rejects_an_inverted_range_at_load() {
-    let file = Path::new("prefab_data/legacy/clips.json");
+    let file = Path::new("data/prefabs/animation/legacy/clips.json");
     let mut raw = Log::default().json(file).unwrap();
     let resource = raw["resource"].as_str().unwrap().to_owned();
     let load =

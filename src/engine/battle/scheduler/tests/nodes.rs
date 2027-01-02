@@ -76,7 +76,7 @@ fn shipped_scheduler_nodes_and_projectile() {
         ),
         (
             "SummonTrackingEnemyWithFixedDirection",
-            "prefab_data/enemy/enemy_5003_fostfd.json",
+            "data/prefabs/enemy/enemy_5003_fostfd.json",
         ),
         ("FinishCurrentWave", "enemy_amiy[trigger_blink_1]"),
         ("TrackEnemyInLaterWave", "enemy_amiy[trigger_blink_1]"),

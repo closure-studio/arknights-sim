@@ -163,6 +163,7 @@ pub struct Run {
     pub(crate) prd: Arc<[f32]>,
     pub(crate) stage: Stage,
     pub(crate) highland: f32,
+    baked_tiles: BTreeMap<(i32, i32), f32>,
     pub(crate) graphic_highland: f32,
     pub(crate) initial: i32,
     pub(crate) cap: i32,
@@ -1010,7 +1011,7 @@ fn highland(
     level_id: &str,
     needed: bool,
 ) -> Result<(f32, f32)> {
-    let baked = prefabs.scene_heights.get(level_id).copied();
+    let baked = prefabs.scene_heights.get(level_id).map(|row| row.highland);
     let summary = data.cameras.get(log)?;
     let entries = summary.as_object();
     if !needed && entries.is_some_and(|entries| !entries.contains_key(level_id)) {
@@ -1028,6 +1029,13 @@ fn highland(
 }
 
 impl Run {
+    pub(crate) fn tile_height(&self, at: GridPosition, highland: bool) -> f32 {
+        self.baked_tiles
+            .get(&(at.row, at.col))
+            .copied()
+            .unwrap_or(if highland { self.highland } else { 0. })
+    }
+
     pub(crate) fn number_preset(&mut self, index: usize) {
         let d = &mut self.squad[index];
         let linked = d.linked;
@@ -1329,7 +1337,7 @@ impl Run {
                     &file,
                     field,
                     crate::read::Rule::Projectiles(
-                        "_randomDelayToBorn requires a draw-free effect in effect_index.json",
+                        "_randomDelayToBorn requires a draw-free effect in effects/index.json",
                     ),
                 );
             }
@@ -1342,6 +1350,16 @@ impl Run {
             d.deployment.buildable & 2 != 0 || d.deployment.manual_type.is_some_and(|t| t & 2 != 0)
         });
         let (highland, graphic_highland) = highland(log, data, prefabs, &scene, needed)?;
+        let baked_tiles = prefabs
+            .scene_heights
+            .get(&scene)
+            .map(|row| row.baked.clone())
+            .unwrap_or_default();
+        for &(row, col) in baked_tiles.keys() {
+            if !stage.map.contains(GridPosition { row, col }) {
+                return Err(log.refuse(&file, "mapData", Data("baked tile outside level grid")));
+            }
+        }
         let enemies: Result<_> = fighters.enemies.into_iter().collect();
         let mut operations = operations.into_iter().collect::<Result<Vec<_>>>()?;
         timed?;
@@ -1356,6 +1374,7 @@ impl Run {
             inputs: Arc::new(inputs),
             prd: data.prd.clone(),
             highland,
+            baked_tiles,
             graphic_highland,
             initial: rules.initial,
             cap: rules.cap,
@@ -1386,20 +1405,27 @@ mod tests {
 
     #[test]
     fn baked_scene_height_precedes_the_graphic_setting() {
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let prefabs = &crate::stage::prefab::shipped::LEVEL_INPUTS;
         let load = |id| Run::load(&data, id, prefabs, &Input::default()).unwrap();
         assert_eq!(load("main_00-01").highland, 0.2);
         let wall = load("act34side_04");
         assert_eq!(wall.graphic_highland, 0.35);
         assert_eq!(wall.highland, 0.25);
+        let mut wall = wall;
+        let at = GridPosition { row: 1, col: 2 };
+        assert_eq!(wall.tile_height(at, true), 0.25);
+        wall.baked_tiles.insert((1, 2), 0.);
+        assert_eq!(wall.tile_height(at, true), 0.);
+        wall.baked_tiles.insert((1, 2), 0.25);
+        assert_eq!(wall.tile_height(at, false), 0.25);
     }
 
     // A row must survive the production hierarchy, close, conversion and combat graph, not just its class reader.
     #[test]
     fn complete_deployment_records() {
-        let data = GameData::open(Path::new("data")).unwrap();
-        let dir = Path::new("prefab_data");
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
+        let dir = Path::new("data/prefabs");
         let prefabs = PrefabData::open(dir).unwrap();
         let mut errors = Vec::new();
         for (key, skill, pair, refusal) in [
@@ -1543,7 +1569,7 @@ mod tests {
 
     #[test]
     fn stock_from_a_predefined_token_card() {
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let prefabs = &*super::super::prefab::shipped::LEVEL_INPUTS;
         // Assemble just the card: the pillars and an enemy's death effects block the full run.
         let level = Stage::load(&data, "main_09-16", prefabs).unwrap();
@@ -1586,7 +1612,7 @@ mod tests {
     /// 2BDA630–72C: the skin of the operator names that of its token, with its own prefab and bake.
     #[test]
     fn a_token_wears_the_skin_that_its_operator_names() {
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let prefabs = &*super::super::prefab::shipped::LEVEL_INPUTS;
         let load = |skin: Option<&str>| {
             let member = Member {

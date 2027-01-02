@@ -24,7 +24,7 @@ const HIT: i64 = 858504976277866598;
 
 /// The templates of her buffs.
 pub(super) static HERS: LazyLock<Value> = LazyLock::new(|| {
-    let mut all = read(&format!("data/{TEMPLATES}"));
+    let mut all = read(&format!("data/gamedata/{TEMPLATES}"));
     let others = [
         "empty",
         "trigger_ability[onstart]",

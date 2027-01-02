@@ -110,7 +110,7 @@ fn remaining_cards_are_those_in_the_hand() {
 #[test]
 fn igniting_all_reeds_restarts_the_time_of_a_character() {
     use crate::stage::{GameData, Input, Member, Operation, Run};
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let at = Grid { row: 3, col: 2 };
     let input = Input {
         squad: vec![Member {

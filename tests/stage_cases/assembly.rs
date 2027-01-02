@@ -18,7 +18,7 @@ const SKILL: &str = "skchr_spot_1";
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {
-        serde_json::from_slice::<Value>(&std::fs::read(Path::new("data").join(file)).unwrap())
+        serde_json::from_slice::<Value>(&std::fs::read(Path::new("data/gamedata").join(file)).unwrap())
             .unwrap()
     };
     let mut cut = CUT.clone();
@@ -535,7 +535,7 @@ fn boards_equal_the_native_capture() {
 #[test]
 fn every_enemy_entry_assembles_including_line_feeds_in_keys() {
     let database: Value =
-        serde_json::from_slice(&std::fs::read(Path::new("data").join(DB)).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(Path::new("data/gamedata").join(DB)).unwrap()).unwrap();
     let mut errors = Vec::new();
     for entry in database["enemies"].as_array().unwrap() {
         let key = entry["key"].as_str().unwrap();

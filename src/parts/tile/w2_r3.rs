@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc};
 fn reed_switch_keeps_the_old_grant_if_the_occupant_is_refused() {
     use crate::engine::{BattleController, By};
     use crate::stage::{GameData, Input, Member, Operation, Run};
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let tile = GridPosition { row: 3, col: 2 };
     let input = Input {
         squad: vec![Member {
@@ -54,7 +54,7 @@ fn reed_switch_keeps_the_old_grant_if_the_occupant_is_refused() {
 #[test]
 fn yinyang_roads_and_walls_start_with_the_level_color() {
     use crate::stage::{GameData, Stage};
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let mut map = Stage::load(&data, "act16d5_02", &LEVEL_INPUTS).unwrap().map;
     for (row, col) in [(4, 3), (2, 3), (3, 7), (1, 1), (1, 2)] {
         let at = GridPosition { row, col };
@@ -84,7 +84,7 @@ fn yinyang_roads_and_walls_start_with_the_level_color() {
 
 #[test]
 fn w2_r3_toxic_road_initial_mode_comes_from_14_04_not_the_prefab() {
-    let file = Path::new("data/levels/obt/main/level_main_14-04.json");
+    let file = Path::new("data/gamedata/levels/obt/main/level_main_14-04.json");
     let board = Log::load(|log| {
         let level = log.json(file)?;
         let tile = level["mapData"]["tiles"]

@@ -90,8 +90,14 @@ fn grants(f: &Faults<'_>, base: &Component<'_>) -> Checked<Grants> {
         enemy_switch,
     })
 }
-pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
+pub(super) fn read(key: &str, h: &Hierarchy<'_>, prefabs: &PrefabData) -> Judged<Definition> {
     Faults::read(|f| {
+        let index = || {
+            prefabs
+                .unit_effects()
+                .cloned()
+                .ok_or_else(|| f.reject("effects/index.json", Data("require tile effect index")))
+        };
         let invalid = || f.reject("", Levels("require a single known tile with zero heights"));
         let mut bases = h
             .components
@@ -196,7 +202,7 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
                         );
                     }
                     has_timer = true;
-                    crate::parts::tile::trigger::uniform(&mut row, || trigger::effects(part, c))?
+                    crate::parts::tile::trigger::uniform(&mut row, index)?
                 } else {
                     read(&mut row)?
                 };
@@ -209,13 +215,19 @@ pub(super) fn read(key: &str, h: &Hierarchy<'_>) -> Judged<Definition> {
         base.data.flags(own, Levels, &[("_mapLayer", 0)]);
         let inject = Raw(own, &base.data).truth("_injectEnvDmgFlagToBlackboard")?;
         let (class, grants) = match base.name {
-            CAST => (trigger::cast(own, base, extra.unwrap().1)?, None),
+            CAST => (trigger::cast(own, base, extra.unwrap().1, index()?)?, None),
             CREEP => {
                 let grants = grants(own, base)?;
-                let tile = trigger::creep(own, base, extra.unwrap().1, grants.groups.len() - 1)?;
+                let tile = trigger::creep(
+                    own,
+                    base,
+                    extra.unwrap().1,
+                    grants.groups.len() - 1,
+                    index()?,
+                )?;
                 (tile, Some(grants))
             }
-            BUTTON => trigger::button(own, base)?,
+            BUTTON => trigger::button(own, base, index()?)?,
             _ => {
                 let grants = base
                     .data
@@ -248,7 +260,7 @@ fn w2_r3_dhsbr_adds_extra_pollution_over_time_only_with_the_manager() {
     use crate::engine::{Blackboard, BlackboardValue as V, Buff, action::BUFF, edited_neighbours};
     use crate::parts::env::{Env, pollute::POLLUTED};
     use crate::read::Log;
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut p = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let kind = AssetKind::EnvSystem;
     p.scripts(&Log::default(), kind, POLLUTED).unwrap();
     let row = p.records.get_mut(&kind).unwrap().get_mut(POLLUTED).unwrap();
@@ -257,7 +269,7 @@ fn w2_r3_dhsbr_adds_extra_pollution_over_time_only_with_the_manager() {
     };
     // Test the manager without the unrelated per-unit buff executor.
     scripts.retain(|c| c.name != "EnvActionToUnit");
-    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
     let env = Log::load(|log| {
         Env::read(
             (&data, &p, &mut Default::default()),
@@ -312,7 +324,7 @@ fn buff_tile_source_accepts_only_none_or_a_single_side_bit() {
         super::shipped::Shipped::sample(
             "tile/tile_healing",
             &[("_sourceSide", mask.into())],
-            |_, _, h| match read("tile_healing", h) {
+            |_, _, h| match read("tile_healing", h, &super::shipped::LEVEL_INPUTS) {
                 Ok(_) => assert!(matches!(mask, 0 | 1 | 2 | 4), "{mask}"),
                 Err(errors) => {
                     assert!(!matches!(mask, 0 | 1 | 2 | 4), "{mask}: {errors:?}");

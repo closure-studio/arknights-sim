@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn inline_buff_keys_keep_the_real_template_and_skill_board() {
         let shipped = Shipped::open();
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         for (stage, id, skill) in [
             ("main_01-08", "enemy_1502_crowns", "Blink"),
             ("main_04-10", "enemy_1505_frstar", "ArcticBlast"),

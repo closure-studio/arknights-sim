@@ -34,7 +34,7 @@ const M2: i64 = 4423816192;
 /// Rangers have the tag as their group and Spot as the team of a `subPower`; Bubble and Croissant have
 /// none. Everyone can come back after a second.
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
-    let table = |file: &str| read(&format!("data/{file}"));
+    let table = |file: &str| read(&format!("data/gamedata/{file}"));
     let mut cut = operators::FIXTURE.clone();
     let (characters, skills) = (table(CHARS), table(SKILLS));
     for id in [SPECTER, CROISSANT, RANG, SPOT, BUBBLE] {

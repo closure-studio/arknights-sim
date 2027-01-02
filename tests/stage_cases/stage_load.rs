@@ -152,7 +152,7 @@ fn scene_pairs_redirect_data_once_by_exact_key_and_keep_the_stage_id() {
     let original = cut[STAGES]["stages"][ID]["levelId"].take();
     cut[STAGES]["stages"][ID]["levelId"] = json!("Other/Level");
     cut[MISC]["levelScenePairs"] = json!({
-        "Other/Level": {"levelId": original, "sceneId": "not/a/data/path"},
+        "Other/Level": {"levelId": original, "sceneId": "not/a/data/gamedata/path"},
         "Obt/Main/level_main_00-01": {"levelId": "missing", "sceneId": ""}
     });
     let stage = Root::write(&cut).load(&PREFABS).unwrap();
@@ -389,7 +389,7 @@ fn an_edge_and_a_tile_can_say_who_passes() {
 #[test]
 fn a_level_can_describe_its_own_enemies() {
     let mut cut = CUT.clone();
-    let level = std::fs::read("data/levels/activities/act23side/level_act23side_01.json").unwrap();
+    let level = std::fs::read("data/gamedata/levels/activities/act23side/level_act23side_01.json").unwrap();
     let level: Value = serde_json::from_slice(&level).unwrap();
     let own = |key: &str| {
         let mut row = level["enemies"][0].clone();

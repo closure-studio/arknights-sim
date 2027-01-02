@@ -2932,13 +2932,13 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 `player_op_spawn`、`player_op_withdraw`、`player_op_trig_skill` 受理实时请求；回放另有重试、先撤与日志清理。两者共用 `spawn_card`、`withdraw` 和技能入口。`GameMode`、`DefaultGameMode`、`with_game_mode` 是库内接口。卡号、手牌排序位置、实例槽和一次分配的 `ObjectPtr` 不能互换。
 
-测试和生产按同一份 `prefab_data/manifest.json` 取原件。三套旧测试导出的 86、30、30 份记录逐字节相同，已随选取清单删除。组件读成功不等于整套依赖可运行：例如 `svash2_s_3[deck_build]` 的 `FilterByBlackboardValue` 仍按类名报缺。
+测试和生产按同一份 `data/prefabs/manifest.json` 取原件。三套旧测试导出的 86、30、30 份记录逐字节相同，已随选取清单删除。组件读成功不等于整套依赖可运行：例如 `svash2_s_3[deck_build]` 的 `FilterByBlackboardValue` 仍按类名报缺。
 
 `stage/squad.rs::complete_deployment_records` 用 `fighters` 和正式字段关闭检查，直接组装通过 `token_10002_kalts_mon3tr`、`token_10000_silent_healrb`、`trap_494_xbasky`。凯尔希、赫默、缪尔赛思和各自召唤物另验潜能 5、技能等级 7 的转换（空技能、继承和末级截断，`0x2BD8974`、`0x452CC1C`）。三组的默认皮肤和烘焙均已提供；整组分别还缺 `Dice`、`BslimeTalent_1`；`InstantActionToOwnerAbility`；`FinishTokenBuffsById`、`CreateBuffToToken`、`IfConditions` 和特效索引。
 
 ### 关卡输入与模式的接线边界
 
-`wiring_` 后给出用例名的可搜索前缀。下表资源路径相对于 `prefab_data/`。只有演出样本仍在 `tests/level_inputs/opera/`，不作为生产加载失败后的替代品。
+`wiring_` 后给出用例名的可搜索前缀。下表资源路径相对于 `data/prefabs/`。只有演出样本仍在 `tests/level_inputs/opera/`，不作为生产加载失败后的替代品。
 
 | 项目 | 引擎已接与验证 | 缺件或 P6 的调用者 |
 |---|---|---|
@@ -2953,7 +2953,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 ### T15：本局输入、特效和地块接线
 
-下表用例在 `src/engine/battle/live_tests.rs`。模板按键取自 `data/battle/buff_template_data.json`，地块和敌人取自 `prefab_data/`。验证的是登记的零件，不代表它所在的整场活动、整条模板或相邻组件都已支持。
+下表用例在 `src/engine/battle/live_tests.rs`。模板按键取自 `data/gamedata/battle/buff_template_data.json`，地块和敌人取自 `data/prefabs/`。验证的是登记的零件，不代表它所在的整场活动、整条模板或相邻组件都已支持。
 
 | 项目 | 生产入口和首个使用者 | 验证与边界 |
 |---|---|---|
@@ -2985,7 +2985,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 读取器没有 `Shape`、`Unread`、`Read`、`Syntax`、`Reference` 或崩溃。若按 `Failure::kind()` 而非文件格式计，仍有 88 条包含 `Rule::Data`（可与未登记类重叠）：51 条缺特效索引、35 条缺模板、1 条空动作、1 条选择器类别不合。`0x334E940` 的直接触发不取事件名，`0x31CBD38` 按位合并职业，`0x43500D8` 保留空键；`0x3377498` 遇到空动作不能读取来源掩码，不能跳过当成功。
 
-**未导出的资源。** `effect_index.json`、`opera/`、`enemy_1236_bouncy_3` 所指 `PhysicsMaterial2D`、仅改外观且名带 `#` 的皮肤。另有 35 个全局 Buff 找不到所指模板（如 `act1autochess_band23_buff`），属于 `data/battle/buff_template_data.json` 的外部数据缺口。`unread.json` 的空脚本没有可据以登记的类名。播放命令和账号进度仍须由调用者提供。
+**未导出的资源。** `effect_index.json`、`opera/`、`enemy_1236_bouncy_3` 所指 `PhysicsMaterial2D`、仅改外观且名带 `#` 的皮肤。另有 35 个全局 Buff 找不到所指模板（如 `act1autochess_band23_buff`），属于 `data/gamedata/battle/buff_template_data.json` 的外部数据缺口。`unread.json` 的空脚本没有可据以登记的类名。播放命令和账号进度仍须由调用者提供。
 
 **仍用构造输入的用例。** `deck_tests` 和 `placement` 固定 `TokenCardBuffConditionAvailableTalent` 的键、`PropLikeTrap` 和 `SandboxV3ResTrap` 的放置条件以及六种格条件；`skill_component_tests` 逐项改 `ToggleSkillWithEndAnimation`、`NothinAdvancedToggleSkill`、`BurstCastSkill` 和 `ChantWithProjectileBeforeSkill` 的分支参数。`opening_tests`、`live_tests` 和 `projectile_repair_tests` 分别指定 `OxiFireRainSlotBehaviour`、生命检查器和 `Thorn2CardTalent` 的调用环境。弩炮已用原件，巨型首领占格、全局 Buff 配额、军团离手开关仍控制替身或单项参数。它们只验局部规则，不是另一套资源来源。
 
@@ -3026,7 +3026,7 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 
 ### T10 核对索引
 
-`stage/prefab/shipped.rs` 的 `Shipped::sample` 按键读 `prefab_data`，弹道用 `BUILT` 核对运行类和部件次序；`registered_tests.rs::shipped_skill_components_and_nodes` 校验运行类、主能力、行为次序、Buff 段和字段关闭结果，节点走同一张动作表。`BurstCastSkill`、`ChantWithProjectileBeforeSkill`、`ToggleSkillWithEndAnimation`、`NothinAdvancedToggleSkill` 和 `OxiFireRainSlotBehaviour` 已有具名原件。T10 合并前的 4,742 份记录加模板共检出 7,651 个登记组件和节点；6,921 个通过，730 个由明确规则拒绝，没有因字段无人读而拒绝的。55 项中只有 `UnlockCharacterSkillProgress` 无实例；锁定、解锁、恢复和重部署的数据对见 `progress_hook_locks_unlocks_restores_and_resets_shared_pairs`。组件通过不等于整个单位可部署。
+`stage/prefab/shipped.rs` 的 `Shipped::sample` 按键读 `data/prefabs`，弹道用 `BUILT` 核对运行类和部件次序；`registered_tests.rs::shipped_skill_components_and_nodes` 校验运行类、主能力、行为次序、Buff 段和字段关闭结果，节点走同一张动作表。`BurstCastSkill`、`ChantWithProjectileBeforeSkill`、`ToggleSkillWithEndAnimation`、`NothinAdvancedToggleSkill` 和 `OxiFireRainSlotBehaviour` 已有具名原件。T10 合并前的 4,742 份记录加模板共检出 7,651 个登记组件和节点；6,921 个通过，730 个由明确规则拒绝，没有因字段无人读而拒绝的。55 项中只有 `UnlockCharacterSkillProgress` 无实例；锁定、解锁、恢复和重部署的数据对见 `progress_hook_locks_unlocks_restores_and_resets_shared_pairs`。组件通过不等于整个单位可部署。
 
 | 审定项 | 复查入口和能区分行为的用例（短名是可直接筛选的子串） |
 |---|---|
@@ -3085,8 +3085,8 @@ D 类 157 条，按被顶替的规则分。一条规则涉及几个任务的，�
 cargo fmt --check
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline
-cargo run --locked --offline --release --example support_census -- data prefab_data
-cargo run --locked --offline --release --example stage_sim -- data prefab_data reference/ --output actual/
+cargo run --locked --offline --release --example support_census -- data/gamedata data/prefabs
+cargo run --locked --offline --release --example stage_sim -- data/gamedata data/prefabs reference/ --output actual/
 cargo run --locked --offline --release --example trace_diff -- reference/ actual/
 ```
 
@@ -3128,7 +3128,7 @@ K004：`user_fixed_play_time` 从累计战斗时间扣掉不计入玩家的时�
 - **事件**：嵌套事件看不到途中新加的 Buff；重入达到上限时只跳过这个 Buff；停用的 Buff 仍收到离场事件；没有监听者时收尾照做。 Q06 已闭合：`a_third_hit_skips_only_the_recursing_buff`。
 - **索敌**：物理查询收满 128；先取阻挡名单再搜范围；步长名单里的 22 和 75；天赋、敌人技能没有自己的半径键；近身中的隐藏目标。 W07 已闭合：`a_query_ends_at_128`、`parallel_extends_children_before_its_own_range`。
 - **能力**：结束回调里重新施放，不被外层清掉；加 Buff 的能力停止生效后冷却为 0，别的能力不因此清零；以“目标死亡”结束时，标准能力看生效次数，组按第 11 条判断。 Q07 已闭合：`a_once_callback_may_recast_after_the_standing_callback`。
-- **弹道**（在 `src/engine/battle/projectile*_tests.rs`；两张表的每一行、T9 的能力、节点和选择器另由 `src/stage/prefab/shipped.rs` 从随包预制体 `prefab_data/` 逐个装配，核对出来的类和部件，表里新增一行而没有随包的例子就失败）：出生延迟为 0 时在发射那次调用里出生；来源离场后命中；同一个节点先后发射两次，先飞出的读到后写的攻击力；能力中途换掉节点，先飞出的仍用旧节点。 Q08 已闭合：`what_a_shot_is_given_outlives_a_new_list_of_its_ability`。
+- **弹道**（在 `src/engine/battle/projectile*_tests.rs`；两张表的每一行、T9 的能力、节点和选择器另由 `src/stage/prefab/shipped.rs` 从随包预制体 `data/prefabs/` 逐个装配，核对出来的类和部件，表里新增一行而没有随包的例子就失败）：出生延迟为 0 时在发射那次调用里出生；来源离场后命中；同一个节点先后发射两次，先飞出的读到后写的攻击力；能力中途换掉节点，先飞出的仍用旧节点。 Q08 已闭合：`what_a_shot_is_given_outlives_a_new_list_of_its_ability`。
 - **出怪**：同一时刻的多个动作按原版排序；每个有效动作至少占一帧；片段等有符号阻塞数不再大于零，不是等齐全部回调（`0x2A3BC80`、`0x2A391B0`）。空波表、空片段表、空动作表分别验证续点。 Q09 已闭合：`s3_dispatch_order_uses_sorted_queue_indices`。
 - **随机数**：三条流分别记录抽取次数；`Dice` 的概率为 1 也抽，普通攻击的命中率为 1 不抽；只有一个候选时均匀选择不抽、按权重选择要抽。 Q10 已闭合：`one_accuracy_roll_is_shared_by_every_target_and_spell`。
 - **阻挡**：踢一个、全放、自己脱离的通知次序和补间各一例；通知里又改了阻挡数或杀死敌人。 Q11 已闭合：`only_self_release_stops_the_block_slide_after_both_notices`。

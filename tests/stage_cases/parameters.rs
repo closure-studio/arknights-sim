@@ -12,7 +12,7 @@ const SPOT: &str = "char_284_spot";
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {
-        serde_json::from_slice::<Value>(&std::fs::read(Path::new("data").join(file)).unwrap())
+        serde_json::from_slice::<Value>(&std::fs::read(Path::new("data/gamedata").join(file)).unwrap())
             .unwrap()
     };
     let mut cut = CUT.clone();
@@ -533,7 +533,7 @@ fn stage_overrides_are_their_own_layer() {
 /// row alone, unless a reference has its key.
 #[test]
 fn an_enemy_of_the_level_itself_has_its_parameters() {
-    let level = std::fs::read("data/levels/activities/act23side/level_act23side_01.json").unwrap();
+    let level = std::fs::read("data/gamedata/levels/activities/act23side/level_act23side_01.json").unwrap();
     let level: Value = serde_json::from_slice(&level).unwrap();
     let mut row = level["enemies"][0].clone();
     row["talentBlackboard"] = json!([{"key": "T.a", "value": 1}]);

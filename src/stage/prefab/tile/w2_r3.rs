@@ -7,7 +7,9 @@ use crate::stage::{
 use serde_json::json;
 
 fn sample(key: &str, changes: &[(&str, Value)]) -> Judged<Definition> {
-    Shipped::sample(&format!("tile/{key}"), changes, |_, _, h| read(key, h))
+    Shipped::sample(&format!("tile/{key}"), changes, |_, _, h| {
+        read(key, h, &LEVEL_INPUTS)
+    })
 }
 fn board(level: &str, key: &str) -> Blackboard {
     let file = Path::new(level);
@@ -42,7 +44,7 @@ fn tile_start_runs_the_serialized_list_and_checks_each_node() {
         )
     };
     let def = load("DYNAMIC_BUFF_TILE_MODE").unwrap();
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let mut run = Run::load(&data, "act22side_06", &LEVEL_INPUTS, &Input::default()).unwrap();
     run.stage.map.tile_mut(Grid { row: 3, col: 2 }).behaviours = def.behaviours;
     let mut b = BattleController::new(0);
@@ -87,7 +89,7 @@ fn volcano() -> Definition {
 fn volcano_casts_once_on_the_slot_even_inside_the_extra_range() {
     let def = volcano();
     let g = Grid { row: 3, col: 5 };
-    let mut bb = board("data/levels/obt/main/level_main_04-07.json", "tile_volcano");
+    let mut bb = board("data/gamedata/levels/obt/main/level_main_04-07.json", "tile_volcano");
     bb.put("max_cnt", Number(1.));
     let (mut b, id, _) = edited_neighbours(|run| {
         let t = run.stage.map.tile_mut(g);
@@ -149,7 +151,7 @@ fn uniform_draws_even_at_equal_bounds_and_stops_with_its_tile() {
     let (mut b, id, _) = edited_neighbours(|_| {});
     let tile = b.tile_mut(g);
     tile.class = def.class.clone();
-    tile.board = board("data/levels/obt/main/level_main_04-07.json", "tile_volcano");
+    tile.board = board("data/gamedata/levels/obt/main/level_main_04-07.json", "tile_volcano");
     for (key, value) in [("cd_min", 0.1), ("cd_max", 0.05), ("damage", 10.)] {
         tile.board.put(key, Number(value));
     }
@@ -226,10 +228,10 @@ fn gravity_signal_is_owned_by_the_pressed_button_and_requires_enough_block() {
     }
     let def = sample(key, &[("_effects", pairs)]).unwrap();
     let bb = board(
-        "data/levels/activities/act25side/level_act25side_07.json",
+        "data/gamedata/levels/activities/act25side/level_act25side_07.json",
         key,
     );
-    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
     let mut effects = crate::stage::effects::Effects::default();
     let terrain = Log::load(|log| {
         effects.terrain(
@@ -237,7 +239,7 @@ fn gravity_signal_is_owned_by_the_pressed_button_and_requires_enough_block() {
             &LEVEL_INPUTS,
             crate::parts::node::User {
                 log,
-                file: Path::new("prefab_data/tile/tile_grvtybtn.json"),
+                file: Path::new("data/prefabs/tile/tile_grvtybtn.json"),
                 path: key,
             },
             def.grants.as_ref().unwrap(),

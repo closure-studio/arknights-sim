@@ -24,7 +24,7 @@ const SPOT: &str = "char_284_spot";
 pub(super) static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let mut cut = CUT.clone();
     let read = |file: &str| {
-        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/gamedata/{file}")).unwrap()).unwrap()
     };
     let table = read(CHARS);
     for id in [RANG, BUBBLE, SPOT, "char_501_durin", "char_120_hibisc"] {
@@ -299,7 +299,7 @@ fn a_predefined_operator_has_the_battle_phase_of_its_level() {
 fn run_admission_rejects_an_unlocked_talent_that_no_run_executes() {
     const HMAU: &str = "char_226_hmau";
     let mut cut = FIXTURE.clone();
-    let table = std::fs::read(format!("data/{CHARS}")).unwrap();
+    let table = std::fs::read(format!("data/gamedata/{CHARS}")).unwrap();
     cut[CHARS][HMAU] = serde_json::from_slice::<Value>(&table).unwrap()[HMAU].clone();
     for (id, [locked, unlocked], refusal) in [
         (
@@ -466,7 +466,7 @@ fn only_a_level_without_an_entry_has_no_height() {
 fn exported_operators_load_or_name_the_missing_dependency() {
     let mut cut = FIXTURE.clone();
     let read = |file: &str| {
-        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/gamedata/{file}")).unwrap()).unwrap()
     };
     let (table, skills) = (read(CHARS), read(SKILLS));
     let templates = HERS.as_object().unwrap().clone();
@@ -714,9 +714,10 @@ fn invalid_attack_data_is_local_to_its_users() {
             .iter_mut()
             .find(|r| r["key"] == key && r["kind"] != "bake")
             .unwrap();
-        let file = root
-            .0
-            .join(format!("{}/{key}.json", entry["kind"].as_str().unwrap()));
+        let file = root.0.join(format!(
+            "prefabs/{}/{key}.json",
+            entry["kind"].as_str().unwrap()
+        ));
         let original = std::fs::read_to_string(file).unwrap();
         let mut v: Value = serde_json::from_str(&original).unwrap();
         let c = v

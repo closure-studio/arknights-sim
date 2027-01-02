@@ -433,7 +433,7 @@ fn every_unread_field_is_one_of_an_object_with_its_mark() {
         below.for_each(|node| collect(node, objects));
     }
     let types = Log::default()
-        .json(Path::new("prefab_data/schema.json"))
+        .json(Path::new("data/prefabs/schema.json"))
         .unwrap();
     for ty in types.as_array().unwrap() {
         collect(&ty["tree"], &mut objects);

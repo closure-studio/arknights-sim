@@ -11,7 +11,9 @@ use crate::stage::{
 use serde_json::json;
 
 fn sample(key: &str, changes: &[(&str, Value)]) -> Judged<Definition> {
-    Shipped::sample(&format!("tile/{key}"), changes, |_, _, h| read(key, h))
+    Shipped::sample(&format!("tile/{key}"), changes, |_, _, h| {
+        read(key, h, &LEVEL_INPUTS)
+    })
 }
 
 #[test]
@@ -62,7 +64,7 @@ fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str) {
             &LEVEL_INPUTS,
             crate::parts::node::User {
                 log,
-                file: Path::new(&format!("prefab_data/tile/{key}.json")),
+                file: Path::new(&format!("data/prefabs/tile/{key}.json")),
                 path: key,
             },
             def.grants.as_ref().unwrap(),
@@ -79,7 +81,7 @@ fn place(run: &mut crate::stage::Run, data: &GameData, g: Grid, key: &str) {
 
 #[test]
 fn b4_quicksand_overwrites_live_cost_and_switches_only_on_change() {
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let at = Grid { row: 3, col: 5 };
     let (mut b, _, _) = edited_neighbours(|run| {
         place(run, &data, at, "tile_quicksand");
@@ -108,7 +110,7 @@ fn creep_only_spreads_to_default_neighbours_after_protection_and_without_a_block
             .any(|(path, _)| path.contains(field) && path.ends_with("effect")),
         "{why:?}"
     );
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let source = Grid { row: 3, col: 5 };
     let next = Grid { row: 4, col: 5 };
     let far = Grid { row: 4, col: 6 };
@@ -142,7 +144,7 @@ fn creep_only_spreads_to_default_neighbours_after_protection_and_without_a_block
 fn deepsea_resets_on_last_departure_unless_excluded() {
     let g = Grid { row: 3, col: 5 };
     let key = "tile_deepsea";
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let (mut b, _, _) = edited_neighbours(|run| {
         place(run, &data, g, key);
         run.stage.map.tile_mut(g).board.put("dynamic", Number(1.));
@@ -205,7 +207,7 @@ fn a_grid_stop_projectile_checks_the_live_woodrd_mode() {
     use crate::entity::Aim;
 
     let g = Grid { row: 3, col: 4 };
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let (mut b, owner, _) = edited_neighbours(|run| place(run, &data, g, "tile_woodrd"));
     for col in [4, 3] {
         let tile = b.tile_mut(Grid { row: 3, col });
@@ -235,7 +237,7 @@ fn a_grid_stop_projectile_checks_the_live_woodrd_mode() {
 fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
     let g = Grid { row: 0, col: 0 };
     let key = "tile_woodrd";
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let (mut b, _, _) = edited_neighbours(|run| {
         place(run, &data, g, key);
         run.stage.map.tile_mut(g).board.put("dynamic", Number(0.));
@@ -276,7 +278,7 @@ fn woodrd_only_drops_matching_motion_and_only_initialization_sets_options() {
 #[test]
 fn ice_rechecks_on_friction_and_unsubscribes_on_leave() {
     let g = Grid { row: 0, col: 0 };
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let (mut b, _, _) = edited_neighbours(|run| place(run, &data, g, "tile_icestr"));
     let id = b.enemies().find(|(id, _)| b.alive(*id)).unwrap().0;
     let old = b.grid(id);
@@ -309,7 +311,7 @@ fn ice_corners_reflect_at_the_exit_and_pull_only_in_the_middle_band() {
         ("tile_icetur_rb", -1., 1.),
         ("tile_icetur_rt", -1., -1.),
     ];
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let grid = |col| Grid {
         row: 0,
         col: col as i32,

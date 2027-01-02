@@ -27,7 +27,7 @@ fn stage() -> Battle {
         squad: [(OWN, GOAT), (TEXAS, "char_102_texas")].map(member).into(),
         ..Input::default()
     };
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let run = Run::load(&data, "main_01-05", &LEVEL_INPUTS, &input).unwrap();
     let mut b = Battle::new(0);
     b.start_game(run.into());

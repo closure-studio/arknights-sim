@@ -194,7 +194,7 @@ fn crate_skill_data_survives_without_a_component_but_missing_assets_fail() {
     };
     use std::path::Path;
 
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let member = Member {
         character: "trap_001_crate".into(),
         card: 1,

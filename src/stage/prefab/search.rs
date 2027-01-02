@@ -527,7 +527,7 @@ pub(super) fn fixture_placement(h: &Hierarchy<'_>, node: usize) -> (bool, Option
 #[test]
 fn r4_b1_carnival_boxes_need_the_live_environment() {
     use crate::stage::{GameData, Stage};
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let p = &*shipped::LEVEL_INPUTS;
     let stage = Stage::load(&data, "act38side_01", p).unwrap();
     let env = stage
@@ -559,10 +559,10 @@ fn r4_b1_carnival_boxes_need_the_live_environment() {
 #[test]
 fn circle_collider_overlap_fixed_uses_the_offset() {
     let log = Log::default();
-    let file = std::path::Path::new("prefab_data/schema.json");
+    let file = std::path::Path::new("data/prefabs/schema.json");
     let raw = log.json(file).unwrap();
     let types = schema(&log, file, raw).unwrap();
-    let file = std::path::Path::new("prefab_data/enemy/enemy_7028_xbscp.json");
+    let file = std::path::Path::new("data/prefabs/enemy/enemy_7028_xbscp.json");
     let mut record = log.json(file).unwrap();
     record[90][2][7] = serde_json::json!(["3f000000", "bf800000"]);
     let seen = Seen::default();
@@ -585,10 +585,10 @@ fn circle_collider_overlap_fixed_uses_the_offset() {
 #[test]
 fn catap2_physics_range_circles_respect_overlap_fixed_marker() {
     let log = Log::default();
-    let file = std::path::Path::new("prefab_data/schema.json");
+    let file = std::path::Path::new("data/prefabs/schema.json");
     let raw = log.json(file).unwrap();
     let types = schema(&log, file, raw).unwrap();
-    let file = std::path::Path::new("prefab_data/character/char_1049_catap2.json");
+    let file = std::path::Path::new("data/prefabs/character/char_1049_catap2.json");
     let record = log.json(file).unwrap();
     let seen = Seen::default();
     let h = hierarchy(file, &record, &types, &seen).unwrap();

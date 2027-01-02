@@ -1797,11 +1797,11 @@ pub(super) fn effect_index(
     field: &str,
 ) -> Result<std::sync::Arc<crate::parts::effect::Index>> {
     let p = site.t.prefabs;
-    let index = p.effects.as_ref().or(p.action_effects.as_ref());
+    let index = p.effects.as_ref();
     if !key.is_empty() && !index.is_some_and(|i| i.knows(key)) {
         return Err(n.reject(
             field,
-            Data("require an effect or explicit null in effect_index.json"),
+            Data("require an effect or explicit null in effects/index.json"),
         ));
     }
     Ok(index.cloned().unwrap_or_default())
@@ -2072,9 +2072,9 @@ mod tests {
         board: &Blackboard,
         edit: impl FnOnce(&mut serde_json::Value),
     ) -> std::result::Result<BuffTemplate, LoadError> {
-        const FILE: &str = "data/battle/buff_template_data.json";
+        const FILE: &str = "data/gamedata/battle/buff_template_data.json";
         static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
-        let root = Path::new("data");
+        let root = Path::new("data/gamedata");
         Log::load(|log| {
             let mut row = TABLE.get(log, name)?.unwrap();
             edit(&mut row["eventToActions"]);
@@ -2231,7 +2231,7 @@ mod tests {
 
     #[test]
     fn bpipe_splash_uses_the_original_scale_and_rolls_only_once() {
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let input = Input {
             squad: vec![Member {
                 card: 1,
@@ -2327,7 +2327,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            why.contains("blackboard[effect]") && why.contains("effect_index.json"),
+            why.contains("blackboard[effect]") && why.contains("effects/index.json"),
             "{why}"
         );
         let why = template("bpipe_t_1", b.board(Some(&h)), |events| {

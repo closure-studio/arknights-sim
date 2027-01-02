@@ -1097,7 +1097,7 @@ impl FighterData {
                         .all(|(a, bs)| named(a) && bs.keys().all(named))
                     {
                         return Err(log.shape(
-                            &record.manifest.with_file_name("spine_mix.json"),
+                            &record.manifest.with_file_name("animation/mixes.json"),
                             format!("{key}.mixes"),
                             "raw animation names on this skeleton",
                         ));
@@ -2296,7 +2296,7 @@ impl shipped::Shipped {
         Log::load(read).unwrap()
     }
     pub(crate) fn clips_without_legacy(key: &str) -> Arc<Clips> {
-        let mut own = PrefabData::open(Path::new("prefab_data")).unwrap();
+        let mut own = PrefabData::open(Path::new("data/prefabs")).unwrap();
         own.legacy = Arc::default();
         let (clips, ..) = Log::load(|log| own.stand(log, key)).unwrap();
         Arc::new(clips)

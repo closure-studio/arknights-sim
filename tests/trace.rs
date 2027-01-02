@@ -459,8 +459,8 @@ fn member_skin_is_an_optional_final_token_with_or_without_a_module() {
 
 #[test]
 fn simulation_checks_the_selected_skin_before_frame_zero() {
-    let data = GameData::open(Path::new("data")).unwrap();
-    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
+    let prefabs = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let load = |id: &str, prefabs: &PrefabData| {
         let source = format!(
             "trace 4 test\nstage main_00-01\nrun seed=0\nmember 7 char_212_ansel 1 55 0 0 0 1 skin={id}\nF 0\n- state 0 1 0 0\n"
@@ -1025,8 +1025,8 @@ fn compressed_header_and_complete_trace_have_independent_validation() {
     let (first, second) = WHOLE.split_at(20);
     fs::write(&file, [compress(first), compress(second)].concat()).unwrap();
     assert_eq!(Trace::open(&file).unwrap(), Trace::parse(WHOLE).unwrap());
-    let data = GameData::open(Path::new("data")).unwrap();
-    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
+    let prefabs = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let header = Header::open(&file).unwrap();
     assert!(simulate(&header, &data, &prefabs, 100, true).is_err());
     let head = WHOLE.split_once("F 0").unwrap().0;

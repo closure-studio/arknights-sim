@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 
 pub(super) static DATA: LazyLock<GameData> =
-    LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    LazyLock::new(|| GameData::open(Path::new("data/gamedata")).unwrap());
 
 type Loaded = std::result::Result<(Env, Effects), LoadError>;
 /// The managers of an environment without its executors.
@@ -91,7 +91,7 @@ fn event_node(
     fields: &[(&str, Value)],
 ) -> std::result::Result<ActionList, LoadError> {
     static TABLE: LazyLock<Value> = LazyLock::new(|| {
-        let file = std::fs::read("data/battle/buff_template_data.json").unwrap();
+        let file = std::fs::read("data/gamedata/battle/buff_template_data.json").unwrap();
         serde_json::from_slice(&file).unwrap()
     });
     let source = &TABLE[template];

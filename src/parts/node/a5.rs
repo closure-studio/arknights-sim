@@ -380,8 +380,8 @@ mod tests {
     use std::path::Path;
 
     fn load_node(raw: Json) -> crate::engine::action::ActionList {
-        let root = Path::new("data");
-        let file = Path::new("data/battle/buff_template_data.json");
+        let root = Path::new("data/gamedata");
+        let file = Path::new("data/gamedata/battle/buff_template_data.json");
         let buffs = BuffTable::new(root);
         let raw_map = BTreeMap::new();
         let breaks = BTreeMap::new();
@@ -406,7 +406,7 @@ mod tests {
     }
 
     fn shipped_node(template: &str, class: &str) -> Json {
-        let text = std::fs::read_to_string("data/battle/buff_template_data.json").unwrap();
+        let text = std::fs::read_to_string("data/gamedata/battle/buff_template_data.json").unwrap();
         let all: Json = serde_json::from_str(&text).unwrap();
         fn find<'a>(v: &'a Json, class: &str) -> Option<&'a Json> {
             match v {
@@ -462,7 +462,7 @@ mod tests {
             assert_eq!(&*def.key, key);
             assert!(def.grants.is_none());
         }
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let mut run = crate::stage::Run::load(
             &data,
             "act22side_02",
@@ -511,7 +511,7 @@ mod tests {
         record_raw["_blackBoardKey"] = json!("");
         let record_empty = load_node(json!([record_raw]));
 
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let mut run = crate::stage::Run::load(
             &data,
             "act22side_02",
@@ -601,7 +601,7 @@ mod tests {
         rewrite_raw["_keepCurrentObstacleLike"] = json!(true);
         let rewrite_keep = load_node(json!([rewrite_raw]));
 
-        let data = GameData::open(Path::new("data")).unwrap();
+        let data = GameData::open(Path::new("data/gamedata")).unwrap();
         let mut run = crate::stage::Run::load(
             &data,
             "act22side_02",

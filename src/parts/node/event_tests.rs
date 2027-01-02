@@ -64,7 +64,7 @@ mod trace;
 mod values;
 mod w3_r3;
 
-const FILE: &str = "data/battle/buff_template_data.json";
+const FILE: &str = "data/gamedata/battle/buff_template_data.json";
 fn template(name: &str) -> Value {
     static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
     Log::load(|log| TABLE.get(log, name)).unwrap().unwrap()
@@ -92,7 +92,7 @@ fn load_among(
     Result<ActionList, LoadError>,
     BTreeMap<String, super::BuffTemplate>,
 ) {
-    let root = Path::new("data");
+    let root = Path::new("data/gamedata");
     let file = Path::new(FILE);
     let buffs = BuffTable::new(root);
     let breaks = BTreeMap::new();
@@ -408,7 +408,7 @@ fn hlslp_filters_the_center_tokens_and_group_even_in_global_range() {
     member.card = 0x8000_0003;
     member.skill = -1;
     member.skill_level = 0;
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let input = Input {
         squad: vec![member],
         ..Input::default()

@@ -61,7 +61,8 @@ pub(super) fn mode0(record: &mut Value) -> &mut Value {
 }
 
 pub(super) fn record(kind: &str, key: &str) -> Value {
-    read(&format!("{PREFAB_DIR}/{kind}/{key}.json"))
+    let file = std::path::Path::new(PREFAB_DIR).join(export::directory(kind)).join(format!("{key}.json"));
+    read(file.to_str().unwrap())
 }
 
 /// These enemies and the records that `edit` returns, for [`Root::prefabs`] to lay over the shipped export.
@@ -88,17 +89,15 @@ pub(super) fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Val
         let text = match edit(kind, key) {
             Some(record) => record.to_string(),
             None if listed => {
-                std::fs::read_to_string(format!("{PREFAB_DIR}/{kind}/{key}.json")).unwrap()
+                std::fs::read_to_string(format!("{PREFAB_DIR}/prefabs/{kind}/{key}.json")).unwrap()
             }
             None => continue,
         };
-        std::fs::create_dir_all(root.0.join(kind)).unwrap();
         let mut entry = entry.clone();
         export::replace(&root, &mut entry, &text);
         entries.push(entry);
     }
-    let format = "arknights-sim-prefab-data 1";
-    let manifest = json!({ "format": format, "schema": schema, "prefabs": entries });
+    let manifest = export::manifest(schema.clone(), entries);
     export::save(&root, &manifest);
     root
 }
@@ -108,15 +107,20 @@ pub(super) fn exported(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Val
 pub(super) fn whole_export(enemies: &[&str], edit: impl Fn(&str, &str) -> Option<Value>) -> Root {
     let root = Root::new();
     let mut manifest = read(&format!("{PREFAB_DIR}/manifest.json"));
-    for file in ["schema.json", "scene_heights.json"] {
+    // Cases remove skeletons independently, so don't declare the complete snapshot's side tables.
+    manifest["files"] = json!({});
+    std::fs::create_dir(root.0.join("scenes")).unwrap();
+    for file in ["schema.json", "scenes/heights.json"] {
         std::fs::copy(format!("{PREFAB_DIR}/{file}"), root.0.join(file)).unwrap();
     }
     let records = manifest["prefabs"].as_array_mut().unwrap();
     records.retain(|e| e["kind"] != "enemy" || enemies.contains(&e["key"].as_str().unwrap()));
     for group in records.chunk_by_mut(|a, b| a["kind"] == b["kind"]) {
         let kind = group[0]["kind"].as_str().unwrap().to_owned();
-        let dir = root.0.join(&kind);
-        let source = std::path::Path::new(PREFAB_DIR).join(&kind);
+        let folder = export::directory(&kind);
+        let dir = root.0.join(&folder);
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        let source = std::path::Path::new(PREFAB_DIR).join(folder);
         let edits: Vec<_> = group
             .iter()
             .map(|e| edit(&kind, e["key"].as_str().unwrap()))
@@ -415,7 +419,7 @@ fn broken(key: &str, record: &Value, expected: (&str, i32, i64, ReferenceProblem
     assert_eq!(
         e,
         ReferenceError {
-            file: root.0.join(format!("enemy/{key}.json")),
+            file: root.0.join(format!("prefabs/enemy/{key}.json")),
             path: path.into(),
             file_id,
             path_id,
@@ -781,7 +785,7 @@ pub(super) fn squad_cut() -> Value {
     static SQUAD: LazyLock<Value> = LazyLock::new(|| {
         let mut cut = CUT.clone();
         let ranges = "excel/range_table.json";
-        cut[ranges] = read(&format!("data/{ranges}"));
+        cut[ranges] = read(&format!("data/gamedata/{ranges}"));
         cut[LEVEL]["options"]["initialCost"] = json!(98);
         cut
     });

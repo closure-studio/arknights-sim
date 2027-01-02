@@ -183,7 +183,7 @@ mod tests {
                 direction: 3,
             }],
         };
-        let data = GameData::open(std::path::Path::new("data")).unwrap();
+        let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
         let mut run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
         edit(&mut run);
         let mut b = Battle::new(0);

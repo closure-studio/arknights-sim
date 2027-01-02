@@ -23,7 +23,7 @@ const AFTER: &str = "ON_POST_TRY_SET_HP_ZERO";
 
 pub(super) static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let read = |file: &str| {
-        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/gamedata/{file}")).unwrap()).unwrap()
     };
     let mut cut = operators::FIXTURE.clone();
     let (table, skills) = (read(CHARS), read(SKILLS));
@@ -417,7 +417,7 @@ fn a_start_with_four_nodes_runs_without_a_recipe() {
 /// The UNDEADABLE buff of the trait of Kazemaru without its flag, twice in the start of another one.
 #[test]
 fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
-    let templates = unit_modes::read(&format!("data/{TEMPLATES}"));
+    let templates = unit_modes::read(&format!("data/gamedata/{TEMPLATES}"));
     let trait_nodes = "/kazema_tr/eventToActions/ON_BEFORE_TRY_SET_HP_ZERO/0/_failNodes/1/_buff";
     let mut buff = templates.pointer(trait_nodes).unwrap().clone();
     buff["attributes"]["abnormalFlags"] = json!([]);
@@ -476,7 +476,7 @@ fn of_two_unique_buffs_with_one_key_only_the_first_comes() {
 #[test]
 fn module_parts_use_the_ability_registry_then_check_their_templates() {
     let read = |file: &str| {
-        serde_json::from_slice::<Value>(&std::fs::read(format!("data/{file}")).unwrap()).unwrap()
+        serde_json::from_slice::<Value>(&std::fs::read(format!("data/gamedata/{file}")).unwrap()).unwrap()
     };
     let (table, templates) = (read(MODULE_LEVELS), read(TEMPLATES));
     for name in ["bubble", "toddi", "nightm", "tuye"] {
@@ -505,7 +505,7 @@ fn module_parts_use_the_ability_registry_then_check_their_templates() {
 #[test]
 fn a_module_can_lower_the_ratio_at_which_sp_come() {
     let table: Value =
-        serde_json::from_slice(&std::fs::read(format!("data/{MODULE_LEVELS}")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(format!("data/gamedata/{MODULE_LEVELS}")).unwrap()).unwrap();
     let after = |level: usize| {
         let mut cut = FIXTURE.clone();
         let parts = &table["uniequip_002_cement"]["phases"][level]["parts"];

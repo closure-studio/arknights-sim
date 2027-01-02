@@ -125,17 +125,24 @@ const KINDS: [(&str, AssetKind); 13] = [
 ];
 const KIND_NAMES: &str = "bake, character, dynamicability, enemy, envsystem, globalbuff, module, projectile, skill, skin, spine, tile or token";
 
+fn record_file(dir: &Path, kind: &str, key: &str) -> PathBuf {
+    let folder = if matches!(kind, "bake" | "spine") {
+        "animation"
+    } else {
+        "prefabs"
+    };
+    dir.join(folder).join(kind).join(format!("{key}.json"))
+}
+
 pub struct PrefabData {
     resource: String,
     pub(crate) effects: Option<Arc<crate::parts::effect::Index>>,
-    // A selected unit action says nothing about a projectile's main effect.
-    pub(crate) action_effects: Option<Arc<crate::parts::effect::Index>>,
     schema: Arc<BTreeMap<String, Type>>,
     schema_digest: String,
     pub(crate) manifest: PathBuf,
     records: BTreeMap<AssetKind, BTreeMap<Arc<str>, Record>>,
     externals: Arc<BTreeMap<String, Vec<String>>>,
-    pub(super) scene_heights: Arc<BTreeMap<String, f32>>,
+    pub(super) scene_heights: Arc<BTreeMap<String, SceneHeight>>,
     legacy: Arc<legacy::Index>,
     /// The skeletons by their bundle and path ID.
     local: Arc<BTreeMap<(String, i64), String>>,
@@ -179,7 +186,13 @@ fn checked(
     Ok((text, value))
 }
 
-fn scene_heights(field: Field<'_>, resource: &str) -> Checked<BTreeMap<String, f32>> {
+#[derive(Clone)]
+pub(super) struct SceneHeight {
+    pub highland: f32,
+    pub baked: BTreeMap<(i32, i32), f32>,
+}
+
+fn scene_heights(field: Field<'_>, resource: &str) -> Checked<BTreeMap<String, SceneHeight>> {
     let mut root = field.object()?;
     let version = root.get("resource")?;
     version.require(
@@ -221,12 +234,58 @@ fn scene_heights(field: Field<'_>, resource: &str) -> Checked<BTreeMap<String, f
             height.is_finite() && height >= 0.,
             Data("require finite nonnegative highland height"),
         )?;
-        heights.insert(name.to_owned(), height);
+        let mut baked = BTreeMap::new();
+        if let Some(cells) = row.optional("baked") {
+            for cell in cells.nonempty()? {
+                let mut fields = cell.object()?;
+                let pos = (fields.int("row")?, fields.int("col")?);
+                let value = fields.get("height")?;
+                let bits = value.bits()?;
+                value.require(
+                    pos.0 >= 0
+                        && pos.1 >= 0
+                        && baked.last_key_value().is_none_or(|(last, _)| pos > *last)
+                        && (bits == 0 || bits == height.to_bits()),
+                    Data("require sorted unique baked tiles with zero or scene height"),
+                )?;
+                baked.insert(pos, f32::from_bits(bits));
+                fields.close();
+            }
+        }
+        heights.insert(
+            name.to_owned(),
+            SceneHeight {
+                highland: height,
+                baked,
+            },
+        );
         row.close();
     }
     levels.require(!heights.is_empty(), Data("require at least one scene"))?;
     root.close();
     Ok(heights)
+}
+
+#[test]
+fn sparse_scene_heights_are_ordered_and_bounded() {
+    let mut table = serde_json::json!({"resource":"v", "levels":[{
+        "level":"a/b", "bundle":"scenes/a/b/b.ab", "md5":"0".repeat(32), "height":"3e800000",
+        "baked":[{"row":0,"col":1,"height":"00000000"},{"row":1,"col":0,"height":"3e800000"}]
+    }]});
+    let load = |value: &Value| {
+        scene_heights(
+            Field::root(&Log::default(), Path::new("heights.json"), value),
+            "v",
+        )
+    };
+    let heights = load(&table).unwrap();
+    assert_eq!(heights["a/b"].baked[&(0, 1)], 0.);
+    assert_eq!(heights["a/b"].baked[&(1, 0)], 0.25);
+    table["levels"][0]["baked"][1]["row"] = 0.into();
+    assert!(load(&table).is_err());
+    table["levels"][0]["baked"][1]["row"] = 1.into();
+    table["levels"][0]["baked"][1]["height"] = "3f800000".into();
+    assert!(load(&table).is_err());
 }
 
 type Entry<'a> = (&'a str, AssetKind, &'a str, Option<&'a str>, Field<'a>);
@@ -367,14 +426,14 @@ pub(in crate::stage) use talent::{ModulePart, TalentPrefab};
 use unread::Seen;
 impl PrefabData {
     pub(crate) fn unit_effects(&self) -> Option<&Arc<crate::parts::effect::Index>> {
-        self.effects.as_ref().or(self.action_effects.as_ref())
+        self.effects.as_ref()
     }
 
     /// A partial index can stand in for the global one only if no routing can draw.
     pub(crate) fn visual_action(&self, key: &str) -> bool {
         !key.is_empty()
             && self
-                .action_effects
+                .effects
                 .as_ref()
                 .is_some_and(|index| index.visual_on_any_unit(key))
     }
@@ -404,9 +463,22 @@ impl PrefabData {
         let value = log.json(&manifest)?;
         let mut m = Field::root(log, &manifest, &value).object()?;
         let format = m.get("format")?;
-        if format.string()? != "arknights-sim-prefab-data 1" {
-            return Err(format.shape("arknights-sim-prefab-data 1"));
+        if format.string()? != "battle-asset-data" {
+            return Err(format.shape("current battle asset format"));
         }
+        let id = m.get("static_id")?;
+        if id.string()?.len() != 64 || !id.string()?.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(id.shape("static JSON SHA-256"));
+        }
+        let rules = m.get("rules")?;
+        if rules.string()?.is_empty() {
+            return Err(rules.shape("non-empty export rules"));
+        }
+        let inventory = m.get("files")?;
+        let files = inventory
+            .value
+            .as_object()
+            .ok_or_else(|| inventory.shape("file inventory"))?;
         let schema_file = dir.join("schema.json");
         let digest = m.get("schema")?;
         let schema_digest = digest.string()?.to_owned();
@@ -419,38 +491,34 @@ impl PrefabData {
             }
         };
         let mut externals = BTreeMap::new();
-        if let Some(bundles) = m.optional("bundles") {
-            for b in bundles.indexed()? {
-                let mut b = b.object()?;
-                let name = b.get("name")?;
-                let files = every(
-                    b.get("externals")?
-                        .indexed()?
-                        .map(|file| file.string().map(str::to_owned)),
-                )?;
-                b.close();
-                if externals.insert(name.string()?.to_owned(), files).is_some() {
-                    return Err(name.shape("unique bundle name"));
-                }
+        for b in m.get("bundles")?.indexed()? {
+            let mut b = b.object()?;
+            let name = b.get("name")?;
+            let files = every(
+                b.get("externals")?
+                    .indexed()?
+                    .map(|file| file.string().map(str::to_owned)),
+            )?;
+            b.close();
+            if externals.insert(name.string()?.to_owned(), files).is_some() {
+                return Err(name.shape("unique bundle name"));
             }
         }
-        // Older exports cannot certify the delay used by Spine's AddAnimation.
         let mut zero_mix = BTreeSet::new();
-        if let Some(bundles) = m.optional("zeroMixBundles") {
-            for field in bundles.indexed()? {
-                let name = field.string()?;
-                if !externals.contains_key(name) || !zero_mix.insert(name) {
-                    return Err(field.shape("a unique bundle from bundles"));
-                }
+        for field in m.get("zeroMixBundles")?.indexed()? {
+            let name = field.string()?;
+            if !externals.contains_key(name) || !zero_mix.insert(name) {
+                return Err(field.shape("a unique bundle from bundles"));
             }
         }
         let entries = m.get("prefabs")?.indexed()?;
-        let resource = match m.optional("resource") {
-            Some(field) => field.string()?,
-            None => base.map_or("", Self::resource),
-        };
+        let version = m.get("resource")?;
+        let resource = version.string()?;
+        if resource.is_empty() || base.is_some_and(|p| p.resource != resource) {
+            return Err(version.shape("matching non-empty resource version"));
+        }
         let heights = if let Some(digest) = m.optional("sceneHeights") {
-            let file = dir.join("scene_heights.json");
+            let file = dir.join("scenes/heights.json");
             let (_, table) = checked(log, &file, &manifest, digest.path.clone(), digest.string()?)?;
             scene_heights(Field::root(log, &file, &table), resource)?
         } else {
@@ -465,7 +533,7 @@ impl PrefabData {
         every(entries.enumerate().map(|(index, item)| {
             let (name, kind, key, bundle, digest) = entry(item, last)?;
             last = (name, key);
-            let file = dir.join(name).join(format!("{key}.json"));
+            let file = record_file(dir, name, key);
             if kind == AssetKind::Spine {
                 let pair = key.split_once('_').and_then(|(cab, id)| {
                     Some((cab.strip_prefix("CAB-")?, id.parse::<i64>().ok()?))
@@ -494,8 +562,8 @@ impl PrefabData {
             records.entry(kind).or_default().insert(key.into(), record);
             Ok(())
         }))?;
-        let mix_file = dir.join("spine_mix.json");
-        if !matches!(mix_file.try_exists(), Ok(false)) {
+        if files.contains_key("animation/mixes.json") {
+            let mix_file = dir.join("animation/mixes.json");
             let value = log.json(&mix_file)?;
             animation::mixes(
                 Field::root(log, &mix_file, &value),
@@ -511,12 +579,18 @@ impl PrefabData {
             let all = records.entry(kind).or_default();
             all.extend(own.into_iter().flatten());
         }
-        let same_version = base.filter(|p| p.resource == resource);
-        let legacy = legacy::open(log, dir, resource)?
-            .map(Arc::new)
-            .or_else(|| same_version.map(|p| Arc::clone(&p.legacy)));
-        let effects = crate::parts::effect::Index::open(log, dir)?;
-        let action_effects = crate::parts::effect::Index::open(log, &dir.join("actions"))?;
+        let legacy = if files.contains_key("animation/legacy/clips.json")
+            || files.contains_key("provenance/legacy.json")
+        {
+            Arc::new(legacy::open(log, dir, resource)?)
+        } else {
+            base.map(|p| Arc::clone(&p.legacy)).unwrap_or_default()
+        };
+        let effects = if files.contains_key("effects/index.json") {
+            Some(crate::parts::effect::Index::open(log, dir)?)
+        } else {
+            base.and_then(|p| p.effects.clone())
+        };
         Ok(Self {
             resource: resource.to_owned(),
             manifest,
@@ -524,11 +598,10 @@ impl PrefabData {
             schema_digest,
             records,
             externals: over(externals, base.map(|base| &base.externals)),
-            scene_heights: over(heights, same_version.map(|p| &p.scene_heights)),
-            legacy: legacy.unwrap_or_default(),
+            scene_heights: over(heights, base.map(|p| &p.scene_heights)),
+            legacy,
             local: over(local, base.map(|base| &base.local)),
-            effects: effects.or_else(|| base?.effects.clone()),
-            action_effects: action_effects.or_else(|| base?.action_effects.clone()),
+            effects,
         })
     }
 
@@ -639,7 +712,7 @@ impl PrefabData {
                 }
                 Part::Scripts(scripts)
             }
-            Tile => Part::Tile(Box::new(tile::read(key, &h))),
+            Tile => Part::Tile(Box::new(tile::read(key, &h, self))),
             // Some skill assets are standalone talents, not castable skills.
             Skill
                 if h.nodes.len() == 1
@@ -1238,7 +1311,7 @@ impl Fields for Raw<'_> {
     fn real(&mut self, name: &'static str) -> Checked<f32> {
         let bits = self.take(name, |slot| slot.field.bits());
         let number = bits.map(f32::from_bits)?;
-        // Unity encodes step tangents as infinity, also allowed by prefab-export.
+        // Unity encodes step tangents as infinity, also allowed by BattleAssetExporter.
         if matches!(name, "inSlope" | "outSlope") && number.is_infinite() {
             return Ok(number);
         }
@@ -1731,7 +1804,7 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
     use crate::engine::BlackboardValue::Number;
     use crate::parts::buff::BuffTable;
     let log = Log::default();
-    let data = Path::new("data");
+    let data = Path::new("data/gamedata");
     let tables = MemberTables::open(&log, data).unwrap();
     let m = super::Member {
         character: "char_143_ghost".into(),
@@ -1751,7 +1824,7 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
     let row = tables
         .convert(&log, &m, &tables.character_file, Conversion::default())
         .unwrap();
-    let mut prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut prefabs = PrefabData::open(Path::new("data/prefabs")).unwrap();
     fn test_graph<'a>(data: &'a mut PrefabData, key: &str) -> &'a mut Graph {
         data.graph(&Log::default(), key).unwrap();
         let record = data
@@ -1826,7 +1899,7 @@ fn a_module_grants_between_its_parent_and_the_next_component() {
 
 #[test]
 fn legacy_clip_tracks_the_parent_not_the_renderer() {
-    let data = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let data = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let skin = data.entry(AssetKind::Skin, "skin_emp_wild").unwrap();
     let bundle = skin.bundle.as_deref().unwrap();
     let id = -1112310606206907090_i64;
@@ -1838,7 +1911,7 @@ fn legacy_clip_tracks_the_parent_not_the_renderer() {
     assert_eq!(emp.paths.len(), 30);
     assert!(emp.paths.iter().any(|p| p == "S_common_emp_joint_00"));
     assert!(!emp.paths.iter().any(|p| p.ends_with("/S_common_emp_00")));
-    let file = Path::new("prefab_data/legacy/clips.json");
+    let file = Path::new("data/prefabs/animation/legacy/clips.json");
     let index = Log::default().json(file).unwrap();
     let clip = index["clips"]
         .as_array()
@@ -1853,7 +1926,7 @@ fn legacy_clip_tracks_the_parent_not_the_renderer() {
 
 #[test]
 fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
-    let data = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let data = PrefabData::open(Path::new("data/prefabs")).unwrap();
     // Two external file indices point to the same skeleton.
     for key in ["enemy_5056_yrnorm", "enemy_5068_iznsbr"] {
         let clips = &data.fighter(key).animations;
@@ -1884,7 +1957,7 @@ fn attack_clips_follow_the_skeleton_references_not_the_asset_names() {
 #[test]
 fn real_enemy_prefabs_decode_initial_side_and_class() {
     let log = &Log::default();
-    let dir = Path::new("prefab_data");
+    let dir = Path::new("data/prefabs");
     let file = dir.join("schema.json");
     let types = log.json(&file).unwrap();
     let schema = schema(log, &file, types).unwrap();
@@ -1918,7 +1991,7 @@ fn real_enemy_prefabs_decode_initial_side_and_class() {
             thing("None", "None", true),
         ),
     ] {
-        let file = dir.join(format!("enemy/{key}.json"));
+        let file = record_file(dir, "enemy", key);
         let record = log.json(&file).unwrap();
         let seen = Seen::default();
         let h = hierarchy(&file, &record, &schema, &seen).unwrap();

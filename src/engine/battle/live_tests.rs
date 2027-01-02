@@ -38,7 +38,7 @@ mod action_effects;
 const G: Grid = Grid { row: 2, col: 2 };
 const H: Grid = Grid { row: 2, col: 3 };
 const FX: &str = "enemy_nhapos_attack_range_end";
-const TEMPLATE: &str = "data/battle/buff_template_data.json";
+const TEMPLATE: &str = "data/gamedata/battle/buff_template_data.json";
 static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(TEMPLATE.into()));
 fn node(key: &str, path: &str) -> Value {
     Log::load(|log| {
@@ -50,7 +50,7 @@ fn node(key: &str, path: &str) -> Value {
     .unwrap()
 }
 fn read(p: &PrefabData, v: Value) -> Result<ActionList, crate::stage::LoadError> {
-    let root = Path::new("data");
+    let root = Path::new("data/gamedata");
     let file = Path::new(TEMPLATE);
     Log::load(|log| {
         let empty = BTreeMap::new();
@@ -97,12 +97,12 @@ impl GameMode for Layers {
 }
 
 static INDEXED: LazyLock<PrefabData> = LazyLock::new(|| {
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut p = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let turn = json!({"$type":"EffectRandomRotate","_ignoreOwnerValid":true,"_rotateAlongXAxis":true,"_minRotateAngleAlongXAxis":0,"_maxRotateAngleAlongXAxis":1,"_rotateAlongYAxis":false,"_rotateAlongZAxis":false});
     let group = json!({"$type":"EmitterRandomGroup","_dontCheckOwner":true,"_useMainEffectPos":false,"_selfExcluded":true,"_effectPickFrom":["spin","enemy_vtsk_skill_01_range_01"]});
     let v = json!({"effects":{(FX):[group],"enemy_vtsk_skill_01_range_01":[turn.clone()],"spin":[turn.clone()],"turn":[turn],"fail":null,"common_empty":[]},"replace":{(super::ability_tests::SPOT):{"original":"turn"}},"whitelist":{(super::ability_tests::SPOT):[FX,"spin","enemy_vtsk_skill_01_range_01"]}});
     p.effects = Some(Arc::new(
-        Log::load(|log| Index::read(Field::root(log, Path::new("effect_index.json"), &v))).unwrap(),
+        Log::load(|log| Index::read(Field::root(log, Path::new("effects/index.json"), &v))).unwrap(),
     ));
     p
 });

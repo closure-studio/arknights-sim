@@ -487,7 +487,7 @@ pub(super) fn resolve(file: &Path, h: &Hierarchy<'_>) -> Result<Graph> {
 
 #[test]
 fn class_predicates_cover_every_schema_class_of_their_native_base() {
-    let schema = Log::default().json(Path::new("prefab_data/schema.json"));
+    let schema = Log::default().json(Path::new("data/prefabs/schema.json"));
     let types = schema.unwrap();
     let count = |accepts: &dyn Fn(&str) -> bool| {
         let types = types.as_array().unwrap().iter();

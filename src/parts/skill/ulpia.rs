@@ -292,7 +292,7 @@ mod tests {
     const SECOND: GridPosition = GridPosition { row: 3, col: 3 };
 
     fn battle(key: &'static str) -> (Battle, CardRef, CardRef) {
-        let data = GameData::open("data".as_ref()).unwrap();
+        let data = GameData::open("data/gamedata".as_ref()).unwrap();
         let squad = [(key, 2, ULPIA), ("char_201_moeshd", 0, OTHER)];
         let squad = squad.into_iter().map(|(key, skill, card)| Member {
             card,

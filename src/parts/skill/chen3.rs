@@ -62,7 +62,7 @@ mod tests {
     /// 2A698B0: only a deployment that follows her own move casts it, and it lasts as long as the skill says.
     #[test]
     fn chen3_has_her_buff_after_a_respawn_only() {
-        let data = GameData::open("data".as_ref()).unwrap();
+        let data = GameData::open("data/gamedata".as_ref()).unwrap();
         let member = Member {
             card: 1,
             character: "char_1050_chen3".into(),

@@ -1,7 +1,7 @@
 use super::BattleController;
 use crate::engine::InstanceId;
 
-/// `pushForces` or `pullForces` of data/excel/gamedata_const.json with its zero index: the force of each level.
+/// `pushForces` or `pullForces` of data/gamedata/excel/gamedata_const.json with its zero index: the force of each level.
 #[derive(Clone, Debug)]
 pub(crate) struct Forces {
     pub levels: Vec<f32>,

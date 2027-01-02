@@ -751,7 +751,7 @@ mod tests {
     use serde_json::Value as Json;
     use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 
-    const FILE: &str = "data/battle/buff_template_data.json";
+    const FILE: &str = "data/gamedata/battle/buff_template_data.json";
 
     fn row(key: &str, name: &str) -> Json {
         static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
@@ -763,7 +763,7 @@ mod tests {
 
     fn load(nodes: &[Json]) -> ActionList {
         let file = Path::new(FILE);
-        let root = Path::new("data");
+        let root = Path::new("data/gamedata");
         let buffs = BuffTable::new(root);
         let raw = BTreeMap::new();
         let breaks = BTreeMap::new();

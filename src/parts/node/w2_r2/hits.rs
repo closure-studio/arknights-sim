@@ -30,10 +30,10 @@ fn dragon_fire() -> (Loaded, Arc<BuffData>, Blackboard) {
     let timer = Log::load(|log| {
         let user = User {
             log,
-            file: Path::new("data/buff_table.json"),
+            file: Path::new("data/gamedata/buff_table.json"),
             path: "DragonFire",
         };
-        BuffTable::new(Path::new("data")).entry(
+        BuffTable::new(Path::new("data/gamedata")).entry(
             user,
             "dragon_fire",
             &Blackboard::default(),
@@ -346,7 +346,7 @@ fn utage_only_heals_on_the_opposite_side() {
     let key = "utage_trait";
     let loaded = read(key, Event::OutputDamage, &[], |_| {}).unwrap();
     let (mut b, from, to) = pair(loaded);
-    let file = Path::new("data/excel/character_table.json");
+    let file = Path::new("data/gamedata/excel/character_table.json");
     let bb = Log::load(|log| {
         let row = Table::new(file.into()).get(log, "char_337_utage")?.unwrap();
         let last = row["trait"]["candidates"]

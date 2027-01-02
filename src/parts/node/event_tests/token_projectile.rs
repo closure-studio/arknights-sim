@@ -78,7 +78,7 @@ pub(in crate::parts) fn deploy(character: &str, skill: i32) -> (Battle, Instance
         }],
         ..Input::default()
     };
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
     let mut b = Battle::new(0);
     b.record_trace();

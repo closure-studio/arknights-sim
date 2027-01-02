@@ -40,33 +40,12 @@ pub(super) fn range(
     Ok(Some((own.owner, range)))
 }
 
-// A tile record is decoded before a level supplies action templates.
-pub(super) fn effects(f: &Faults<'_>, base: &Component<'_>) -> Checked<Arc<Index>> {
-    let bad = || {
-        f.reject(
-            "effect_index.json",
-            Data("require a readable effect index beside the tile directory"),
-        )
-    };
-    let root = base
-        .data
-        .field
-        .file
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(bad)?;
-    Log::load(|log| match Index::open(log, root)? {
-        Some(index) => Ok(index),
-        None => Ok(Index::open(log, &root.join("actions"))?.unwrap_or_default()),
-    })
-    .map_err(|_| bad())
-}
 fn effect(r: &mut dyn Fields, index: &Index, key: &'static str) -> Checked<String> {
     let name = r.word(key)?.unwrap_or_default();
     if !name.is_empty() && !index.knows(&name) {
         return Err(r.reject(
             key,
-            Data("require an effect or explicit null in effect_index.json"),
+            Data("require an effect or explicit null in effects/index.json"),
         ));
     }
     Ok(name)
@@ -113,6 +92,7 @@ pub(super) fn cast(
     f: &Faults<'_>,
     base: &Component<'_>,
     extra: RangeData,
+    index: Arc<Index>,
 ) -> Checked<Arc<dyn TileClass>> {
     let mut r = Raw(f, &base.data);
     let mut options = None;
@@ -134,7 +114,6 @@ pub(super) fn cast(
         }
     }
     let actions = list(f, base, "_actions")?;
-    let index = effects(f, base)?;
     Ok(Arc::new(Cast {
         options: Arc::new(options.unwrap()),
         side,
@@ -153,6 +132,7 @@ pub(super) fn creep(
     base: &Component<'_>,
     range: RangeData,
     modes: usize,
+    index: Arc<Index>,
 ) -> Checked<Arc<dyn TileClass>> {
     let mut r = Raw(f, &base.data);
     let mut stop = None;
@@ -169,7 +149,6 @@ pub(super) fn creep(
     };
     let normal = mode("_defaultMode")?;
     let active = mode("_creepMode")?;
-    let index = effects(f, base)?;
     // 2EF6FA8 → 68E9F20 uses UnityEngine.Random, not a battle stream.
     let mut count = 0;
     r.each("_creepDirectionEffects", &mut |group| {
@@ -202,8 +181,8 @@ pub(super) fn creep(
 pub(super) fn button(
     f: &Faults<'_>,
     base: &Component<'_>,
+    index: Arc<Index>,
 ) -> Checked<(Arc<dyn TileClass>, Option<Grants>)> {
-    let index = effects(f, base)?;
     let mut r = Raw(f, &base.data);
     let mut request = None;
     r.below("_buff", &mut |v| {

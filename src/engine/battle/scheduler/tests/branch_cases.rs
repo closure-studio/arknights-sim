@@ -7,7 +7,7 @@ use crate::stage::{map::MotionMode, route::RouteData};
 
 const SLIME: &str = "enemy_1007_slime";
 fn phases(file: &str, name: &str) -> Vec<Fragment> {
-    let file = Path::new("data/levels").join(file);
+    let file = Path::new("data/gamedata/levels").join(file);
     Log::load(|log| {
         let level = log.json(&file)?;
         let rows = Field::root(log, &file, &level["branches"][name]["phases"]);

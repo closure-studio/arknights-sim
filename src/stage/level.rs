@@ -1348,7 +1348,7 @@ fn a_managers_fixed_spawn_needs_a_scheduler_entry() {
             Some(&self.0)
         }
     }
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let mut stage = Stage::load(
         &data,
         "main_00-01",
@@ -1385,7 +1385,7 @@ fn shipped_scheduler_checkpoints_select_their_classes() {
         ("act13side", "act13side_ex06", 21, 1, 4),
         ("act6bossrush", "bossrush6_02", 1, 2, 9),
     ] {
-        let file = Path::new("data/levels/activities")
+        let file = Path::new("data/gamedata/levels/activities")
             .join(folder)
             .join(format!("level_{name}.json"));
         let point = Log::load(|log| {
@@ -1405,7 +1405,7 @@ fn shipped_scheduler_checkpoints_select_their_classes() {
 
 #[test]
 fn burning_reed_defaults_the_build_mask_only_when_omitted() {
-    let file = Path::new("data/levels/activities/act22side/level_act22side_06.json");
+    let file = Path::new("data/gamedata/levels/activities/act22side/level_act22side_06.json");
     let level = Log::load(|log| log.json(file)).unwrap();
     // Read before terrain grants: buff_reed_flaming[ally] requires ApplyElementDamage.
     let mut tile = level["mapData"]["tiles"][36].clone();
@@ -1422,8 +1422,8 @@ fn burning_reed_defaults_the_build_mask_only_when_omitted() {
 
 #[test]
 fn napkgt_starts_on_a_tile_with_the_default_build_mask() {
-    let data = GameData::open(Path::new("data")).unwrap();
-    let file = Path::new("data/levels/obt/roguelike/ro2/level_rogue2_t-5.json");
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
+    let file = Path::new("data/gamedata/levels/obt/roguelike/ro2/level_rogue2_t-5.json");
     let (map, start) = Log::load(|log| {
         let level = log.json(file)?;
         let start = grid(Field::root(log, file, &level["routes"][3]["startPosition"]))?;
@@ -1444,8 +1444,8 @@ fn napkgt_starts_on_a_tile_with_the_default_build_mask() {
 /// 2C07F10: DEFAULT is a bit of every tile, also of one that `tileTypeDict` names.
 #[test]
 fn every_tile_is_of_the_default_kind_too() {
-    let data = GameData::open(Path::new("data")).unwrap();
-    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
+    let prefabs = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let log = Log::default();
     let (file, mut level, _) = data.read_level(&log, "main_00-01").unwrap();
     let own = &mut level["mapData"];
@@ -1473,7 +1473,7 @@ fn every_tile_is_of_the_default_kind_too() {
 /// What a level asks of a route is what its enemies walk by.
 #[test]
 fn a_route_is_what_its_level_says() {
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let log = Log::default();
     let (file, level, _) = data.read_level(&log, "main_00-01").unwrap();
     let mut own = level["routes"][2].clone();

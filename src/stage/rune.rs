@@ -386,7 +386,7 @@ fn wiring_external_filters_are_not_written_into_the_effect_board() {
 #[test]
 fn wiring_card_operator_and_level_enemy_use_distinct_filters() {
     use crate::stage::{Input, Member, Run, StoryState, prefab::shipped::LEVEL_INPUTS};
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     use serde_json::json;
     let input = Input {
         squad: vec![Member {
@@ -455,7 +455,7 @@ fn wiring_card_operator_and_level_enemy_use_distinct_filters() {
 fn a_rune_of_an_operator_holds_for_each_form() {
     use crate::stage::{Input, Member, Run, StoryState, prefab::shipped::LEVEL_INPUTS};
     use serde_json::json;
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let input = Input {
         squad: vec![Member {
             character: "char_1001_amiya2".into(),

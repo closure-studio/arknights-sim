@@ -68,7 +68,7 @@ fn kestrel_collects_mapped_packs_only_once_and_only_in_sandbox() {
         sandbox: Some(sandbox),
         ..Default::default()
     };
-    let inputs = Log::load(|log| inputs.bind(log, Path::new("data"), 7, &[])).unwrap();
+    let inputs = Log::load(|log| inputs.bind(log, Path::new("data/gamedata"), 7, &[])).unwrap();
     b.running_game().inputs = inputs.into();
     let mut copy = b.clone();
     assert!(b.run_actions(&list, None, BUFF, &mut s));

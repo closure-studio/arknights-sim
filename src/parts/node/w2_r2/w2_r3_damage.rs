@@ -83,10 +83,10 @@ fn anger_ticks_use_the_accumulator_not_elapsed_time() {
     let (key, e) = ("ep_break_anger_enemy", Event::BuffTrigger);
     let loaded = read(key, e, &[], |_| {}).unwrap();
     let data = Log::load(|log| {
-        BuffTable::new(Path::new("data")).entry(
+        BuffTable::new(Path::new("data/gamedata")).entry(
             User {
                 log,
-                file: Path::new("data/buff_table.json"),
+                file: Path::new("data/gamedata/buff_table.json"),
                 path: key,
             },
             key,

@@ -95,8 +95,8 @@ fn b4_shpkg_burst_hits_around_the_snapshot_tile_with_the_action_board() {
     use crate::engine::action::FROM_PROJECTILE;
     use crate::stage::AssetKind::Enemy;
     let key = "enemy_shpkg_burst_hit";
-    let root = Path::new("data");
-    let file = Path::new("prefab_data/enemy/enemy_1545_shpkg.json");
+    let root = Path::new("data/gamedata");
+    let file = Path::new("data/prefabs/enemy/enemy_1545_shpkg.json");
     let buffs = BuffTable::new(root);
     let raw = BTreeMap::from([(key.into(), template(key))]);
     let breaks = BTreeMap::new();
@@ -261,7 +261,7 @@ fn b4_narant_explosion_asks_the_named_ability_who_is_around() {
     use crate::entity::Family;
     use crate::stage::{AssetKind::Character, prefab::shipped::Shipped};
     let key = "narant_s_3[AOE]";
-    let root = Path::new("data");
+    let root = Path::new("data/gamedata");
     let buffs = BuffTable::new(root);
     let raw = BTreeMap::from([("empty".into(), template("empty"))]);
     let breaks = BTreeMap::new();

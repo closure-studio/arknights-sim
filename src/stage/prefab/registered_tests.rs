@@ -152,7 +152,7 @@ fn a_mode_and_a_subtalent_resolve_ranges_by_usage_before_projecting_the_board() 
         parameters::{Conversion, MemberTables},
     };
     let log = Log::default();
-    let tables = MemberTables::open(&log, Path::new("data")).unwrap();
+    let tables = MemberTables::open(&log, Path::new("data/gamedata")).unwrap();
     let m = Member {
         card: 1,
         character: "char_201_moeshd".into(),
@@ -169,7 +169,7 @@ fn a_mode_and_a_subtalent_resolve_ranges_by_usage_before_projecting_the_board() 
         .convert(&log, &m, &tables.character_file, Conversion::default())
         .unwrap()
         .parameters;
-    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let graph = prefabs.graph(&log, &m.character).unwrap();
     let mut plan = AssignmentPlan {
         default_range: Some("default".into()),
@@ -477,7 +477,7 @@ fn a_makoto_buff_blackboard_hud_plugin_ignores_battle_fields() {
 
 #[test]
 fn a2_makiri_card_icon_with_num_plugin_talent_loads_cleanly() {
-    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let prefabs = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let graph = prefabs.graph(&Log::default(), "char_4199_makiri").unwrap();
     assert_eq!(graph.talents.len(), 3);
 }

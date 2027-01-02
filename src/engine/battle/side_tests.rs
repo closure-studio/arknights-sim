@@ -22,8 +22,8 @@ const RANGED_TILE: GridPosition = GridPosition { row: 4, col: 5 };
 
 pub(super) static DATA: LazyLock<(GameData, PrefabData)> = LazyLock::new(|| {
     (
-        GameData::open(Path::new("data")).unwrap(),
-        PrefabData::open(Path::new("prefab_data")).unwrap(),
+        GameData::open(Path::new("data/gamedata")).unwrap(),
+        PrefabData::open(Path::new("data/prefabs")).unwrap(),
     )
 });
 

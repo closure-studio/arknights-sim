@@ -251,12 +251,12 @@ fn a_line_requires_an_indexed_dynamic_emitter_not_just_an_effect() {
     raw["_effectKey"] = json!("not_indexed");
     let error = load(json!([raw])).unwrap_err().to_string();
     assert!(
-        error.contains("effect_index.json") && error.contains("_effectKey"),
+        error.contains("effects/index.json") && error.contains("_effectKey"),
         "{error}"
     );
 
     // 321436C: the gem's whitelist replaces the trail with common_empty, which has no emitter.
-    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
     let run =
         crate::stage::Run::load(&data, "act35side_07", &LEVEL_INPUTS, &Default::default()).unwrap();
     let mut b = Battle::new(0);

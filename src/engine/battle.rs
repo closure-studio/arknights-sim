@@ -273,7 +273,7 @@ impl std::fmt::Display for BattleError {
         match self {
             Self::Mode(error) => error.fmt(f),
             Self::Effect { frame, key } => {
-                write!(f, "F{frame} effect_index.json: unindexed effect {key}")
+                write!(f, "F{frame} effects/index.json: unindexed effect {key}")
             }
             Self::Mount {
                 frame,

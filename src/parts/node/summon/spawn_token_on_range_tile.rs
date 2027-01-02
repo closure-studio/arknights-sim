@@ -51,7 +51,7 @@ pub(in crate::parts) fn read(o: &mut Object<'_>, site: &mut Site<'_, '_>) -> Par
             .ok_or_else(|| {
                 o.reject(
                     "_tileEffect",
-                    Data("require a verified tile effect in effect_index.json"),
+                    Data("require a verified tile effect in effects/index.json"),
                 )
             })?;
         Some((index.clone(), key, o.bool("_tileHoldEffect")?))

@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const FILE: &str = "effect_index.json";
+pub(crate) const FILE: &str = "effects/index.json";
 pub(crate) type Effect = Arc<str>;
 #[derive(Debug)]
 enum Play {
@@ -28,38 +28,33 @@ pub(crate) struct Index {
     whitelist: BTreeMap<String, Vec<String>>,
 }
 impl Index {
-    pub fn open(log: &Log, dir: &Path) -> Result<Option<Arc<Self>>> {
+    pub fn open(log: &Log, dir: &Path) -> Result<Arc<Self>> {
         let file = dir.join(FILE);
-        if matches!(file.try_exists(), Ok(false)) {
-            return Ok(None);
-        }
+        let source = dir.join("provenance/effects.json");
         let value = log.json(&file)?;
         let mut index = Self::read(Field::root(log, &file, &value))?;
-        // Unlike the draw list, the export's component inventory distinguishes lines from particles.
-        let file = dir.join("sources.json");
-        if !matches!(file.try_exists(), Ok(false)) {
-            let value = log.json(&file)?;
-            let mut rows = Field::root(log, &file, &value)
-                .object()?
-                .get("effects")?
-                .object()?;
-            let mut lines = BTreeSet::new();
-            for (key, steps) in &index.effects {
-                if steps.is_none() {
-                    continue;
-                }
-                let mut row = rows.get(key)?.object()?;
-                if row
-                    .words("scripts")?
-                    .iter()
-                    .any(|name| name == "LineEffectEmitterDynamic")
-                {
-                    lines.insert(key.clone());
-                }
+        // Unlike the draw list, the component inventory distinguishes lines from particles.
+        let value = log.json(&source)?;
+        let mut rows = Field::root(log, &source, &value)
+            .object()?
+            .get("effects")?
+            .object()?;
+        let mut lines = BTreeSet::new();
+        for (key, steps) in &index.effects {
+            if steps.is_none() {
+                continue;
             }
-            index.line_emitters = Some(lines);
+            let mut row = rows.get(key)?.object()?;
+            if row
+                .words("scripts")?
+                .iter()
+                .any(|name| name == "LineEffectEmitterDynamic")
+            {
+                lines.insert(key.clone());
+            }
         }
-        Ok(Some(Arc::new(index)))
+        index.line_emitters = Some(lines);
+        Ok(Arc::new(index))
     }
     pub(crate) fn read(f: Field<'_>) -> Result<Self> {
         let mut root = f.clone().object()?;
@@ -138,7 +133,7 @@ impl Index {
         let mut done = BTreeSet::new();
         let mut redirected: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (from, to) in index.replace.values().flatten() {
-            if !to.is_empty() && from != to {
+            if !to.is_empty() && from != to && index.knows(to) {
                 redirected.entry(from).or_default().push(to);
             }
         }
@@ -152,12 +147,6 @@ impl Index {
                         "require indexed emitter children"
                     }))
                 })?;
-        }
-        for key in index.replace.values().flat_map(|m| m.values()) {
-            f.require(
-                key.is_empty() || index.effects.contains_key(key),
-                Data("require indexed replacement effect"),
-            )?;
         }
         Ok(index)
     }
@@ -249,11 +238,11 @@ impl Index {
         if key.is_empty() {
             return None;
         }
-        let steps = self
-            .effects
-            .get(key)
-            .unwrap_or_else(|| panic!("{FILE}: unindexed effect {key}"))
-            .as_ref()?;
+        let Some(steps) = self.effects.get(key) else {
+            b.refuse_effect(key.to_owned());
+            return None;
+        };
+        let steps = steps.as_ref()?;
         let owner = if hold { source } else { target };
         for step in steps {
             match step {

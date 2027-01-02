@@ -14,7 +14,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 pub(crate) fn prohibit(p: &PrefabData) -> crate::parts::ability::passive::Prohibit {
-    let file = Path::new("prefab_data/enemy/enemy_8017_vcblva.json");
+    let file = Path::new("data/prefabs/enemy/enemy_8017_vcblva.json");
     Log::load(|log| {
         let record = p
             .value(log, AssetKind::Enemy, "enemy_8017_vcblva")?
@@ -33,7 +33,7 @@ pub(crate) fn prohibit(p: &PrefabData) -> crate::parts::ability::passive::Prohib
     .unwrap()
 }
 pub(crate) fn season(p: &PrefabData) -> Arc<dyn crate::parts::tile::TileClass> {
-    let file = Path::new("prefab_data/tile/tile_puddle.json");
+    let file = Path::new("data/prefabs/tile/tile_puddle.json");
     Log::load(|log| {
         p.with_hierarchy(
             log,
@@ -59,7 +59,7 @@ pub(crate) fn season(p: &PrefabData) -> Arc<dyn crate::parts::tile::TileClass> {
 
 /// Keep the shipped executor and its system, without the unsupported sight managers.
 pub(crate) fn tile_buff_only(key: &str) -> PrefabData {
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut p = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let kind = AssetKind::EnvSystem;
     p.scripts(&Log::default(), kind, key).unwrap();
     let row = p.records.get_mut(&kind).unwrap().get_mut(key).unwrap();
@@ -77,13 +77,13 @@ pub(crate) fn tile_buff_only(key: &str) -> PrefabData {
 }
 
 pub(crate) static LEVEL_INPUTS: std::sync::LazyLock<PrefabData> =
-    std::sync::LazyLock::new(|| PrefabData::open(Path::new("prefab_data")).unwrap());
+    std::sync::LazyLock::new(|| PrefabData::open(Path::new("data/prefabs")).unwrap());
 #[test]
 fn wiring_device_uses_the_token_record_reader_before_placement() {
     use crate::stage::{preset::Presets, rune::Rules};
-    let file = Path::new("data/levels/obt/main/level_main_05-09.json");
+    let file = Path::new("data/gamedata/levels/obt/main/level_main_05-09.json");
     let load = |p: &PrefabData| {
-        let members = GameData::open(Path::new("data")).unwrap();
+        let members = GameData::open(Path::new("data/gamedata")).unwrap();
         Log::load(|log| {
             let v = log.json(file)?;
             let mut row = Field::root(log, file, &v).object()?;
@@ -155,8 +155,8 @@ fn dynamic_ability_resolves_its_own_components_and_templates() {
 pub(crate) fn late_opera() -> Vec<crate::stage::story::Opera> {
     use crate::stage::{effects::Effects, story::read_opera};
     let file = Path::new("operaConfig");
-    let data = GameData::open(Path::new("data")).unwrap();
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
+    let mut p = PrefabData::open(Path::new("data/prefabs")).unwrap();
     p.manifest = "tests/level_inputs/manifest.json".into();
     Log::load(|log| {
         read_opera(
@@ -188,8 +188,8 @@ impl Shipped {
     pub(crate) fn open() -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         Self {
-            prefabs: PrefabData::open(&root.join("prefab_data")).unwrap(),
-            data: GameData::open(&root.join("data")).unwrap(),
+            prefabs: PrefabData::open(&root.join("data/prefabs")).unwrap(),
+            data: GameData::open(&root.join("data/gamedata")).unwrap(),
         }
     }
     pub(super) fn sample<T>(
@@ -286,7 +286,7 @@ impl Shipped {
             "_minRotateAngleAlongXAxis": 0, "_maxRotateAngleAlongXAxis": 1,
         }]);
         let all: BTreeMap<_, _> = keys.iter().map(|key| (*key, &turn)).collect();
-        let (file, value) = (Path::new("effect_index.json"), json!({"effects": all}));
+        let (file, value) = (Path::new("effects/index.json"), json!({"effects": all}));
         let read = |log: &Log| crate::parts::effect::Index::read(Field::root(log, file, &value));
         let index = Arc::new(Log::load(read).unwrap());
         self.prefabs.effects = Some(index.clone());
@@ -893,7 +893,7 @@ fn a_queued_loop_that_opens_with_a_marker_needs_an_attack_without_it() {
             squad: vec![member],
             ..Default::default()
         };
-        let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+        let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
         let run = crate::stage::Run::load(&data, "main_01-01", p, &input).unwrap();
         let modes = run.squad[0].combat.modes.iter();
         modes
@@ -966,7 +966,7 @@ fn a_mesh_state_requiring_the_clip_length_refuses_an_unknown_duration() {
     );
     for (key, state) in [("trap_440_xbalis", "Born"), (flame, "Die"), (enemy, "Die")] {
         let err = check(&own.prefabs, key).expect(key).to_string();
-        assert!(err.contains(&format!("prefab_data/manifest.json: {key}.{state}.duration: require the legacy clip for timing")), "{err}");
+        assert!(err.contains(&format!("data/prefabs/manifest.json: {key}.{state}.duration: require the legacy clip for timing")), "{err}");
     }
 }
 
@@ -1006,7 +1006,7 @@ fn bell_aura_refuses_an_unexecutable_recipient_mode() {
     let to = (robot, Some(robot));
     b.create_buff(to, &buff, Blackboard::default(), None, None);
     let err = b.game().unwrap().checked_result().unwrap_err().to_string();
-    let why = "prefab_data/manifest.json: enemy_1155_dsrobt._modes[1]._combat._timeMode: require a clock from 0 to 3";
+    let why = "data/prefabs/manifest.json: enemy_1155_dsrobt._modes[1]._combat._timeMode: require a clock from 0 to 3";
     assert!(
         err.starts_with("F0 enemy_1155_dsrobt") && err.contains(why),
         "{err}"

@@ -261,7 +261,7 @@ pub(super) fn branches(f: Option<Field<'_>>) -> Result<Branches> {
 
 #[test]
 fn a_branch_with_unseeded_random_groups_is_refused_by_name() {
-    let path = Path::new("data/levels/obt/roguelike/ro5/level_rogue5_b-9-c.json");
+    let path = Path::new("data/gamedata/levels/obt/roguelike/ro5/level_rogue5_b-9-c.json");
     let result = Log::load(|log| {
         let level = log.json(path)?;
         let f = Field::root(log, path, &level["branches"]);

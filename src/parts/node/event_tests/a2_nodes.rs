@@ -182,7 +182,7 @@ fn ines_click_needs_character_and_return_needs_legion() {
 
 #[test]
 fn ghost2_exchanges_the_two_original_ratios() {
-    let file = Path::new("prefab_data/skill/skchr_ghost2_1.json");
+    let file = Path::new("data/prefabs/skill/skchr_ghost2_1.json");
     let raw = Log::load(|log| log.json(file)).unwrap();
     let name = "ExchangeHpRatio";
     let actions = raw

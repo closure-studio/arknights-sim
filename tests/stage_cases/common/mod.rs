@@ -8,8 +8,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data");
-pub(super) const PREFAB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/prefab_data");
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/gamedata");
+pub(super) const PREFAB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/prefabs");
 pub(super) static PREFABS: LazyLock<PrefabData> =
     LazyLock::new(|| PrefabData::open(Path::new(PREFAB_DIR)).unwrap());
 

@@ -6,7 +6,7 @@ Android **2.8.01**（220），ArkHook FastLoad + Manual，自动回放。游戏�
 
 [docs/evidence/stage/bundles.txt](evidence/stage/bundles.txt) 记的是设备文件 `libil2cpp.so`，SHA-256 为 `5fc9093352c4d1aa83c8183a374360cdad7a38270ec4ab8455e4abbf72789c34`。本文 RVA 来自静态分析用的内存映像，SHA-256 为 `57bac22255056069fb67279d04bc59cd4bce8223f08699f59f8bdf02a238c671`。探针在进程中核对代码位置，未逐字节比较两个文件（[docs/COROUTINES.md](COROUTINES.md)「构建与方法」）。
 
-关卡证据中提交预制体数据 `prefab_data/`、资源包清单和 ArkHook 写出的参考 `tests/references/`（格式见「轨迹、参考和验收」）。本文按 seq 引用的原生日志 `.agent-tools/probe/p57-native/raw/<run>/probe/events.jsonl` 仅保存在本地，不提交。旧运行目录也从这个根目录通过符号链接读取。
+关卡证据中提交预制体数据 `data/prefabs/`、资源包清单和 ArkHook 写出的参考 `tests/references/`（格式见「轨迹、参考和验收」）。本文按 seq 引用的原生日志 `.agent-tools/probe/p57-native/raw/<run>/probe/events.jsonl` 仅保存在本地，不提交。旧运行目录也从这个根目录通过符号链接读取。
 
 ## 哪些结果经过回放
 
@@ -55,17 +55,17 @@ done
 
 **自动切换。** 默认模式和单位切换自己的 `SwitchMode` 字面目标在加载时检查。切换别的单位、黑板选出的模式、开关技能和复活指定的模式在切换时检查；技能和节点按模式号取范围时，在读取时检查。`SwitchMode` 指定的模式不存在或已是当前模式时不切换、不报错。已有但不能执行时保留原模式，按局记录并打印第一次拒绝的帧、单位键、UID、模式号和 `ModeError::reason()` 返回的原始 `LoadError`。手动 `switch_mode` 的错误仍直接返回调用者，不计为自动切换失败。
 
-**单位动作特效。** 有全局 `effect_index.json` 时只用它；否则单位动作、命中特效和部分投射物动作可用 [actions/effect_index.json](../prefab_data/actions/effect_index.json)。覆盖目录中的同类索引整份替换，不合并。`CreateEffect` 的 `_effectKey` 为空时，每个模板使用者都按合并了预制体字段的黑板检查 `effect`，执行时再读实际板。仍为空则节点返回 false；非空但未收录则拒载，执行时才出现的未知键由 `checked_result()` 返回 `BattleError::Effect { frame, key }`，与 `BattleError::Mode` 共用首错记录。来源及闭包验证见[导出说明](../tools/prefab-export/README.md#单位动作特效)。
+**单位动作特效。** 统一使用 `effects/index.json`，来源为当前 BattleAssetExporter 快照。覆盖目录中的同类索引整份替换，不合并。`CreateEffect` 的 `_effectKey` 为空时，每个模板使用者都按合并了预制体字段的黑板检查 `effect`，执行时再读实际板。仍为空则节点返回 false；非空但未收录则拒载，执行时才出现的未知键由 `checked_result()` 返回 `BattleError::Effect { frame, key }`，与 `BattleError::Mode` 共用首错记录。来源及闭包验证见[导出说明](../../BattleAssetExporter/docs/data-format.md)。
 
 **元素损伤。** 普攻或弹道可直接耗尽元素值，不一定经过会加载爆发 Buff 的 `ApplyFixedElementDamage`。实际爆发时若表中指定的 Buff 未装载，`checked_result()` 返回 `BattleError::ElementBreak { frame, key }`，本局不可作为有效结果。表中没有该元素行则仍不触发爆发。
 
 **加载和执行的边界。** 主波次中有键的 SPAWN 即使排在预计败北之后，也要检查敌人引用和路线。分支可能只供取路，不能据此要求它的敌人也在表中。实际生成时才发现缺键或缺路的，由 `spawn_error` 报告，普通固定步暂停；这不是当场判负。缺路的预览当场完成，不阻塞片段。见 [Stage::parse](../src/stage/level.rs) 和 [spawn_enemy](../src/engine/battle/scheduler/spawn.rs)。
 
-普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data` 链接），不跳过任何条目：每个关卡行（只有剧情、没有战斗的单列为 `story`）、每个敌人预制体、敌人库的每个等级，以及 `character_table` 的每名干员和 `char_patch_table` 的其他形态（没有预制体的只试一个配置，有的按表中的解锁条件，试玩家在各阶段能带的技能等级和模组；有技能可用就必须带一个）都各有一段，写明能加载，或列出全部原因及其类别；随后是各类条目的合计和按原因的汇总（失败数、条目数），最后是能加载的键。同一份数据的输出逐字节相同。键的基线在 `tests/baseline/`，由 [tests/stage_cases/keys.rs](../tests/stage_cases/keys.rs) 逐键核对，只能增加。下列数量为 `eac2158d` 所用数据和旧预制体子集的基线，不能推算全量导出后的支持数（[examples/support_census.rs](../examples/support_census.rs)）。
+普查使用同级数据仓库 `ArkHost/ArknightsGamedataPure`（由 `data/gamedata` 链接），不跳过任何条目：每个关卡行（只有剧情、没有战斗的单列为 `story`）、每个敌人预制体、敌人库的每个等级，以及 `character_table` 的每名干员和 `char_patch_table` 的其他形态（没有预制体的只试一个配置，有的按表中的解锁条件，试玩家在各阶段能带的技能等级和模组；有技能可用就必须带一个）都各有一段，写明能加载，或列出全部原因及其类别；随后是各类条目的合计和按原因的汇总（失败数、条目数），最后是能加载的键。同一份数据的输出逐字节相同。键的基线在 `tests/baseline/`，由 [tests/stage_cases/keys.rs](../tests/stage_cases/keys.rs) 逐键核对，只能增加。下列数量为 `eac2158d` 所用数据和旧预制体子集的基线，不能推算全量导出后的支持数（[examples/support_census.rs](../examples/support_census.rs)）。
 
 ```sh
-cargo run --release --locked --offline --example support_census -- data prefab_data
-cargo run --release --locked --offline --example support_census -- data prefab_data tests/references
+cargo run --release --locked --offline --example support_census -- data/gamedata data/prefabs
+cargo run --release --locked --offline --example support_census -- data/gamedata data/prefabs tests/references
 ```
 
 第二条只普查一个目录的录像：每局的全部原因，然后按原因列出影响的局数和只差这一项的局数。加载失败时，除了读取器遇到的错误，还会单独试读收集到的每个 Buff 模板和弹道，报出没有登记的节点、组件和没有接通的事件（[Collected::inventory](../src/stage/collect.rs)）。这样补报的项（位置以 `template`、`projectile`、`record` 或 `inventory` 开头）是可能用到的，不一定都挡住加载；未登记部件里面的参数问题仍要等部件实现后才看得到。
@@ -132,7 +132,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 关卡文件（`src/stage/level.rs`、`rune.rs`、`preset.rs`） | 通过条件 |
 |---|---|
 | `options` | 初始生命至少 1。读人数、费用、回费、移动、转向、训练、可选卡与配置板。触控禁用位不影响战斗；默认模式没有通用 `maxPlayTime` 倒计时。 |
-| `randomSeed`、`runes` | 负种子缺原始 `Environment.TickCount`。外来包、CrisisV2、关卡依次读，只有关卡按难度掩码过滤。`optionalRunes` 不自动选择。`level_predefine_tokens_random_spawn_on_tile` 按行列取格子权重，在重要随机流上排序一次，按预置顺序排除其他装置所在格。`level_shuffle_deck_cost` 仍缺 `UnityEngine.Random`。动态能力按 `dynamicability/<key>` 查清单；用到时按组件和模板校验。 |
+| `randomSeed`、`runes` | 负种子缺原始 `Environment.TickCount`。外来包、Crisis 配置、关卡依次读，只有关卡按难度掩码过滤。`optionalRunes` 不自动选择。`level_predefine_tokens_random_spawn_on_tile` 按行列取格子权重，在重要随机流上排序一次，按预置顺序排除其他装置所在格。`level_shuffle_deck_cost` 仍缺 `UnityEngine.Random`。动态能力按 `dynamicability/<key>` 查清单；用到时按组件和模板校验。 |
 | 根成员 | `globalBuffs` 和符文追加的环境分别查 `globalbuff/<key>`、`envsystem/<key>` 清单记录。`operaConfig` 独立读 `opera/<key>.json`，缺件报文件。`tilesDisallowToLocate` 交给部署。`excludeCharIdList`、`runtimeData`、`mapId` 仍须空；`cameraPlugin` 仅影响画面。 |
 | `predefines`、`hardPredefines` | 预置卡与地上实例分开。四星难度且 `isHardTrainingLevel` 时才用 hard 表的角色卡；其余三组从普通表取。按所选行读别名、隐藏、位置、朝向、技能、模组和覆盖板，缺失预制体报实际键。技能和天赋覆盖只给落位实例；配对装置卡继承宿主卡的别名和隐藏位。先给卡编号，落位时再给宿主编号。没有显式槽位时，仅从带玩家或助战标志的卡号恢复低 20 位槽号。 |
 | `mapData` | `map` 是非空矩形，元素为合法地块下标。width、height 若给出须与矩形相符。tags 是静态地图标签。effects、layerRects 须空。`blockEdges` 写明格子、方向和挡住的移动方式，见 [P5_BATTLE_FRAMEWORK.md](../P5_BATTLE_FRAMEWORK.md) 第 18 章。 |
@@ -152,19 +152,19 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | 全部 `enemyDbRefs[]` 和 `enemies[]` | ID 两两不同，预制体键可以相同。`useDb` 为真时数据库须有这个 ID 和等级（负数取第 0 行）；为假时 `overwrittenData` 不能为 `null`。`enemies[]` 的键取非空的 `alias`，没有则取 `key`，已有同名引用的略过；它自带整行数据，后来版本才有的成员可以不写。引用和自带的由同一个函数 `enemy_rows` 列出，装配和参数查询共用。分支和召唤可以用其中任何一个，所以没有动作提到的也要能加载。等级取所求等级以内的各行依次叠加，遇到第一个更高的就停（`0x442F898`）。 |
 | 每个敌人的数据 | 先叠数据库中从 0 到所求等级的各行，再叠 overwrittenData（`GetComputedEnemyData` `0x442F718`、`0x442FA2C`）。预制体键取叠出来的，都没有定义则拒绝（`0x442F7D4`）。`notCountInTotal` 排除总数和受管名单，`_delayToBorn` 和 `_onlyDelayToBornOnTileStart` 决定建队时的出生补偿。 |
 | `enemy_database.enemies[]` | key 唯一。lifePointReduce 为非负整数，levelType 为普通（0）、精英（1）、首领（2）或未定义（算普通；首领的元素上限加 1000，`0x26860A8`）。motion、moveSpeed、skills、talentBlackboard、spData、viewRadius 照读。 |
-| 每个 SPAWN 预制体 | `prefab_data/` 中有对应敌人记录，且依次通过下节所有规则。 |
+| 每个 SPAWN 预制体 | `data/prefabs/` 中有对应敌人记录，且依次通过下节所有规则。 |
 
 ## 预制体数据
 
-**来源与校验。** [prefab_data/](../prefab_data) 是 [tools/prefab-export](../tools/prefab-export/README.md) 的 `--all` 导出，资源版本 `26-12-23-16-37-55-81331393`。 [bundles.txt](evidence/stage/bundles.txt) 记录 `libil2cpp.so`、资源索引和 1,091 个包的身份。包取自安装包或设备拉取目录，按 `hot_update_list.json` 核对长度和 MD5；`anon/*.bin` 的 MD5 是占位值，只核对长度。仓库不含安装包和资源包。换版本时同时提交 `prefab_data/` 和清单。JSON 只记资源事实，不记准入结论。
+**来源与校验。** [data/prefabs/](../data/prefabs) 是 [BattleAssetExporter](../../BattleAssetExporter/README.md) 的 `--all` 导出，资源版本 `26-12-23-16-37-55-81331393`。 [bundles.txt](evidence/stage/bundles.txt) 记录 `libil2cpp.so`、资源索引和 1,091 个包的身份。包取自安装包或设备拉取目录，按 `hot_update_list.json` 核对长度和 MD5；`anon/*.bin` 的 MD5 是占位值，只核对长度。仓库不含安装包和资源包。换版本时同时提交 `data/prefabs/` 和清单。JSON 只记资源事实，不记准入结论。
 
-**交叉验证。** 敌人和地块记录自首次导出起逐字节不变，当时由不用导出器代码的两个验证器核对：从 JSON 重建的预制体表（敌人 2,245 行 × 28 列、地块 124 行 × 6 列）SHA-256 为 `980e5576ed07c0871cb6eee1ef10233d777c2b2602d3cf40bf7c49c0c7b0f44d`，与 `ac6ae7b` 提交的表相同；177,202 个对象按包内类型树重新序列化后与原始字节相同，556,709 个引用一致。这两个验证器不提交。本次 `python3 tools/prefab-export/check.py prefab_data` 核对 19,176 条记录、349,814 个对象、883,930 个引用、8,940,357 个浮点值，比较了 7,818 组动画事件。旧清单中的 2,583 条记录与新文件逐字节相同。
+**交叉验证。** 敌人和地块记录自首次导出起逐字节不变，当时由不用导出器代码的两个验证器核对：从 JSON 重建的预制体表（敌人 2,245 行 × 28 列、地块 124 行 × 6 列）SHA-256 为 `980e5576ed07c0871cb6eee1ef10233d777c2b2602d3cf40bf7c49c0c7b0f44d`，与 `ac6ae7b` 提交的表相同；177,202 个对象按包内类型树重新序列化后与原始字节相同，556,709 个引用一致。这两个验证器不提交。本次 `battle-export --check` 核对 19,176 条记录、349,814 个对象、883,930 个引用、8,940,357 个浮点值，比较了 7,818 组动画事件。旧清单中的 2,583 条记录与新文件逐字节相同。
 
 **文件身份。** `manifest.json` 的 `source` 记录下表其余各文件的 SHA-256；`schema.json`、`unread.json` 和每个记录的 FNV-1a64 也记在 manifest 中。`operators.txt` 和 `enemies.txt` 只供选取部分记录时使用，不限制 `--all`。
 
 | 文件 | SHA-256 |
 |---|---|
-| `prefab_data/manifest.json` | `4b0cf83ae1a93e926270f80ff419a3ed3f6b08d97f53680926c3e69f0c631520` |
+| `data/prefabs/manifest.json` | `4b0cf83ae1a93e926270f80ff419a3ed3f6b08d97f53680926c3e69f0c631520` |
 | `bundles.txt` | `9323cb2a790290d460e2666f33e4fbffd749e04b3b665e110394db2874636df3` |
 | `enemies.txt` | `e8192e586d6ffb8228e09a9dbdd98ae399d4889c0ec32e91c8c3dc2d32d10b40` |
 | `operators.txt` | `0540453f45ed28f6b4127bdeac61406ca8400ef050402af21c6e90f311e3ea73` |
@@ -182,7 +182,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 | 文件 | 内容 |
 |---|---|
-| `manifest.json` | `format` 为 `arknights-sim-prefab-data 1`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread.json` 的 FNV-1a64（成员名 `unread`）；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。下表列全 13 种目录；键中可有空格，包含尾空格（如 `module/uniequip_002_vendla .json`），不能修剪。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、bundle、referencedBy）。Rust 还读取可选的 `zeroMixBundles`：含干员自定义过渡，且所导出骨架的 `defaultMix` 和逐对 `duration` 均为零的包名。旧清单无此字段时不启用下述过渡队列。 |
+| `manifest.json` | `format` 为 `battle-asset-data`；`resource`、`source`；`schema.json` 的 FNV-1a64；各包的 `externals`；`unread.json` 的 FNV-1a64（成员名 `unread`）；`absent`；按 (kind, key) 严格递增的 `prefabs`，每项给 kind、key、bundle 和记录文件的 FNV-1a64。下表列全 13 种目录；键中可有空格，包含尾空格（如 `module/uniequip_002_vendla .json`），不能修剪。`absent` 每行一个被所选记录引用、但所在包不在清单中的资源（cab、pathID、type、bundle、referencedBy）。Rust 还读取可选的 `zeroMixBundles`：含干员自定义过渡，且所导出骨架的 `defaultMix` 和逐对 `duration` 均为零的包名。当前清单始终包含该字段。 |
 | `schema.json` | 939 个类型，每类一行，`tree` 是包内类型树原样。类型键：原生类为类名，脚本为安装包 MonoScript 中的 `命名空间.类名`，其中没有的写 `md4:<32 位十六进制>`。 |
 | `enemy/<键>.json`、`tile/<键>.json` | 分别 2,245 个和 124 个，共 177,202 个对象。每行 `[pathID,类型键,值]`：导出器写出的首个是根 GameObject，其后先序列出 GameObject、其 `m_Component` 所指组件、按 `m_Children` 顺序的子树；读取器不依赖行的位置。值按类型树逐位置编码，不带字段名。浮点为 binary32 位型的 8 位小写十六进制，其中 92,794 个为 `80000000`。PPtr 保留为 `[m_FileID,m_PathID]`，`m_FileID` 为 k（≥1）时指该包 `externals` 第 k 项；为 0 时指空引用或包内对象。 |
 | `character/`、`token/`、`skin/` | 干员 475、召唤物和装置 987、皮肤 1,174。编码同敌人记录，目录和键共同决定身份。非默认皮肤的键为 `<单位>_<skinOrPrefabId 小写>`，烘焙同键。 |
@@ -192,7 +192,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 | `spine/<CAB>_<pathID>.json` | 3,239 个 SkeletonDataAsset。键为该资源所在序列化文件的 CAB 名和 pathID，记录中 SkeletonAnimation 的 `skeletonDataAsset` 经本包 `externals`（fileID 0 时为本包）即可找到。成员依次为 `skeletonDataAsset`、`skeletonJSON`（`.skel` TextAsset 的名称和 pathID）、`hash`、`version`（均为 3.8.99）、`animations`（按文件顺序每行 `[动画名,时长,[[时间,事件名],…]]`）。时长按 Spine 3.8 `ReadAnimation` 取各时间轴末帧时间的最大值，与文件中的帧时间逐位相同；`skeletonDataModifiers` 非空时导出失败。`AnimationData.speed` 已序列化在动画器的 `_animations` 或各面的 `animations` 中，不重复记录。 |
 | `spine_mix.json` | `mixes.py` 从同版原包增量导出的骨架混合表。用 spine 键和摘要绑定；`defaultMix` 和 `mixes` 中的 `duration` 是 binary32 位串。`from`、`to` 为该骨架的原动画名，区分方向，显式零优先于默认值。`unavailable` 按包列出缺少原始输入的骨架，保留原取样方式，不作为零混合证明。 |
 
-**MeshAnimator 补充索引。** [legacy/clips.json](../prefab_data/legacy/clips.json) 与[来源包清单](../prefab_data/legacy/sources.json)由 [legacy.py](../tools/prefab-export/README.md#meshanimator-的-legacy-片段) 单独生成，不改 `manifest.json`、`unread.json` 和基础包清单。此版 124 个唯一引用，20 条 `clips`，104 条 `missing`；两表按 `(source,pathID)` 排序。`source` 为本包名或 `externals[fileID-1]` 原文。`name,wrapMode,sampleRate,first,last` 取片名、循环方式、采样率和全曲线首末键时间；`paths` 为相对 Animation 的所有 Transform 曲线路径（`Renderer.m_Enabled` 只参与计时）；`curves` 仅保留挂点及祖先的通道（`path,kind,pre,post,order,keys`）。键依次为时间、值、入/出斜率、加权模式、入/出权重，浮点均为 binary32 位型。`PrefabData::open` 校验补充索引的资源版本、摘要和曲线结构。`legacy_clip(bundle,fileID,pathID)` 不按名称补缺。`open_over` 可复用同版基础索引，提供新索引时整份替换。缺包不代表挂点静止。
+**MeshAnimator 补充索引。** [`animation/legacy/clips.json`](../data/prefabs/animation/legacy/clips.json) 与 [`provenance/legacy.json`](../data/prefabs/provenance/legacy.json) 由 BattleAssetExporter 生成，不改 当前 manifest、provenance 和包清单。此版 124 个唯一引用，20 条 `clips`，104 条 `missing`；两表按 `(source,pathID)` 排序。`source` 为本包名或 `externals[fileID-1]` 原文。`name,wrapMode,sampleRate,first,last` 取片名、循环方式、采样率和全曲线首末键时间；`paths` 为相对 Animation 的所有 Transform 曲线路径（`Renderer.m_Enabled` 只参与计时）；`curves` 仅保留挂点及祖先的通道（`path,kind,pre,post,order,keys`）。键依次为时间、值、入/出斜率、加权模式、入/出权重，浮点均为 binary32 位型。`PrefabData::open` 校验补充索引的资源版本、摘要和曲线结构。`legacy_clip(bundle,fileID,pathID)` 不按名称补缺。`open_over` 可复用同版基础索引，提供新索引时整份替换。缺包不代表挂点静止。
 
 **未读内容。** `unread.json` 共 25,393 项：1,091 个包索引、21,924 个层级外资源、518 个资源文件、9 个脚本为空的组件和 1,851 个非战斗容器。`absent` 为空只说明清单所查外部资源没有缺项，不保证模板表、运行输入或所有战斗资源齐备。未导出项见[框架第 38 章](../P5_BATTLE_FRAMEWORK.md#38-验收)。读取器沿 `SkeletonAnimation.skeletonDataAsset` 查找，不按资源名反推单位键：例如 `enemy_1043_zomsbr` 的骨骼名为 `enemy_1043_zomsabr`。敌人和地块记录中 807 个 `SerializedState` 字符串按原文保存，是游戏自身带 `$type` 的 JSON，不展开。
 
@@ -200,7 +200,7 @@ cargo run --release --locked --offline --example support_census -- data prefab_d
 
 **加载。** `PrefabData::open(dir)` 读取 manifest 和 schema，核对格式、种类、键的顺序、包索引和 schema 摘要；不打开任何记录，不读 `unread.json`。`enemy_keys()` 只查索引。首次请求某个 `(kind, key)` 时，按原文字节核对 FNV-1a64 再解析 JSON。单位还按需取烘焙、皮肤和骨架，外部骨架按 `externals[fileID - 1]` 的 CAB 与有符号 pathID 解析。每条记录独立缓存原文、解析值和判定，或缓存加载失败；换文件后须重新打开目录。依赖本局黑板和模板的装配仍在使用处进行。
 
-`record(kind, key)` 区分未列入清单的 `Ok(None)` 与 `Read`、`Syntax`、`Shape` 等错误。摘要不符指向清单中的 `prefabs[i].fnv1a64`；层级或字段不符指向记录。`asset_record`、`enemy_record`、`tile_record` 只取可读原文，不代表组件已准入。全量文件检查用导出器目录的 `check.py`，不能以打开目录代替。见 [prefab_data.rs](../tests/stage_cases/prefab_data.rs)。
+`record(kind, key)` 区分未列入清单的 `Ok(None)` 与 `Read`、`Syntax`、`Shape` 等错误。摘要不符指向清单中的 `prefabs[i].fnv1a64`；层级或字段不符指向记录。`asset_record`、`enemy_record`、`tile_record` 只取可读原文，不代表组件已准入。全量文件检查用 `battle-export --check`，不能以打开目录代替。见 [tests/stage_cases/prefab_data.rs](../tests/stage_cases/prefab_data.rs)。
 
 **模式引用。** `PrefabData::modes(key)` 按 `_modes` 顺序返回敌人或干员的各模式，每个模式给出 `_combat`、`_attack`、`_attackTrigger` 及触发器的选择器（[src/stage/prefab/modes.rs](../src/stage/prefab/modes.rs)）。身份只看有符号 64 位 pathID，同一 ID 共用一个能力定义，定义含类名和 `_metadata.blackboardPrefix`。`[0,0]` 是空槽。其余解析失败报 `Failure::Reference`，给出记录文件、字段路径、fileID 和 pathID，并区分本地无此对象、外部引用和类型不符（给出期望和实际类型），不找替代组件。错误只影响所属单位，`open` 不因此失败。SelectorTrigger 及其子类取自身节点上的选择器（RVA `0x2B49758`），GroupTrigger 只在 `_isOverrideSelector` 时取 `_overrideSelector`（`0x2B45BA8`），其余触发器没有选择器。
 
@@ -1185,7 +1185,7 @@ FaceSwitcher 每次重置逻辑侧为 `_defaultLOrR`（1 右，其余左，26A5B
 
 结算用的是攻击力乘以命中节点的倍率（27354B4、2735C0C）。防御、法抗和 5% 的下限都按乘后的值计算。
 
-*缓存攻击力的伤害。* RangedAttack 的 `_useCachedAtkOnly` 为 1 时换用 ApplyCacheAtkDamageFromProjectile（30355EC–738）。次序是（2BF8A2C）：命中附带的增益照常先加，来源是发射者；发射者仍是同一对象时，它收到 ON_CALCULATE_CACHED_PROJECTILE_DAMAGE（40）而不是 ON_CALCULATE_DAMAGE（2BF8B68，27C09DC、2763D90）；然后才按 `_transferSource` 去掉来源。没有来源的伤害因此不触发发射者的 ON_OUTPUT_DAMAGE；击杀仍算给发射者，因为凶手取上下文的来源栈顶（27C0220），投射物执行动作时把它设为自己的来源（29EF514）。动作取自该事件的模板都按事件名拒绝，所以这里只剩它末尾的收尾。`_useCachedAtkOnly` 为 0 时原生不读 `_transferSource`（3035674），它须为 0。已导出的干员和技能中没有这样的 RangedAttack；`prefab_data/` 中有 13 个敌人有，它们的投射物都未准入。所以模拟器中这样的伤害只由测试执行（[projectiles.rs](../tests/stage_cases/projectiles.rs)），规则由下面的采集证实。
+*缓存攻击力的伤害。* RangedAttack 的 `_useCachedAtkOnly` 为 1 时换用 ApplyCacheAtkDamageFromProjectile（30355EC–738）。次序是（2BF8A2C）：命中附带的增益照常先加，来源是发射者；发射者仍是同一对象时，它收到 ON_CALCULATE_CACHED_PROJECTILE_DAMAGE（40）而不是 ON_CALCULATE_DAMAGE（2BF8B68，27C09DC、2763D90）；然后才按 `_transferSource` 去掉来源。没有来源的伤害因此不触发发射者的 ON_OUTPUT_DAMAGE；击杀仍算给发射者，因为凶手取上下文的来源栈顶（27C0220），投射物执行动作时把它设为自己的来源（29EF514）。动作取自该事件的模板都按事件名拒绝，所以这里只剩它末尾的收尾。`_useCachedAtkOnly` 为 0 时原生不读 `_transferSource`（3035674），它须为 0。已导出的干员和技能中没有这样的 RangedAttack；`data/prefabs/` 中有 13 个敌人有，它们的投射物都未准入。所以模拟器中这样的伤害只由测试执行（[projectiles.rs](../tests/stage_cases/projectiles.rs)），规则由下面的采集证实。
 
 *缓存攻击力的依据。* 三局采集时的导出未覆盖全部干员或技能，下列证据不是整局比对：
 
@@ -1354,10 +1354,10 @@ op <stamp> <op> <card> <row> <col> <direction>
 
 [tests/stage_cases/stage_route.rs](../tests/stage_cases/stage_route.rs) 另核对 14 个关卡的路线表数，每张表在地图每格都有节点。
 
-**数据更新可能使回归失败。** `data` 是外部仓库，链接不锁定提交。遇到以下情况先核对 `e21283f9`，新增成员要明确分类，不能用模拟结果重写期望。
+**数据更新可能使回归失败。** `data/gamedata` 是外部仓库，链接不锁定提交。遇到以下情况先核对 `e21283f9`，新增成员要明确分类，不能用模拟结果重写期望。
 
 | 变化 | 报告位置 |
 |---|---|
 | 参考关卡读取的内容改变了战局 | 该局回放测试报首个差异。 |
 | 打开的对象增加未分类成员 | `Shape` 指出成员路径；无值的 EnemyData 扩展按前述例外处理。 |
-| 重新导出的 `prefab_data/` 改变回放所用预制体的有效值并影响记录 | 该局回放测试报首个差异。若 SPAWN 缺记录或不再准入，该局先报加载失败；基线中不再准入的键由 [tests/stage_cases/keys.rs](../tests/stage_cases/keys.rs) 逐个报出。 |
+| 重新导出的 `data/prefabs/` 改变回放所用预制体的有效值并影响记录 | 该局回放测试报首个差异。若 SPAWN 缺记录或不再准入，该局先报加载失败；基线中不再准入的键由 [tests/stage_cases/keys.rs](../tests/stage_cases/keys.rs) 逐个报出。 |

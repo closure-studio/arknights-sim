@@ -23,7 +23,7 @@ fn b2x_dsjarc_uses_the_snapshot_tiles_live_mode_before_exclusion() {
     let include = checked_node(raw.clone(), "_modes");
     raw["_exclude"] = json!(true);
     let exclude = load(json!([raw])).unwrap();
-    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
     let run =
         crate::stage::Run::load(&data, "act22side_02", &LEVEL_INPUTS, &Default::default()).unwrap();
     let mut b = Battle::new(0);
@@ -164,7 +164,7 @@ const HOLE: &str = "ymghol_m0_a[effect]";
 /// 32BDBA8, 299B2C4: the hole ends the effect that its own template left on its tile.
 #[test]
 fn a_hole_takes_its_effect_off_the_tile_that_holds_it() {
-    let data = crate::stage::GameData::open(Path::new("data")).unwrap();
+    let data = crate::stage::GameData::open(Path::new("data/gamedata")).unwrap();
     let run =
         crate::stage::Run::load(&data, "act44side_07", &LEVEL_INPUTS, &Default::default()).unwrap();
     let mut b = Battle::new(0);
@@ -199,6 +199,6 @@ fn only_an_effect_that_the_template_itself_holds_ends_without_a_global_index() {
     other["eventToActions"]["ON_BUFF_FINISH"][0]["_effectKey"] = json!("enemy_ymghol_2_buff_01");
     for changed in [loose, other] {
         let why = read(changed).unwrap_err().to_string();
-        assert!(why.contains("require effect_index.json"), "{why}");
+        assert!(why.contains("require effects/index.json"), "{why}");
     }
 }

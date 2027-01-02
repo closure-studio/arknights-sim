@@ -1272,7 +1272,7 @@ impl ModuleLevel {
 
 #[test]
 fn a3_wscoot_display_neither_installs_nor_supplies_the_talent_prefab() {
-    let file = Path::new("data").join(MODULE_LEVELS);
+    let file = Path::new("data/gamedata").join(MODULE_LEVELS);
     let key = "uniequip_002_wscoot";
     let mut module = Log::load(|log| crate::read::Table::new(file.clone()).get(log, key))
         .unwrap()

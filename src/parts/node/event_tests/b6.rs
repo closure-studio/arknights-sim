@@ -87,7 +87,7 @@ fn stmkgt_spawns_all_buildable_tiles_unless_random_is_enabled() {
             .contains("_tileEffect")
     );
 
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let run = Run::load(&data, "main_11-18", &LEVEL_INPUTS, &Default::default()).unwrap();
     let mut b = Battle::new(0);
     b.start_game(run.into());

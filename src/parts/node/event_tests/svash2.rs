@@ -32,7 +32,7 @@ fn deployed_with(skill: i32, edit: impl FnOnce(&mut Run)) -> (Battle, InstanceId
         ],
         ..Input::default()
     };
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let mut run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
     edit(&mut run);
     let mut b = Battle::new(0);

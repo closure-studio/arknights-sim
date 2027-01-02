@@ -52,11 +52,15 @@ fn change(list: &mut Vec<Handler>, h: &Handler, add: bool) {
 impl B {
     pub(super) fn init_cells(&mut self) {
         self.terrain = Tiles::default();
-        let high = self.game().unwrap().run.highland;
         for (i, g) in self.all_tiles().enumerate() {
-            // 29990EC–F8: heightType seeds m_baseHeight once, before the tile behaviours.
+            // Tile.Init (2986EC8–D4) copies the baked height, not the logical tile class.
+            let height = self
+                .game()
+                .unwrap()
+                .run
+                .tile_height(g, self.tile(g).highland);
             let t = self.tile_mut(g);
-            t.height = if t.highland { high } else { 0. };
+            t.height = height;
             let z = -t.height;
             if t.class.ticking() || t.behaviours.iter().any(|v| v.ticking()) {
                 self.terrain.active.push(g);

@@ -217,16 +217,14 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
             let own = site.names.last();
             own.is_some_and(|(name, _)| holds(&site.t.raw[*name]["eventToActions"], key))
         };
-    let (index, file) = if action && prefabs.effects.is_none() {
-        (
-            &prefabs.action_effects,
-            prefabs.manifest.with_file_name("actions").join(FILE),
-        )
+    let index = if action {
+        prefabs.unit_effects()
     } else {
-        (&prefabs.effects, prefabs.manifest.with_file_name(FILE))
+        prefabs.effects.as_ref()
     };
+    let file = prefabs.manifest.parent().unwrap().join(FILE);
     let missing = match index {
-        None if !action || !requested.is_empty() => Some("require effect_index.json"),
+        None if !action || !requested.is_empty() => Some("require effects/index.json"),
         Some(i) if !requested.is_empty() && !i.knows(requested) => {
             Some("require an effect or explicit null")
         }
@@ -242,13 +240,13 @@ fn read(o: &mut Object<'_>, site: &Site<'_, '_>, at: Where) -> Result<Box<dyn Ac
     if matches!(at, Where::Line { .. }) && index.as_ref().is_some_and(|i| i.line_emitters.is_none())
     {
         return Err(site.user.log.refuse(
-            &file.with_file_name("sources.json"),
+            &prefabs.manifest.parent().unwrap().join("provenance/effects.json"),
             format!("{}.{field} ({requested})", site.user.path),
             Data("require the effect component inventory"),
         ));
     }
     Ok(Box::new(Create {
-        index: index.clone().unwrap_or_default(),
+        index: index.cloned().unwrap_or_default(),
         key: key.into(),
         at,
     }))
@@ -301,17 +299,17 @@ pub(in crate::parts) fn preview(
     read(o, site, at)
 }
 
-/// 3214004: actions.py checks every indexed literal against skin replacement sources.
+/// 3214004: the exporter checks indexed literals against skin replacement sources.
 pub(in crate::parts) fn hook_projectile(
     o: &mut Object<'_>,
     site: &mut Site<'_, '_>,
 ) -> Result<Box<dyn ActionNode>> {
     let key = o.field.value.get("_effectKey").and_then(|v| v.as_str());
-    let verified = site.t.prefabs.action_effects.as_ref();
+    let verified = site.t.prefabs.effects.as_ref();
     if !key.is_some_and(|k| !k.is_empty() && verified.is_some_and(|i| i.knows(k))) {
         return Err(o.reject(
             "_effectKey",
-            Data("require a literal with verified projectile routing in actions/effect_index.json"),
+            Data("require a literal with verified projectile routing in effects/index.json"),
         ));
     }
     create(o, site)
@@ -337,7 +335,7 @@ pub(in crate::parts) fn random(
             let key = item.nullable_string()?.unwrap_or_default();
             if !key.is_empty() && !index.is_some_and(|i| i.knows(key)) {
                 return Err(item.reject(Data(
-                    "require an effect or explicit null in effect_index.json",
+                    "require an effect or explicit null in effects/index.json",
                 )));
             }
             keys.push(key.to_owned());

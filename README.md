@@ -70,7 +70,7 @@ cargo fmt --check && cargo clippy --locked --offline --all-targets -- -D warning
 `cargo test` 模拟 `tests/references/` 中的 99 份录像，逐帧一致的须与 [references.txt](tests/baseline/references.txt) 的名单完全相同，其余见 [P7](P7_FRAME_MATCH.md)。仓库外的批次分两步处理：
 
 ```sh
-cargo run --release --locked --offline --example stage_sim -- data prefab_data reference/ --output actual/ --max-frames 100000
+cargo run --release --locked --offline --example stage_sim -- data/gamedata data/prefabs reference/ --output actual/ --max-frames 100000
 cargo run --release --locked --offline --example trace_diff -- reference/ actual/
 ```
 

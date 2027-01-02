@@ -218,7 +218,7 @@
 
 ## 本地战斗术语对照
 
-取自 `data/excel/gamedata_const.json` 的 termDescriptionDict，共 67 个 ba.* 键。cc.* 为另一命名空间，未纳入此表。术语与异常标志有重叠，不能相加得到机制数。下表给出实现位置建议，尚未逐个实现。
+取自 `data/gamedata/excel/gamedata_const.json` 的 termDescriptionDict，共 67 个 ba.* 键。cc.* 为另一命名空间，未纳入此表。术语与异常标志有重叠，不能相加得到机制数。下表给出实现位置建议，尚未逐个实现。
 
 | 键 | 名称 | 建议归属 |
 |---|---|---|

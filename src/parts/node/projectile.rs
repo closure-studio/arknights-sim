@@ -929,7 +929,7 @@ impl ActionNode for FromProjectile {
             return false;
         };
         if let Some(offset) = offset.filter(|offset| *offset > 0.) {
-            // RandomDirectionV2 3B38D10: x and then y, of `randomImp` as anything that decides the battle.
+            // Native random direction handling: x and then y from randomImp.
             let mut draw = || 2. * b.random_imp().value() - 1.;
             let (x, y) = norm((draw(), draw()));
             let at = &mut b.shot_mut(id).position;

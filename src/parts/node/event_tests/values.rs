@@ -4,7 +4,7 @@ use crate::entity::{AbilityPtr, BuffData, Terms};
 
 pub(super) fn with_skill() -> (Battle, InstanceId, Snapshot) {
     use crate::stage::{GameData, GridPosition, Input, Member, Operation, Run};
-    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data/gamedata")).unwrap());
     let input = Input {
         squad: vec![Member {
             card: 1,

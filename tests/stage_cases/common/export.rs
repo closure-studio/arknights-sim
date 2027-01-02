@@ -1,6 +1,19 @@
 use super::{PREFAB_DIR, PREFABS, Root, fnv1a64};
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::{Path, PathBuf}};
+
+pub fn directory(kind: &str) -> PathBuf {
+    let folder = if matches!(kind, "bake" | "spine") { "animation" } else { "prefabs" };
+    Path::new(folder).join(kind)
+}
+
+pub fn manifest(schema: Value, entries: Vec<Value>) -> Value {
+    json!({
+        "format": "battle-asset-data", "resource": PREFABS.resource(), "rules": "fixture",
+        "static_id": "0".repeat(64), "files": {}, "bundles": [], "zeroMixBundles": [],
+        "schema": schema, "prefabs": entries,
+    })
+}
 
 // Keep only the real records used by the case, so an unrelated file cannot fail first.
 pub fn export(enemies: &[&str], tiles: &[&str]) -> (Root, Value) {
@@ -9,7 +22,6 @@ pub fn export(enemies: &[&str], tiles: &[&str]) -> (Root, Value) {
     fs::write(root.0.join("schema.json"), &schema).unwrap();
     let mut entries = Vec::new();
     for (kind, keys) in [("enemy", enemies), ("tile", tiles)] {
-        fs::create_dir(root.0.join(kind)).unwrap();
         for &key in keys {
             let text = if kind == "enemy" {
                 PREFABS.enemy_record(key)
@@ -22,12 +34,7 @@ pub fn export(enemies: &[&str], tiles: &[&str]) -> (Root, Value) {
             entries.push(entry);
         }
     }
-    let manifest = json!({
-        "format": "arknights-sim-prefab-data 1",
-        "schema": format!("{:016x}",fnv1a64(&schema)),
-        "prefabs": entries,
-    });
-    (root, manifest)
+    (root, manifest(json!(format!("{:016x}", fnv1a64(&schema))), entries))
 }
 
 pub fn duplicate_root_component(record: &mut Value, index: usize) {
@@ -42,8 +49,10 @@ pub fn duplicate_root_component(record: &mut Value, index: usize) {
 pub fn replace(root: &Root, entry: &mut Value, text: &str) {
     let kind = entry["kind"].as_str().unwrap();
     let key = entry["key"].as_str().unwrap();
-    let path = root.0.join(format!("{kind}/{key}.json"));
-    assert!(!root.0.join(kind).is_symlink() && !path.is_symlink());
+    let dir = root.0.join(directory(kind));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{key}.json"));
+    assert!(!dir.is_symlink() && !path.is_symlink());
     fs::write(path, text).unwrap();
     entry["fnv1a64"] = json!(format!("{:016x}", fnv1a64(text.as_bytes())));
 }

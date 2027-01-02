@@ -1097,7 +1097,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             }
             _ => Err(self
                 .f
-                .reject(&format!("{name}.{key}"), Data("require effect_index.json"))),
+                .reject(&format!("{name}.{key}"), Data("require effects/index.json"))),
         }
     }
     fn unit_effect(&self, name: &str, key: &str) -> Checked<Arc<crate::parts::effect::Index>> {
@@ -1108,7 +1108,7 @@ impl AbilityRow for Row<'_, '_, '_> {
             .cloned()
             .ok_or_else(|| {
                 self.f
-                    .reject(&format!("{name}.{key}"), Data("require effect_index.json"))
+                    .reject(&format!("{name}.{key}"), Data("require effects/index.json"))
             })
     }
     fn environment(&mut self, name: &'static str) -> Checked<String> {

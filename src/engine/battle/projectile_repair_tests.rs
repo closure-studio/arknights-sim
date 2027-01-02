@@ -244,9 +244,9 @@ fn archetto(key: &str, board: &[(&str, f32)]) -> (Vec<Fp>, Impacts, [u32; 3]) {
     (lost, impacts(&b, uid), all.map(|id| b.instance_uid(id)))
 }
 
-fn without_action_effects(keys: &[&str]) -> crate::stage::PrefabData {
-    let mut missing = crate::stage::PrefabData::open(std::path::Path::new("prefab_data")).unwrap();
-    let file = std::path::Path::new("prefab_data/actions/effect_index.json");
+fn without_effects(keys: &[&str]) -> crate::stage::PrefabData {
+    let mut missing = crate::stage::PrefabData::open(std::path::Path::new("data/prefabs")).unwrap();
+    let file = std::path::Path::new("data/prefabs/effects/index.json");
     let index = crate::read::Log::load(|log| {
         let mut v = log.json(file)?;
         for &key in keys {
@@ -255,7 +255,7 @@ fn without_action_effects(keys: &[&str]) -> crate::stage::PrefabData {
         crate::parts::effect::Index::read(crate::read::Field::root(log, file, &v))
     })
     .unwrap();
-    missing.action_effects = Some(Arc::new(index));
+    missing.effects = Some(Arc::new(index));
     missing
 }
 

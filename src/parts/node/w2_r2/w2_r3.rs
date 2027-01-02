@@ -114,7 +114,7 @@ fn override_effect_uses_the_parent_board_and_releases_the_child_effect() {
     .unwrap()
     .to_string();
     assert!(
-        err.contains("_effectKey") && err.contains("effect_index.json"),
+        err.contains("_effectKey") && err.contains("effects/index.json"),
         "{err}"
     );
     // 31B21F8, 27A8720: a built-in skin has no pairs and keeps the key, the prefab of another is not read.

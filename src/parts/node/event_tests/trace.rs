@@ -84,7 +84,7 @@ fn tracing() -> (Battle, [InstanceId; 2], InstanceId, AbilityRef) {
 /// Through the loader: the level of the boss with every node, selector and filter of this package.
 #[test]
 fn the_level_of_mirbst_loads() {
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let run = Run::load(&data, "hard_16-02", &LEVEL_INPUTS, &Input::default());
     if let Err(why) = run {
         panic!("{why}");

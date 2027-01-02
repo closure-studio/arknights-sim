@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 pub(super) fn talent(character: &str, index: usize, candidate: usize) -> Blackboard {
-    const FILE: &str = "data/excel/character_table.json";
+    const FILE: &str = "data/gamedata/excel/character_table.json";
     static CHARS: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
     Log::load(|log| {
         let row = CHARS.get(log, character)?.unwrap();
@@ -25,7 +25,7 @@ pub(super) fn talent(character: &str, index: usize, candidate: usize) -> Blackbo
     .unwrap()
 }
 
-static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data/gamedata")).unwrap());
 
 pub(super) fn enemy(key: &str, talent: &str) -> Blackboard {
     let row = DATA
@@ -38,7 +38,7 @@ pub(super) fn enemy(key: &str, talent: &str) -> Blackboard {
 }
 
 fn equipment(key: &str) -> Blackboard {
-    const FILE: &str = "data/excel/battle_equip_table.json";
+    const FILE: &str = "data/gamedata/excel/battle_equip_table.json";
     static EQUIP: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
     Log::load(|log| {
         let row = EQUIP.get(log, key)?.unwrap();
@@ -65,10 +65,10 @@ pub(super) fn templates(
     names: &[&str],
     board: &Blackboard,
 ) -> Result<BTreeMap<String, super::BuffTemplate>, crate::read::LoadError> {
-    const FILE: &str = "data/battle/buff_template_data.json";
+    const FILE: &str = "data/gamedata/battle/buff_template_data.json";
     static TABLE: LazyLock<Table> = LazyLock::new(|| Table::new(FILE.into()));
     Log::load(|log| {
-        let root = Path::new("data");
+        let root = Path::new("data/gamedata");
         let mut raw = BTreeMap::new();
         for &name in names {
             raw.insert(name.to_owned(), TABLE.get(log, name)?.unwrap());
@@ -103,10 +103,10 @@ fn load(
 fn slow_from(b: &mut BattleController, source: InstanceId, target: InstanceId) -> Snapshot {
     let key = "sluggish[inf]";
     let slow = Log::load(|log| {
-        BuffTable::new(Path::new("data")).entry(
+        BuffTable::new(Path::new("data/gamedata")).entry(
             User {
                 log,
-                file: Path::new("data/buff_table.json"),
+                file: Path::new("data/gamedata/buff_table.json"),
                 path: key,
             },
             key,
@@ -127,7 +127,7 @@ fn slow_from(b: &mut BattleController, source: InstanceId, target: InstanceId) -
 
 fn skill(key: &str) -> Blackboard {
     Log::load(|log| {
-        let file = Path::new("data/excel/skill_table.json");
+        let file = Path::new("data/gamedata/excel/skill_table.json");
         let row = Table::new(file.into()).get(log, key)?.unwrap();
         Blackboard::read(&Field::root(log, file, &row["levels"][0]["blackboard"]))
     })

@@ -43,7 +43,7 @@ pub(crate) fn uniform(
         if !index.knows(&key) {
             return Err(r.reject(
                 "_preDelayEffect",
-                Data("require an effect or explicit null in effect_index.json"),
+                Data("require an effect or explicit null in effects/index.json"),
             ));
         }
         Some((key, index))

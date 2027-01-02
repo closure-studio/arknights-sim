@@ -35,7 +35,7 @@ fn frames(b: &mut Battle, count: u32) {
     }
 }
 pub(super) fn game() -> (Battle, InstanceId) {
-    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data/gamedata")).unwrap());
     let member = |(card, key, phase): (u32, &str, usize)| Member {
         card,
         character: key.into(),

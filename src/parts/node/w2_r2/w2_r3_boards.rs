@@ -20,7 +20,7 @@ fn squad(character: &str, skill: i32, module: Option<Module>) -> Input {
 }
 
 fn run(input: &Input) -> Result<Run, LoadError> {
-    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data")).unwrap());
+    static DATA: LazyLock<GameData> = LazyLock::new(|| GameData::open(Path::new("data/gamedata")).unwrap());
     Run::load(&DATA, "main_00-01", &LEVEL_INPUTS, input)
 }
 

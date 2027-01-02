@@ -9,7 +9,7 @@ const HUANG: &str = "common_ resistance_01";
 const TUYE: &str = "tuye_talent_01_end";
 
 fn index(v: Value) -> Result<Arc<Index>, crate::stage::LoadError> {
-    Log::load(|log| Index::read(Field::root(log, Path::new("effect_index.json"), &v))).map(Arc::new)
+    Log::load(|log| Index::read(Field::root(log, Path::new("effects/index.json"), &v))).map(Arc::new)
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn a_shared_template_checks_every_user_but_resolves_each_execution() {
     named.put("effect", Text(KEY.into()));
     let load = |prefabs: &PrefabData, boards: [&Blackboard; 2]| {
         Log::load(|log| {
-            let root = Path::new("data");
+            let root = Path::new("data/gamedata");
             let raw = BTreeMap::from([(NAME.to_owned(), TABLE.get(log, NAME)?.unwrap())]);
             let buffs = BuffTable::new(root);
             let breaks = BTreeMap::new();
@@ -98,7 +98,7 @@ fn a_shared_template_checks_every_user_but_resolves_each_execution() {
             Ok(t.read[NAME].lists[&BuffEvent::BuffTrigger].clone())
         })
     };
-    let mut indexed = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut indexed = PrefabData::open(Path::new("data/prefabs")).unwrap();
     indexed.effects = Some(index(json!({"effects":{(KEY):[]}})).unwrap());
     for users in [[&empty, &named], [&named, &empty]] {
         let why = load(&DATA.1, users).unwrap_err().to_string();
@@ -119,8 +119,8 @@ fn a_shared_template_checks_every_user_but_resolves_each_execution() {
 #[test]
 fn an_unknown_dynamic_effect_invalidates_the_battle_not_the_process() {
     let v = node("huang_t_2", "/ON_BUFF_TRIGGER/1");
-    let mut unindexed = PrefabData::open(Path::new("prefab_data")).unwrap();
-    unindexed.action_effects = None;
+    let mut unindexed = PrefabData::open(Path::new("data/prefabs")).unwrap();
+    unindexed.effects = None;
     for p in [&unindexed, &DATA.1, &INDEXED] {
         let list = read(p, json!([v])).unwrap();
         let (mut b, id) = owner();
@@ -164,15 +164,16 @@ fn a_cosmetic_emitter_does_not_draw_or_allocate_a_battle_object() {
 #[test]
 fn the_actions_index_only_licenses_verified_visual_tile_creation() {
     assert!(DATA.1.effects.is_none());
-    let mut v: Value = serde_json::from_str(include_str!(
-        "../../../../prefab_data/actions/effect_index.json"
-    ))
-    .unwrap();
+    let mut v = Log::default()
+        .json(Path::new("data/prefabs/effects/index.json"))
+        .unwrap();
     assert!(v["whitelist"]["enemy_10009_sggem"].is_array());
     v["effects"].as_object_mut().unwrap().remove("common_empty");
     assert!(index(v).unwrap_err().to_string().contains("common_empty"));
     let line = json!([node("create_line_effect", "/ON_BUFF_START/0")]);
-    assert!(matches!(read(&INDEXED, line), Err(e) if e.to_string().contains("sources.json")));
+    assert!(
+        matches!(read(&INDEXED, line), Err(e) if e.to_string().contains("provenance/effects.json"))
+    );
     let request = node("akkord_s_2[aoe_damage]", "/ON_BUFF_START/2");
     let err = read(&INDEXED, json!([request])).unwrap_err();
     assert_eq!(err.failures().len(), 1);
@@ -184,8 +185,8 @@ fn the_actions_index_only_licenses_verified_visual_tile_creation() {
     tile["_effectKey"] = json!(TUYE);
     let finish = json!({"$type":"FinishSpecifiedTileHoldingEffect","_tileKeyRow":"","_tileKeyCol":"","_targetType":"TARGET","_effectKey":TUYE});
     read(&DATA.1, json!([tile])).unwrap();
-    let mut unindexed = PrefabData::open(Path::new("prefab_data")).unwrap();
-    unindexed.action_effects = None;
+    let mut unindexed = PrefabData::open(Path::new("data/prefabs")).unwrap();
+    unindexed.effects = None;
     let mut draws = tile.clone();
     let key = "enemy_dhtb_attack_1_hit_1";
     draws["_effectKey"] = json!(key);
@@ -196,7 +197,7 @@ fn the_actions_index_only_licenses_verified_visual_tile_creation() {
     ] {
         let why = read(p, json!([request])).unwrap_err().to_string();
         assert!(
-            why.contains("require effect_index.json") && why.contains(name),
+            why.contains("require effects/index.json") && why.contains(name),
             "{why}"
         );
     }
@@ -210,7 +211,7 @@ fn a_missing_or_case_changed_key_is_not_a_successful_factory_call() {
     let board = b.boards.insert(Blackboard::default());
     b.write(Some(&board), "delta", Number(-1.));
     b.set_side_cost(PlayerSide::Default, 10);
-    let mut p = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let mut p = PrefabData::open(Path::new("data/prefabs")).unwrap();
     for mut request in [
         node("tomimi_s_2[aoe_attack]", "/ON_OUTPUT_DAMAGE/1"),
         node("pedro_s2_buff", "/ON_BUFF_TRIGGER/3"),

@@ -37,7 +37,7 @@ fn squad(module: bool, skill: i32, others: &[(u32, &str)]) -> Battle {
         squad,
         ..Input::default()
     };
-    let data = GameData::open(Path::new("data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
     let run = Run::load(&data, "main_01-01", &LEVEL_INPUTS, &input).unwrap();
     let mut b = Battle::new(0);
     b.record_trace();

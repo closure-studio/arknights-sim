@@ -36,7 +36,7 @@ fn rune(k: &str) -> serde_json::Value {
 
 #[test]
 fn wiring_source_and_verifier_have_different_runtime_switches() {
-    let file = Path::new("data/excel/activity_table.json");
+    let file = Path::new("data/gamedata/excel/activity_table.json");
     let table = Log::load(|log| log.json(file)).unwrap();
     let mut team = table["activity"]["BOSS_RUSH"]["act6bossrush"]["teamDataMap"]["act6bossrush_team02"]
         ["runeData"]["runes"][0].clone();

@@ -146,8 +146,8 @@ fn cliff_timer_only_reset_requires_the_active_skill() {
         "ReInitEnemySkillCoolDown",
         "_checkSkillActive",
     );
-    let data = GameData::open(Path::new("data")).unwrap();
-    let prefabs = PrefabData::open(Path::new("prefab_data")).unwrap();
+    let data = GameData::open(Path::new("data/gamedata")).unwrap();
+    let prefabs = PrefabData::open(Path::new("data/prefabs")).unwrap();
     let run = Run::load(&data, "act28side_08", &prefabs, &Default::default()).unwrap();
     let mut b = Battle::new(0);
     b.start_game(run.into());

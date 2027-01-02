@@ -67,7 +67,7 @@ fn wiring_rogue_token_positions_use_one_important_permutation() {
         stage::{BattleInput, Input, StoryState, squad::Placed},
     };
     let file =
-        std::path::Path::new("data/levels/obt/roguelike/ro5/dlc1/level_rogue5_1-1_dlc1.json");
+        std::path::Path::new("data/gamedata/levels/obt/roguelike/ro5/dlc1/level_rogue5_1-1_dlc1.json");
     let level = Log::load(|log| log.json(file)).unwrap();
     let rule = level["runes"]
         .as_array()

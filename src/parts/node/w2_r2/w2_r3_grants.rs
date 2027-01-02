@@ -79,7 +79,7 @@ fn peak_performance_uses_the_action_board_or_the_literal_for_each_grant() {
     assert_eq!(base.number("atk"), Some(0.2));
     let mut alternate = base.clone();
     alternate.put("BUFF_KEY", V::String(speed.into()));
-    let file = Path::new("data/battle/buff_template_data.json");
+    let file = Path::new("data/gamedata/battle/buff_template_data.json");
     let templates = Table::new(file.into());
     let mut raw = Log::load(|log| {
         let mut row = templates.get(log, key)?.unwrap();
@@ -97,7 +97,7 @@ fn peak_performance_uses_the_action_board_or_the_literal_for_each_grant() {
     .unwrap();
     let load = |raw: &BTreeMap<String, Value>, boards: &[&Blackboard]| {
         Log::load(|log| {
-            let root = Path::new("data");
+            let root = Path::new("data/gamedata");
             let buffs = BuffTable::new(root);
             let rows = BTreeMap::new();
             let mut t = Templates::new(NODES, raw, (&buffs, &rows), (root, &LEVEL_INPUTS));

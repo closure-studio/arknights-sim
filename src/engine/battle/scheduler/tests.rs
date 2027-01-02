@@ -44,7 +44,7 @@ fn read(name: &str, w: usize, f: usize) -> Vec<Action> {
     } else {
         format!("activities/{}", name.split('_').next().unwrap())
     };
-    let file = Path::new("data/levels")
+    let file = Path::new("data/gamedata/levels")
         .join(dir)
         .join(format!("level_{name}.json"));
     Log::load(|log| {
@@ -509,7 +509,7 @@ fn route_preview_crosses_both_teleport_points_before_recycling() {
 // 5B6792C reads the serialized bit, not the constructor default at 4435C14.
 #[test]
 fn a_spawn_can_count_without_ever_blocking_a_wave() {
-    let file = Path::new("data/levels/obt/main/level_main_00-01.json");
+    let file = Path::new("data/gamedata/levels/obt/main/level_main_00-01.json");
     let log = Log::default();
     let level = log.json(file).unwrap();
     let row = &level["waves"][0]["fragments"][1]["actions"][1];
@@ -698,7 +698,7 @@ fn wiring_boss_checkpoint_uses_shipped_wave_indices_and_restores_once() {
         entity::cursor::{At, Slot},
         parts::checkpoint::Point,
     };
-    let file = Path::new("data/levels/activities/act6bossrush/level_bossrush6_02.json");
+    let file = Path::new("data/gamedata/levels/activities/act6bossrush/level_bossrush6_02.json");
     let waves = Log::load(|log| {
         let json = log.json(file)?;
         crate::stage::schedule::waves(Field::root(log, file, &json["waves"]))

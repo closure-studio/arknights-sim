@@ -471,7 +471,7 @@ impl GameData {
 /// and the last layer that defines it decides. All but `stunImmune` were read and dropped.
 #[test]
 fn each_immunity_of_an_enemy_is_that_of_the_last_layer() {
-    let data = GameData::open(std::path::Path::new("data")).unwrap();
+    let data = GameData::open(std::path::Path::new("data/gamedata")).unwrap();
     let log = Log::default();
     let file = std::path::Path::new("enemies");
     let plain = &data.enemies.get("enemy_1007_slime").unwrap()[0]["enemyData"];

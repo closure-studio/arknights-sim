@@ -1,6 +1,0 @@
-[
-[-4731265585492742626,"GameObject",[[[[0,8899519346428194334]],[[0,9168880777888771614]],[[0,1889400583949299230]]],0,"env_v050_mainline14_lrdeadP2Ctrl",0,true]],
-[8899519346428194334,"Transform",[[0,-4731265585492742626],["00000000","00000000","00000000","3f800000"],["00000000","00000000","00000000"],["3f800000","3f800000","3f800000"],[],[0,0]]],
-[9168880777888771614,"Torappu.Battle.GlobalEnvSystem",[[0,-4731265585492742626],1,[1,-2081027859263501444],"",2,[],[0,[0,0]]]],
-[1889400583949299230,"Torappu.Battle.Mainline14LrdeadP2Manager",[[0,-4731265585492742626],1,[1,-7600553808108145631],"",["enemy_lrdead_0_line01_01","enemy_lrdead_0_line02_01","enemy_lrdead_0_line03_01"],["enemy_lrdead_L2_line01_01","enemy_lrdead_L2_line02_01","enemy_lrdead_L2_line03_01"],"40a00000","41200000",["bf000000","00000000","bf000000"],["bee66666","00000000","bf000000"],["bf000000","bdcccccd","bf333333"],"enemy_lrdead[p2_mark]","enemy_lrking[mark][p1]","enemy_lrdead_0_block_hit","enemy_lrdead_block_hit","enemy_lrdead_unblock_hit","enemy_lrdead_line_start_01","lrlgun_attack_02","lrlgun_attack_start_02","3f000000","00000000","bf800000","bf19999a","3dcccccd",5]]
-]

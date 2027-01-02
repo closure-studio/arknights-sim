@@ -12,7 +12,7 @@ use std::{
 
 #[test]
 fn opening_shipped_script_resolves_edges() {
-    let root = Path::new("data");
+    let root = Path::new("data/gamedata");
     let graphs = Log::load(|log| {
         Index::read(log, root)?.gather(
             log,
